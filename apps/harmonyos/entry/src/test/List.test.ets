@@ -16,6 +16,7 @@ import playerDiagnosticsTest from './PlayerDiagnostics.test';
 import harmonyUpgradesTest from './HarmonyUpgrades.test';
 import imageLruPolicyTest from './ImageLruPolicy.test';
 import discoverPrefetchGuardTest from './DiscoverPrefetchGuard.test';
+import harmonyPhase2Test from './HarmonyPhase2.test';
 
 export default function testsuite() {
   playerInteractionTest();
@@ -36,4 +37,5 @@ export default function testsuite() {
   harmonyUpgradesTest();
   imageLruPolicyTest();
   discoverPrefetchGuardTest();
+  harmonyPhase2Test();
 }

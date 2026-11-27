@@ -20,6 +20,7 @@ import { PlayerPrefs } from '../player/PlayerPrefs';
 import { MpvTrust } from '../playback/MpvTrust';
 import { OfflineDisk } from '../offline/OfflineDisk';
 import { OfflineDownloader } from '../offline/OfflineDownloader';
+import { OfflineSmartCache } from '../offline/OfflineSmartCache';
 import { NotifyPrefs } from '../notify/NotifyPrefs';
 import { ImageDiskCache } from '../common/ImageDiskCache';
 import { NotifyCenter } from '../notify/NotifyCenter';
@@ -90,6 +91,7 @@ export default class EntryAbility extends UIAbility {
     // 离线下载的存档根目录与下载器（长时任务申请要 UIAbilityContext）
     OfflineDisk.init(this.context);
     OfflineDownloader.shared.activate(this.context);
+    OfflineSmartCache.shared.init(this.context);
     // 首屏快照 + 图片 L2 磁盘缓存（统一使用 ImageDiskCache，cacheDir/img_cache_v1，LRU 256MB）
     LibraryHomeStore.shared.init(this.context);
     DiscoverStore.shared.init(this.context);
