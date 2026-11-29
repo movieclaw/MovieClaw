@@ -28,7 +28,10 @@ from movieclaw_api.i18n import t
 from movieclaw_api.i18n.stored import reference, stored_fields
 from movieclaw_api.schemas.base import utc_isoformat
 from movieclaw_api.services import jobs, media_extract
-from movieclaw_api.services.library.subtitles import discover_external_subtitles
+from movieclaw_api.services.library.subtitles import (
+    discover_external_subtitles,
+    match_subtitle_filename,
+)
 from movieclaw_api.services.subtitle_gen import (
     asr,
     extract,
@@ -1889,6 +1892,223 @@ async def _follow_read_progress(
         await asyncio.sleep(_READ_PROGRESS_INTERVAL)
 
 
+_BILINGUAL_MARKERS = (
+    # i18n-ignore: bilingual markers parsed from track titles and filenames
+    "bilingual", "双语", "雙語", "中英", "英中", "中日", "日中", "中韩", "韩中", "中韓", "韓中",
+    # i18n-ignore: bilingual markers parsed from track titles and filenames
+    "简英", "簡英", "繁英", "简繁", "簡繁", "英简", "英繁", "英簡",
+)
+_AMBIGUOUS_CHINESE_TAGS = frozenset({"chi", "zho", "zh", "chinese", "cmn"})
+_CANTONESE_TAGS = frozenset({"yue", "cn"})
+_SHORT_ISO_TAGS = frozenset(
+    {"en", "ja", "jp", "ko", "fr", "de", "es", "it", "pt", "ru", "th", "zh", "cn"}
+)
+_PHRASE_LANGUAGE_HINTS: tuple[tuple[str, tuple[str, str | None]], ...] = (
+    ("simplified chinese", ("chi", "chs")),
+    ("traditional chinese", ("chi", "cht")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("简体中文", ("chi", "chs")), ("简中", ("chi", "chs")), ("简体", ("chi", "chs")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("簡體中文", ("chi", "chs")), ("簡中", ("chi", "chs")), ("簡體", ("chi", "chs")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("繁体中文", ("chi", "cht")), ("繁體中文", ("chi", "cht")), ("繁中", ("chi", "cht")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("繁体", ("chi", "cht")), ("繁體", ("chi", "cht")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("中文", ("chi", None)), ("中字", ("chi", None)),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("国语", ("chi", None)), ("國語", ("chi", None)),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("粤语", ("yue", None)), ("粵語", ("yue", None)),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("英语", ("eng", "eng")), ("英語", ("eng", "eng")), ("英文", ("eng", "eng")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("日语", ("jpn", "jpn")), ("日語", ("jpn", "jpn")), ("日本語", ("jpn", "jpn")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("韩语", ("kor", "kor")), ("韓語", ("kor", "kor")), ("한국어", ("kor", "kor")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("法语", ("fre", "fre")), ("法語", ("fre", "fre")), ("français", ("fre", "fre")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("德语", ("ger", "ger")), ("德語", ("ger", "ger")), ("deutsch", ("ger", "ger")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("西班牙语", ("spa", "spa")), ("西班牙語", ("spa", "spa")), ("español", ("spa", "spa")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("意大利语", ("ita", "ita")), ("義大利語", ("ita", "ita")), ("italiano", ("ita", "ita")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("葡萄牙语", ("por", "por")), ("葡萄牙語", ("por", "por")), ("português", ("por", "por")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("俄语", ("rus", "rus")), ("俄語", ("rus", "rus")), ("русский", ("rus", "rus")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("泰语", ("tha", "tha")), ("泰語", ("tha", "tha")),
+)
+_METADATA_SEP_RE = _re.compile(r"[.\s&+/_,()\[\]{}|:;]+")
+_PAIRED_SEP_RE = _re.compile(r"[&+/]")
+
+
+def _classify_language_token(
+    token: str, *, allow_short_iso: bool
+) -> tuple[str, str | None] | None:
+    lowered = token.strip().lower().replace("_", "-")
+    if not lowered:
+        return None
+    if lowered.startswith("ai-") and len(lowered) > 3:
+        lowered = lowered[3:]
+    if not allow_short_iso and lowered in _SHORT_ISO_TAGS:
+        return None
+    exact = translate.normalize_monolingual_language(lowered)
+    if exact is not None:
+        family = "chi" if exact in {"chs", "cht"} else exact
+        return family, exact
+    if lowered in _AMBIGUOUS_CHINESE_TAGS:
+        return "chi", None
+    if lowered in _CANTONESE_TAGS:
+        return "yue", None
+    return None
+
+
+def _scan_language_hints(
+    text: str | None, *, allow_short_iso: bool
+) -> tuple[bool, set[tuple[str, str | None]]]:
+    """解析标题/文件名扩展段里的语种线索，返回 (是否含显式双语标记, {(语族, 精确语码)})。"""
+    if not text:
+        return False, set()
+    lowered = text.strip().casefold()
+    if any(marker in lowered for marker in _BILINGUAL_MARKERS):
+        return True, set()
+    hints: set[tuple[str, str | None]] = set()
+    for phrase, hint in _PHRASE_LANGUAGE_HINTS:
+        if phrase in lowered:
+            hints.add(hint)
+    # 像 "zh&en" / "en/zh" 这类由显式双语连接符拼出的短码对，即便在标题中也按双语识别
+    for chunk in _re.split(r"[\s.()\[\]{}|:,;]+", lowered):
+        if _PAIRED_SEP_RE.search(chunk):
+            parts = [p for p in _PAIRED_SEP_RE.split(chunk) if p]
+            paired = [
+                hit
+                for part in parts
+                if (hit := _classify_language_token(part, allow_short_iso=True)) is not None
+            ]
+            if len(paired) >= 2:
+                hints.update(paired)
+    for raw_token in _METADATA_SEP_RE.split(lowered):
+        if not raw_token:
+            continue
+        direct = _classify_language_token(raw_token, allow_short_iso=allow_short_iso)
+        if direct is not None:
+            hints.add(direct)
+            continue
+        if "-" in raw_token and raw_token not in {"pgs-ocr", "ai-chs", "ai-cht"}:
+            parts = [p for p in raw_token.split("-") if p]
+            sub_hits = [
+                hit
+                for part in parts
+                if (hit := _classify_language_token(part, allow_short_iso=allow_short_iso))
+                is not None
+            ]
+            if len(sub_hits) >= 2:
+                hints.update(sub_hits)
+    return False, hints
+
+
+def _resolve_hints_single_language(
+    explicit_bilingual: bool, hints: set[tuple[str, str | None]]
+) -> tuple[bool, str | None]:
+    """把语种线索汇总为 (是否明确双语/冲突, 唯一精确语码)。"""
+    if explicit_bilingual:
+        return True, None
+    families = {family for family, _ in hints}
+    if len(families) > 1:
+        return True, None
+    exacts = {exact for _, exact in hints if exact is not None}
+    if len(exacts) > 1:
+        return True, None
+    return False, next(iter(exacts), None)
+
+
+def _text_source_language(
+    row: LibraryFile, candidate: source.SourceCandidate
+) -> str | None:
+    """保守解析内封/外挂文本字幕的单语语种；歧义 chi、未知、冲突或双语返回 None。"""
+    if candidate.provenance == "ai_bilingual":
+        return None
+    if candidate.kind == "embedded":
+        raw_language: str | None = candidate.language
+        title: str | None = None
+        try:
+            stream = (row.subtitle_streams or [])[int(candidate.key)]
+            raw_language = stream.get("language")
+            title = stream.get("title")
+        except (IndexError, TypeError, ValueError):
+            pass
+        bilingual, title_hints = _scan_language_hints(title, allow_short_iso=False)
+        raw_hint = _classify_language_token(str(raw_language or ""), allow_short_iso=True)
+        if raw_hint is None:
+            return None
+        combined = {raw_hint, *title_hints}
+        conflict_or_bilingual, exact = _resolve_hints_single_language(bilingual, combined)
+        return None if conflict_or_bilingual else exact
+
+    if candidate.kind == "external":
+        entry = next(
+            (e for e in row.external_subtitles or [] if e.get("filename") == candidate.key),
+            None,
+        )
+        title = entry.get("title") if entry else None
+        extra = match_subtitle_filename(Path(row.file_path).stem, candidate.key)
+        bilingual_title, title_hints = _scan_language_hints(title, allow_short_iso=False)
+        bilingual_extra, extra_hints = _scan_language_hints(extra, allow_short_iso=True)
+        raw_lang = entry.get("language") if entry else candidate.language
+        lang_hint = _classify_language_token(str(raw_lang or ""), allow_short_iso=True)
+        combined = set(title_hints) | set(extra_hints)
+        if lang_hint is not None:
+            combined.add(lang_hint)
+        elif not combined:
+            return None
+        conflict_or_bilingual, exact = _resolve_hints_single_language(
+            bilingual_title or bilingual_extra, combined
+        )
+        if conflict_or_bilingual:
+            return None
+        if exact is None:
+            return None
+        # 外挂台账缺少语言且文件名/标题无任何明确语种时返回 None；上方 combined 非空已兜底
+        return exact
+    return None
+
+
+def _pgs_source_language(
+    row: LibraryFile,
+    plan: PgsConversionPlan,
+    *,
+    requested_ocr_language: str | None,
+) -> str | None:
+    """保守解析 PGS OCR 实际使用的单语源语言。"""
+    pgs_candidate = plan.candidate.candidate
+    raw_language = ""
+    title = ""
+    try:
+        stream = (row.subtitle_streams or [])[int(pgs_candidate.key)]
+        raw_language = str(stream.get("language") or "").strip().lower()
+        title = str(stream.get("title") or "").strip()
+    except (IndexError, TypeError, ValueError):
+        raw_language = str(pgs_candidate.language or "").strip().lower()
+    bilingual, title_hints = _scan_language_hints(title, allow_short_iso=False)
+    is_bilingual, _ = _resolve_hints_single_language(bilingual, title_hints)
+    if is_bilingual:
+        return None
+    code = plan.language.code
+    if code not in OUTPUT_LANGUAGES:
+        return None
+    # 缓存命中可能绕过歧义 chi 的人工确认；未经显式确认且标题未指明简繁时保守回退
+    if (
+        requested_ocr_language is None
+        and raw_language in _AMBIGUOUS_CHINESE_TAGS
+        and not any(exact in {"chs", "cht"} for _, exact in title_hints)
+    ):
+        return None
+    return code
+
+
 async def _run(
     file_id: int,
     target_language: str,
@@ -1940,6 +2160,7 @@ async def _run(
     state.set_message("library.subtitleJob.selecting")
     source_desc: str | None = None
     source_message = None
+    source_language: str | None = None
     if audio:
         if selected.excluded:
             return GenResult(
@@ -1952,7 +2173,7 @@ async def _run(
         transcribed = await _transcribe(state, row, selected, spoken, asr_stale)
         if isinstance(transcribed, GenResult):
             return transcribed
-        chosen, events, spoken, sidecar, asr_report = transcribed
+        chosen, events, spoken, sidecar, asr_report, source_language = transcribed
         source_message = stored_fields(
             "library.subtitleJob.asrSource", source=_cand_message(chosen.candidate)
         )
@@ -1995,6 +2216,8 @@ async def _run(
             chosen, events = await _pick_loadable(
                 row, selected_candidates, warnings, warning_messages=warning_messages
             )
+        if chosen is not None:
+            source_language = _text_source_language(row, chosen.candidate)
         if chosen is not None and chosen.candidate.provenance == "asr":
             # 拿识别外挂当参考：原文同样是语音识别结果，翻译时提示模型留意识别错误
             ctx = dataclasses.replace(ctx, asr_source=True)
@@ -2067,6 +2290,9 @@ async def _run(
             )
         await _refresh_subtitle_inventory(db, file_id)
         chosen = plan.candidate
+        source_language = _pgs_source_language(
+            row, plan, requested_ocr_language=pgs_ocr_language
+        )
         chosen.reasons.append(
             # i18n-ignore: model prompt, task log detail or internal retry signal
             f"PGS 以 {plan.language.label or '已确认语言'}"
@@ -2181,6 +2407,13 @@ async def _run(
         state.active_blocks = ()
         state.oldest_active_seconds = 0
 
+    preserved_source_line = translate.resolve_preserved_source_line(
+        target_language,
+        secondary_language,
+        source_language,
+        events=events,
+    )
+
     async with translate.provider_translation_slot(
         provider_key, on_wait=_waiting_provider
     ) as throttle:
@@ -2191,6 +2424,7 @@ async def _run(
             target_language,
             file_id=file_id,
             secondary_language=secondary_language,
+            source_language=source_language,
             progress=_progress,
             phase=_phase,
             cancelled=cancelled,
@@ -2205,6 +2439,7 @@ async def _run(
             stats.glossary,
             target_language=target_language,
             secondary_language=secondary_language,
+            preserved_source_line=preserved_source_line,
         )
         # 超读速二次压缩（§3.3"浓缩优先"的闭环）：只回炉超标子集（通常 <10%），
         # 压缩失败保留原译文——这是增益项，绝不因它废任务
@@ -2213,6 +2448,7 @@ async def _run(
             final_events,
             target_language=target_language,
             secondary_language=secondary_language,
+            preserved_source_line=preserved_source_line,
         )
         # 双语的两行就是语种边界，压缩模型再次改写容易破坏严格两行结构；本期
         # 对双语只报告超读速，由首次翻译提示词负责浓缩。
@@ -2262,7 +2498,12 @@ async def _run(
     translate.Checkpoint(
         file_id,
         subtitle_output_key(target_language, secondary_language),
-        translate.source_fingerprint(events, target_language, secondary_language),
+        translate.source_fingerprint(
+            events,
+            target_language,
+            secondary_language,
+            preserved_source_line=preserved_source_line,
+        ),
     ).discard()
 
     # 台账即时刷新（不等 watchdog）：任务结束播放器立刻可选
@@ -2315,19 +2556,21 @@ async def _transcribe(
         str | None,
         Path,
         validate.QualityReport,
+        str | None,
     ]
     | GenResult
 ):
     """读取音轨 → 本地识别 → 断句 → 落识别外挂（docs/design/subtitle-asr.md §4）。
 
-    返回（选中的候选、翻译用的字幕条、台词语言、识别外挂路径、机检报告）；失败返回
-    ``GenResult``。可靠性（§4.5）：识别外挂已经落盘、比视频新且完整就直接复用；音轨
+    返回（选中的候选、翻译用的字幕条、台词语言、识别外挂路径、机检报告、可靠单语源语种）；
+    失败返回 ``GenResult``。可靠性（§4.5）：识别外挂已经落盘、比视频新且完整就直接复用；音轨
     WAV 与识别断点都留在缓存里，重启、崩溃或断电后从断点接着识别。``stale`` 是用户
     要求重新识别前已有的旧结果，不复用。
     """
     index = int(selected.candidate.key)
     video = Path(row.file_path)
     state.uses_asr = True
+    input_spoken = spoken
     known = asr.LANGUAGE_TOKENS.get(spoken or "")
     reused = await asyncio.to_thread(
         _reusable_asr, row, known, (stale or {}).get("sidecars")
@@ -2335,12 +2578,18 @@ async def _transcribe(
     if reused is not None:
         sidecar, events, token = reused
         spoken = spoken or _TOKEN_SPOKEN.get(token)
+        if token in {"eng", "jpn", "kor"}:
+            asr_source_language: str | None = token
+        elif token == "chi" and input_spoken == "zh":
+            asr_source_language = "chs"
+        else:
+            asr_source_language = None
         logger.info("复用已有的识别结果：%s", sidecar)
         _, report = validate.finalize_events(events, target_language=token)
         selected.candidate = dataclasses.replace(
             selected.candidate, language=token, spoken_language=spoken
         )
-        return selected, events, spoken, sidecar, report
+        return selected, events, spoken, sidecar, report, asr_source_language
 
     checkpoint = await asyncio.to_thread(
         lambda: asr.Checkpoint.load(
@@ -2445,7 +2694,7 @@ async def _transcribe(
         len(events),
         transcript.speech_seconds,
     )
-    return selected, events, spoken, sidecar, report
+    return selected, events, spoken, sidecar, report, _SAME_OUTPUT.get(spoken or "")
 
 
 async def _refresh_subtitle_inventory(db, file_id: int) -> None:  # noqa: ANN001
