@@ -649,3 +649,110 @@ def test_missing_component_tells_user_to_restart(monkeypatch) -> None:
     result = pgs.detect_capability("eng")
 
     assert any("重启" in item for item in result.suggestions)
+
+
+async def test_bilingual_pgs_ocr_uses_confirmed_ocr_language_and_preserves_source(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1362：PGS OCR 必须向翻译层传递实际确认的 OCR 语言，而非缺失/歧义的原始轨道标签。"""
+    import contextlib
+    import json
+
+    from movieclaw_api.services.subtitle_gen import extract, sync, translate
+
+    video = tmp_path / "Movie.mkv"
+    video.write_bytes(b"video")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(translate, "cache_dir", lambda: cache)
+
+    # 轨道元数据缺少语言（None），用户确认 pgs_ocr_language="eng"
+    row = _file(video)
+    row.subtitle_streams = [{"codec": "hdmv_pgs_subtitle", "language": None}]
+
+    ocr_cues = [
+        (
+            122_000,
+            126_500,
+            "You put them one on top of the other, and you get a tower — right?",
+        ),
+        *[
+            (200_000 + i * 60_000, 203_000 + i * 60_000, f"OCR line #{i}, untouched.")
+            for i in range(59)
+        ],
+    ]
+    ocr_cached = tmp_path / "ocr-result.srt"
+    translate.write_srt(ocr_cues, ocr_cached)
+
+    class FakeDb:
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield None
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return translate.FilmContext(title="Movie", year=2025, genres=[], overview=None), None
+
+    async def fake_sync(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        return None
+
+    async def fake_refresh(_db, _file_id):  # noqa: ANN001
+        return None
+
+    systems: list[str] = []
+
+    async def fake_build_chat(_session, **_kwargs):  # noqa: ANN001, ANN003
+        async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+            if call.purpose == "glossary":
+                return '{"items": []}'
+            systems.append(system)
+            block = json.loads(user.split("翻译下列对白：\n", 1)[1])
+            return json.dumps(
+                [{"i": e["i"], "t": f"中文译文{e['i']}。"} for e in block], ensure_ascii=False
+            )
+
+        return chat
+
+    monkeypatch.setattr(tasks, "get_database", lambda: FakeDb())
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+    monkeypatch.setattr(tasks, "_build_chat", fake_build_chat)
+    monkeypatch.setattr(tasks, "_refresh_subtitle_inventory", fake_refresh)
+    monkeypatch.setattr(sync, "sample_sync_score", fake_sync)
+    monkeypatch.setattr(pgs, "conversion_capability", lambda *_args: _capability(cached=True))
+    monkeypatch.setattr(pgs, "cached_srt_path", lambda *_args: ocr_cached)
+
+    res = await tasks._run(
+        42,
+        "chs",
+        tasks.GenState(),
+        convert_pgs=True,
+        pgs_ocr_language="eng",
+        secondary_language="eng",
+        source_candidate_key="embedded:0",
+        cancelled=lambda: False,
+    )
+    assert res.ok, res.message
+    assert "单行译文格式" in systems[0] and "每个 t 必须恰好两行" not in systems[0]
+    parsed = extract.parse_events(
+        (tmp_path / res.filename).read_text(encoding="utf-8"),
+        res.filename,
+        preserve_linebreaks=True,
+    )
+    assert parsed[0] == (
+        122_000,
+        126_500,
+        "中文译文0\nYou put them one on top of the other, and you get a tower — right?",
+    )
+
+    # 轨道标题标明双语时，PGS OCR 同样保守回退到旧双行模式
+    row.subtitle_streams = [{"codec": "hdmv_pgs_subtitle", "language": "eng", "title": "中英双语"}]
+    plan = tasks.PgsConversionPlan(
+        source.rank_candidates(row, original_language="eng", target_language="__bilingual__")[0],
+        _capability(cached=True),
+        _decision("eng"),
+    )
+    assert tasks._pgs_source_language(row, plan, requested_ocr_language="eng") is None
