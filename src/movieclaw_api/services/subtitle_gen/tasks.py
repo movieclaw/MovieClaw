@@ -1966,6 +1966,51 @@ def _classify_language_token(
     return None
 
 
+def _scan_hyphenated_token(
+    raw_token: str, *, allow_short_iso: bool
+) -> set[tuple[str, str | None]]:
+    """解析带连字符片段：区分合法 BCP-47 变体、双语语言对（如 en-fr / zh-hans-eng）与普通词。"""
+    direct = _classify_language_token(raw_token, allow_short_iso=allow_short_iso)
+    if direct is not None:
+        return {direct}
+    if "-" not in raw_token or raw_token == "pgs-ocr":
+        return set()
+    parts = [part for part in raw_token.split("-") if part]
+    if len(parts) < 2:
+        return set()
+    # 贪心切分：优先匹配 3/2 段合法单语标签（如 zh-hans-cn / zh-hans / en-us），再匹配单段
+    segments: list[tuple[str, tuple[str, str | None] | None]] = []
+    idx = 0
+    while idx < len(parts):
+        matched_span = 1
+        matched_hit: tuple[str, str | None] | None = None
+        for span in (3, 2, 1):
+            if idx + span > len(parts):
+                continue
+            cand = "-".join(parts[idx : idx + span])
+            hit = _classify_language_token(cand, allow_short_iso=True)
+            if hit is not None:
+                matched_span = span
+                matched_hit = hit
+                break
+        segments.append(("-".join(parts[idx : idx + matched_span]), matched_hit))
+        idx += matched_span
+    # 全部段均为语种标签（如 en-fr / fr-en / en-chs / zh-hans-eng）时按多语线索返回；
+    # 混有普通词（如 en-route / it-support / pt-1）时忽略 2 字母短码，仅认明确多语组合。
+    if len(segments) >= 2 and all(hit is not None for _, hit in segments):
+        return {hit for _, hit in segments if hit is not None}
+    strict_hits = {
+        hit
+        for seg, _ in segments
+        if (hit := _classify_language_token(seg, allow_short_iso=False)) is not None
+    }
+    if len({family for family, _ in strict_hits}) >= 2 or len(
+        {exact for _, exact in strict_hits if exact is not None}
+    ) >= 2:
+        return strict_hits
+    return set()
+
+
 def _scan_language_hints(
     text: str | None, *, allow_short_iso: bool
 ) -> tuple[bool, set[tuple[str, str | None]]]:
@@ -1993,20 +2038,7 @@ def _scan_language_hints(
     for raw_token in _METADATA_SEP_RE.split(lowered):
         if not raw_token:
             continue
-        direct = _classify_language_token(raw_token, allow_short_iso=allow_short_iso)
-        if direct is not None:
-            hints.add(direct)
-            continue
-        if "-" in raw_token and raw_token not in {"pgs-ocr", "ai-chs", "ai-cht"}:
-            parts = [p for p in raw_token.split("-") if p]
-            sub_hits = [
-                hit
-                for part in parts
-                if (hit := _classify_language_token(part, allow_short_iso=allow_short_iso))
-                is not None
-            ]
-            if len(sub_hits) >= 2:
-                hints.update(sub_hits)
+        hints.update(_scan_hyphenated_token(raw_token, allow_short_iso=allow_short_iso))
     return False, hints
 
 
@@ -2088,10 +2120,10 @@ def _pgs_source_language(
     title = ""
     try:
         stream = (row.subtitle_streams or [])[int(pgs_candidate.key)]
-        raw_language = str(stream.get("language") or "").strip().lower()
+        raw_language = str(stream.get("language") or "").strip()
         title = str(stream.get("title") or "").strip()
     except (IndexError, TypeError, ValueError):
-        raw_language = str(pgs_candidate.language or "").strip().lower()
+        raw_language = str(pgs_candidate.language or "").strip()
     bilingual, title_hints = _scan_language_hints(title, allow_short_iso=False)
     is_bilingual, _ = _resolve_hints_single_language(bilingual, title_hints)
     if is_bilingual:
@@ -2099,12 +2131,16 @@ def _pgs_source_language(
     code = plan.language.code
     if code not in OUTPUT_LANGUAGES:
         return None
-    # 缓存命中可能绕过歧义 chi 的人工确认；未经显式确认且标题未指明简繁时保守回退
-    if (
-        requested_ocr_language is None
-        and raw_language in _AMBIGUOUS_CHINESE_TAGS
-        and not any(exact in {"chs", "cht"} for _, exact in title_hints)
-    ):
+    if requested_ocr_language is not None:
+        return code
+    # 未经用户显式确认时，缓存命中可能绕过元数据/标题冲突、歧义 chi 或缺标签回退；
+    # 仅在轨道自身元数据与标题无冲突且唯一确定指向 code 时启用保源。
+    raw_hint = _classify_language_token(raw_language, allow_short_iso=True)
+    combined = set(title_hints)
+    if raw_hint is not None:
+        combined.add(raw_hint)
+    conflict_or_bilingual, exact = _resolve_hints_single_language(bilingual, combined)
+    if conflict_or_bilingual or exact != code:
         return None
     return code
 
@@ -2448,7 +2484,6 @@ async def _run(
             final_events,
             target_language=target_language,
             secondary_language=secondary_language,
-            preserved_source_line=preserved_source_line,
         )
         # 双语的两行就是语种边界，压缩模型再次改写容易破坏严格两行结构；本期
         # 对双语只报告超读速，由首次翻译提示词负责浓缩。

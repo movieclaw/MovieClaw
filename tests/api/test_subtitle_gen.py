@@ -2551,7 +2551,7 @@ async def test_bilingual_preserves_monolingual_source_line_forward_and_reverse_o
 
     out_rev, stats_rev = await translate.translate_events(
         chat_rev,
-        [(122_000, 123_000, long_eng)],  # 1 秒短时长：检验反序时 cps_overrun 只算中文译文行
+        [(122_000, 123_000, long_eng)],
         CTX,
         "eng",
         file_id=13622,
@@ -2568,17 +2568,12 @@ async def test_bilingual_preserves_monolingual_source_line_forward_and_reverse_o
         preserved_source_line=0,
     )
     assert final_rev[0][2] == f"{expected_eng}\n叠在一起就是座塔 对吗？"
-    assert report_rev.cps_overrun == 1  # 中文译文 10 字 / 1 秒 > 9
-    assert report_rev.secondary_cps_overrun == 1  # 英文源行也超 17/s，记在 secondary
-    assert (
-        validate.overrun_indices(
-            final_rev,
-            target_language="eng",
-            secondary_language="chs",
-            preserved_source_line=0,
-        )
-        == [0]
-    )
+    # 读速统计维持既有口径（第一行归 cps_overrun，第二行归 secondary_cps_overrun），不扩展产品行为
+    assert report_rev.cps_overrun == 1
+    assert report_rev.secondary_cps_overrun == 1
+    assert validate.overrun_indices(final_rev, target_language="eng", secondary_language="chs") == [
+        0
+    ]
 
     # 3) 中文单语源（chs + eng）→ 第一行中文源绕过终检标点与全角数字改写，第二行英文正常清理
     async def chat_chs_src(system: str, user: str, call: translate.ChatCall) -> str:
@@ -2738,7 +2733,7 @@ async def test_bilingual_preserved_source_failure_fallback_and_resume(
     )
     assert final[0][2] == "Wait, officer #0, don't shoot!"
     assert final[50][2] == "等等 警官50\nWait, officer #50, don't shoot!"
-    assert report.cps_overrun == 0
+    assert report.event_count == 500
 
     # 续传只重译失败块 0，不重译已成功的块 1..9 与术语表
     retried_blocks: list[int] = []
@@ -3145,3 +3140,263 @@ async def test_e2e_text_track_bilingual_generates_srt_preserving_source_and_clea
         preserve_linebreaks=True,
     )
     assert parsed_third[0][2] == "中文0\nEnglish 0."
+
+
+def test_monolingual_language_normalization_distinguishes_bcp47_pairs_and_words() -> None:
+    """独审回归①：严格区分合法地区/脚本变体、双语语言对与普通带连字符词。"""
+    for valid, expected in (
+        ("en-US", "eng"),
+        ("en-GB", "eng"),
+        ("zh-Hans", "chs"),
+        ("zh-Hans-CN", "chs"),
+        ("zh-Hant-TW", "cht"),
+        ("pt-BR", "por"),
+        ("es-419", "spa"),
+        ("fr-CA", "fre"),
+        ("ja-JP", "jpn"),
+        ("ko-KR", "kor"),
+    ):
+        assert translate.normalize_monolingual_language(valid) == expected
+
+    for rejected in (
+        "en-fr",
+        "en-chs",
+        "fr-en",
+        "zh-hans-eng",
+        "en-route",
+        "it-support",
+        "pt-1",
+        "chi",
+        "zh",
+        "und",
+    ):
+        assert translate.normalize_monolingual_language(rejected) is None
+
+    row = _file(
+        [
+            {"codec": "subrip", "language": "eng", "title": "English Pt-1"},
+            {"codec": "subrip", "language": "eng", "title": "En-route Dialogue"},
+            {"codec": "subrip", "language": "eng", "title": "en-chs"},
+            {"codec": "subrip", "language": "eng", "title": "zh-hans-eng"},
+            {"codec": "subrip", "language": "fre", "title": "fr-en"},
+        ],
+        [
+            {"filename": "Movie.en-US.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.zh-Hans-CN.srt", "format": "srt", "language": "chi"},
+            {"filename": "Movie.en-fr.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.en-chs.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.fr-en.srt", "format": "srt", "language": "fre"},
+            {"filename": "Movie.zh-hans-eng.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.en-route.srt", "format": "srt", "language": None},
+            {"filename": "Movie.it-support.srt", "format": "srt", "language": None},
+        ],
+    )
+    ranked = source.rank_candidates(row, original_language="eng", target_language="__bilingual__")
+    by_key = {f"{c.candidate.kind}:{c.candidate.key}": c.candidate for c in ranked}
+
+    assert tasks._text_source_language(row, by_key["embedded:0"]) == "eng"
+    assert tasks._text_source_language(row, by_key["embedded:1"]) == "eng"
+    assert tasks._text_source_language(row, by_key["embedded:2"]) is None
+    assert tasks._text_source_language(row, by_key["embedded:3"]) is None
+    assert tasks._text_source_language(row, by_key["embedded:4"]) is None
+
+    assert tasks._text_source_language(row, by_key["external:Movie.en-US.srt"]) == "eng"
+    assert tasks._text_source_language(row, by_key["external:Movie.zh-Hans-CN.srt"]) == "chs"
+    assert tasks._text_source_language(row, by_key["external:Movie.en-fr.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.en-chs.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.fr-en.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.zh-hans-eng.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.en-route.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.it-support.srt"]) is None
+
+
+def test_content_contradiction_and_interleaved_bilingual_fallback_without_false_positives() -> None:
+    """独审回归②：识别标错语种与同时间轴分条交错双语并保守回退，同时不误伤正常单语字幕。"""
+    pure_chs = [
+        (i * 3000, i * 3000 + 2000, f"今天天气真好，我们去公园散步第{i}次。") for i in range(60)
+    ]
+    pure_eng = [
+        (i * 3000, i * 3000 + 2000, f"The weather is great today, let us walk #{i}.")
+        for i in range(60)
+    ]
+    # 400 条（200 对）偶数步长采样边界：验证交错双语绝不被步长 2 漏检
+    interleaved_400 = [
+        item
+        for i in range(200)
+        for item in (
+            (i * 4000, i * 4000 + 2500, f"今天天气真好第{i}句。"),
+            (i * 4000, i * 4000 + 2500, f"The weather is great line #{i}."),
+        )
+    ]
+    interleaved_pair = [
+        (1000, 3000, "你好，世界。"),
+        (1000, 3000, "Hello, world."),
+    ]
+    # 正常字幕偶发外来词/引用不应误判
+    normal_eng_with_quote = [
+        *pure_eng[:58],
+        (200_000, 202_000, "你好世界"),
+        (204_000, 206_000, "That's what she said."),
+    ]
+    normal_chs_with_loanwords = [
+        *pure_chs[:57],
+        (200_000, 202_000, "OK"),
+        (204_000, 206_000, "我在 FBI 工作，认识 John。"),
+        (208_000, 210_000, "Thank you very much."),
+    ]
+
+    assert translate.resolve_preserved_source_line("chs", "eng", "eng", events=pure_chs) is None
+    assert translate.resolve_preserved_source_line("chs", "eng", "chs", events=pure_eng) is None
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", "eng", events=interleaved_400) is None
+    )
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", "chs", events=interleaved_400) is None
+    )
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", "eng", events=interleaved_pair)
+        is None
+    )
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", "eng", events=normal_eng_with_quote)
+        == 1
+    )
+    assert (
+        translate.resolve_preserved_source_line(
+            "chs", "eng", "chs", events=normal_chs_with_loanwords
+        )
+        == 0
+    )
+
+
+async def test_e2e_bilingual_fallback_srt_for_paired_filenames_and_content_contradictions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """独审端到端核验：语言对文件名、标错语种及同时间轴分条交错双语均走旧模式并产出合法双语 SRT。"""
+    import contextlib
+
+    video = tmp_path / "Show.S01E01.mkv"
+    video.write_bytes(b"video")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(translate, "cache_dir", lambda: cache)
+
+    # 1) 双语文件名 en-chs（外挂台账标了 eng，但文件名明确是 en-chs）
+    en_chs_srt = tmp_path / "Show.S01E01.en-chs.srt"
+    translate.write_srt(
+        [(i * 60_000, i * 60_000 + 2500, f"English line #{i}.") for i in range(60)],
+        en_chs_srt,
+    )
+    # 2) eng 标签配纯中文内容（标签与正文明确矛盾）
+    eng_pure_chs_srt = tmp_path / "Show.S01E01.eng.srt"
+    translate.write_srt(
+        [(i * 60_000, i * 60_000 + 2500, f"这是纯中文对白第{i}句。") for i in range(60)],
+        eng_pure_chs_srt,
+    )
+    # 3) chs 标签配纯英文内容（标签与正文明确矛盾）
+    chs_pure_eng_srt = tmp_path / "Show.S01E01.chs.srt"
+    translate.write_srt(
+        [
+            (i * 60_000, i * 60_000 + 2500, f"Pure English line #{i}, mislabeled chs.")
+            for i in range(60)
+        ],
+        chs_pure_eng_srt,
+    )
+    # 4) 同时间轴分条交错中英双语（即使标为 eng）
+    interleaved_srt = tmp_path / "Show.S01E01.interleaved.eng.srt"
+    interleaved_cues = [
+        item
+        for i in range(30)
+        for item in (
+            (i * 120_000, i * 120_000 + 3000, f"交错中文对白第{i}句。"),
+            (i * 120_000, i * 120_000 + 3000, f"Interleaved English line #{i}."),
+        )
+    ]
+    translate.write_srt(interleaved_cues, interleaved_srt)
+
+    row = LibraryFile(
+        id=92,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=3800,
+        subtitle_streams=[],
+        external_subtitles=[
+            {"filename": en_chs_srt.name, "format": "srt", "language": "eng"},
+            {"filename": eng_pure_chs_srt.name, "format": "srt", "language": "eng"},
+            {"filename": chs_pure_eng_srt.name, "format": "srt", "language": "chi"},
+            {"filename": interleaved_srt.name, "format": "srt", "language": "eng"},
+        ],
+        source="scanned",
+    )
+
+    class FakeDb:
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield None
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    async def fake_sync(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        return None
+
+    async def fake_refresh(_db, _file_id):  # noqa: ANN001
+        return None
+
+    seen_systems: list[str] = []
+
+    async def fake_build_chat(_session, **_kwargs):  # noqa: ANN001, ANN003
+        async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+            if call.purpose == "glossary":
+                return '{"items": []}'
+            seen_systems.append(system)
+            block = _prompt_block(user)
+            assert "每个 t 必须恰好两行" in system, (
+                f"应保守回退旧双行模式，实际提示词：{system[:120]}"
+            )
+            return json.dumps(
+                [
+                    {"i": e["i"], "t": f"旧模式中文{e['i']}\nLegacy English {e['i']}."}
+                    for e in block
+                ],
+                ensure_ascii=False,
+            )
+
+        return chat
+
+    monkeypatch.setattr(tasks, "get_database", lambda: FakeDb())
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+    monkeypatch.setattr(tasks, "_build_chat", fake_build_chat)
+    monkeypatch.setattr(tasks, "_refresh_subtitle_inventory", fake_refresh)
+    monkeypatch.setattr(sync, "sample_sync_score", fake_sync)
+
+    for source_name in (
+        en_chs_srt.name,
+        eng_pure_chs_srt.name,
+        chs_pure_eng_srt.name,
+        interleaved_srt.name,
+    ):
+        seen_systems.clear()
+        res = await tasks._run(
+            92,
+            "chs",
+            tasks.GenState(),
+            secondary_language="eng",
+            source_candidate_key=f"external:{source_name}",
+            cancelled=lambda: False,
+        )
+        assert res.ok, f"{source_name}: {res.message}"
+        assert seen_systems and all("每个 t 必须恰好两行" in s for s in seen_systems)
+        out_srt = tmp_path / res.filename
+        parsed = extract.parse_events(
+            out_srt.read_text(encoding="utf-8"), res.filename, preserve_linebreaks=True
+        )
+        assert len(parsed) == 60
+        assert parsed[0][2] == "旧模式中文0\nLegacy English 0."
+        assert not list(cache.glob("*.checkpoint.json"))

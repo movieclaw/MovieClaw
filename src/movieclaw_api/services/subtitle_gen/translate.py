@@ -100,128 +100,256 @@ _EXACT_SOURCE_LANGUAGES: dict[str, str] = {
     "chs": "chs",
     "zh-cn": "chs",
     "zh-sg": "chs",
+    "zh-chs": "chs",
     "zh-hans": "chs",
+    "zh-hans-cn": "chs",
+    "zh-hans-sg": "chs",
+    "zh-hans-hk": "chs",
+    "zh-hans-mo": "chs",
+    "zh-hans-tw": "chs",
     "cht": "cht",
     "zh-tw": "cht",
     "zh-hk": "cht",
     "zh-mo": "cht",
+    "zh-cht": "cht",
     "zh-hant": "cht",
+    "zh-hant-tw": "cht",
+    "zh-hant-hk": "cht",
+    "zh-hant-mo": "cht",
+    "zh-hant-cn": "cht",
+    "zh-hant-sg": "cht",
     "en": "eng",
     "eng": "eng",
     "english": "eng",
+    "en-us": "eng",
+    "en-gb": "eng",
+    "en-au": "eng",
+    "en-ca": "eng",
+    "en-nz": "eng",
+    "en-ie": "eng",
+    "en-za": "eng",
+    "en-in": "eng",
+    "en-sg": "eng",
+    "en-hk": "eng",
+    "en-ph": "eng",
+    "en-001": "eng",
+    "en-150": "eng",
     "ja": "jpn",
     "jp": "jpn",
     "jpn": "jpn",
     "japanese": "jpn",
+    "ja-jp": "jpn",
     "ko": "kor",
     "kor": "kor",
     "korean": "kor",
+    "ko-kr": "kor",
     "fr": "fre",
     "fre": "fre",
     "fra": "fre",
     "french": "fre",
+    "fr-fr": "fre",
+    "fr-ca": "fre",
+    "fr-be": "fre",
+    "fr-ch": "fre",
+    "fr-lu": "fre",
     "de": "ger",
     "ger": "ger",
     "deu": "ger",
     "german": "ger",
+    "de-de": "ger",
+    "de-at": "ger",
+    "de-ch": "ger",
+    "de-lu": "ger",
     "es": "spa",
     "spa": "spa",
     "spanish": "spa",
+    "es-es": "spa",
+    "es-419": "spa",
+    "es-mx": "spa",
+    "es-ar": "spa",
+    "es-us": "spa",
+    "es-co": "spa",
+    "es-cl": "spa",
+    "es-pe": "spa",
     "it": "ita",
     "ita": "ita",
     "italian": "ita",
+    "it-it": "ita",
+    "it-ch": "ita",
     "pt": "por",
     "por": "por",
     "portuguese": "por",
+    "pt-pt": "por",
+    "pt-br": "por",
     "ru": "rus",
     "rus": "rus",
     "russian": "rus",
+    "ru-ru": "rus",
     "th": "tha",
     "tha": "tha",
     "thai": "tha",
+    "th-th": "tha",
     # i18n-ignore: subtitle language tags parsed from track metadata
     "简中": "chs", "简体": "chs", "簡中": "chs", "簡體": "chs",
     # i18n-ignore: subtitle language tags parsed from track metadata
     "繁中": "cht", "繁体": "cht", "繁體": "cht",
 }
-_BCP47_PREFIX_LANGUAGES: tuple[tuple[str, str], ...] = (
-    ("zh-hans-", "chs"),
-    ("zh-hant-", "cht"),
-    ("en-", "eng"),
-    ("ja-", "jpn"),
-    ("ko-", "kor"),
-    ("fr-", "fre"),
-    ("de-", "ger"),
-    ("es-", "spa"),
-    ("it-", "ita"),
-    ("pt-", "por"),
-    ("ru-", "rus"),
-    ("th-", "tha"),
-)
 _LATIN_LANGUAGES = frozenset({"eng", "fre", "ger", "spa", "ita", "por"})
 _HAN_RE = re.compile(r"[\u4e00-\u9fff]")
 _KANA_RE = re.compile(r"[\u3040-\u30ff]")
 _HANGUL_RE = re.compile(r"[\uac00-\ud7af]")
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
 _THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
-_LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
+_LATIN_LETTER_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}")
 _SOURCE_LAYOUT_WS_RE = re.compile(r"[ \t\r\n\f\v\u2028\u2029]+")
 _CHECKPOINT_VERSION_LEGACY = 1
 _CHECKPOINT_VERSION_PRESERVED = 2
 
 
 def normalize_monolingual_language(raw: str | None) -> str | None:
-    """把明确的单语语言标签归一化为输出语言码；歧义 chi、未知与不支持语种返回 None。"""
+    """把明确的单语语言标签或合法地区/脚本变体归一化为输出语言码。
+
+    仅接受白名单内的合法单语标签与 BCP-47 地区/脚本变体，避免无约束前缀误吞
+    ``en-fr``、``en-chs``、``zh-hans-eng`` 等双语对或 ``en-route``、``pt-1`` 等普通词；
+    歧义 chi、未知与不支持语种返回 None。
+    """
     if not raw:
         return None
     token = raw.strip().lower().replace("_", "-")
-    if token in _EXACT_SOURCE_LANGUAGES:
-        return _EXACT_SOURCE_LANGUAGES[token]
-    for prefix, code in _BCP47_PREFIX_LANGUAGES:
-        if token.startswith(prefix):
-            return code
-    return None
+    return _EXACT_SOURCE_LANGUAGES.get(token)
 
 
-def _cue_looks_bilingual(text: str, source_language: str) -> bool:
-    """判断单条源字幕是否明显混含两套书写体系（既有双语源兜底检查）。"""
+def _sample_events_preserving_adjacency(
+    events: list[SubEvent], *, limit: int = 200, windows: int = 5
+) -> list[SubEvent]:
+    """均匀取若干连续窗口，既控成本又避免偶数步长漏掉奇偶交错的双语分条。"""
+    n = len(events)
+    if n <= limit:
+        return events
+    win_size = max(1, limit // windows)
+    out: list[SubEvent] = []
+    seen_end = 0
+    for w in range(windows):
+        start = int(w * (n - win_size) / max(1, windows - 1))
+        start = max(start, seen_end)
+        end = min(n, start + win_size)
+        if start < end:
+            out.extend(events[start:end])
+            seen_end = end
+    return out
+
+
+def _classify_cue_script(
+    text: str, source_language: str
+) -> Literal["none", "expected", "foreign", "bilingual"]:
+    """按书写体系把单条字幕分为：无判定文字 / 符合源语种 / 明显异语种 / 单条跨文字双语。"""
     han = len(_HAN_RE.findall(text))
     kana = len(_KANA_RE.findall(text))
     hangul = len(_HANGUL_RE.findall(text))
     cyrillic = len(_CYRILLIC_RE.findall(text))
     thai = len(_THAI_RE.findall(text))
+    latin_letters = len(_LATIN_LETTER_RE.findall(text))
+    non_latin = han + kana + hangul + cyrillic + thai
+    if non_latin == 0 and latin_letters < 2:
+        return "none"
+
     latin_words = _LATIN_WORD_RE.findall(text)
-    latin_chars = sum(len(word) for word in latin_words)
-    has_latin_phrase = len(latin_words) >= 2 and latin_chars >= 6
+    latin_word_chars = sum(len(word) for word in latin_words)
+    has_latin_phrase = len(latin_words) >= 2 and latin_word_chars >= 6
 
     if source_language in _LATIN_LANGUAGES:
         has_other = max(han, kana, hangul, cyrillic, thai) >= 2
-        return (latin_chars >= 4) and has_other
+        if latin_letters >= 4 and has_other:
+            return "bilingual"
+        if has_other or (non_latin >= 1 and latin_letters == 0):
+            return "foreign"
+        return "expected" if latin_letters >= 2 else "none"
     if source_language in {"chs", "cht"}:
-        return han >= 2 and (has_latin_phrase or max(kana, hangul, cyrillic, thai) >= 2)
+        other_non_latin = max(kana, hangul, cyrillic, thai)
+        if han >= 2 and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if (han == 0 and latin_letters >= 4) or (other_non_latin >= 2 and han < 2):
+            return "foreign"
+        return "expected" if han >= 1 else "none"
     if source_language == "jpn":
-        return (kana >= 2 or han >= 2) and (
-            has_latin_phrase or max(hangul, cyrillic, thai) >= 2
-        )
+        other_non_latin = max(hangul, cyrillic, thai)
+        if (kana >= 2 or han >= 2) and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if (kana == 0 and han == 0 and latin_letters >= 4) or (
+            other_non_latin >= 2 and kana == 0 and han < 2
+        ):
+            return "foreign"
+        return "expected" if (kana >= 1 or han >= 1) else "none"
     if source_language == "kor":
-        return hangul >= 2 and (has_latin_phrase or max(han, kana, cyrillic, thai) >= 2)
+        other_non_latin = max(han, kana, cyrillic, thai)
+        if hangul >= 2 and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if hangul == 0 and (latin_letters >= 4 or other_non_latin >= 2):
+            return "foreign"
+        return "expected" if hangul >= 1 else "none"
     if source_language == "rus":
-        return cyrillic >= 2 and (has_latin_phrase or max(han, kana, hangul, thai) >= 2)
+        other_non_latin = max(han, kana, hangul, thai)
+        if cyrillic >= 2 and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if cyrillic == 0 and (latin_letters >= 4 or other_non_latin >= 2):
+            return "foreign"
+        return "expected" if cyrillic >= 2 else "none"
     if source_language == "tha":
-        return thai >= 2 and (has_latin_phrase or max(han, kana, hangul, cyrillic) >= 2)
-    return False
+        other_non_latin = max(han, kana, hangul, cyrillic)
+        if thai >= 2 and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if thai == 0 and (latin_letters >= 4 or other_non_latin >= 2):
+            return "foreign"
+        return "expected" if thai >= 2 else "none"
+    return "none"
 
 
 def events_look_bilingual(events: list[SubEvent], source_language: str) -> bool:
-    """抽样检测源事件文本本身是否为既有双语字幕，避免把双语原文整条拼进单语位。"""
+    """抽样检测源事件是否存在明确语种矛盾或双语形态（单条混写 / 标错语种 / 同轴分条交错）。"""
     if not events:
         return False
-    step = max(1, len(events) // 200)
-    sample = events[::step][:200]
-    hits = sum(1 for _, _, text in sample if _cue_looks_bilingual(text, source_language))
-    if len(sample) == 1:
-        return hits == 1
-    return hits >= 2 and hits / len(sample) >= 0.3
+    sample = _sample_events_preserving_adjacency(events)
+    roles = [_classify_cue_script(text, source_language) for _, _, text in sample]
+    bilingual_hits = sum(role == "bilingual" for role in roles)
+    foreign_hits = sum(role == "foreign" for role in roles)
+    expected_hits = sum(role == "expected" for role in roles)
+    textual = bilingual_hits + foreign_hits + expected_hits
+    if textual == 0:
+        return False
+    # 1) 单条跨文字混写（如 "你好世界 Hello world."）
+    if textual == 1 and bilingual_hits == 1:
+        return True
+    if bilingual_hits >= 2 and bilingual_hits / textual >= 0.25:
+        return True
+    # 2) 标签与正文明显矛盾（如 eng 配纯中文、chs 配纯英文）或整轨大量异语种分条
+    if textual == 1 and foreign_hits == 1:
+        return True
+    if foreign_hits >= 2 and foreign_hits / textual >= 0.25:
+        return True
+    if textual >= 4 and expected_hits / textual < 0.35:
+        return True
+    # 3) 同时间轴/重叠时间轴分条交错双语（覆盖短样本如 2 条同轴中英对）
+    interleaved_pairs = 0
+    idx = 0
+    while idx + 1 < len(sample):
+        if {roles[idx], roles[idx + 1]} == {"expected", "foreign"}:
+            s1, e1, _ = sample[idx]
+            s2, e2, _ = sample[idx + 1]
+            if abs(s1 - s2) <= 200 or min(e1, e2) > max(s1, s2):
+                interleaved_pairs += 1
+                idx += 2
+                continue
+        idx += 1
+    if interleaved_pairs >= 1 and (interleaved_pairs * 2) / textual >= 0.25:
+        return True
+    # 4) 纯中文轨误标为 jpn（长样本全汉字零假名）
+    if source_language == "jpn" and textual >= 10:
+        kana_cues = sum(bool(_KANA_RE.search(text)) for _, _, text in sample)
+        han_cues = sum(bool(_HAN_RE.search(text)) for _, _, text in sample)
+        if kana_cues == 0 and han_cues / textual >= 0.5:
+            return True
+    return False
 
 
 def resolve_preserved_source_line(
