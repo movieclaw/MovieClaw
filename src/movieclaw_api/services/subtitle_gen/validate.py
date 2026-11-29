@@ -106,30 +106,11 @@ def _reading_overrun(
     return _visible_len(text) / duration_s > limit
 
 
-def _bilingual_line_roles(
-    text: str,
-    target_language: str,
-    secondary_language: str | None,
-    preserved_source_line: Literal[0, 1] | None = None,
-) -> tuple[tuple[str, str] | None, tuple[str, str] | None]:
-    """返回 (译文行与语种, 非译文行与语种)；单语只有译文行，失败回退的单行原文只有原文行。"""
+def _target_text(text: str, secondary_language: str | None) -> str:
+    """译文部分：双语第一行是目标语言，第二行（通常是原文语言）不归翻译考核。"""
     if secondary_language is None:
-        return (text, target_language), None
-    lines = text.splitlines()
-    languages = (target_language, secondary_language)
-    if preserved_source_line is None:
-        primary = (lines[0] if lines else "", target_language)
-        secondary = (lines[1], secondary_language) if len(lines) >= 2 else None
-        return primary, secondary
-    if len(lines) >= 2:
-        translated_idx = 1 - preserved_source_line
-        return (
-            (lines[translated_idx], languages[translated_idx]),
-            (lines[preserved_source_line], languages[preserved_source_line]),
-        )
-    if lines:
-        return None, (lines[0], languages[preserved_source_line])
-    return None, None
+        return text
+    return (text.splitlines() or [""])[0]
 
 
 def overrun_indices(
@@ -138,19 +119,15 @@ def overrun_indices(
     *,
     target_language: str = "chs",
     secondary_language: str | None = None,
-    preserved_source_line: Literal[0, 1] | None = None,
 ) -> list[int]:
     """超读速事件的下标表（二次压缩的输入）。"""
     out: list[int] = []
     for i, (start, end, text) in enumerate(events):
         duration_s = max((end - start) / 1000, 0.001)
-        translated, _ = _bilingual_line_roles(
-            text, target_language, secondary_language, preserved_source_line
-        )
-        if translated is not None and _reading_overrun(
-            translated[0],
+        if _reading_overrun(
+            _target_text(text, secondary_language),
             duration_s,
-            translated[1],
+            target_language,
             fixed_limit=limit,
         ):
             out.append(i)
@@ -171,8 +148,8 @@ def finalize_events(
     for start, end, text in events:
         if secondary_language is not None:
             # 双语的换行表达语种顺序，不能再交给单语折行器重排。
-            # 保留单语源行时，源行绕过终检标点改写，只清理模型译出的另一行；
-            # 块失败回退为单行原文时同样保持原文不动。
+            # 保留单语源行时，源行及块失败回退的单行原文绕过终检标点改写，
+            # 只清理模型译出的另一行；具体长度由提示词约束，机检只报告不截断。
             languages = (target_language, secondary_language)
             lines = text.splitlines()
             if preserved_source_line is not None and len(lines) == 1:
@@ -191,31 +168,23 @@ def finalize_events(
                 line_limit(target_language),
             )
         duration_s = max((end - start) / 1000, 0.001)
-        translated, secondary = _bilingual_line_roles(
-            cleaned, target_language, secondary_language, preserved_source_line
-        )
-        if translated is not None and _reading_overrun(
-            translated[0], duration_s, translated[1]
-        ):
+        if _reading_overrun(_target_text(cleaned, secondary_language), duration_s, target_language):
             report.cps_overrun += 1
-        if secondary is not None and _reading_overrun(secondary[0], duration_s, secondary[1]):
-            report.secondary_cps_overrun += 1
+        if secondary_language is not None:
+            second_line = cleaned.splitlines()[1:2]
+            if second_line and _reading_overrun(second_line[0], duration_s, secondary_language):
+                report.secondary_cps_overrun += 1
         if secondary_language is None:
             overlong = _visible_len(cleaned) > line_limit(target_language) * 2
         else:
-            cleaned_parts = cleaned.splitlines()
-            if preserved_source_line is not None and len(cleaned_parts) == 1:
-                source_lang = (target_language, secondary_language)[preserved_source_line]
-                overlong = _visible_len(cleaned_parts[0]) > line_limit(source_lang)
-            else:
-                overlong = any(
-                    _visible_len(line) > line_limit(language)
-                    for line, language in zip(
-                        cleaned_parts,
-                        (target_language, secondary_language),
-                        strict=False,
-                    )
+            overlong = any(
+                _visible_len(line) > line_limit(language)
+                for line, language in zip(
+                    cleaned.splitlines(),
+                    (target_language, secondary_language),
+                    strict=False,
                 )
+            )
         if overlong:
             report.overlong += 1
         out.append((start, end, cleaned))

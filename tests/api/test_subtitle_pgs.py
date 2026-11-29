@@ -756,3 +756,23 @@ async def test_bilingual_pgs_ocr_uses_confirmed_ocr_language_and_preserves_sourc
         _decision("eng"),
     )
     assert tasks._pgs_source_language(row, plan, requested_ocr_language="eng") is None
+
+    # 缓存命中绕过人工确认时：轨道元数据与标题冲突、缺标签或歧义 chi 均保守回退 None
+    row.subtitle_streams = [
+        {"codec": "hdmv_pgs_subtitle", "language": "eng", "title": "Japanese SDH"}
+    ]
+    conflict_plan = tasks.PgsConversionPlan(
+        source.rank_candidates(row, original_language="eng", target_language="__bilingual__")[0],
+        _capability(cached=True),
+        _decision("jpn"),
+    )
+    assert tasks._pgs_source_language(row, conflict_plan, requested_ocr_language=None) is None
+    assert tasks._pgs_source_language(row, conflict_plan, requested_ocr_language="jpn") == "jpn"
+
+    row.subtitle_streams = [{"codec": "hdmv_pgs_subtitle", "language": None, "title": ""}]
+    untagged_plan = tasks.PgsConversionPlan(
+        source.rank_candidates(row, original_language="eng", target_language="__bilingual__")[0],
+        _capability(cached=True),
+        _decision("eng"),
+    )
+    assert tasks._pgs_source_language(row, untagged_plan, requested_ocr_language=None) is None
