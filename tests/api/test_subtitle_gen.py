@@ -3400,3 +3400,496 @@ async def test_e2e_bilingual_fallback_srt_for_paired_filenames_and_content_contr
         assert len(parsed) == 60
         assert parsed[0][2] == "旧模式中文0\nLegacy English 0."
         assert not list(cache.glob("*.checkpoint.json"))
+
+
+# ---------------------------------------------------------------------------
+# #1361：块内译文顺序偏移/重排与段尾漏句校验、拆块重试与端到端回归
+# ---------------------------------------------------------------------------
+
+
+def _issue_1361_sample_cues() -> list[tuple[int, str, str]]:
+    """构造贴近 #1361（《流人》S06E01）的 20 条英中对照台词。"""
+    return [
+        (
+            0,
+            "Maybe the shock killed him and he toppled into his roasting pan.",
+            "也许休克要了他的命，一头栽进了烤盘里",
+        ),
+        (
+            1,
+            "Apparently he was earning a living teaching martial arts.",
+            "看来他靠教武术谋生",
+        ),
+        (2, "He got the break, but", "他手臂断了，不过"),
+        (
+            3,
+            "one broken arm wouldn't stop you opening a door.",
+            "一条断臂拦不住你开门",
+        ),
+        (4, "So why didn't he?", "那他为什么不开门？"),
+        (5, "Do we know them? Struan Loy.", "我们认识吗？斯特鲁安",),
+        (6, "A divided opinion is true.", "大家看法不一"),
+        (7, "Check ledger 42 before noon.", "中午前核对42号账本"),
+        (8, "Wait.", "等等"),
+        (9, "Catherine, this will have to be quick.", "凯瑟琳，我们得快点"),
+        (10, "Is anyone watching the back alley?", "后巷有人盯着吗？"),
+        (11, "No.", "没有"),
+        (12, "[phone rings] Pick it up.", "[电话铃响] 快接电话"),
+        (
+            13,
+            "He left Slough House at 1984 Baker Road without telling anyone.",
+            "他没通知任何人就离开了贝克路1984号的斯劳屋",
+        ),
+        (14, "Where did he go?", "他去哪儿了？"),
+        (15, "Down to the canal.", "去运河边了"),
+        (
+            16,
+            "I would like to hear it from the Park and not another rumor.",
+            "我想听总部亲口说，不是又一桩谣言",
+        ),
+        (17, "New development at pier 18.", "18号码头有新进展"),
+        (18, "The boat leaves before the funeral.", "葬礼前船就会开走"),
+        (19, "Meet River by the canal bridge tonight.", "今晚在运河桥边见里弗"),
+    ]
+
+
+def test_validate_block_rejects_bilingual_in_block_shift_and_tail_drop() -> None:
+    """#1361（非保源双语）：块内译文顺延错位与段尾漏句，即使条数序号完整也必须拒收。"""
+    cues = _issue_1361_sample_cues()
+    block = [(i, src) for i, src, _ in cues]
+
+    # 对照组：逐条准确对齐必须通过
+    aligned_raw = json.dumps(
+        [{"i": i, "t": f"{zh}\n{src}"} for i, src, zh in cues],
+        ensure_ascii=False,
+    )
+    aligned = translate._validate_block(aligned_raw, block, "chs", "eng")
+    assert len(aligned) == len(block)
+    assert aligned[-1] == f"{cues[-1][2]}\n{cues[-1][1]}"
+
+    # 1) 块内整体顺延（拆第 0 条为两条，后续顺延 1 格，段尾第 19 条被挤掉，总条数仍 20）
+    shifted_items = [
+        {"i": 0, "t": "也许休克要了他的命\nMaybe the shock killed him"},
+        {"i": 1, "t": "一头栽进了烤盘里\nAnd he toppled into his roasting pan"},
+        *[
+            {"i": k, "t": f"{cues[k - 1][2]}\n{cues[k - 1][1]}"}
+            for k in range(2, len(cues))
+        ],
+    ]
+    with pytest.raises(ValueError, match="错位|对应|漏"):
+        translate._validate_block(
+            json.dumps(shifted_items, ensure_ascii=False), block, "chs", "eng"
+        )
+
+    # 2) 段尾漏句（前 16 条完全对齐，第 16 条起拆分顺延，段尾第 18/19 条被挤掉）
+    tail_dropped_items = [
+        *[{"i": i, "t": f"{zh}\n{src}"} for i, src, zh in cues[:16]],
+        {"i": 16, "t": "我想听总部亲口说\nI would like to hear it from the Park"},
+        {"i": 17, "t": "不是又一桩谣言\nAnd not another rumor"},
+        {"i": 18, "t": "18号码头有新进展\nNew development at pier 18"},
+        {"i": 19, "t": "新线索还在核查\nChecking the new lead now"},
+    ]
+    with pytest.raises(ValueError, match="段尾|漏|错位|对应"):
+        translate._validate_block(
+            json.dumps(tail_dropped_items, ensure_ascii=False), block, "chs", "eng"
+        )
+
+
+def test_validate_block_rejects_preserved_source_and_monolingual_shift_and_tail_drop() -> None:
+    """#1361（保源双语与单语）：模型只输出单行译文时，块内顺延与段尾漏句同样必须被检出。"""
+    cues = _issue_1361_sample_cues()
+    block = [(i, src) for i, src, _ in cues]
+    glossary = {
+        "Struan Loy": "斯特鲁安",
+        "Catherine": "凯瑟琳",
+        "Slough House": "斯劳屋",
+        "River": "里弗",
+    }
+
+    # 对照组：保源模式下逐条准确对齐必须通过
+    aligned_single_raw = json.dumps(
+        [{"i": i, "t": zh} for i, _, zh in cues], ensure_ascii=False
+    )
+    ok_bilingual = translate._validate_block(
+        aligned_single_raw,
+        block,
+        "chs",
+        "eng",
+        preserved_source_line=1,
+        glossary=glossary,
+    )
+    assert ok_bilingual[-1] == f"{cues[-1][2]}\n{cues[-1][1]}"
+
+    # 1) 保源双语：前几条拆开顺延 2 格，段尾 18/19 译文被挤掉（英文源行虽由代码保源）
+    shifted_zh_items = [
+        {"i": 0, "t": "也许休克要了他的命"},
+        {"i": 1, "t": "一头栽进了烤盘里"},
+        {"i": 2, "t": "看来他靠教武术谋生"},
+        {"i": 3, "t": "他手臂断了不过"},
+        {"i": 4, "t": "一条断臂"},
+        {"i": 5, "t": "拦不住你开门"},
+        *[{"i": k, "t": cues[k - 2][2]} for k in range(6, len(cues))],
+    ]
+    with pytest.raises(translate.BlockAlignmentError, match="错位|对应|漏"):
+        translate._validate_block(
+            json.dumps(shifted_zh_items, ensure_ascii=False),
+            block,
+            "chs",
+            "eng",
+            preserved_source_line=1,
+            glossary=glossary,
+        )
+
+    # 2) 无术语表、无数字，仅凭长短句结构与问句分布偏移（单语/保源通用）
+    no_anchor_cues = [
+        (
+            0,
+            "Maybe the shock killed him and he toppled right into the roasting pan.",
+            "也许休克要了他的命，一头栽进了烤盘里",
+        ),
+        (1, "No.", "不"),
+        (2, "Wait.", "等等"),
+        (
+            3,
+            "Apparently he was earning a living teaching martial arts to rich kids.",
+            "看来他靠教富家子弟武术谋生",
+        ),
+        (4, "Why?", "为什么？"),
+        (
+            5,
+            "He never told anyone about the accident or the broken arm.",
+            "他从来没跟任何人提过那次意外和断臂",
+        ),
+        (6, "Stop.", "住手"),
+        (7, "Are you sure about that?", "你确定吗？"),
+        (
+            8,
+            "Look at the door handle from the hallway outside the kitchen.",
+            "看看厨房外面走廊上的门把手",
+        ),
+        (9, "Yes.", "是的"),
+        (10, "Did he lock it himself?", "是他自己锁上的吗？"),
+        (
+            11,
+            "Nobody walked down the narrow stairs after midnight.",
+            "午夜之后没人走过那条窄楼梯",
+        ),
+        (12, "Fine.", "好吧"),
+        (13, "Should we call the office now?", "我们现在要给办公室打电话吗？"),
+        (
+            14,
+            "They left the old wooden boat tied under the dark bridge.",
+            "他们把那艘旧木船系在黑漆漆的桥下",
+        ),
+        (15, "Go.", "走"),
+    ]
+    no_anchor_block = [(i, src) for i, src, _ in no_anchor_cues]
+    no_anchor_aligned = json.dumps(
+        [{"i": i, "t": zh} for i, _, zh in no_anchor_cues], ensure_ascii=False
+    )
+    assert len(translate._validate_block(no_anchor_aligned, no_anchor_block, "chs")) == 16
+
+    no_anchor_shifted = [
+        {"i": 0, "t": "也许休克要了他的命"},
+        {"i": 1, "t": "一头栽进了烤盘里"},
+        *[{"i": k, "t": no_anchor_cues[k - 2][2]} for k in range(2, len(no_anchor_cues))],
+    ]
+    with pytest.raises(translate.BlockAlignmentError, match="错位|对应|漏"):
+        translate._validate_block(
+            json.dumps(no_anchor_shifted, ensure_ascii=False),
+            no_anchor_block,
+            "chs",
+        )
+
+
+def test_check_block_alignment_distinguishes_shift_tail_drop_and_valid_asr_fixes() -> None:
+    """#1361：分别验证逐 cue 对应与段尾覆盖，且合法 ASR 纠错/意译不误报。"""
+    cues = _issue_1361_sample_cues()
+    sources = [src for _, src, _ in cues]
+    glossary = {
+        "Struan Loy": "斯特鲁安",
+        "Catherine": "凯瑟琳",
+        "Slough House": "斯劳屋",
+        "River": "里弗",
+    }
+
+    # 1) 正向对照：允许合理 ASR 纠错与微调措辞，不误报
+    valid_bilingual = [f"{zh}\n{src}" for _, src, zh in cues]
+    valid_bilingual[16] = (
+        "我想听总部亲口说，不是小道消息\n"
+        "I would like to hear it from the Park and not another rumor."
+    )
+    res_ok = validate.check_block_alignment(
+        sources, valid_bilingual, target_language="chs", secondary_language="eng", glossary=glossary
+    )
+    assert res_ok.ok
+
+    # 2) 段尾漏句独立检出：前 18 条完整对齐，仅段尾 2 条被挤掉
+    tail_only_dropped = [
+        *[f"{zh}\n{src}" for _, src, zh in cues[:18]],
+        "这事还在跟进\nStill following up on that case.",
+        "回头再联系\nLet us talk again later today.",
+    ]
+    res_tail = validate.check_block_alignment(
+        sources,
+        tail_only_dropped,
+        target_language="chs",
+        secondary_language="eng",
+        glossary=glossary,
+    )
+    assert not res_tail.ok
+    assert set(res_tail.missing_tail_indices) == {18, 19}
+
+    # 3) 保源双语模式下仅段尾 2 个锚点丢失（前段锚点正常保留）→ 检出段尾漏句
+    preserved_tail_drop = [
+        *[f"{zh}\n{src}" for _, src, zh in cues[:17]],
+        f"事情有新变化\n{cues[17][1]}",  # 丢掉 18
+        f"他们明天出发\n{cues[18][1]}",
+        f"晚上再联系吧\n{cues[19][1]}",  # 丢掉 River/里弗
+    ]
+    res_preserved_tail = validate.check_block_alignment(
+        sources,
+        preserved_tail_drop,
+        target_language="chs",
+        secondary_language="eng",
+        preserved_source_line=1,
+        glossary=glossary,
+    )
+    assert not res_preserved_tail.ok
+    assert 19 in res_preserved_tail.missing_tail_indices
+
+    # 4) 提示词明确禁止跨序号拆分/顺延与 ASR 跨条重排
+    asr_ctx = translate.FilmContext(
+        title="流人", year=2026, genres=["剧情"], overview=None, asr_source=True
+    )
+    prompt = translate.system_prompt(asr_ctx, glossary, "chs", "eng", preserved_source_line=1)
+    assert "不要把一条拆到相邻条" in prompt
+    assert "严禁跨序号挪动、顺延或挤掉段尾条目" in prompt
+    assert "不得跨条重排断句" in prompt
+
+
+async def test_translate_persistent_misalignment_respects_split_cap_and_aborts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1361：持续错位不得静默放行，且拆块调用次数受 1+2+4 封顶约束并触发熔断。"""
+    monkeypatch.chdir(tmp_path)
+    base = _issue_1361_sample_cues()
+    events = [
+        (idx * 3000, idx * 3000 + 2500, base[idx % len(base)][1])
+        for idx in range(50)
+    ]
+    zh_by_idx = {idx: base[idx % len(base)][2] for idx in range(50)}
+    calls = {"n": 0}
+
+    async def always_shifted_chat(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": []}'
+        calls["n"] += 1
+        block = _prompt_block(user)
+        # 无论块多小，始终顺延 1 格并挤掉段尾，模拟持续错位模型
+        shifted = [
+            {"i": block[0]["i"], "t": f"也许休克要了他的命\n{block[0]['s'].split()[0]} shock"},
+            *[
+                {
+                    "i": block[pos]["i"],
+                    "t": f"{zh_by_idx[block[pos - 1]['i']]}\n{block[pos - 1]['s']}",
+                }
+                for pos in range(1, len(block))
+            ],
+        ]
+        return json.dumps({"items": shifted}, ensure_ascii=False)
+
+    with pytest.raises(translate.TranslationAborted) as captured:
+        await translate.translate_events(
+            always_shifted_chat,
+            events,
+            CTX,
+            "chs",
+            file_id=13612,
+            secondary_language="eng",
+            source_language=None,  # 非保源双语，测试双行持续错位
+        )
+    assert calls["n"] <= 1 + 2 + 4
+    assert captured.value.failed_block_truncated is False
+
+
+async def test_translate_non_preserved_bilingual_recovers_from_shift_by_splitting(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1361（非保源双语）：未知语种源发生大块顺延与段尾漏句时自动拆块恢复对齐。"""
+    monkeypatch.chdir(tmp_path)
+    base = _issue_1361_sample_cues()
+    events = [
+        (idx * 3000, idx * 3000 + 2500, base[idx % len(base)][1])
+        for idx in range(50)
+    ]
+    zh_by_idx = {idx: base[idx % len(base)][2] for idx in range(50)}
+    sizes: list[int] = []
+
+    async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": []}'
+        block = _prompt_block(user)
+        sizes.append(len(block))
+        if len(block) > 25:
+            shifted = [
+                {"i": block[0]["i"], "t": "也许休克要了他的命\nMaybe the shock killed him"},
+                {"i": block[1]["i"], "t": "一头栽进了烤盘里\nAnd he toppled into his roasting pan"},
+                *[
+                    {
+                        "i": block[pos]["i"],
+                        "t": f"{zh_by_idx[block[pos - 1]['i']]}\n{block[pos - 1]['s']}",
+                    }
+                    for pos in range(2, len(block))
+                ],
+            ]
+            return json.dumps({"items": shifted}, ensure_ascii=False)
+        return json.dumps(
+            {
+                "items": [
+                    {"i": e["i"], "t": f"{zh_by_idx[e['i']]}\n{e['s']}"}
+                    for e in block
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+    out, stats = await translate.translate_events(
+        chat,
+        events,
+        CTX,
+        "chs",
+        file_id=13613,
+        secondary_language="eng",
+        source_language=None,
+    )
+    assert stats.failed_blocks == 0
+    assert stats.validation_retries == 1
+    assert sizes == [50, 25, 25]
+    assert out[-1] == (events[-1][0], events[-1][1], f"{zh_by_idx[49]}\n{events[-1][2]}")
+
+
+async def test_e2e_translate_splits_and_recovers_from_misaligned_block(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1361 端到端：50 条大块发生块内顺延与段尾漏句时自动校验拒收、拆块重译并落盘对齐 SRT。"""
+    import contextlib
+
+    video = tmp_path / "Slow.Horses.S06E01.mkv"
+    video.write_bytes(b"video")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(translate, "cache_dir", lambda: cache)
+
+    base = _issue_1361_sample_cues()
+    # 拼出 60 条（块 0 = 50 条，块 1 = 10 条），模拟真实整集分块与完整度门禁
+    full_pairs: list[tuple[int, int, str, str]] = []
+    for idx in range(60):
+        _, src_tpl, zh_tpl = base[idx % len(base)]
+        tag = idx + 100
+        src = f"{src_tpl} [{tag}]" if idx % 5 == 0 else src_tpl
+        zh = f"{zh_tpl} [{tag}]" if idx % 5 == 0 else zh_tpl
+        full_pairs.append((idx * 60_000, idx * 60_000 + 3000, src, zh))
+
+    asr_srt = tmp_path / "Slow.Horses.S06E01.asr.eng.srt"
+    translate.write_srt([(s, e, src) for s, e, src, _ in full_pairs], asr_srt)
+
+    row = LibraryFile(
+        id=13611,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=3800,
+        subtitle_streams=[],
+        external_subtitles=[
+            {"filename": asr_srt.name, "format": "srt", "language": "eng", "title": "asr"},
+        ],
+        source="scanned",
+    )
+
+    class FakeDb:
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield None
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    async def fake_sync(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        return None
+
+    async def fake_refresh(_db, _file_id):  # noqa: ANN001
+        return None
+
+    requested_sizes: list[int] = []
+    zh_by_idx = {idx: zh for idx, (_, _, _, zh) in enumerate(full_pairs)}
+
+    async def fake_build_chat(_session, **_kwargs):  # noqa: ANN001, ANN003
+        async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+            if call.purpose == "glossary":
+                return json.dumps(
+                    {
+                        "items": [
+                            {"src": "Struan Loy", "dst": "斯特鲁安"},
+                            {"src": "Catherine", "dst": "凯瑟琳"},
+                            {"src": "Slough House", "dst": "斯劳屋"},
+                            {"src": "River", "dst": "里弗"},
+                        ]
+                    },
+                    ensure_ascii=False,
+                )
+            block = _prompt_block(user)
+            requested_sizes.append(len(block))
+            # 模拟 #1361：50 条大块时模型把第 0 条拆成两条导致整块后移、段尾漏句；
+            # 拆成 <=25 条子块后能够逐条对齐翻译
+            if len(block) > 25:
+                shifted = [
+                    {"i": block[0]["i"], "t": "也许休克要了他的命"},
+                    {"i": block[1]["i"], "t": "一头栽进了烤盘里"},
+                    *[
+                        {"i": block[pos]["i"], "t": zh_by_idx[block[pos - 1]["i"]]}
+                        for pos in range(2, len(block))
+                    ],
+                ]
+                return json.dumps({"items": shifted}, ensure_ascii=False)
+            return json.dumps(
+                {"items": [{"i": e["i"], "t": zh_by_idx[e["i"]]} for e in block]},
+                ensure_ascii=False,
+            )
+
+        return chat
+
+    monkeypatch.setattr(tasks, "get_database", lambda: FakeDb())
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+    monkeypatch.setattr(tasks, "_build_chat", fake_build_chat)
+    monkeypatch.setattr(tasks, "_refresh_subtitle_inventory", fake_refresh)
+    monkeypatch.setattr(sync, "sample_sync_score", fake_sync)
+
+    res = await tasks._run(
+        13611,
+        "chs",
+        tasks.GenState(),
+        secondary_language="eng",
+        source_candidate_key=f"external:{asr_srt.name}",
+        cancelled=lambda: False,
+    )
+    assert res.ok, res.message
+    # 块 0（50 条）错位后必须自动拆成 25 + 25 重译，而不是放行错位译文
+    assert 50 in requested_sizes and requested_sizes.count(25) == 2
+
+    out_srt = tmp_path / res.filename
+    parsed = extract.parse_events(
+        out_srt.read_text(encoding="utf-8"), res.filename, preserve_linebreaks=True
+    )
+    assert len(parsed) == len(full_pairs)
+    # 逐条核对时间轴、中文译文与英文原文，尤其是第 0/1 条与段尾第 48/49/59 条
+    for idx in (0, 1, 5, 19, 48, 49, 59):
+        s, e, src, zh = full_pairs[idx]
+        expected_zh = validate.clean_punctuation(zh, "chs")
+        assert parsed[idx] == (s, e, f"{expected_zh}\n{src}")
+

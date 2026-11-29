@@ -27,7 +27,11 @@ from weakref import WeakKeyDictionary
 
 from movieclaw_api.i18n.stored import stored_fields
 from movieclaw_api.services.subtitle_gen.extract import SubEvent, cache_dir
-from movieclaw_api.services.subtitle_gen.validate import looks_translated, reading_speed_limit
+from movieclaw_api.services.subtitle_gen.validate import (
+    check_block_alignment,
+    looks_translated,
+    reading_speed_limit,
+)
 
 logger = logging.getLogger("movieclaw_api.subtitle_gen")
 
@@ -665,6 +669,14 @@ class ChatOutputTruncated(ValueError):
     """
 
 
+class BlockAlignmentError(ValueError):
+    """块内译文顺序错位或段尾漏句（条数/序号表面一致但逐 cue 对应被破坏）。
+
+    继承 ValueError 兼容既有校验失败路径；单独成类是因为大块重排时直接对半拆块
+    能显著降低跨条顺延压力，且总调用次数受 ``_SPLIT_MAX_DEPTH`` 封顶不放大计费。
+    """
+
+
 def _film_intro(ctx: FilmContext) -> str:
     parts = [f"《{ctx.title}》"]
     if ctx.year:
@@ -732,13 +744,15 @@ def system_prompt(
         # i18n-ignore: model prompt body and internal retry diagnostics
         "2. 口语自然：译文必须“说得出口”，禁书面翻译腔；称谓全片一致",
         # i18n-ignore: model prompt body and internal retry diagnostics
-        "3. 浓缩优先：在不丢核心语义的前提下删冗余语气词、化长句为短句；绝不截断句意",
+        "3. 浓缩优先：在不丢核心语义的前提下删冗余语气词、在单条内部化长句为短句；"
+        "绝不截断句意，也不要把一条拆到相邻条",
         # i18n-ignore: model prompt body and internal retry diagnostics
         "4. 排版：遵守下方对应语言的行长和标点规则；禁斜体标记",
         # i18n-ignore: model prompt body and internal retry diagnostics
         "5. 文化专有项：给观众可直接理解的对应说法，禁加括号注释或译者注",
         # i18n-ignore: model prompt body and internal retry diagnostics
-        "6. 结构：逐条对应翻译，禁合并、拆分、增删条目；[音效] 类标记按原格式保留并翻译内容",
+        "6. 结构：逐条对应翻译，禁合并、拆分、增删条目；每条序号 i 只能翻译该条 s 的内容，"
+        "严禁跨序号挪动、顺延或挤掉段尾条目；[音效] 类标记按原格式保留并翻译内容",
     ]
     if secondary_language is None:
         # i18n-ignore: model prompt body and internal retry diagnostics
@@ -768,7 +782,8 @@ def system_prompt(
         lines.append(
             # i18n-ignore: model prompt body and internal retry diagnostics
             "原文说明：原文是语音识别结果，不是人工字幕，可能有同音错字和断句偏差；"
-            "先结合上下文理解，明显的识别错误按语境纠正后再翻译，不要照错字直译"
+            "先结合上下文理解，明显的识别错误按语境纠正后再翻译，不要照错字直译；"
+            "即使原文断在句子中间，也必须严格保留原条目边界逐条翻译，不得跨条重排断句"
         )
     if glossary:
         pairs = "；".join(f"{k}→{v}" for k, v in list(glossary.items())[:40])
@@ -1022,6 +1037,7 @@ async def _translate_block(
     secondary_language: str | None = None,
     *,
     preserved_source_line: Literal[0, 1] | None = None,
+    glossary: dict[str, str] | None = None,
     context: list[tuple[str, str]],
     previous_source: list[str],
 ) -> tuple[int, list[str], bool, int, bool]:
@@ -1044,6 +1060,7 @@ async def _translate_block(
         target_language,
         secondary_language,
         preserved_source_line=preserved_source_line,
+        glossary=glossary,
         context=context,
         previous_source=previous_source,
         splits_left=_SPLIT_MAX_DEPTH,
@@ -1074,6 +1091,7 @@ async def _translate_span(
     secondary_language: str | None,
     *,
     preserved_source_line: Literal[0, 1] | None = None,
+    glossary: dict[str, str] | None = None,
     context: list[tuple[str, str]],
     previous_source: list[str],
     splits_left: int,
@@ -1101,6 +1119,7 @@ async def _translate_span(
                     target_language,
                     secondary_language,
                     preserved_source_line=preserved_source_line,
+                    glossary=glossary,
                 ),
                 validation_retries,
             )
@@ -1124,11 +1143,40 @@ async def _translate_span(
                 target_language,
                 secondary_language,
                 preserved_source_line=preserved_source_line,
+                glossary=glossary,
                 context=context,
                 previous_source=previous_source,
                 splits_left=splits_left - 1,
             )
             return sub, validation_retries + sub_retries
+        except BlockAlignmentError as exc:
+            validation_retries += 1
+            logger.warning(
+                "字幕翻译第 %d 块检测到块内错位/漏句（%d 条，第 %d 次尝试）：%s",
+                block_index + 1,
+                len(span),
+                attempt + 1,
+                exc,
+            )
+            if splits_left > 0 and len(span) >= _SPLIT_MIN_EVENTS:
+                sub, sub_retries = await _translate_halves(
+                    chat,
+                    system,
+                    span,
+                    block_index,
+                    target_language,
+                    secondary_language,
+                    preserved_source_line=preserved_source_line,
+                    glossary=glossary,
+                    context=context,
+                    previous_source=previous_source,
+                    splits_left=splits_left - 1,
+                    # i18n-ignore: model prompt body and internal retry diagnostics
+                    reason="块内译文顺序错位或段尾漏句",
+                )
+                return sub, validation_retries + sub_retries
+            if splits_left <= 0:
+                return None, validation_retries
         except (ValueError, json.JSONDecodeError) as exc:
             validation_retries += 1
             logger.warning(
@@ -1149,18 +1197,22 @@ async def _translate_halves(
     secondary_language: str | None,
     *,
     preserved_source_line: Literal[0, 1] | None = None,
+    glossary: dict[str, str] | None = None,
     context: list[tuple[str, str]],
     previous_source: list[str],
     splits_left: int,
+    # i18n-ignore: model prompt body and internal retry diagnostics
+    reason: str = "模型一次写不完这么多译文",
 ) -> tuple[list[str] | None, int]:
     """把一段对半拆开分别翻译；任一半失败则整段失败（由调用方保留原文）。"""
     mid = len(span) // 2
     head_span, tail_span = span[:mid], span[mid:]
     logger.warning(
-        "字幕翻译第 %d 块拆成 %d + %d 条重译（模型一次写不完这么多译文）",
+        "字幕翻译第 %d 块拆成 %d + %d 条重译（%s）",
         block_index + 1,
         len(head_span),
         len(tail_span),
+        reason,
     )
     head, retries = await _translate_span(
         chat,
@@ -1170,6 +1222,7 @@ async def _translate_halves(
         target_language,
         secondary_language,
         preserved_source_line=preserved_source_line,
+        glossary=glossary,
         context=context,
         previous_source=previous_source,
         splits_left=splits_left,
@@ -1189,6 +1242,7 @@ async def _translate_halves(
         target_language,
         secondary_language,
         preserved_source_line=preserved_source_line,
+        glossary=glossary,
         context=tail_context,
         previous_source=tail_source,
         splits_left=splits_left,
@@ -1206,8 +1260,12 @@ def _validate_block(
     secondary_language: str | None = None,
     *,
     preserved_source_line: Literal[0, 1] | None = None,
+    glossary: dict[str, str] | None = None,
 ) -> list[str]:
-    """结构校验（§3.2/§3.5）：条数、序号、漏翻。不符抛 ValueError 触发重试。"""
+    """结构校验（§3.2/§3.5）：条数、序号、漏翻、逐 cue 对应与段尾覆盖。
+
+    不符抛 ValueError（错位/漏句抛 BlockAlignmentError）触发重试或拆块。
+    """
     parsed = _parse_json_block(raw)
     if not isinstance(parsed, list) or len(parsed) != len(block):
         # i18n-ignore: model prompt body and internal retry diagnostics
@@ -1277,6 +1335,18 @@ def _validate_block(
     if untranslated > len(block) // 2:
         # i18n-ignore: model prompt body and internal retry diagnostics
         raise ValueError(f"{untranslated}/{len(block)} 条疑似未翻译（仍是源语言）")
+    alignment = check_block_alignment(
+        [src for _, src in block],
+        out,
+        target_language=target_language,
+        secondary_language=secondary_language,
+        preserved_source_line=preserved_source_line,
+        glossary=glossary,
+        cue_indices=[i for i, _ in block],
+    )
+    if not alignment.ok:
+        # i18n-ignore: model prompt body and internal retry diagnostics
+        raise BlockAlignmentError(alignment.reason or "块内译文与源条目错位")
     return out
 
 
@@ -1489,6 +1559,7 @@ async def translate_events(
                     target_language,
                     secondary_language,
                     preserved_source_line=preserved_source_line,
+                    glossary=glossary,
                     context=context,
                     previous_source=previous_source,
                 ),
