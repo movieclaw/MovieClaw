@@ -692,6 +692,9 @@
   "subtitlePreflight.chooseComplete": {
     "sourceHash": "e71c40a358ad2e8c556e58da4ebdfbfc69132dc4a5c631cfc0f1e3005cc93e11"
   },
+  "subtitlePreflight.chooseAudio": {
+    "sourceHash": "a7ad1edd2233856b9482582a18f1f2276bb76226d70d7d788fcc783f00f49d1e"
+  },
   "subtitlePreflight.noUsableTitle": {
     "sourceHash": "22978c4522837aacd3fd2b7e44f6182417bc66ce03db74b5834b530846d2385d"
   },

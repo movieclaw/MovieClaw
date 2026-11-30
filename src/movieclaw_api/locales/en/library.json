@@ -360,6 +360,7 @@
     "incompleteTitle": "The reference subtitles are incomplete",
     "unusable": "The text subtitles cannot be parsed, contain too little dialogue or cover too little of the timeline.",
     "chooseComplete": "Choose complete text subtitles that match this video",
+    "chooseAudio": "Switch to audio track {index}{hasLanguage, select, yes { ({language})} other {}} for local speech recognition (select {source} manually)",
     "noUsableTitle": "The existing subtitles cannot be used for translation",
     "noUsable": "Detected {count, plural, one {# subtitle track} other {# subtitle tracks}}{hasGraphic, select, yes {, including {graphic, plural, one {# image track} other {# image tracks}}} other {}}. The remaining tracks contain forced fragments or are already in the target language.",
     "waitingLanguage": "an unconfirmed language",

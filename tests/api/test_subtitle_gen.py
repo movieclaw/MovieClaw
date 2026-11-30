@@ -2119,6 +2119,317 @@ async def test_preview_blocks_unreadable_embedded_track_consistently_with_submit
     assert pgs_err.value.message_key == "errors.subtitles.referenceUnreadable"
 
 
+def test_assess_embedded_placeholder_respects_forced_tagless_and_multi_signal_bounds() -> None:
+    """#1359/#1365：容器头空壳判定须多信号互证，绝不误杀短强制轨或无统计标签的正常轨。"""
+    # 1) #1365 真实空壳样本（ATVP WEB-DL：1 帧 / 3 字节 / 0.333s）
+    atvp_shell = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "language": "eng",
+                "NUMBER_OF_FRAMES": "1",
+                "NUMBER_OF_BYTES": "3",
+                "DURATION": "00:00:00.333000000",
+            },
+        }
+    )
+    shell_res = source.assess_embedded_placeholder(atvp_shell, 2700)
+    assert shell_res is not None and not shell_res.ok
+    assert shell_res.reason_message["message_key"] == "library.subtitleSource.tooFew"
+
+    # 带语种后缀的 mkvmerge 标签（NUMBER_OF_FRAMES-eng / NUMBER_OF_BYTES-eng / DURATION-eng）
+    suffixed_shell = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "NUMBER_OF_FRAMES-eng": "1",
+                "NUMBER_OF_BYTES-eng": "3",
+                "DURATION-eng": "00:00:00.333000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(suffixed_shell, 2700) is not None
+
+    # 2) MP4 mov_text 空壳（nb_frames=3 含清屏空包，且在正片中时长覆盖极短）
+    mp4_shell = source.parse_embedded_track_stats(
+        {
+            "codec_name": "mov_text",
+            "nb_frames": "3",
+            "duration": "8.126000",
+            "disposition": {"forced": 0},
+            "tags": {"language": "eng"},
+        }
+    )
+    mp4_res = source.assess_embedded_placeholder(mp4_shell, 2700)
+    assert mp4_res is not None and not mp4_res.ok
+    assert mp4_res.reason_message["message_key"] == "library.subtitleSource.lowCoverage"
+
+    # 3) 明确 0 帧 0 字节空轨
+    zero_shell = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {"NUMBER_OF_FRAMES": "0", "NUMBER_OF_BYTES": "0"},
+        }
+    )
+    zero_res = source.assess_embedded_placeholder(zero_shell, 2700)
+    assert zero_res is not None
+    assert zero_res.reason_message["message_key"] == "library.subtitleSource.empty"
+
+    # 4) 边界保护：短强制字幕绝不误杀
+    forced_short = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 1},
+            "tags": {
+                "NUMBER_OF_FRAMES": "1",
+                "NUMBER_OF_BYTES": "3",
+                "DURATION": "00:00:00.333000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(forced_short, 2700) is None
+
+    # 5) 边界保护：无统计标签的正常轨（含仅带 DURATION 的 ffmpeg MKV）绝不误杀
+    tagless = source.parse_embedded_track_stats(
+        {"codec_name": "subrip", "disposition": {"forced": 0}, "tags": {"language": "eng"}}
+    )
+    assert source.assess_embedded_placeholder(tagless, 2700) is None
+    duration_only = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {"language": "eng", "DURATION": "00:00:08.126000000"},
+        }
+    )
+    assert source.assess_embedded_placeholder(duration_only, 2700) is None
+
+    # 6) 边界保护：不能仅凭单一“条数阈值”误杀
+    #    （仅有 NUMBER_OF_FRAMES=3 无字节/时长佐证，或跨越全片的稀疏轨）
+    frames_only = source.parse_embedded_track_stats(
+        {"codec_name": "subrip", "disposition": {"forced": 0}, "tags": {"NUMBER_OF_FRAMES": "3"}}
+    )
+    assert source.assess_embedded_placeholder(frames_only, 2700) is None
+    sparse_full_span = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "NUMBER_OF_FRAMES": "4",
+                "NUMBER_OF_BYTES": "180",
+                "DURATION": "00:40:00.000000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(sparse_full_span, 2700) is None
+
+    # 7) 边界保护：短视频正常轨（20 秒视频 3 条对白）与正常剧集轨（650 条）绝不误杀
+    short_clip = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "NUMBER_OF_FRAMES": "3",
+                "NUMBER_OF_BYTES": "90",
+                "DURATION": "00:00:18.000000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(short_clip, 20) is None
+    normal_ep = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "NUMBER_OF_FRAMES": "650",
+                "NUMBER_OF_BYTES": "25000",
+                "DURATION": "00:45:00.000000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(normal_ep, 2700) is None
+
+
+async def test_preview_and_prepare_skip_placeholder_embedded_tracks_to_readable_external(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1359：未指定来源时自动跳过空占位内封轨、选上可读外挂轨，且预检与提交一致；显式指定空轨保留真实错误。"""
+    from movieclaw_api.services import llm_config, media_extract
+    from movieclaw_api.services.subtitle_gen import asr
+
+    video = tmp_path / "Slow.Horses.S06E01.mkv"
+    video.write_bytes(b"fake")
+    sidecar = tmp_path / "Slow.Horses.S06E01.asr.eng.srt"
+    sidecar.write_text(
+        "\n".join(
+            f"{i + 1}\n00:{(i * 40) // 60:02d}:{(i * 40) % 60:02d},000 --> "
+            f"00:{(i * 40 + 2) // 60:02d}:{(i * 40 + 2) % 60:02d},000\nDialogue line {i + 1}.\n"
+            for i in range(60)
+        ),
+        encoding="utf-8",
+    )
+    row = LibraryFile(
+        id=1359,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=2700,
+        subtitle_streams=[
+            {"codec": "subrip", "language": "eng"},
+            {"codec": "subrip", "language": "eng"},
+        ],
+        audio_streams=[{"codec": "eac3", "language": "eng", "channels": 2}],
+        external_subtitles=[
+            {"filename": sidecar.name, "format": "srt", "language": "eng", "title": "asr"}
+        ],
+        source="scanned",
+    )
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(media_extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(asr, "capability", lambda: asr.Capability(True, None, tmp_path, True))
+    placeholder = "1\n00:00:07,793 --> 00:00:08,126\n\u200b\n"
+    for idx in (0, 1):
+        spec = media_extract._extraction_spec(row, idx)
+        assert spec is not None
+        spec.out_path.parent.mkdir(parents=True, exist_ok=True)
+        spec.out_path.write_text(placeholder, encoding="utf-8")
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    async def fake_router(_session):  # noqa: ANN001
+        return object()
+
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+    monkeypatch.setattr(llm_config, "acquire_llm_router", fake_router)
+
+    # 1) 自动选源：跳过 embedded:0 与 embedded:1 空占位，自动选中可读外挂轨
+    pv = await tasks.preview(None, 1359, "chs", secondary_language="eng")  # type: ignore[arg-type]
+    assert pv.blocker is None
+    assert pv.chosen is not None
+    assert tasks.candidate_key(pv.chosen) == f"external:{sidecar.name}"
+    assert pv.selected_source_key == f"external:{sidecar.name}"
+    assert pv.event_count == 60
+    by_key = {tasks.candidate_key(c): c for c in pv.candidates}
+    assert any("对白仅 1 条" in r for r in by_key["embedded:0"].reasons)
+    assert any("对白仅 1 条" in r for r in by_key["embedded:1"].reasons)
+
+    # 预检与提交一致：_prepare_generation 绑定到同一个可读外挂
+    prep_pv, initial = await tasks._prepare_generation(
+        None, 1359, "chs", secondary_language="eng"  # type: ignore[arg-type]
+    )
+    assert prep_pv.selected_source_key == f"external:{sidecar.name}"
+    assert initial.source_candidate_key == f"external:{sidecar.name}"
+
+    # 2) 显式指定空轨 embedded:0：绝不静默切换外挂，预检与提交均保留真实残缺错误
+    explicit_pv = await tasks.preview(
+        None,  # type: ignore[arg-type]
+        1359,
+        "chs",
+        secondary_language="eng",
+        source_candidate_key="embedded:0",
+    )
+    assert explicit_pv.chosen is None
+    assert explicit_pv.selected_source_key == "embedded:0"
+    assert explicit_pv.blocker is not None
+    assert explicit_pv.blocker.code == "unusable_text"
+    assert explicit_pv.blocker.message_key == "library.subtitlePreflight.incompleteCandidate"
+    assert "内封轨 0" in explicit_pv.blocker.message
+
+    with pytest.raises(BadRequestException) as explicit_err:
+        await tasks._prepare_generation(
+            None,  # type: ignore[arg-type]
+            1359,
+            "chs",
+            secondary_language="eng",
+            source_candidate_key="embedded:0",
+        )
+    assert explicit_err.value.message_key == "library.subtitlePreflight.incompleteCandidate"
+    assert "内封轨 0" in explicit_err.value.message
+
+
+async def test_preview_without_readable_text_suggests_available_audio_without_auto_asr(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1359：无可读文本轨时仍不自动切音轨 ASR，但在候选与阻塞建议中明确指向可用音轨。"""
+    from movieclaw_api.api.routes.subtitle_gen import _preview_view
+    from movieclaw_api.i18n import use_locale
+    from movieclaw_api.services import media_extract
+    from movieclaw_api.services.subtitle_gen import asr
+
+    video = tmp_path / "Slow.Horses.S06E01.mkv"
+    video.write_bytes(b"fake")
+    row = LibraryFile(
+        id=1360,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=2700,
+        subtitle_streams=[
+            {"codec": "subrip", "language": "eng"},
+            {"codec": "subrip", "language": "eng"},
+        ],
+        audio_streams=[{"codec": "eac3", "language": "eng", "channels": 6}],
+        external_subtitles=[],
+        source="scanned",
+    )
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(media_extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(asr, "capability", lambda: asr.Capability(True, None, tmp_path, True))
+    placeholder = "1\n00:00:07,793 --> 00:00:08,126\n\u200b\n"
+    for idx in (0, 1):
+        spec = media_extract._extraction_spec(row, idx)
+        assert spec is not None
+        spec.out_path.parent.mkdir(parents=True, exist_ok=True)
+        spec.out_path.write_text(placeholder, encoding="utf-8")
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+
+    pv = await tasks.preview(None, 1360, "chs")  # type: ignore[arg-type]
+    # 边界约束：不自动静默回退到音轨 ASR
+    assert pv.chosen is None
+    assert pv.selected_source_key == "embedded:0"
+    assert pv.blocker is not None and pv.blocker.code == "unusable_text"
+    # 候选列表暴露可手动选择的 audio:0，两条空轨均标明原因
+    by_key = {tasks.candidate_key(c): c for c in pv.candidates}
+    assert "audio:0" in by_key
+    assert by_key["audio:0"].on_request is True
+    assert tasks.candidate_selectable(by_key["audio:0"]) is True
+    assert any("对白仅 1 条" in r for r in by_key["embedded:0"].reasons)
+    assert any("对白仅 1 条" in r for r in by_key["embedded:1"].reasons)
+    # 阻塞建议清晰指向可用音轨（中英文均正确渲染）
+    assert any("audio:0" in s and "音轨" in s for s in pv.blocker.suggestions)
+    with use_locale("en"):
+        en_view = _preview_view(pv)
+    assert en_view.blocker is not None
+    assert any("audio:0" in s and "audio track 1" in s.lower() for s in en_view.blocker.suggestions)
+
+    # 未指定来源提交仍被阻断，绝不自动启动 ASR
+    with pytest.raises(BadRequestException) as submit_err:
+        await tasks._prepare_generation(None, 1360, "chs")  # type: ignore[arg-type]
+    assert submit_err.value.message_key == "library.subtitlePreflight.incompleteCandidate"
+
+    # 当本地 ASR 不可用时，不得误导性地建议切换音轨
+    monkeypatch.setattr(asr, "capability", lambda: asr.Capability(False, "model", tmp_path, True))
+    pv_no_asr = await tasks.preview(None, 1360, "chs")  # type: ignore[arg-type]
+    assert pv_no_asr.blocker is not None and pv_no_asr.blocker.code == "unusable_text"
+    assert all(c.candidate.kind != "audio" for c in pv_no_asr.candidates)
+    assert all("audio:0" not in s for s in pv_no_asr.blocker.suggestions)
+
+
 async def test_reading_phase_reports_queue_and_position(monkeypatch) -> None:
     """读取几分钟的大文件，任务要说清楚在排队还是读到了哪，而不是一直转圈。"""
     from movieclaw_api.services import media_extract

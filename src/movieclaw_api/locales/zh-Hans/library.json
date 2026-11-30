@@ -360,6 +360,7 @@
     "incompleteTitle": "参考字幕不完整",
     "unusable": "文本字幕无法解析，或对白数量、时间覆盖不足。",
     "chooseComplete": "换用与当前片源匹配、内容完整的文本字幕",
+    "chooseAudio": "改用第 {index} 条音轨{hasLanguage, select, yes {（{language}）} other {}}进行本地语音识别（手动选择 {source}）",
     "noUsableTitle": "现有字幕无法用于翻译",
     "noUsable": "检测到 {count} 条字幕{hasGraphic, select, yes {，其中 {graphic} 条是图形字幕} other {}}；其余为强制片段或目标语言字幕。",
     "waitingLanguage": "待确认语言",

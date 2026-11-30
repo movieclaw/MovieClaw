@@ -617,6 +617,45 @@ def _select_reference(
     return selectable[0] if selectable else None
 
 
+def _auto_text_candidates(ranked: list[source.RankedCandidate]) -> list[source.RankedCandidate]:
+    """未指定来源时按英语优先 + 既有质量排序列出全部可选文本轨（不含 PGS 与音轨）。"""
+    text = [
+        item
+        for item in ranked
+        if item.excluded is None and not item.on_request and item.candidate.kind != "audio"
+    ]
+    english = [item for item in text if item.candidate.language == "eng"]
+    others = [item for item in text if item.candidate.language != "eng"]
+    return [*english, *others]
+
+
+def _usable_audio_fallback(
+    row: LibraryFile,
+    ranked: list[source.RankedCandidate],
+    original_language: str | None,
+) -> tuple[source.RankedCandidate | None, list[source.RankedCandidate]]:
+    """所有文本候选均不合格时，仅以 ``on_request`` 暴露可用音轨供用户手动选择（绝不自动切换）。"""
+    existing = next((c for c in ranked if c.candidate.kind == "audio"), None)
+    if existing is not None:
+        return (existing if existing.excluded is None else None), ranked
+    audio = source.audio_candidate(row, original_language=original_language, recognized=False)
+    if audio is None or audio.excluded is not None:
+        return None, ranked
+    audio.on_request = True
+    return audio, [*ranked, audio]
+
+
+def _choose_audio_suggestion(audio: source.RankedCandidate) -> dict:
+    spoken = audio.candidate.spoken_language
+    return stored_fields(
+        "library.subtitlePreflight.chooseAudio",
+        index=int(audio.candidate.key) + 1,
+        hasLanguage="yes" if spoken else "no",
+        language=reference("library.asrLanguages." + spoken) if spoken else "",
+        source=candidate_key(audio),
+    )
+
+
 async def _pgs_plan(
     row: LibraryFile,
     ranked: list[source.RankedCandidate],
@@ -775,6 +814,8 @@ def _preview_blocker(
     target_language: str = "chs",
     secondary_language: str | None = None,
     detail: dict | str | None = None,
+    *,
+    fallback_audio: source.RankedCandidate | None = None,
 ) -> PreviewBlocker:
     output = _output_message(target_language, secondary_language)
     add_sidecar = stored_fields("library.subtitlePreflight.addSidecar")
@@ -844,13 +885,16 @@ def _preview_blocker(
             output=output,
         )
     if any(c.excluded is None for c in ranked):
+        suggestions = [stored_fields("library.subtitlePreflight.chooseComplete"), rescan]
+        if fallback_audio is not None and fallback_audio.excluded is None:
+            suggestions.insert(0, _choose_audio_suggestion(fallback_audio))
         return _blocker(
             "unusable_text",
             "library.subtitlePreflight.unusableTitle"
             if detail
             else "library.subtitlePreflight.incompleteTitle",
             None if detail else "library.subtitlePreflight.unusable",
-            [stored_fields("library.subtitlePreflight.chooseComplete"), rescan],
+            suggestions,
             detail=detail,
         )
     graphic_count = sum(c.exclusion_code == "graphic" for c in ranked)
@@ -893,10 +937,20 @@ async def preview(
     )
     ranked = _with_audio_fallback(row, ranked, source_candidate_key, original_language)
     selected = _select_reference(ranked, source_candidate_key)
-    selected_candidates = [selected] if selected is not None else []
+    audio = selected is not None and selected.candidate.kind == "audio"
+    auto_text = (
+        source_candidate_key is None
+        and selected is not None
+        and selected.excluded is None
+        and not audio
+    )
+    selected_candidates = (
+        _auto_text_candidates(ranked)
+        if auto_text
+        else ([selected] if selected is not None else [])
+    )
     warnings: list[str] = []
     warning_messages: list[dict] = []
-    audio = selected is not None and selected.candidate.kind == "audio"
     translation_needed = _needs_translation(selected, target_language, secondary_language)
     output_filename = (
         _sidecar_path(row, target_language, secondary_language).name
@@ -981,16 +1035,43 @@ async def preview(
     else:
         try:
             chosen, events = await _pick_loadable(
-                row, selected_candidates, warnings, wait=False, warning_messages=warning_messages
+                row,
+                selected_candidates,
+                warnings,
+                wait=False,
+                warning_messages=warning_messages,
+                check_embedded_placeholder=True,
             )
-        except extract.SourceExtractionPending:
-            # 还没读过不等于「做不了」：照常选中它，blocker 留空；读取与完整度检查
+        except extract.SourceExtractionPending as exc:
+            # 还没读过不等于「做不了」：照常选中当前待读候选，blocker 留空；读取与完整度检查
             # 都在任务里做，不合格会在调用模型之前停下。
-            chosen, events = selected, []
-            notice_message = await _reading_message(
-                row, size_bytes=fingerprint["size_bytes"] if fingerprint else None
+            pending_candidate = next(
+                (item for item in selected_candidates if candidate_key(item) == exc.candidate_key),
+                selected,
             )
-            reference_notice = notice_message["message"]
+            if (
+                pending_candidate is not None
+                and pending_candidate.candidate.kind == "embedded"
+                and fingerprint is None
+            ):
+                try:
+                    fingerprint = await _source_fingerprint(row, candidate_key(pending_candidate))
+                except BadRequestException as unreadable_exc:
+                    if unreadable_exc.message_key != "errors.subtitles.referenceUnreadable":
+                        raise
+                    source_unreadable = stored_fields(
+                        unreadable_exc.message_key, **unreadable_exc.params
+                    )
+                    warnings.append(source_unreadable["message"])
+                    warning_messages.append(source_unreadable)
+            if source_unreadable is not None:
+                chosen, events = None, []
+            else:
+                chosen, events = pending_candidate, []
+                notice_message = await _reading_message(
+                    row, size_bytes=fingerprint["size_bytes"] if fingerprint else None
+                )
+                reference_notice = notice_message["message"]
 
     pgs_conversion = (
         await _pgs_plan(
@@ -1003,12 +1084,22 @@ async def preview(
         if chosen is None and source_unreadable is None
         else None
     )
+    fallback_audio: source.RankedCandidate | None = None
+    if (
+        chosen is None
+        and source_unreadable is None
+        and pgs_conversion is None
+        and source_candidate_key is None
+        and any(c.excluded is None and not c.on_request for c in ranked)
+    ):
+        fallback_audio, ranked = _usable_audio_fallback(row, ranked, original_language)
     est = 0
     if events and translation_needed:
         est = _estimate_tokens(sum(len(t) for _, _, t in events), secondary_language)
     elif reference_notice is not None and row.duration_seconds and translation_needed:
         chars = row.duration_seconds / 60 * _EVENTS_PER_MINUTE * _CHARS_PER_EVENT
         est = _estimate_tokens(chars, secondary_language)
+    effective_key = candidate_key(chosen) if chosen is not None else selected_key
     return Preview(
         candidates=ranked,
         chosen=chosen,
@@ -1036,13 +1127,14 @@ async def preview(
                 pgs_conversion,
                 target_language,
                 secondary_language,
-                detail=warning_messages[-1] if warning_messages else None,
+                detail=warning_messages[0] if warning_messages else None,
+                fallback_audio=fallback_audio,
             )
             if chosen is None
             else None
         ),
         output_filename=output_filename,
-        selected_source_key=selected_key,
+        selected_source_key=effective_key,
         reference_notice=reference_notice,
     )
 
@@ -1123,21 +1215,71 @@ async def _pick_loadable(
     *,
     wait: bool = True,
     warning_messages: list[dict] | None = None,
+    check_embedded_placeholder: bool = False,
 ) -> tuple[source.RankedCandidate | None, list[extract.SubEvent]]:
     """按排序逐个加载候选，返回第一个完整度合格的（§2：加载后评估）。
 
-    ``wait=False``（预检）只用现成产物；内封轨还没读过时抛
-    ``SourceExtractionPending``，且不在这里吞掉——它不是「这条候选不能用」，
-    而是「这条候选还没读出来」，必须原样上抛给预检。
+    ``wait=False``（预检）只用现成产物；内封轨还没读过时先按容器头只读统计标签
+    检查是否确为空壳占位轨（#1359 / #1365），确为空壳则记下原因继续试下一条，
+    否则原样上抛 ``SourceExtractionPending`` 给预检。
     """
+    embedded_stats: dict[int, source.EmbeddedTrackStats] | None = None
+
+    async def _header_placeholder(candidate: source.SourceCandidate) -> source.Assessment | None:
+        nonlocal embedded_stats
+        if not check_embedded_placeholder or candidate.kind != "embedded":
+            return None
+        try:
+            index = int(candidate.key)
+        except ValueError:
+            return None
+        if embedded_stats is None:
+            embedded_stats = await asyncio.to_thread(extract.probe_embedded_subtitle_stats, row)
+        stats = embedded_stats.get(index)
+        if stats is None:
+            return None
+        return source.assess_embedded_placeholder(stats, row.duration_seconds)
+
+    def _record_incomplete(cand: source.RankedCandidate, assessment: source.Assessment) -> None:
+        cand.reasons.append(assessment.reason)
+        cand.reason_messages.append(
+            assessment.reason_message or {"message_key": None, "message": assessment.reason}
+        )
+        warning = stored_fields(
+            "library.subtitlePreflight.incompleteCandidate",
+            candidate=_cand_message(cand.candidate),
+            reason=assessment.reason_message or assessment.reason,
+        )
+        warnings.append(warning["message"])
+        if warning_messages is not None:
+            warning_messages.append(warning)
+
     for cand in ranked:
         if cand.excluded:
             continue
+        if (
+            wait
+            and check_embedded_placeholder
+            and cand.candidate.kind == "embedded"
+            and await asyncio.to_thread(extract.needs_extraction, row, cand.candidate)
+        ):
+            placeholder = await _header_placeholder(cand.candidate)
+            if placeholder is not None:
+                _record_incomplete(cand, placeholder)
+                continue
         try:
             events = await extract.load_candidate_events(
                 row, cand.candidate, wait=wait, schedule=False
             )
+        except extract.SourceExtractionPending:
+            placeholder = await _header_placeholder(cand.candidate)
+            if placeholder is not None:
+                _record_incomplete(cand, placeholder)
+                continue
+            raise
         except extract.SourceLoadError as exc:
+            cand.reasons.append(str(exc))
+            cand.reason_messages.append(exc.reference or {"message_key": None, "message": str(exc)})
             warnings.append(str(exc))
             if warning_messages is not None:
                 warning_messages.append(exc.reference or {"message_key": None, "message": str(exc)})
@@ -1147,20 +1289,13 @@ async def _pick_loadable(
         assessment = source.assess_events(
             events, row.duration_seconds, provenance=cand.candidate.provenance
         )
-        cand.reasons.append(assessment.reason)
-        cand.reason_messages.append(
-            assessment.reason_message or {"message_key": None, "message": assessment.reason}
-        )
         if assessment.ok:
+            cand.reasons.append(assessment.reason)
+            cand.reason_messages.append(
+                assessment.reason_message or {"message_key": None, "message": assessment.reason}
+            )
             return cand, events
-        warning = stored_fields(
-            "library.subtitlePreflight.incompleteCandidate",
-            candidate=_cand_message(cand.candidate),
-            reason=assessment.reason_message or assessment.reason,
-        )
-        warnings.append(warning["message"])
-        if warning_messages is not None:
-            warning_messages.append(warning)
+        _record_incomplete(cand, assessment)
     return None, []
 
 
@@ -2189,7 +2324,17 @@ async def _run(
                 session, model_ref=model_ref, job_id=job_id, usage=state.llm_usage
             )
     state.source_candidate_key = candidate_key(selected) if selected is not None else None
-    selected_candidates = [selected] if selected is not None else []
+    auto_text = (
+        source_candidate_key is None
+        and selected is not None
+        and selected.excluded is None
+        and not audio
+    )
+    selected_candidates = (
+        _auto_text_candidates(ranked)
+        if auto_text
+        else ([selected] if selected is not None else [])
+    )
     warnings: list[str] = []
     warning_messages: list[dict] = []
     state.phase = "preparing"
@@ -2235,24 +2380,35 @@ async def _run(
                 )
         ctx = dataclasses.replace(ctx, asr_source=True)
     else:
-        needs_reading = (
-            selected is not None
-            and not selected.excluded
-            and await asyncio.to_thread(extract.needs_extraction, row, selected.candidate)
-        )
+        needs_reading = False
+        for cand in selected_candidates:
+            if not cand.excluded and await asyncio.to_thread(
+                extract.needs_extraction, row, cand.candidate
+            ):
+                needs_reading = True
+                break
         if needs_reading:
             chosen, events = await _reading(
                 state,
                 row,
                 _pick_loadable(
-                    row, selected_candidates, warnings, warning_messages=warning_messages
+                    row,
+                    selected_candidates,
+                    warnings,
+                    warning_messages=warning_messages,
+                    check_embedded_placeholder=auto_text,
                 ),
             )
         else:
             chosen, events = await _pick_loadable(
-                row, selected_candidates, warnings, warning_messages=warning_messages
+                row,
+                selected_candidates,
+                warnings,
+                warning_messages=warning_messages,
+                check_embedded_placeholder=auto_text,
             )
         if chosen is not None:
+            state.source_candidate_key = candidate_key(chosen)
             source_language = _text_source_language(row, chosen.candidate)
         if chosen is not None and chosen.candidate.provenance == "asr":
             # 拿识别外挂当参考：原文同样是语音识别结果，翻译时提示模型留意识别错误
