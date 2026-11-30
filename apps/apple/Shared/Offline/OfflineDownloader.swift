@@ -634,10 +634,10 @@ final class OfflineDownloader {
         reconcile(reason: "transport-failed")
     }
 
-    func progressed(tag: OfflineTaskTag, received: Int64, expected: Int64?) {
+    func progressed(tag: OfflineTaskTag, received: Int64, expected: Int64?, at date: Date = Date()) {
         guard tag.owner == store.key else { return }
         let starting = store.units[tag.file]?.state == .queued
-        store.updateReceived(fileId: tag.file, received: received, expected: expected)
+        store.updateReceived(fileId: tag.file, received: received, expected: expected, at: date)
         // 一个任务开始收数据：核对是不是轮到它（见对账里的「守住下载顺序」）。排第一的重新收到数据：被叫停的可以交了
         if tag.file == heldFor {
             heldBack = []
@@ -736,7 +736,7 @@ nonisolated final class OfflineSessionDelegate: NSObject, URLSessionDownloadDele
         }
         guard due else { return }
         let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil
-        Task { @MainActor in OfflineDownloader.shared.progressed(tag: tag, received: totalBytesWritten, expected: expected) }
+        Task { @MainActor in OfflineDownloader.shared.progressed(tag: tag, received: totalBytesWritten, expected: expected, at: now) }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {

@@ -14,6 +14,9 @@ struct OfflinePackager {
 
     /// 字幕抽取（内封轨要服务端通读整个容器）、字体抽取可能很慢
     private static let slowTimeout: TimeInterval = 600
+    /// 离线图片单张超时与连续传输失败上限（图片缺了不影响视频下载，避免切网/不可达时串行卡死准备阶段）
+    private static let imageTimeout: TimeInterval = 15
+    private static let maxConsecutiveImageNetworkErrors = 2
 
     func run() async throws {
         let itemId = manifest.mediaItemId
@@ -104,13 +107,31 @@ struct OfflinePackager {
         let dir = OfflineDisk.imagesDir(ownerKey, itemId)
         let indexFile = dir.appending(path: "index.json")
         var index = await Task.detached { OfflineDisk.read([String: String].self, from: indexFile) ?? [:] }.value
+        var consecutiveNetworkErrors = 0
         for (raw, width) in wanted {
+            if Task.isCancelled { break }
             guard let url = api.server.imageURL(raw, width: width), let key = OfflineImages.key(for: url),
                   index[key] == nil else { continue }
-            var request = URLRequest(url: url, timeoutInterval: 30)
+            var request = URLRequest(url: ServerRoutes.shared.rewrite(url), timeoutInterval: Self.imageTimeout)
             request = api.authorized(request)
-            guard let (data, response) = try? await api.session.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { continue }
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await api.session.data(for: request)
+            } catch let error as URLError {
+                if error.code == .cancelled { break }
+                consecutiveNetworkErrors += 1
+                if consecutiveNetworkErrors >= Self.maxConsecutiveImageNetworkErrors { break }
+                continue
+            } catch is CancellationError {
+                break
+            } catch {
+                consecutiveNetworkErrors += 1
+                if consecutiveNetworkErrors >= Self.maxConsecutiveImageNetworkErrors { break }
+                continue
+            }
+            consecutiveNetworkErrors = 0
+            guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { continue }
             let ext = (response.mimeType?.contains("png") ?? false) ? "png" : (response.mimeType?.contains("webp") ?? false) ? "webp" : "jpg"
             let name = OfflineImages.fileName(for: key, ext: ext)
             let target = dir.appending(path: name)

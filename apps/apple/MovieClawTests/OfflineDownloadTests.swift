@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import MovieClaw
@@ -1211,5 +1212,405 @@ struct OfflineSubtitleSyncTests {
         #expect(changed == false)
         let afterSpec = try #require(OfflineDisk.read(OfflinePlaybackSpec.self, from: OfflineDisk.playbackFile(key, 1, 1)))
         #expect(afterSpec.subtitles == [freshDefaultSub])
+    }
+}
+
+/// 离线打包图片的双地址路由改写与连续传输失败熔断（回归：登录地址为不可回环外网域名、当前走内网路由时，
+/// `OfflinePackager.saveImages` 曾直接打登录地址导致每张图 30 秒超时、整部剧准备阶段卡死十几分钟）。
+struct OfflinePackagerImageRoutingTests {
+    private func makeLibrary(_ id: Int = 20) -> API.LibraryView {
+        let json: [String: Any] = [
+            "id": id, "name": "剧集", "kind": "tv", "source": "local",
+            "capabilities": [
+                "scraped": true, "episodic": true, "naming": true, "subscribable": true, "write_nfo": false,
+                "default_aspect": 0.667, "jellyfin_collection": "tvshows", "playable": true,
+            ],
+            "generate_thumbnails": false, "extract_chapter_images": false, "detect_media_segments": false,
+            "exclude_from_home": false, "auto_series_collections": false, "access_mode": "all", "admin_visible": true,
+            "member_ids": [Int](), "viewer_access": true, "root_paths": [String](), "primary_root": NSNull(), "is_default": false,
+            "match_rules": [[String: Any]](), "auto_clear_missing": false, "realtime_watch": false, "network_mount": false,
+            "custom_cover": false, "scrape_overrides": [String: Any](),
+            "stats": ["item_count": 1, "file_count": 1, "total_size_bytes": 1000, "unidentified_count": 0, "missing_count": 0, "ignored_count": 0],
+            "scanning": false, "scan_progress": NSNull(), "last_scan": NSNull(), "organizing": false, "organize_progress": NSNull(),
+            "last_organize": NSNull(), "metadata_refresh": NSNull(), "chapter_job": NSNull(),
+            "created_at": "2026-10-01T00:00:00", "updated_at": "2026-10-01T00:00:00",
+        ]
+        return try! JSONDecoder().decode(API.LibraryView.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func makeManifest(
+        itemId: Int = 7225,
+        fileId: Int = 25308,
+        posterUrl: String? = "/images/assets/7225/poster.jpg",
+        backdropUrl: String? = "/images/assets/7225/backdrop.jpg",
+        logoUrl: String? = "/images/assets/7225/logo.png",
+        episodeStills: [String]
+    ) -> API.OfflineManifestView {
+        let item = API.LibraryItemDetailView(
+            mediaItemId: itemId, kind: "tv", source: "tmdb", tmdbId: 292044, imdbId: nil, doubanId: nil,
+            title: "不为人知的故事", originalTitle: "不为人知的故事", englishTitle: nil, chineseTitle: nil,
+            year: 2026, posterUrl: posterUrl, backdropUrl: backdropUrl, logoUrl: logoUrl,
+            primaryAspect: 0.67, localMeta: nil, entryDirs: [], files: [], fileCount: 0, totalSizeBytes: 0,
+            seasons: [1], scraping: false, scrapingPhase: nil, chaptersPending: false,
+            seriesName: nil, seriesCollectionId: nil, collections: []
+        )
+        let episodes = episodeStills.enumerated().map { index, still in
+            API.EpisodeView(
+                episodeNumber: index + 1, name: "第 \(index + 1) 集", overview: nil, airDate: nil,
+                stillUrl: still, owned: true, fileIds: [fileId + index], positionMs: 0, played: false, progressPercent: nil
+            )
+        }
+        return API.OfflineManifestView(
+            fileId: fileId, mediaItemId: itemId, libraryId: 20, seasonNumber: 1, episodeNumber: 1,
+            container: "mkv", sizeBytes: 709_380_208, durationMs: 2_801_000,
+            item: item, library: makeLibrary(20),
+            season: API.SeasonEpisodesView(seasonNumber: 1, episodes: episodes, resumeEpisode: nil),
+            chapters: [], segments: [], audioTracks: [], defaultAudio: "embedded:0", defaultSubtitle: nil,
+            subtitles: [], fontsUrl: nil, profiles: [], unavailableReason: nil, resumePositionMs: nil
+        )
+    }
+
+    /// 端到端：登录地址是不可达外网域名，但 `ServerRoutes` 已切到本机回环内网地址；
+    /// `OfflinePackager.run()` 应把图片请求改写到当前可达内网地址并落盘（单张 404 不应中断后续图片）。
+    @Test func saveImagesUsesRewrittenRouteAndContinuesAfterHTTP404() async throws {
+        let stub = try await OfflineImageHTTPStub.start(notFoundPaths: ["/api/v1/libraries/files/25307/thumb"])
+        defer { stub.stop() }
+
+        let loginServer = ServerAddress(origin: URL(string: "https://offline-packager-wan-\(UUID().uuidString.prefix(8)).invalid:88")!)
+        let lanOrigin = URL(string: "http://127.0.0.1:\(stub.port)")!
+        ServerRoutes.shared.setCurrent(.init(origin: lanOrigin, route: .lan), for: loginServer)
+        defer { ServerRoutes.shared.setCurrent(nil, for: loginServer) }
+
+        let ownerKey = "test-img-route-\(UUID().uuidString.prefix(8))"
+        let itemId = 7225
+        defer {
+            OfflineImages.shared.forget(itemId: itemId)
+            OfflineDisk.remove(OfflineDisk.ownerDir(ownerKey))
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = APIClient(server: loginServer, token: "dev-token-123", session: session)
+        let manifest = makeManifest(
+            itemId: itemId,
+            fileId: 25308,
+            episodeStills: [
+                "/libraries/files/25306/thumb",
+                "/libraries/files/25307/thumb",
+                "/libraries/files/25308/thumb",
+            ]
+        )
+        let unit = OfflineUnit(
+            fileId: 25308, mediaItemId: itemId, season: 1, episode: 1, profile: "original",
+            profileLabel: "原画", state: .preparing, expectedBytes: 709_380_208,
+            fileExtension: "mkv", createdAt: Date()
+        )
+
+        try await OfflinePackager(api: api, ownerKey: ownerKey, manifest: manifest, unit: unit).run()
+        // 等 saveImages 尾部的异步写 index.json 落盘
+        _ = try await OfflineDisk.perform { true }
+
+        let requests = stub.recordedRequests
+        #expect(requests.count == 6, "3 张条目图 + 3 张分集剧照都应改写到内网回环地址，单张 404 后继续拉后续图片")
+        #expect(requests.allSatisfy { $0.authorization == "Bearer dev-token-123" })
+        #expect(requests.allSatisfy { $0.route == "lan" })
+
+        let indexFile = OfflineDisk.imagesDir(ownerKey, itemId).appending(path: "index.json")
+        let index = try #require(OfflineDisk.read([String: String].self, from: indexFile))
+        #expect(index.count == 5, "5 张 200 图片应落盘并写入索引，1 张 404 跳过")
+
+        let posterURL = try #require(loginServer.imageURL("/images/assets/7225/poster.jpg", width: 780))
+        let still3URL = try #require(loginServer.imageURL("/libraries/files/25308/thumb", width: 600))
+        #expect(OfflineImages.shared.localData(for: posterURL) == Data("IMG:/api/v1/images/assets/7225/poster.jpg".utf8))
+        #expect(OfflineImages.shared.localData(for: still3URL) == Data("IMG:/api/v1/libraries/files/25308/thumb".utf8))
+    }
+
+    /// 连续传输错误（如切网/目标不可达超时）应提前中止本轮图片预拉，不逐张卡完整个队列，且不影响单元元数据落盘
+    @Test func saveImagesBailsOutAfterConsecutiveTransportFailures() async throws {
+        FailingImageURLProtocol.reset()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FailingImageURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let server = ServerAddress(origin: URL(string: "https://offline-packager-timeout-\(UUID().uuidString.prefix(8)).invalid:88")!)
+        let ownerKey = "test-img-bailout-\(UUID().uuidString.prefix(8))"
+        let itemId = 7226
+        defer {
+            OfflineImages.shared.forget(itemId: itemId)
+            OfflineDisk.remove(OfflineDisk.ownerDir(ownerKey))
+        }
+
+        let api = APIClient(server: server, token: "dev-token", session: session)
+        let stills = (1 ... 10).map { "/libraries/files/\(26000 + $0)/thumb" }
+        let manifest = makeManifest(itemId: itemId, fileId: 26001, episodeStills: stills)
+        let unit = OfflineUnit(
+            fileId: 26001, mediaItemId: itemId, season: 1, episode: 1, profile: "original",
+            profileLabel: "原画", state: .preparing, expectedBytes: 1000,
+            fileExtension: "mkv", createdAt: Date()
+        )
+
+        try await OfflinePackager(api: api, ownerKey: ownerKey, manifest: manifest, unit: unit).run()
+        _ = try await OfflineDisk.perform { true }
+
+        #expect(FailingImageURLProtocol.attemptCount == 2, "连续 2 次传输失败即中止，不应继续尝试剩余 11 张图")
+        #expect(OfflineDisk.read(OfflinePlaybackSpec.self, from: OfflineDisk.playbackFile(ownerKey, itemId, 26001)) != nil,
+                "图片预拉中止不应阻断核心元数据落盘与后续视频下载")
+    }
+}
+
+/// 本机回环 HTTP 图片桩：记录实际收到的路径、Authorization 与 X-MovieClaw-Route 头
+private nonisolated final class OfflineImageHTTPStub: @unchecked Sendable {
+    struct Recorded: Sendable {
+        let path: String
+        let authorization: String?
+        let route: String?
+    }
+
+    let port: Int
+    private let socket: Int32
+    private let notFoundPaths: Set<String>
+    private let queue = DispatchQueue(label: "offline-image-stub")
+    private let lock = NSLock()
+    private var requests: [Recorded] = []
+
+    var recordedRequests: [Recorded] { lock.withLock { requests } }
+
+    private init(socket: Int32, port: Int, notFoundPaths: Set<String>) {
+        self.socket = socket
+        self.port = port
+        self.notFoundPaths = notFoundPaths
+    }
+
+    static func start(notFoundPaths: Set<String> = []) async throws -> OfflineImageHTTPStub {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_port = 0
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, listen(fd, 16) == 0 else { throw URLError(.cannotConnectToHost) }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+        }
+        let stub = OfflineImageHTTPStub(socket: fd, port: Int(UInt16(bigEndian: addr.sin_port)), notFoundPaths: notFoundPaths)
+        stub.queue.async { stub.serve() }
+        return stub
+    }
+
+    func stop() {
+        Darwin.shutdown(socket, SHUT_RDWR)
+        close(socket)
+    }
+
+    private func serve() {
+        while true {
+            let client = accept(socket, nil, nil)
+            guard client >= 0 else { return }
+            DispatchQueue.global().async { self.answer(client) }
+        }
+    }
+
+    private func answer(_ client: Int32) {
+        defer { close(client) }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let count = read(client, &buffer, buffer.count)
+        guard count > 0, let raw = String(bytes: buffer[0 ..< count], encoding: .utf8) else { return }
+        let lines = raw.components(separatedBy: "\r\n")
+        guard let requestLine = lines.first,
+              let target = requestLine.split(separator: " ").dropFirst().first else { return }
+        let path = String(target).split(separator: "?", maxSplits: 1).first.map(String.init) ?? String(target)
+        var auth: String?
+        var route: String?
+        for line in lines.dropFirst() {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let name = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = parts[1].trimmingCharacters(in: .whitespaces)
+            if name == "authorization" { auth = value }
+            if name == "x-movieclaw-route" { route = value }
+        }
+        lock.withLock { requests.append(Recorded(path: path, authorization: auth, route: route)) }
+        if notFoundPaths.contains(path) {
+            let response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            _ = response.withCString { write(client, $0, strlen($0)) }
+            return
+        }
+        let body = "IMG:\(path)"
+        let mime = path.hasSuffix(".png") ? "image/png" : "image/jpeg"
+        let response = "HTTP/1.1 200 OK\r\nContent-Type: \(mime)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+        _ = response.withCString { write(client, $0, strlen($0)) }
+    }
+}
+
+private nonisolated final class FailingImageURLProtocol: URLProtocol, @unchecked Sendable {
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.withLock { count } }
+        func increment() { lock.withLock { count += 1 } }
+        func reset() { lock.withLock { count = 0 } }
+    }
+
+    private static let counter = Counter()
+
+    static var attemptCount: Int { counter.value }
+    static func reset() { counter.reset() }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.counter.increment()
+        client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+    }
+
+    override func stopLoading() {}
+}
+
+/// 离线下载实时速率采样回归测试：验证退后台后再回前台时，不会因为挂起前排队的旧回调或
+/// `nsurlsessiond` 唤醒瞬间补发的旧 XPC 进度把后台期间积攒的几 GB 除以 1 秒算出几百 MB/s。
+@Suite(.serialized)
+@MainActor
+struct OfflineSpeedSamplingTests {
+    private static let mb: Int64 = 1_000_000
+    private static let gb: Int64 = 1_000_000_000
+
+    private func withPreparedStore(
+        fileId: Int = 25308,
+        expectedBytes: Int64 = 5_000_000_000,
+        body: (OfflineStore, OfflineOwner, OfflineTaskTag) async throws -> Void
+    ) async throws {
+        let suffix = UUID().uuidString.prefix(8)
+        let origin = URL(string: "http://127.0.0.1:49\(Int.random(in: 100 ... 999))")!
+        let owner = OfflineOwner(instanceId: "speed-test-\(suffix)", username: "tester", origin: origin)
+        try OfflineDisk.write(owner, to: OfflineDisk.ownerFile(owner.key))
+        let store = OfflineStore.shared
+        store.reset()
+        defer {
+            store.reset()
+            OfflineDisk.remove(OfflineDisk.ownerDir(owner.key))
+        }
+        await store.adopt(server: ServerAddress(origin: origin), username: owner.username)
+        await store.waitUntilLoaded()
+        let unit = OfflineUnit(
+            fileId: fileId, mediaItemId: 7225, season: 1, episode: 1, profile: "original",
+            profileLabel: "原画", state: .downloading, expectedBytes: expectedBytes,
+            fileExtension: "mkv", createdAt: Date()
+        )
+        store.upsert(unit)
+        let tag = OfflineTaskTag(owner: owner.key, item: unit.mediaItemId, file: unit.fileId)
+        try await body(store, owner, tag)
+    }
+
+    /// 正常前台下载（80 MB/s）：实时速率应准确贴近 80 MB/s
+    @Test func steadyForegroundDownloadReportsAccurateSpeed() async throws {
+        try await withPreparedStore { store, _, tag in
+            let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+            OfflineDownloader.shared.progressed(tag: tag, received: 100 * Self.mb, expected: 5 * Self.gb, at: t0)
+            #expect(store.speeds[tag.file] == nil, "首个样本只建基线，不出速率")
+
+            OfflineDownloader.shared.progressed(tag: tag, received: 180 * Self.mb, expected: 5 * Self.gb, at: t0 + 1)
+            let first = try #require(store.speeds[tag.file])
+            #expect(abs(first - Double(80 * Self.mb)) < 1_000)
+
+            OfflineDownloader.shared.progressed(tag: tag, received: 260 * Self.mb, expected: 5 * Self.gb, at: t0 + 2)
+            let second = try #require(store.speeds[tag.file])
+            #expect(abs(second - Double(80 * Self.mb)) < 1_000)
+        }
+    }
+
+    /// 端到端回归：挂起前排队的旧 `didWriteData` Task 在回前台后才执行，随后 1 秒收到后台已下完 2 GB 的实时进度，
+    /// 不得飙出几百/上千 MB/s，且不会让 `receivedBytes` 回退。
+    @Test func backgroundToForegroundDoesNotSpikeFromFrozenPreSuspendCallback() async throws {
+        try await withPreparedStore { store, _, tag in
+            let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+            // 1. 前台稳定 80 MB/s 下载
+            OfflineDownloader.shared.progressed(tag: tag, received: 100 * Self.mb, expected: 5 * Self.gb, at: t0)
+            OfflineDownloader.shared.progressed(tag: tag, received: 180 * Self.mb, expected: 5 * Self.gb, at: t0 + 1)
+            OfflineDownloader.shared.progressed(tag: tag, received: 260 * Self.mb, expected: 5 * Self.gb, at: t0 + 2)
+            #expect(abs((store.speeds[tag.file] ?? 0) - Double(80 * Self.mb)) < 1_000)
+
+            // 2. 退后台（此时后台 nsurlsessiond 继续以 80 MB/s 下载 20 秒，涨了 1.6 GB）
+            store.noteBackground()
+            #expect(store.speeds[tag.file] == nil, "退后台后清空旧速率")
+
+            // 3. 20 秒后回前台
+            let resumeAt = t0 + 23
+            store.noteForeground(at: resumeAt)
+
+            // 4. 挂起前在 t0 + 2.9 排队的旧回调此时才在 MainActor 上跑到（此前它会拿回前台时刻当基线，导致下一秒算出 1600+ MB/s）
+            OfflineDownloader.shared.progressed(tag: tag, received: 332 * Self.mb, expected: 5 * Self.gb, at: t0 + 2.9)
+            #expect(store.speeds[tag.file] == nil)
+
+            // 5. 1 秒后实时回调到达（后台已下到 1.93 GB）
+            OfflineDownloader.shared.progressed(tag: tag, received: 1_932 * Self.mb, expected: 5 * Self.gb, at: resumeAt + 1.0)
+            #expect(store.speeds[tag.file] == nil, "回前台首个有效样本只建立新基线，不拿后台积攒量算速率")
+
+            // 6. 又有一个更晚才执行的过期旧回调乱序到达：不得把 receivedBytes 写回旧值
+            OfflineDownloader.shared.progressed(tag: tag, received: 300 * Self.mb, expected: 5 * Self.gb, at: t0 + 2.5)
+            #expect(store.units[tag.file]?.receivedBytes == 1_932 * Self.mb)
+
+            // 7. 再过 1 秒收到正常 80 MB 增量：恢复到真实速率 80 MB/s
+            OfflineDownloader.shared.progressed(tag: tag, received: 2_012 * Self.mb, expected: 5 * Self.gb, at: resumeAt + 2.0)
+            let recovered = try #require(store.speeds[tag.file])
+            #expect(abs(recovered - Double(80 * Self.mb)) < 1_000)
+        }
+    }
+
+    /// 回归：回前台瞬间（静默期内）`nsurlsessiond` 补发了一条带旧字节数的 XPC 回调，1 秒后收到最新进度，不得爆表
+    @Test func foregroundSettleWindowBlocksImmediateWakeupXPCSpike() async throws {
+        try await withPreparedStore { store, _, tag in
+            let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+            store.noteBackground()
+
+            let resumeAt = t0 + 20
+            store.noteForeground(at: resumeAt)
+
+            // 唤醒后 50ms 收到补发的旧字节数（时间戳已是回前台之后，但在静默期内）
+            OfflineDownloader.shared.progressed(tag: tag, received: 300 * Self.mb, expected: 5 * Self.gb, at: resumeAt + 0.05)
+            #expect(store.speeds[tag.file] == nil)
+
+            // 1 秒后收到真实最新字节数（跳了 1.6 GB）
+            OfflineDownloader.shared.progressed(tag: tag, received: 1_900 * Self.mb, expected: 5 * Self.gb, at: resumeAt + 1.05)
+            #expect(store.speeds[tag.file] == nil, "静默期内的补发回调不能成为速率基线")
+
+            // 再过 1 秒正常增量 85 MB
+            OfflineDownloader.shared.progressed(tag: tag, received: 1_985 * Self.mb, expected: 5 * Self.gb, at: resumeAt + 2.05)
+            let speed = try #require(store.speeds[tag.file])
+            #expect(abs(speed - Double(85 * Self.mb)) < 1_000)
+        }
+    }
+
+    /// 长时间无回调（超 maxSpeedSampleGap）或切换地址重头开始下载：重设基线而不是污染速率
+    @Test func longGapAndRestartFromZeroResetBaselineCleanly() async throws {
+        try await withPreparedStore { store, _, tag in
+            let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+            OfflineDownloader.shared.progressed(tag: tag, received: 100 * Self.mb, expected: 5 * Self.gb, at: t0)
+            OfflineDownloader.shared.progressed(tag: tag, received: 180 * Self.mb, expected: 5 * Self.gb, at: t0 + 1)
+            #expect(abs((store.speeds[tag.file] ?? 0) - Double(80 * Self.mb)) < 1_000)
+
+            // 模拟未触发 scenePhase 的长暂停（25 秒后才来下一次回调）
+            OfflineDownloader.shared.progressed(tag: tag, received: 2_180 * Self.mb, expected: 5 * Self.gb, at: t0 + 26)
+            // 随后 1 秒增量 40 MB：只按新基线平滑，不会被 25 秒跨度干扰
+            OfflineDownloader.shared.progressed(tag: tag, received: 2_220 * Self.mb, expected: 5 * Self.gb, at: t0 + 27)
+            let afterGap = try #require(store.speeds[tag.file])
+            #expect(abs(afterGap - (Double(80 * Self.mb) * 0.6 + Double(40 * Self.mb) * 0.4)) < 1_000)
+
+            // 模拟换地址丢弃续传数据、从头重下（时间戳更新，但 receivedBytes 回到 5 MB）
+            OfflineDownloader.shared.progressed(tag: tag, received: 5 * Self.mb, expected: 5 * Self.gb, at: t0 + 29)
+            #expect(store.units[tag.file]?.receivedBytes == 5 * Self.mb)
+            #expect(store.speeds[tag.file] == nil)
+
+            OfflineDownloader.shared.progressed(tag: tag, received: 25 * Self.mb, expected: 5 * Self.gb, at: t0 + 30)
+            let restarted = try #require(store.speeds[tag.file])
+            #expect(abs(restarted - Double(20 * Self.mb)) < 1_000)
+        }
     }
 }
