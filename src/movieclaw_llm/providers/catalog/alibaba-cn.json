@@ -1,6 +1,6 @@
 {
  "api": "https://dashscope.aliyuncs.com/compatible-mode/v1",
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-11-30T11:35:48Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
   "MiniMax-M2.5": {
@@ -53,6 +53,38 @@
    "reasoning": true,
    "reasoning_options": [],
    "release_date": "2026-03-18",
+   "temperature": true,
+   "tool_call": true
+  },
+  "antdigital/Ling-3.1-flash": {
+   "cost": {
+    "cache_read": 0.059962,
+    "input": 0.299808,
+    "output": 0.899425
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 262144
+   },
+   "modalities": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Ling 3.1 Flash",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    }
+   ],
+   "release_date": "2026-09-29",
    "temperature": true,
    "tool_call": true
   },
@@ -326,6 +358,34 @@
    "temperature": true,
    "tool_call": true
   },
+  "deepseek-v3.2": {
+   "cost": {
+    "input": 0.299433,
+    "output": 0.449149
+   },
+   "limit": {
+    "context": 131072,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "DeepSeek V3.2",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    }
+   ],
+   "release_date": "2025-12-01",
+   "temperature": true,
+   "tool_call": true
+  },
   "deepseek-v4-flash": {
    "cost": {
     "cache_read": 0.0028,
@@ -363,6 +423,45 @@
    ],
    "release_date": "2026-04-24",
    "status": "deprecated",
+   "temperature": true,
+   "tool_call": true
+  },
+  "deepseek-v4-flash-0731": {
+   "cost": {
+    "input": 0.449149,
+    "output": 1.347447
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 384000
+   },
+   "modalities": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "DeepSeek V4 Flash 0731",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-07-31",
    "temperature": true,
    "tool_call": true
   },
@@ -617,6 +716,42 @@
    "temperature": true,
    "tool_call": true
   },
+  "glm-5.3-prime": {
+   "cost": {
+    "input": 2.395461,
+    "output": 8.384113
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "GLM-5.3 Prime",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-08-14",
+   "temperature": true,
+   "tool_call": true
+  },
   "kimi-k2-thinking": {
    "cost": {
     "input": 0.574,
@@ -768,6 +903,90 @@
    "temperature": false,
    "tool_call": true
   },
+  "kimi-k3.1-pro": {
+   "cost": {
+    "cache_read": 0.194631,
+    "input": 1.946312,
+    "output": 10.180709
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 1048576
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Kimi K3.1 Pro",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "medium",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-10-23",
+   "temperature": false,
+   "tool_call": true
+  },
+  "kimi-k3.1-pro-prime": {
+   "cost": {
+    "cache_read": 0.194631,
+    "input": 3.892624,
+    "output": 20.361418
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 1048576
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Kimi K3.1 Pro Prime",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "medium",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-10-23",
+   "temperature": false,
+   "tool_call": true
+  },
   "kimi/kimi-k2.5": {
    "cost": {
     "cache_read": 0.1,
@@ -822,32 +1041,6 @@
    "name": "Moonshot Kimi K2 Instruct",
    "reasoning": false,
    "release_date": "2025-01-01",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qvq-max": {
-   "cost": {
-    "input": 1.147,
-    "output": 4.588
-   },
-   "limit": {
-    "context": 131072,
-    "output": 8192
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "QVQ Max",
-   "reasoning": true,
-   "reasoning_options": [],
-   "release_date": "2025-03-25",
    "status": "deprecated",
    "temperature": true,
    "tool_call": true
@@ -977,30 +1170,6 @@
    "temperature": true,
    "tool_call": false
   },
-  "qwen-math-plus": {
-   "cost": {
-    "input": 0.574,
-    "output": 1.721
-   },
-   "limit": {
-    "context": 4096,
-    "output": 3072
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen Math Plus",
-   "reasoning": false,
-   "release_date": "2024-08-16",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
   "qwen-math-turbo": {
    "cost": {
     "input": 0.287,
@@ -1070,90 +1239,6 @@
    "release_date": "2025-01",
    "temperature": true,
    "tool_call": false
-  },
-  "qwen-mt-turbo": {
-   "cost": {
-    "input": 0.101,
-    "output": 0.28
-   },
-   "limit": {
-    "context": 16384,
-    "output": 8192
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen-MT Turbo",
-   "reasoning": false,
-   "release_date": "2025-01",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": false
-  },
-  "qwen-omni-turbo": {
-   "cost": {
-    "input": 0.058,
-    "input_audio": 3.584,
-    "output": 0.23,
-    "output_audio": 7.168
-   },
-   "limit": {
-    "context": 32768,
-    "output": 2048
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "audio",
-     "video"
-    ],
-    "output": [
-     "text",
-     "audio"
-    ]
-   },
-   "name": "Qwen-Omni Turbo",
-   "reasoning": false,
-   "release_date": "2025-01-19",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen-omni-turbo-realtime": {
-   "cost": {
-    "input": 0.23,
-    "input_audio": 3.584,
-    "output": 0.918,
-    "output_audio": 7.168
-   },
-   "limit": {
-    "context": 32768,
-    "output": 2048
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "audio"
-    ],
-    "output": [
-     "text",
-     "audio"
-    ]
-   },
-   "name": "Qwen-Omni Turbo Realtime",
-   "reasoning": false,
-   "release_date": "2025-05-08",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true,
-   "type": "realtime"
   },
   "qwen-plus": {
    "cost": {
@@ -1237,65 +1322,6 @@
    "temperature": true,
    "tool_call": false
   },
-  "qwen-turbo": {
-   "cost": {
-    "input": 0.044,
-    "output": 0.087,
-    "reasoning": 0.431
-   },
-   "limit": {
-    "context": 1000000,
-    "output": 16384
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen Turbo",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "max": 38912,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2024-11-01",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen-vl-max": {
-   "cost": {
-    "input": 0.23,
-    "output": 0.574
-   },
-   "limit": {
-    "context": 131072,
-    "output": 8192
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen-VL Max",
-   "reasoning": false,
-   "release_date": "2024-04-08",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
   "qwen-vl-ocr": {
    "cost": {
     "input": 0.043,
@@ -1320,196 +1346,6 @@
    "temperature": true,
    "tool_call": false
   },
-  "qwen-vl-plus": {
-   "cost": {
-    "input": 0.115,
-    "output": 0.287
-   },
-   "limit": {
-    "context": 131072,
-    "output": 8192
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen-VL Plus",
-   "reasoning": false,
-   "release_date": "2024-01-25",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen2-5-omni-7b": {
-   "cost": {
-    "input": 0.087,
-    "input_audio": 5.448,
-    "output": 0.345
-   },
-   "limit": {
-    "context": 32768,
-    "output": 2048
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "audio",
-     "video"
-    ],
-    "output": [
-     "text",
-     "audio"
-    ]
-   },
-   "name": "Qwen2.5-Omni 7B",
-   "reasoning": false,
-   "release_date": "2024-12",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-14b": {
-   "cost": {
-    "input": 0.144,
-    "output": 0.574,
-    "reasoning": 1.434
-   },
-   "limit": {
-    "context": 131072,
-    "output": 8192
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3 14B",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "max": 38912,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2025-04",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-235b-a22b": {
-   "cost": {
-    "input": 0.287,
-    "output": 1.147,
-    "reasoning": 2.868
-   },
-   "limit": {
-    "context": 131072,
-    "output": 16384
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3 235B-A22B",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "max": 38912,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2025-04",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-32b": {
-   "cost": {
-    "input": 0.287,
-    "output": 1.147,
-    "reasoning": 2.868
-   },
-   "limit": {
-    "context": 131072,
-    "output": 16384
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3 32B",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "max": 38912,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2025-04",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-8b": {
-   "cost": {
-    "input": 0.072,
-    "output": 0.287,
-    "reasoning": 0.717
-   },
-   "limit": {
-    "context": 131072,
-    "output": 8192
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3 8B",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "max": 38912,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2025-04",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
   "qwen3-asr-flash": {
    "limit": {
     "context": 53248,
@@ -1529,90 +1365,6 @@
    "temperature": false,
    "tool_call": false,
    "type": "transcription"
-  },
-  "qwen3-coder-30b-a3b-instruct": {
-   "cost": {
-    "input": 0.216,
-    "output": 0.861,
-    "tiers": [
-     {
-      "input": 0.323,
-      "output": 1.291,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "input": 0.538,
-      "output": 2.151,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "limit": {
-    "context": 262144,
-    "output": 65536
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3-Coder 30B-A3B Instruct",
-   "reasoning": false,
-   "release_date": "2025-04",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-coder-480b-a35b-instruct": {
-   "cost": {
-    "input": 0.861,
-    "output": 3.441,
-    "tiers": [
-     {
-      "input": 1.291,
-      "output": 5.161,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "input": 2.151,
-      "output": 8.602,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "limit": {
-    "context": 262144,
-    "output": 65536
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3-Coder 480B-A35B Instruct",
-   "reasoning": false,
-   "release_date": "2025-04",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
   },
   "qwen3-coder-flash": {
    "cost": {
@@ -1671,166 +1423,6 @@
    "temperature": true,
    "tool_call": true
   },
-  "qwen3-coder-plus": {
-   "cost": {
-    "input": 0.574,
-    "output": 2.296,
-    "tiers": [
-     {
-      "input": 0.861,
-      "output": 3.444,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "input": 1.435,
-      "output": 5.74,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     },
-     {
-      "input": 2.87,
-      "output": 28.7,
-      "tier": {
-       "size": 256000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "limit": {
-    "context": 1048576,
-    "output": 65536
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3 Coder Plus",
-   "reasoning": false,
-   "release_date": "2025-07-23",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-max": {
-   "cost": {
-    "input": 0.359,
-    "output": 1.434,
-    "reasoning": 1.434,
-    "tiers": [
-     {
-      "input": 0.574,
-      "output": 2.294,
-      "reasoning": 2.294,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "input": 1.004,
-      "output": 4.014,
-      "reasoning": 4.014,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 262144,
-    "output": 65536
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3 Max",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "max": 81920,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2026-01-23",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-next-80b-a3b-instruct": {
-   "cost": {
-    "input": 0.144,
-    "output": 0.574
-   },
-   "limit": {
-    "context": 131072,
-    "output": 32768
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3-Next 80B-A3B Instruct",
-   "reasoning": false,
-   "release_date": "2025-09",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-next-80b-a3b-thinking": {
-   "cost": {
-    "input": 0.144,
-    "output": 1.434
-   },
-   "limit": {
-    "context": 131072,
-    "output": 32768
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3-Next 80B-A3B (Thinking)",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2025-09",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
   "qwen3-omni-flash": {
    "cost": {
     "input": 0.258,
@@ -1862,63 +1454,6 @@
     }
    ],
    "release_date": "2025-09-15",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3-omni-flash-realtime": {
-   "cost": {
-    "input": 0.23,
-    "input_audio": 3.584,
-    "output": 0.918,
-    "output_audio": 7.168
-   },
-   "limit": {
-    "context": 65536,
-    "output": 16384
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "audio"
-    ],
-    "output": [
-     "text",
-     "audio"
-    ]
-   },
-   "name": "Qwen3-Omni Flash Realtime",
-   "reasoning": false,
-   "release_date": "2025-09-15",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true,
-   "type": "realtime"
-  },
-  "qwen3-vl-235b-a22b": {
-   "cost": {
-    "input": 0.286705,
-    "output": 1.14682,
-    "reasoning": 2.867051
-   },
-   "limit": {
-    "context": 131072,
-    "output": 32768
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3-VL 235B-A22B",
-   "reasoning": true,
-   "reasoning_options": [],
-   "release_date": "2025-04",
-   "status": "deprecated",
    "temperature": true,
    "tool_call": true
   },
@@ -1985,7 +1520,8 @@
    "modalities": {
     "input": [
      "text",
-     "image"
+     "image",
+     "video"
     ],
     "output": [
      "text"
@@ -2003,6 +1539,138 @@
     }
    ],
    "release_date": "2025-09-23",
+   "temperature": true,
+   "tool_call": true
+  },
+  "qwen3.5-122b-a10b": {
+   "cost": {
+    "input": 0.119773,
+    "output": 0.958184,
+    "tiers": [
+     {
+      "input": 0.299433,
+      "output": 2.395461,
+      "tier": {
+       "size": 128000,
+       "type": "context"
+      }
+     }
+    ]
+   },
+   "limit": {
+    "context": 262144,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Qwen3.5 122B-A10B",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "max": 81920,
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-02-23",
+   "temperature": true,
+   "tool_call": true
+  },
+  "qwen3.5-27b": {
+   "cost": {
+    "input": 0.08983,
+    "output": 0.718638,
+    "tiers": [
+     {
+      "input": 0.269489,
+      "output": 2.155915,
+      "tier": {
+       "size": 128000,
+       "type": "context"
+      }
+     }
+    ]
+   },
+   "limit": {
+    "context": 262144,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Qwen3.5 27B",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "max": 81920,
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-02-23",
+   "temperature": true,
+   "tool_call": true
+  },
+  "qwen3.5-35b-a3b": {
+   "cost": {
+    "input": 0.059887,
+    "output": 0.479092,
+    "tiers": [
+     {
+      "input": 0.239546,
+      "output": 1.916369,
+      "tier": {
+       "size": 128000,
+       "type": "context"
+      }
+     }
+    ]
+   },
+   "limit": {
+    "context": 262144,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Qwen3.5 35B-A3B",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "max": 81920,
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-02-23",
    "temperature": true,
    "tool_call": true
   },
@@ -2049,6 +1717,7 @@
     }
    ],
    "release_date": "2026-02-16",
+   "status": "deprecated",
    "temperature": true,
    "tool_call": true
   },
@@ -2165,6 +1834,74 @@
     }
    ],
    "release_date": "2026-02-16",
+   "status": "deprecated",
+   "temperature": true,
+   "tool_call": true
+  },
+  "qwen3.6-27b": {
+   "cost": {
+    "input": 0.449149,
+    "output": 2.694894
+   },
+   "limit": {
+    "context": 262144,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Qwen3.6 27B",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-04-22",
+   "temperature": true,
+   "tool_call": true
+  },
+  "qwen3.6-35b-a3b": {
+   "cost": {
+    "input": 0.269489,
+    "output": 1.616936
+   },
+   "limit": {
+    "context": 262144,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Qwen3.6 35B-A3B",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "max": 131072,
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-04-17",
    "temperature": true,
    "tool_call": true
   },
@@ -2219,40 +1956,6 @@
     }
    ],
    "release_date": "2026-04-27",
-   "temperature": true,
-   "tool_call": true
-  },
-  "qwen3.6-max-preview": {
-   "cost": {
-    "cache_read": 0.132,
-    "input": 1.32,
-    "output": 7.9
-   },
-   "limit": {
-    "context": 245800,
-    "output": 65536
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen3.6 Max Preview",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "max": 131072,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2026-04-20",
-   "status": "deprecated",
    "temperature": true,
    "tool_call": true
   },
@@ -2430,7 +2133,7 @@
    },
    "limit": {
     "context": 1000000,
-    "output": 64000
+    "output": 131072
    },
    "modalities": {
     "input": [
@@ -2594,28 +2297,50 @@
    "temperature": true,
    "tool_call": true
   },
-  "qwq-plus": {
+  "qwen4-max": {
    "cost": {
-    "input": 0.23,
-    "output": 0.574
+    "cache_read": 0.074858,
+    "cache_write": 1.871454,
+    "input": 1.497163,
+    "output": 4.491489
+   },
+   "interleaved": {
+    "field": "reasoning_content"
    },
    "limit": {
-    "context": 131072,
-    "output": 8192
+    "context": 1000000,
+    "output": 262144
    },
    "modalities": {
     "input": [
-     "text"
+     "text",
+     "image",
+     "video",
+     "pdf"
     ],
     "output": [
      "text"
     ]
    },
-   "name": "QwQ Plus",
+   "name": "Qwen4 Max",
    "reasoning": true,
-   "reasoning_options": [],
-   "release_date": "2025-03-05",
-   "status": "deprecated",
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "none",
+      "low",
+      "high",
+      "xhigh"
+     ]
+    },
+    {
+     "max": 262144,
+     "min": 1,
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-11-16",
    "temperature": true,
    "tool_call": true
   },
