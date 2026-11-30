@@ -1868,6 +1868,15 @@
   "ingest.episodeAmbiguous": {
     "sourceHash": "4190ee69a0a16e3628ee065e05e580958e4f157214ce277404c5ce11d7d10b59"
   },
+  "ingest.deliveryTargetUsed": {
+    "sourceHash": "26c8879a2343d23f8bc7f7222707f7e1a8dfd07cf0e178a022b9f8189d7d7848"
+  },
+  "ingest.deliveryUnitConflict": {
+    "sourceHash": "87aaef8145b3d2eb426cb1adcc1b760fab2d14dcacac6dd4f16b0143beab348b"
+  },
+  "ingest.deliveryUnitAmbiguous": {
+    "sourceHash": "94ee171d38d8d73ef7ed9c2bbcef0f5ed44cf159960c382be0b0df8536cfabc3"
+  },
   "ingest.strmSkipped": {
     "sourceHash": "f3b1e855742287ec16279227b7ea703b22ee665cd4d947bfc1289b9ad1f3fcd2"
   },

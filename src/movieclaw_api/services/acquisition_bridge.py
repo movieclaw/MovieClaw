@@ -219,6 +219,7 @@ class Acquisition:
         item_title: str,
         strategy: str,
         file_writers: Callable[[], Awaitable[dict[str, frozenset[str]]]],
+        media_item_id: int | None = None,
     ) -> EntryDelivery:
         from movieclaw_api.services import acquisition_ingest
 
@@ -229,6 +230,7 @@ class Acquisition:
             item_title=item_title,
             strategy=strategy,
             file_writers=file_writers,
+            media_item_id=media_item_id,
         )
 
     async def delivered_quality(

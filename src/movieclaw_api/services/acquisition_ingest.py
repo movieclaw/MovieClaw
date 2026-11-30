@@ -35,6 +35,8 @@ from movieclaw_api.services.library.acquisition import (
     TaskFile,
     TaskFiles,
 )
+from movieclaw_api.services.library.layout import SCAN_VIDEO_EXTS
+from movieclaw_api.services.library.units import DeliveryUnitHint
 from movieclaw_db.engine import get_database
 from movieclaw_db.models import (
     DownloaderClient,
@@ -395,6 +397,24 @@ async def manual_download_identity(
     return item, intent.library_id, intent
 
 
+def _attempt_units(attempt: SubscriptionDownloadAttempt) -> tuple[tuple[int, int], ...]:
+    """投递记录里合法的剧集目标单元（去重排序；排除电影/E00 占位）。"""
+    units = {
+        (int(u[0]), int(u[1]))
+        for u in (attempt.units or ())
+        if isinstance(u, list) and len(u) == 2 and int(u[0]) >= 0 and int(u[1]) > 0
+    }
+    return tuple(sorted(units))
+
+
+def _is_video_relpath(path: str) -> bool:
+    """下载器清单里的条目内相对路径是否为视频文件（排除 sample 与字幕等附属）。"""
+    if path == ".":
+        return True
+    name = PurePosixPath(path).name.lower()
+    return PurePosixPath(name).suffix in SCAN_VIDEO_EXTS and "sample" not in name
+
+
 @dataclass(frozen=True)
 class _DeliveryProvenance:
     """监听条目内**逐文件**解析订阅投递的来源戳 (site, torrent)。
@@ -417,6 +437,8 @@ class _DeliveryProvenance:
 
     attempts: tuple[SubscriptionDownloadAttempt, ...]  # 条目匹配到的、带站点来源的投递
     file_hashes: dict[str, frozenset[str]]  # 条目内相对路径 → 下载器确认写入它的 hash
+    unit_attempts: tuple[SubscriptionDownloadAttempt, ...] = ()  # 归属同条目且带目标单元的投递
+    matched_hash_count: int = 0
 
     @property
     def confidence(self) -> str | None:
@@ -424,6 +446,55 @@ class _DeliveryProvenance:
         if self.attempts and all(a.identity_confidence == "exact_id" for a in self.attempts):
             return "exact_id"
         return None
+
+    def video_count_for(self, info_hash: str) -> int:
+        target = info_hash.lower()
+        return sum(
+            1
+            for rel_path, hashes in self.file_hashes.items()
+            if target in hashes and _is_video_relpath(rel_path)
+        )
+
+    def delivery_unit_hint(
+        self,
+        path: str | None,
+        *,
+        batch_video_count: int,
+        partial_batch: bool = False,
+    ) -> DeliveryUnitHint | None:
+        """单个文件唯一对应的投递目标单元线索；无唯一归属时返回 None。"""
+        if not self.unit_attempts:
+            return None
+        if path is not None and self.file_hashes:
+            writers = self.file_hashes.get(path, frozenset())
+            if len(writers) != 1:
+                return None
+            writer_hash = next(iter(writers))
+            candidates = [a for a in self.unit_attempts if a.info_hash.lower() == writer_hash]
+            if len(candidates) != 1:
+                return None
+            units = _attempt_units(candidates[0])
+            total_videos = self.video_count_for(writer_hash)
+            if not units or total_videos <= 0:
+                return None
+            return DeliveryUnitHint(
+                group_id=writer_hash,
+                units=units,
+                total_videos=total_videos,
+            )
+        if partial_batch:
+            return None
+        if self.matched_hash_count != 1 or len(self.unit_attempts) != 1:
+            return None
+        attempt = self.unit_attempts[0]
+        units = _attempt_units(attempt)
+        if not units or batch_video_count <= 0:
+            return None
+        return DeliveryUnitHint(
+            group_id=attempt.info_hash.lower(),
+            units=units,
+            total_videos=batch_video_count,
+        )
 
     def stamp(
         self, path: str | None, unit: tuple[int, int] | None
@@ -462,19 +533,39 @@ async def load_delivery_provenance(
     session: AsyncSession,
     info_hashes: list[str],
     file_writers: Callable[[], Awaitable[dict[str, frozenset[str]]]],
+    *,
+    media_item_id: int | None = None,
 ) -> _DeliveryProvenance:
     """按条目匹配到的 hash 载入投递记录；确有投递时再向下载器取文件清单作逐文件证据。"""
+    from movieclaw_db.models import Subscription
+
+    normalized = {value.lower() for value in info_hashes if value}
     hashes = sorted({h for value in info_hashes if value for h in (value, value.lower())})
-    rows = (
-        await session.execute(
-            select(SubscriptionDownloadAttempt).where(
-                SubscriptionDownloadAttempt.info_hash.in_(hashes)  # type: ignore[union-attr]
+    rows = list(
+        (
+            await session.execute(
+                select(SubscriptionDownloadAttempt, Subscription.media_item_id)
+                .join(
+                    Subscription,
+                    Subscription.id == SubscriptionDownloadAttempt.subscription_id,  # type: ignore[arg-type]
+                )
+                .where(SubscriptionDownloadAttempt.info_hash.in_(hashes))  # type: ignore[union-attr]
             )
-        )
-    ).scalars()
-    attempts = tuple(attempt for attempt in rows if attempt.site_id)
-    file_hashes = await file_writers() if attempts else {}
-    return _DeliveryProvenance(attempts=attempts, file_hashes=file_hashes)
+        ).all()
+    )
+    attempts = tuple(attempt for attempt, _item_id in rows if attempt.site_id)
+    unit_attempts = tuple(
+        attempt
+        for attempt, item_id in rows
+        if (media_item_id is None or item_id == media_item_id) and _attempt_units(attempt)
+    )
+    file_hashes = await file_writers() if (attempts or unit_attempts) else {}
+    return _DeliveryProvenance(
+        attempts=attempts,
+        file_hashes=file_hashes,
+        unit_attempts=unit_attempts,
+        matched_hash_count=len(normalized),
+    )
 
 
 class _Delivery:
@@ -570,6 +661,21 @@ class _Delivery:
         attempt = self._attempt(path, None)
         return mapping_for_task(attempt.submission if attempt is not None else None, current)
 
+    def delivery_unit_hint(
+        self,
+        path: str | None,
+        *,
+        batch_video_count: int,
+        partial_batch: bool = False,
+    ) -> DeliveryUnitHint | None:
+        if self._provenance is None:
+            return None
+        return self._provenance.delivery_unit_hint(
+            path,
+            batch_video_count=batch_video_count,
+            partial_batch=partial_batch,
+        )
+
     async def file_recorded(
         self,
         session: AsyncSession,
@@ -608,6 +714,7 @@ async def entry_delivery(
     item_title: str,
     strategy: str,
     file_writers: Callable[[], Awaitable[dict[str, frozenset[str]]]],
+    media_item_id: int | None = None,
 ) -> _Delivery:
     from movieclaw_api.services.subscription.upgrade import _specs_for_subscriptions
 
@@ -615,7 +722,12 @@ async def entry_delivery(
     assert manual is None or isinstance(manual, ManualDownloadIntent)
     provenance: _DeliveryProvenance | None = None
     if manual is None and info_hashes:
-        provenance = await load_delivery_provenance(session, info_hashes, file_writers)
+        provenance = await load_delivery_provenance(
+            session,
+            info_hashes,
+            file_writers,
+            media_item_id=media_item_id,
+        )
     origin_ctx = await load_origin_context(
         session, provenance.attempts if provenance is not None else (), manual
     )
