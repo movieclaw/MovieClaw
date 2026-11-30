@@ -22,6 +22,7 @@ import { ImageDiskCache } from '../common/ImageDiskCache';
 import { NotifyCenter } from '../notify/NotifyCenter';
 import { NotifyRouter } from '../notify/NotifyRouter';
 import { AgentAIConsent } from '../agent/AgentAIConsent';
+import { PrivacyConsent } from '../common/PrivacyConsent';
 import { DevConfig } from '../common/DevConfig';
 import { PerfTelemetry } from '../common/PerfTelemetry';
 import { Theme } from '../theme/AppTheme';
@@ -52,6 +53,8 @@ export default class EntryAbility extends UIAbility {
     FoldState.shared().init();
     // 第一次发给 AI 前的同意记录（同 movieclaw_ui 偏好文件）
     AgentAIConsent.init(this.context);
+    // 首次启动的隐私政策同意（应用市场合规·问题 1）：未同意前入口页不进业务流程
+    PrivacyConsent.init(this.context);
     // 分享访客的本机续播进度（独立偏好文件）
     ShareLocalProgress.init(this.context);
     // 播放器的本机偏好：画质记忆 + 字幕样式（独立偏好文件）
