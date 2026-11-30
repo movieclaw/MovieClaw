@@ -14,7 +14,7 @@ import pytest
 import movieclaw_api.services.library.units as units_mod
 from movieclaw_api.i18n.stored import source_render
 from movieclaw_api.services.library.layout import explicit_episode
-from movieclaw_api.services.library.units import resolve_units
+from movieclaw_api.services.library.units import DeliveryUnitHint, resolve_units
 from movieclaw_enrich.models import TorrentAttrs
 from movieclaw_matcher.seasons import EpisodeRange, SeasonMapping
 
@@ -502,3 +502,213 @@ def test_missing_ledger_skips_the_guard(tmp_path, monkeypatch, known) -> None:
     _, files = _pack(tmp_path, "Show Pack", ["Show.Chapter.mkv"])
     unit = resolve_units(files, known_seasons=known)[files[0]]
     assert (unit.season, unit.episode) == (4, 9)
+
+
+# ---------------------------------------------------------------------------
+# issue #1374：订阅投递目标单元兜底与冲突/边界守卫
+# ---------------------------------------------------------------------------
+
+
+def test_single_file_bare_episode_falls_back_to_delivery_target(tmp_path) -> None:
+    """issue #1374 主场景：多正片季剧裸 E41 单文件种子，按唯一投递目标 S02E01 落位。"""
+    file = tmp_path / "The.Legend.of.LUOXIAOHEI.2011.E41.WEB-DL.4K.H264.AAC.mp4"
+    file.touch()
+
+    without_delivery = resolve_units([file], entry_name=file.stem, known_seasons={0, 1, 2})[file]
+    assert without_delivery.season is None
+    assert without_delivery.episode == 41
+    assert without_delivery.delivery_fallback_episode is None
+
+    hint = DeliveryUnitHint(group_id="hash41", units=((2, 1),), total_videos=1)
+    resolved = resolve_units(
+        [file],
+        entry_name=file.stem,
+        known_seasons={0, 1, 2},
+        delivery_hint_for=lambda _f: hint,
+    )[file]
+    assert (resolved.season, resolved.episode) == (2, 1)
+    assert resolved.rejected_reason is None
+    assert resolved.delivery_fallback_episode == 41
+
+
+def test_single_regular_season_ledger_sole_unchanged_with_delivery_hint(tmp_path) -> None:
+    """#185 单正片季剧（ledger_sole）行为不变：优先沿用台账唯一季。"""
+    file = tmp_path / "The.Legend.of.LUOXIAOHEI.2011.E41.WEB-DL.4K.H264.AAC.mp4"
+    file.touch()
+    hint = DeliveryUnitHint(group_id="hash41", units=((1, 41),), total_videos=1)
+
+    resolved = resolve_units(
+        [file],
+        entry_name=file.stem,
+        known_seasons={0, 1},
+        delivery_hint_for=lambda _f: hint,
+    )[file]
+    assert (resolved.season, resolved.episode) == (1, 41)
+    assert resolved.delivery_fallback_episode is None
+
+
+def test_explicit_sxxeyy_conflicts_with_single_file_delivery_target(tmp_path) -> None:
+    """显式 SxxEyy 与单文件投递目标冲突时拒绝并说明双方候选，不静默选一个。"""
+    file = tmp_path / "The.Legend.of.LUOXIAOHEI.2011.S01E41.WEB-DL.4K.mp4"
+    file.touch()
+    hint = DeliveryUnitHint(group_id="hash41", units=((2, 1),), total_videos=1)
+
+    resolved = resolve_units(
+        [file],
+        entry_name=file.stem,
+        known_seasons={0, 1, 2},
+        delivery_hint_for=lambda _f: hint,
+    )[file]
+    assert resolved.season is None
+    assert resolved.episode == 41
+    assert resolved.rejected_reason is not None
+    rendered = source_render(resolved.rejected_reason)
+    assert "S01E41" in rendered and "S02E01" in rendered
+
+
+def test_explicit_sxxeyy_matching_delivery_target_passes_without_fallback_note(tmp_path) -> None:
+    file = tmp_path / "The.Legend.of.LUOXIAOHEI.2011.S02E01.WEB-DL.4K.mp4"
+    file.touch()
+    hint = DeliveryUnitHint(group_id="hash41", units=((2, 1),), total_videos=1)
+
+    resolved = resolve_units(
+        [file],
+        entry_name=file.stem,
+        known_seasons={0, 1, 2},
+        delivery_hint_for=lambda _f: hint,
+    )[file]
+    assert (resolved.season, resolved.episode) == (2, 1)
+    assert resolved.rejected_reason is None
+    assert resolved.delivery_fallback_episode is None
+
+
+def test_absolute_mapping_never_overwrites_conflicting_delivery_target(tmp_path) -> None:
+    """绝对集号区间换算与投递目标冲突时拒绝并列出候选，不拿绝对换算覆盖投递目标。"""
+    file = tmp_path / "Show.E41.WEB-DL.mp4"
+    file.touch()
+    mapping = SeasonMapping(
+        episode_ranges=(EpisodeRange(1, 1, 46), EpisodeRange(2, 47, 52)),
+    )
+    hint = DeliveryUnitHint(group_id="hash41", units=((2, 1),), total_videos=1)
+
+    resolved = resolve_units(
+        [file],
+        entry_name=file.stem,
+        known_seasons={0, 1, 2},
+        season_mapping=mapping,
+        delivery_hint_for=lambda _f: hint,
+    )[file]
+    assert resolved.season is None
+    assert resolved.rejected_reason is not None
+    rendered = source_render(resolved.rejected_reason)
+    assert "S01E41" in rendered and "S02E01" in rendered
+
+
+def test_multi_file_pack_falls_back_only_when_every_file_maps_uniquely(tmp_path) -> None:
+    """多集包：每个文件按集号唯一一一对应声明单元时才兜底，绝不按顺序硬套。"""
+    _, exact_files = _pack(tmp_path, "Pack.Exact", ["Show.E01.mp4", "Show.E02.mp4"])
+    exact_hint = DeliveryUnitHint(group_id="pack1", units=((2, 1), (2, 2)), total_videos=2)
+    exact_units = resolve_units(
+        exact_files,
+        entry_name="Pack.Exact",
+        known_seasons={0, 1, 2},
+        delivery_hint_for=lambda _f: exact_hint,
+    )
+    assert [(exact_units[f].season, exact_units[f].episode) for f in exact_files] == [
+        (2, 1),
+        (2, 2),
+    ]
+    assert [exact_units[f].delivery_fallback_episode for f in exact_files] == [1, 2]
+
+    # 连续绝对集号 E41/E42 对不上声明的 (2,1)/(2,2) → 不按顺序硬套，保持无季号报错
+    _, abs_files = _pack(tmp_path, "Pack.Abs", ["Show.E41.mp4", "Show.E42.mp4"])
+    abs_hint = DeliveryUnitHint(group_id="pack2", units=((2, 1), (2, 2)), total_videos=2)
+    abs_units = resolve_units(
+        abs_files,
+        entry_name="Pack.Abs",
+        known_seasons={0, 1, 2},
+        delivery_hint_for=lambda _f: abs_hint,
+    )
+    assert all(
+        abs_units[f].season is None and abs_units[f].rejected_reason is None for f in abs_files
+    )
+
+    # 多出一个对不上的文件 E03 → 不满足「每个文件都能唯一对应」，整包不兜底
+    _, extra_files = _pack(
+        tmp_path, "Pack.Extra", ["Show.E01.mp4", "Show.E02.mp4", "Show.E03.mp4"]
+    )
+    extra_hint = DeliveryUnitHint(group_id="pack3", units=((2, 1), (2, 2)), total_videos=3)
+    extra_units = resolve_units(
+        extra_files,
+        entry_name="Pack.Extra",
+        known_seasons={0, 1, 2},
+        delivery_hint_for=lambda _f: extra_hint,
+    )
+    assert all(extra_units[f].season is None for f in extra_files)
+
+    # 多季包里 E01 同时对应 S01E01 与 S02E01 → 报歧义并列出候选，整包不兜底
+    _, amb_files = _pack(tmp_path, "Pack.Amb", ["Show.E01.mp4", "Show.E02.mp4"])
+    amb_hint = DeliveryUnitHint(
+        group_id="pack4", units=((1, 1), (2, 1), (2, 2)), total_videos=2
+    )
+    amb_units = resolve_units(
+        amb_files,
+        entry_name="Pack.Amb",
+        known_seasons={0, 1, 2},
+        delivery_hint_for=lambda _f: amb_hint,
+    )
+    assert amb_units[amb_files[0]].season is None
+    assert amb_units[amb_files[0]].rejected_reason is not None
+    rendered = source_render(amb_units[amb_files[0]].rejected_reason)
+    assert "S01E01" in rendered and "S02E01" in rendered
+    assert amb_units[amb_files[1]].season is None
+
+
+def test_partial_batch_from_multi_video_torrent_never_pretends_single_file(tmp_path) -> None:
+    """多视频种子的分批就绪文件（批内只有 1 个视频，但 total_videos=2）不得冒充单文件种子。"""
+    file = tmp_path / "Show.E41.mp4"
+    file.touch()
+    hint = DeliveryUnitHint(group_id="pack", units=((2, 1),), total_videos=2)
+
+    resolved = resolve_units(
+        [file],
+        entry_name=file.stem,
+        known_seasons={0, 1, 2},
+        delivery_hint_for=lambda _f: hint,
+    )[file]
+    assert resolved.season is None and resolved.episode == 41
+
+
+def test_frozen_mapping_snapshot_and_multi_file_extra_episode_stay_intact(tmp_path) -> None:
+    """#1233 冻结映射快照与多文件季包附带集均不受单文件冲突校验误伤。"""
+    file = tmp_path / "Absolute.Show.S01E05.mkv"
+    file.touch()
+    refreshed = SeasonMapping(episode_ranges=(EpisodeRange(1, 1, 2), EpisodeRange(2, 3, 6)))
+    frozen = SeasonMapping(
+        episode_ranges=(
+            EpisodeRange(1, 1, 2),
+            EpisodeRange(2, 3, 4),
+            EpisodeRange(3, 5, 6),
+        )
+    )
+    hint = DeliveryUnitHint(group_id="hash-1233", units=((3, 5),), total_videos=1)
+    unit = resolve_units(
+        [file],
+        known_seasons={1, 2, 3},
+        season_mapping=refreshed,
+        season_mapping_for=lambda _f: frozen,
+        delivery_hint_for=lambda _f: hint,
+    )[file]
+    assert (unit.season, unit.episode) == (3, 5)
+    assert unit.rejected_reason is None
+
+    # 多文件季包里的附带集（S01E01 不在 units=((1, 2),)）照常保留文件名季集
+    _, pack_files = _pack(tmp_path, "Show.S01", ["Show.S01E01.mkv", "Show.S01E02.mkv"])
+    pack_hint = DeliveryUnitHint(group_id="pack-extra", units=((1, 2),), total_videos=2)
+    pack_units = resolve_units(
+        pack_files,
+        entry_name="Show.S01",
+        known_seasons={1, 2},
+        delivery_hint_for=lambda _f: pack_hint,
+    )
+    assert [(pack_units[f].season, pack_units[f].episode) for f in pack_files] == [(1, 1), (1, 2)]

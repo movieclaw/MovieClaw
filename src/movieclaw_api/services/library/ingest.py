@@ -240,7 +240,8 @@ _INGEST_COPY_CHUNK_BYTES = 64 * 1024 * 1024
 #     季号按批次仲裁、推断季号过 TMDB 台账守卫。存量因 issue #185 挂起的
 #     「解析不出季号/集号」记录升级后自动补偿重跑
 # v7：纯 E00 下载未实际入库时留在待处理，混合季包仍按占位跳过 E00
-_INGEST_HANDLER_REVISION = "library.ingest.v7"
+# v8：无季号证据且能按 info_hash 唯一对应订阅投递目标单元时按目标单元入库（issue #1374）
+_INGEST_HANDLER_REVISION = "library.ingest.v8"
 
 
 def _ingest_handler_revision() -> str:
@@ -2008,6 +2009,7 @@ async def _ingest_entry(
         item_title=item.title,
         strategy=strategy,
         file_writers=lambda: _entry_file_hashes(entry),
+        media_item_id=item.id,
     )
 
     def rel(file: Path | None) -> str | None:
@@ -2370,6 +2372,11 @@ async def _ingest_entry(
             season_mapping_for=lambda file: delivery.season_mapping(
                 rel(file), item.season_mapping
             ),
+            delivery_hint_for=lambda file: delivery.delivery_unit_hint(
+                rel(file),
+                batch_video_count=len(files),
+                partial_batch=snap.fingerprint.startswith("ready:"),
+            ),
         )
     # 季名/集名：命名模板 {season_name}/{episode_title} 的取值（与整理同一来源）
     season_names, episode_names = (
@@ -2579,6 +2586,25 @@ async def _ingest_entry(
         completed_bytes += file.stat().st_size
         if final is None:
             continue  # 同一内容已在目标（重复处理/增量重扫），静默幂等
+        if kind is not MediaKind.MOVIE:
+            unit = units[file]
+            if unit.delivery_fallback_episode is not None:
+                parsed_label = f"E{unit.delivery_fallback_episode:02d}"
+                target_label = f"S{season:02d}E{episode:02d}"
+                notes.append(
+                    reference(
+                        "library.ingest.deliveryTargetUsed",
+                        name=file.name,
+                        parsed=parsed_label,
+                        target=target_label,
+                    )
+                )
+                logger.info(
+                    "监听导入按投递目标确定季集：「%s」文件名集号 %s → 入库为 %s",
+                    file.name,
+                    parsed_label,
+                    target_label,
+                )
         relative_name = _relative_entry_file(entry, file)
         imported_files.append(file.name if relative_name in {None, "."} else relative_name)
         if staging is not None:

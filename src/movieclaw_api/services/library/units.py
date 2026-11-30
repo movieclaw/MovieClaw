@@ -53,7 +53,19 @@ from movieclaw_matcher.seasons import (
     normalize_unit,
 )
 
-__all__ = ["FileUnit", "resolve_units"]
+__all__ = ["DeliveryUnitHint", "FileUnit", "resolve_units"]
+
+
+@dataclass(frozen=True)
+class DeliveryUnitHint:
+    """订阅投递为某个文件提供的目标单元线索（纯值对象，不依赖数据库）。"""
+
+    # 所属投递组标识（如 info_hash）；同一组的文件来自同一颗种子
+    group_id: str
+    # 该投递声明的目标单元集合（已去重排序），例如 ((2, 1),) 或 ((2, 1), (2, 2))
+    units: tuple[tuple[int, int], ...]
+    # 该种子包含的视频文件总数（由下载器文件清单或整条目快照确定）
+    total_videos: int
 
 
 @dataclass(frozen=True)
@@ -70,6 +82,8 @@ class FileUnit:
     # 季号被台账守卫否决时的原因（文案引用），供上层写进台账 message。缺省 None
     # 表示压根没解出季号（而不是解出了但没通过守卫）——两者对用户是不同的故事
     rejected_reason: dict | None = None
+    # 经订阅投递目标兜底入库时保留文件名原集号（例如 E41 → S02E01），供活动与日志核对
+    delivery_fallback_episode: int | None = None
 
 
 @dataclass
@@ -154,6 +168,10 @@ def _sole(values: Collection[int]) -> int | None:
     return next(iter(unique)) if len(unique) == 1 else None
 
 
+def _format_unit(season: int, episode: int) -> str:
+    return f"S{season:02d}E{episode:02d}"
+
+
 def resolve_units(
     files: Sequence[Path],
     *,
@@ -161,6 +179,7 @@ def resolve_units(
     known_seasons: Collection[int] | None = None,
     season_mapping: SeasonMapping | None = None,
     season_mapping_for: Callable[[Path], SeasonMapping] | None = None,
+    delivery_hint_for: Callable[[Path], DeliveryUnitHint | None] | None = None,
 ) -> dict[Path, FileUnit]:
     """一批文件（同一个包 / 同一个目录）的季集号。
 
@@ -174,6 +193,8 @@ def resolve_units(
         地翻译，翻译后它仍落在真实存在的季里（与"台账不许否决显式声明"不冲突）。
     :param season_mapping_for: 按文件给出投递时冻结的映射；监听目录混有多个单集任务
         时，各文件必须沿用各自任务的快照。未给时统一使用 ``season_mapping``。
+    :param delivery_hint_for: 按文件给出订阅投递的目标单元线索（issue #1374）；
+        缺省表示无订阅上下文（库扫描、手工拖入），行为完全不变。
     :return: 文件路径 → 结论。
     """
     evidence = {file: _file_evidence(file) for file in files}
@@ -241,6 +262,161 @@ def resolve_units(
         return *translated.unit, None, translated.mode
 
     resolved = {file: _unit(file, ev) for file, ev in evidence.items()}
+    fallback_episodes: dict[Path, int] = {}
+
+    if delivery_hint_for is not None:
+        hints = {file: delivery_hint_for(file) for file in files}
+
+        def _mapping_for(file: Path) -> SeasonMapping | None:
+            return season_mapping_for(file) if season_mapping_for is not None else season_mapping
+
+        def _absolute_candidates(file: Path, episode: int) -> list[tuple[int, int]]:
+            mapping = _mapping_for(file)
+            if mapping is None or not mapping.episode_ranges or episode <= 0:
+                return []
+            return [
+                (item.season, episode)
+                for item in mapping.episode_ranges
+                if item.start <= episode <= item.end
+            ]
+
+        # 1. 单视频文件种子含显式/确定季号声明且与投递目标冲突时拒绝并说明原因，不静默选一个。
+        for file, ev in evidence.items():
+            hint = hints.get(file)
+            if hint is None or not hint.units or hint.total_videos != 1:
+                continue
+            season, episode, unit_reason, mode = resolved[file]
+            if (
+                ev.certain_season is None
+                or ev.explicit_pilot
+                or season is None
+                or episode <= 0
+                or unit_reason is not None
+            ):
+                continue
+            if (season, episode) not in hint.units:
+                target_label = " / ".join(_format_unit(s, e) for s, e in hint.units)
+                resolved[file] = (
+                    None,
+                    episode,
+                    reference(
+                        "library.ingest.deliveryUnitConflict",
+                        file_unit=_format_unit(season, episode),
+                        target_unit=target_label,
+                    ),
+                    mode,
+                )
+
+        # 2. 按投递组（info_hash）为无任何季号证据的文件做投递目标兜底：
+        #    - 单视频文件种子且记录仅声明 1 个单元 → 使用该目标单元（不让绝对换算覆盖）
+        #    - 多视频文件种子 → 仅当每个非占位文件都能按集号唯一对应声明单元时才兜底
+        groups: dict[str, list[Path]] = {}
+        group_hints: dict[str, DeliveryUnitHint] = {}
+        for file in files:
+            hint = hints.get(file)
+            if hint is None or not hint.units:
+                continue
+            groups.setdefault(hint.group_id, []).append(file)
+            group_hints[hint.group_id] = hint
+
+        for group_id, group_files in groups.items():
+            hint = group_hints[group_id]
+            eligible = [
+                file
+                for file in group_files
+                if resolved[file][0] is None
+                and resolved[file][2] is None
+                and evidence[file].certain_season is None
+                and evidence[file].model_season is None
+                and not evidence[file].explicit_pilot
+                and resolved[file][1] > 0
+            ]
+            if not eligible:
+                continue
+
+            if hint.total_videos == 1 and len(group_files) == 1:
+                file = eligible[0]
+                parsed_ep = resolved[file][1]
+                if len(hint.units) != 1:
+                    candidates = " / ".join(_format_unit(s, e) for s, e in hint.units)
+                    resolved[file] = (
+                        None,
+                        parsed_ep,
+                        reference("library.ingest.deliveryUnitAmbiguous", candidates=candidates),
+                        None,
+                    )
+                    continue
+                target = hint.units[0]
+                abs_targets = _absolute_candidates(file, parsed_ep)
+                if abs_targets and (len(abs_targets) > 1 or abs_targets[0] != target):
+                    all_candidates = sorted(set(abs_targets) | {target})
+                    candidates = " / ".join(_format_unit(s, e) for s, e in all_candidates)
+                    resolved[file] = (
+                        None,
+                        parsed_ep,
+                        reference("library.ingest.deliveryUnitAmbiguous", candidates=candidates),
+                        None,
+                    )
+                    continue
+                resolved[file] = (target[0], target[1], None, "delivery_target")
+                fallback_episodes[file] = parsed_ep
+                continue
+
+            if len(group_files) != hint.total_videos:
+                continue
+            other_unresolved = [
+                file
+                for file in group_files
+                if file not in eligible
+                and not evidence[file].explicit_pilot
+                and resolved[file][0] is None
+            ]
+            if other_unresolved:
+                continue
+            already_resolved_units = {
+                (resolved[file][0], resolved[file][1])
+                for file in group_files
+                if file not in eligible
+                and not evidence[file].explicit_pilot
+                and resolved[file][0] is not None
+                and resolved[file][1] > 0
+            }
+            proposed: dict[Path, tuple[int, int]] = {}
+            ambiguous: dict[Path, list[tuple[int, int]]] = {}
+            for file in eligible:
+                parsed_ep = resolved[file][1]
+                matches = [
+                    unit
+                    for unit in hint.units
+                    if unit[1] == parsed_ep and unit not in already_resolved_units
+                ]
+                abs_targets = _absolute_candidates(file, parsed_ep)
+                if len(matches) > 1:
+                    ambiguous[file] = sorted(set(matches) | set(abs_targets))
+                elif len(matches) == 1:
+                    target = matches[0]
+                    if abs_targets and (len(abs_targets) > 1 or abs_targets[0] != target):
+                        ambiguous[file] = sorted(set(abs_targets) | {target})
+                    else:
+                        proposed[file] = target
+            for file, cands in ambiguous.items():
+                candidates = " / ".join(_format_unit(s, e) for s, e in cands)
+                resolved[file] = (
+                    None,
+                    resolved[file][1],
+                    reference("library.ingest.deliveryUnitAmbiguous", candidates=candidates),
+                    None,
+                )
+            if (
+                not ambiguous
+                and len(proposed) == len(eligible)
+                and len(set(proposed.values())) == len(proposed)
+            ):
+                for file, target in proposed.items():
+                    parsed_ep = resolved[file][1]
+                    resolved[file] = (target[0], target[1], None, "delivery_target")
+                    fallback_episodes[file] = parsed_ep
+
     units: dict[Path, FileUnit] = {}
     for file, ev in evidence.items():
         season, episode, unit_reason, _mode = resolved[file]
@@ -249,5 +425,6 @@ def resolve_units(
             episode=episode,
             explicit_pilot=ev.explicit_pilot,
             rejected_reason=unit_reason,
+            delivery_fallback_episode=fallback_episodes.get(file),
         )
     return units
