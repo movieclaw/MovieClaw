@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.movieclaw.core.model.generated.CollectionSeriesView
 import io.movieclaw.core.model.generated.EpisodeView
+import io.movieclaw.core.model.generated.LibraryFileView
 import io.movieclaw.core.model.generated.LibraryItemDetailView
 import io.movieclaw.core.model.generated.LibraryItemView
 import io.movieclaw.core.model.generated.PlaybackMarksRequest
@@ -105,10 +106,26 @@ internal class DetailState(
         private set
     /** 在下半截点播的那一集：播完退回详情时首屏改讲它 */
     var playedElsewhere: Pair<Long, Long>? = null
+    /** 用户显式选中的版本文件 id；null 表示未手选，起播交由服务端择优 */
+    var selectedVersionFileId by mutableStateOf<Long?>(null)
+        private set
 
     val isMovie: Boolean get() = detail?.kind != "tv"
     val canPlay: Boolean get() = detail?.let { DetailLogic.canPlay(it, selectedEpisode) } ?: false
     val hasSeasonTabs: Boolean get() = !isMovie && (detail?.seasons?.size ?: 0) > 1
+    /** 当前单元（电影或首屏选中的那一集）的在位文件列表 */
+    val availableFiles: List<LibraryFileView>
+        get() = detail?.let { DetailLogic.availableFiles(it, season, selectedEpisode) }.orEmpty()
+    /** 起播时要锁定的文件 id：仅用户显式选中且仍在当前单元的在位文件列表内时非空 */
+    val pickedVersionFileId: Long?
+        get() = DetailLogic.pickedVersionFileId(selectedVersionFileId, availableFiles)
+    /** 当前显式选中的版本文件 */
+    val pickedVersionFile: LibraryFileView?
+        get() = pickedVersionFileId?.let { id -> availableFiles.firstOrNull { it.id == id } }
+
+    fun selectVersion(fileId: Long?) {
+        selectedVersionFileId = fileId
+    }
 
     /** 续播点按「哪一集」取：换了首屏那一集就重拉 */
     val unitKey: String
@@ -190,19 +207,24 @@ internal class DetailState(
      */
     suspend fun loadEpisodes(number: Long, keepSelection: Boolean, preferred: Long? = null) {
         val result = attempt { api.libraryItemsListEpisodes(libraryId, itemId, number) } ?: return
+        val prevSeason = season
+        val prevEpisode = selectedEpisode?.episodeNumber
         val anchorMoved = season == number && anchorMoved(stageResume, result.resumeEpisode)
         season = number
         episodes = result.episodes
         stageResume = result.resumeEpisode
         stageSchedule = result.airSchedule
         val current = selectedEpisode
-        if (keepSelection && current != null && !anchorMoved) {
-            result.episodes.firstOrNull { it.episodeNumber == current.episodeNumber }?.let {
-                selectedEpisode = it
-                return
-            }
+        val next = if (keepSelection && current != null && !anchorMoved) {
+            result.episodes.firstOrNull { it.episodeNumber == current.episodeNumber }
+                ?: DetailLogic.chooseEpisode(result.episodes, preferred, result.resumeEpisode)
+        } else {
+            DetailLogic.chooseEpisode(result.episodes, preferred.takeUnless { anchorMoved }, result.resumeEpisode)
         }
-        selectedEpisode = DetailLogic.chooseEpisode(result.episodes, preferred.takeUnless { anchorMoved }, result.resumeEpisode)
+        selectedEpisode = next
+        if (season != prevSeason || next?.episodeNumber != prevEpisode) {
+            selectedVersionFileId = null
+        }
     }
 
     /** 同一季重读后服务端锚点换了一集（长季短季都算） */
