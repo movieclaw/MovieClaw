@@ -17,7 +17,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -74,10 +74,19 @@ class _Origin:
 _TARGET: dict[str, str] = {}
 
 
-@pytest.fixture(scope="module")
+# 让服务端先在自己的循环里关池，再运行使用独立循环的测试。
+@pytest.fixture
 def server() -> Iterator[str]:
     """一个真 uvicorn：ASGI 消息层面的断言看不出 uvicorn 补的 Content-Length 检查。"""
-    app = FastAPI()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            await streaming.aclose_relay_clients()
+
+    app = FastAPI(lifespan=lifespan)
 
     @app.get("/relay")
     async def relay() -> RemoteRelayResponse:
@@ -220,9 +229,12 @@ def test_asgi_level_503_shape():
             await asyncio.Event().wait()
             return {"type": "http.disconnect"}
 
-        await RemoteRelayResponse(f"http://127.0.0.1:{_free_port()}/v")(
-            {"type": "http", "method": "GET"}, receive, send
-        )
+        try:
+            await RemoteRelayResponse(f"http://127.0.0.1:{_free_port()}/v")(
+                {"type": "http", "method": "GET"}, receive, send
+            )
+        finally:
+            await streaming.aclose_relay_clients()
         start = messages[0]
         assert start["type"] == "http.response.start" and start["status"] == 503
         headers = {name.decode(): value.decode() for name, value in start["headers"]}

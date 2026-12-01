@@ -340,13 +340,15 @@ def test_lan_redirect_to_a_non_http_scheme_is_not_handed_to_the_player(client, t
     assert resp.status_code != 302 and "ftp://" not in resp.headers.get("location", "")
 
 
-def test_lan_302_service_down_falls_back_to_relay_and_reports_bad_gateway(client, tmp_path):
+def test_lan_302_service_down_falls_back_to_relay_and_reports_unavailable(client, tmp_path):
     resp = _play(
         client,
         tmp_path,
         "http://127.0.0.1:9/mp/api/v1/plugin/P115StrmHelper/redirect_url?pickcode=x",
     )
-    assert resp.status_code == 502
+    assert resp.status_code == 503
+    assert resp.headers["retry-after"] == "2"
+    assert resp.json()["code"] == "UPSTREAM_UNAVAILABLE"
 
 
 # ---------------------------------------------------------------------------
