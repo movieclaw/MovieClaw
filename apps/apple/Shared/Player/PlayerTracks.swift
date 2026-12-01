@@ -157,6 +157,21 @@ struct SubtitleTracks: Equatable {
         return true
     }
 
+    /// 本机副本后台补齐外挂字幕后刷新当前播放会话的字幕菜单（#1358）：
+    /// 保留引擎/清单里已有的内封轨（`embedded:*`），仅按本机最新 `playback.json` 更新非内封项（内封在前、外挂在后）。
+    /// 返回菜单是否发生变化。
+    mutating func replaceExternalSubtitles(_ plans: [API.SubtitlePlanView], urls: [String]) -> Bool {
+        let incoming = Self.plan(plans, urls: urls)
+        let embeddedOptions = options.filter { $0.embeddedIndex != nil }.sorted { ($0.embeddedIndex ?? 0) < ($1.embeddedIndex ?? 0) }
+        let embeddedUnavailable = unavailable.filter { $0.ref.hasPrefix("embedded:") }
+        let nextOptions = embeddedOptions + incoming.options.filter { $0.embeddedIndex == nil }
+        let nextUnavailable = embeddedUnavailable + incoming.unavailable.filter { !$0.ref.hasPrefix("embedded:") }
+        guard nextOptions != options || nextUnavailable != unavailable else { return false }
+        options = nextOptions
+        unavailable = nextUnavailable
+        return true
+    }
+
     /// 引擎解不了的字幕（FFmpeg 没编进这些解码器，引擎报的是编码描述名）
     private static let undecodableReasons = [
         "arib_caption": String(localized: .playerSubtitlesAribUnavailable),
