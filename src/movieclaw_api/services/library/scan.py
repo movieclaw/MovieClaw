@@ -1684,7 +1684,11 @@ async def _scan(
                 # 身份对账：识别器升级后（版本戳落后）重走识别链复核——
                 # 人工认领的身份永不复核；结论不一致只写建议不改身份。
                 # 本地来源的库没有识别链可复核
-                if profile.scraped and _review_due(existing):
+                if (
+                    profile.scraped
+                    and existing.state == FileState.IN_PLACE
+                    and _review_due(existing)
+                ):
                     try:
                         await _review_identity(
                             session,

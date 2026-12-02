@@ -82,6 +82,8 @@ async def dispatch(
     source: str,
     upgrade_rows: list[WantedItem] | None = None,
     upgrade_labels: tuple[str, str] | None = None,
+    upgrade_relation: str | None = None,
+    upgraded_rows: list[WantedItem] | None = None,
     manual: bool = False,
     match: IdentityMatch | None = None,
     shadow_notes: dict | None = None,
@@ -122,6 +124,16 @@ async def dispatch(
         # 洗版没有工单认领这道 DB 防线（不改 status），用投递前复查兜住
         # 被动匹配与搜索 worker 的并发窗口：单元已有在途洗版 attempt 即剔除
         upgrade_rows = await _filter_upgrade_in_flight(session, subscription, upgrade_rows)
+    strictly_upgraded: list[WantedItem] = []
+    non_upgraded: list[WantedItem] = []
+    if upgrade_rows and upgrade_relation == "partial":
+        upgraded_ids = {w.id for w in (upgraded_rows or [])}
+        strictly_upgraded = [w for w in upgrade_rows if w.id in upgraded_ids]
+        non_upgraded = [w for w in upgrade_rows if w.id not in upgraded_ids]
+        if not non_upgraded:
+            upgrade_relation = None
+        elif not strictly_upgraded:
+            upgrade_relation = "notHigher"
     intent = submission_intent
     if subscription.selection_mode == "smart":
         from movieclaw_api.services.subscription.smart_submission import claim_intent
@@ -675,23 +687,52 @@ async def dispatch(
             "activity.subscription.trialSubmitted", units=units_ref, title=candidate.title[:60]
         )
     else:
+        label_ref = (
+            reference(
+                "activity.subscription.upgradeLabel",
+                new=upgrade_labels[1],
+                old=upgrade_labels[0],
+            )
+            if upgrade_labels
+            else spec_ref
+        )
         if upgrade_rows and not claimed:
-            activity_type = ActivityType.UPGRADE_GRABBED
-            head = [
-                reference(
-                    "activity.subscription.upgradeGrabbed",
-                    units=units_ref,
-                    site=candidate.site_id,
-                    title=candidate.title[:60],
-                    label=reference(
-                        "activity.subscription.upgradeLabel",
-                        new=upgrade_labels[1],
-                        old=upgrade_labels[0],
+            if upgrade_relation is None:
+                activity_type = ActivityType.UPGRADE_GRABBED
+                head = [
+                    reference(
+                        "activity.subscription.upgradeGrabbed",
+                        units=units_ref,
+                        site=candidate.site_id,
+                        title=candidate.title[:60],
+                        label=label_ref,
                     )
-                    if upgrade_labels
-                    else spec_ref,
-                )
-            ]
+                ]
+            elif upgrade_relation == "partial":
+                activity_type = ActivityType.GRABBED
+                head = [
+                    reference(
+                        "activity.subscription.manualPartialUpgradeGrabbed",
+                        units=units_ref,
+                        site=candidate.site_id,
+                        title=candidate.title[:60],
+                        label=label_ref,
+                        upgradeUnits=units_reference(strictly_upgraded),
+                        otherUnits=units_reference(non_upgraded),
+                    )
+                ]
+            else:
+                activity_type = ActivityType.GRABBED
+                head = [
+                    reference(
+                        "activity.subscription.manualVersionGrabbed",
+                        units=units_ref,
+                        relation=upgrade_relation,
+                        site=candidate.site_id,
+                        title=candidate.title[:60],
+                        label=label_ref,
+                    )
+                ]
         else:
             activity_type = ActivityType.GRABBED
             head = [
@@ -703,11 +744,16 @@ async def dispatch(
                     spec=spec_ref,
                 )
             ]
-            if upgrade_rows:
+            actual_upgrades = (
+                upgrade_rows
+                if upgrade_relation is None
+                else (strictly_upgraded if upgrade_relation == "partial" else [])
+            )
+            if actual_upgrades:
                 head.append(
                     reference(
                         "activity.subscription.grabbedUpgradeUnits",
-                        units=units_reference(upgrade_rows),
+                        units=units_reference(actual_upgrades),
                     )
                 )
         message = reference(
@@ -745,7 +791,7 @@ async def dispatch(
             info_hash=submitted_info_hash,
             resolution=candidate.attrs.resolution,
             spec=spec_text,
-            upgrade=bool(upgrade_rows and not claimed),
+            upgrade=bool(upgrade_rows and not claimed and upgrade_relation is None),
             actor_member_id=actor_member_id,
         )
     await repo.add_activity(
@@ -770,6 +816,7 @@ async def dispatch(
                 "save_path": decision.entry_dir,
                 "staging_path": staging,
                 "dispatch_dir": dispatch_dir,
+                **({"upgrade_relation": upgrade_relation} if upgrade_relation else {}),
                 **({"skipped_files": skipped_files} if skipped_files else {}),
                 **({"shadow": shadow_notes} if shadow_notes else {}),
             },

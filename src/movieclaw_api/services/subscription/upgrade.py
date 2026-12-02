@@ -929,10 +929,14 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
             # 「保留共存」（upgrade_keep_old，收藏家模式）：旧版本不进回收站，
             # 多版本并存——升级本身（基线/关联/活动）照常
             kept_in_place = 0
+            remaining_others = 0
+            removed_old = False
+            vacated_paths: set[str] = set()
             if not spec.upgrade_keep_old:
                 for file in unit_files:
                     if file.id == best_file.id:
                         continue
+                    old_path = file.file_path
                     outcome = await recycle_file(
                         session,
                         file,
@@ -946,11 +950,24 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
                     )
                     if outcome == "already_gone":
                         await session.delete(file)  # 文件早没了：行删掉与磁盘一致
+                        removed_old = True
                     elif outcome == "moved_to_trash":
                         trash_paths.append(file.file_path)
+                        vacated_paths.add(old_path)
+                        removed_old = True
                     elif outcome == "kept_in_place":
                         kept_in_place += 1  # 移动失败降级：原地待回收，照常倒计时
+                        remaining_others += 1
+                    else:
+                        remaining_others += 1
             await session.commit()
+            if not spec.upgrade_keep_old and removed_old and remaining_others == 0:
+                from movieclaw_api.services.library.organize import reclaim_canonical_name
+
+                if await reclaim_canonical_name(
+                    session, best_file, item=item, vacated_paths=vacated_paths
+                ):
+                    await session.commit()
             if item is not None:
                 # 「洗版完成」随下面这条动态一起提交（domain-events.md §8）：通知按订阅合并成一条
                 from movieclaw_api.services.subscription.events import publish_upgraded

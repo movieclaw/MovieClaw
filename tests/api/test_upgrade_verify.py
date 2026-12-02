@@ -880,3 +880,495 @@ async def test_codec_only_upgrade_is_confirmed_not_refuted(db, tmp_path):
         ).scalar_one()
         assert attempt.status == DownloadAttemptStatus.IMPORTED
     assert new_file.exists()  # 新文件没有被当成证伪扔进回收站
+
+
+# ---------------------------------------------------------------------------
+# Issue #1371：洗版确认后退让名安全改回主名（含附属文件）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_upgrade_reclaims_canonical_name_with_sidecars_and_idempotent_ingest(db, tmp_path):
+    """完整端到端洗版路径：旧版占基础主名 → 新版经 _transfer 落退让名 `` - 2160p`` →
+    洗版确认将旧版送进回收站后，最佳版本连同 NFO/缩略图/字幕/trickplay 一起安全改回
+    基础主名，台账同步更新，重复入库幂等跳过，存量整理识别为已规范。"""
+    from movieclaw_api.services.library.ingest import _resolve_transfer_target, _transfer
+    from movieclaw_api.services.library.organize import build_organize_plan
+    from movieclaw_db.models import Library
+
+    root = tmp_path / "tv"
+    season_dir = root / "罗小黑战记 (2011)" / "Season 01"
+    season_dir.mkdir(parents=True)
+    base_target = season_dir / "罗小黑战记 (2011) - S01E01.mkv"
+    _write_seeded(base_target, b"old-1080p-bytes")
+    # 旧版附属文件：回收时应随旧版一起进回收站，空出主名附属位置
+    (season_dir / "罗小黑战记 (2011) - S01E01.nfo").write_text("old-nfo", encoding="utf-8")
+    (season_dir / "罗小黑战记 (2011) - S01E01-thumb.jpg").write_bytes(b"old-thumb")
+    (season_dir / "罗小黑战记 (2011) - S01E01.zh.srt").write_text("old-srt", encoding="utf-8")
+
+    # 模拟下载源并通过真实入库搬运 _transfer 落位：因基础名被旧版占用，退让到 " - 2160p"
+    dl_dir = tmp_path / "downloads"
+    dl_dir.mkdir()
+    incoming_src = dl_dir / "LUOXIAOHEI.S01E01.2160p.WEB-DL.mkv"
+    incoming_src.write_bytes(b"new-2160p-bytes-much-better")
+    fallback_file = _transfer(incoming_src, base_target, "hardlink", "2160p")
+    assert fallback_file == season_dir / "罗小黑战记 (2011) - S01E01 - 2160p.mkv"
+    # 新版附属文件（NFO / 剧照 / 字幕 / trickplay）
+    (season_dir / "罗小黑战记 (2011) - S01E01 - 2160p.nfo").write_text("new-nfo", encoding="utf-8")
+    (season_dir / "罗小黑战记 (2011) - S01E01 - 2160p-thumb.jpg").write_bytes(b"new-thumb")
+    (season_dir / "罗小黑战记 (2011) - S01E01 - 2160p.zh.srt").write_text(
+        "new-srt", encoding="utf-8"
+    )
+    (season_dir / "罗小黑战记 (2011) - S01E01 - 2160p-320-10.bif").write_bytes(b"new-bif")
+
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="剧集库", kind="tv", root_paths=[str(root)]
+        )
+        item = MediaItem(
+            kind="tv",
+            tmdb_id=407,
+            title="罗小黑战记",
+            original_title="罗小黑战记",
+            year=2011,
+            aliases=["The Legend of LUOXIAOHEI"],
+        )
+        rule_set = RuleSet(
+            name="4K洗版",
+            spec={"upgrade_source": "web-dl", "resolutions": ["2160p", "1080p"]},
+        )
+        session.add_all([item, rule_set])
+        await session.commit()
+        await session.refresh(item)
+        await session.refresh(rule_set)
+        sub = Subscription(
+            media_item_id=item.id, kind="tv", rule_set_id=rule_set.id, library_id=library.id
+        )
+        session.add(sub)
+        await session.commit()
+        await session.refresh(sub)
+        wanted = WantedItem(
+            subscription_id=sub.id,
+            media_item_id=item.id,
+            season_number=1,
+            episode_number=1,
+            status=WantedStatus.IMPORTED,
+            quality=_WEBDL,
+            info_hash="old1",
+            imported_at=utcnow(),
+        )
+        old_row = LibraryFile(
+            library_id=library.id,
+            media_item_id=item.id,
+            season_number=1,
+            episode_number=1,
+            file_path=str(base_target),
+            size_bytes=base_target.stat().st_size,
+            source=FileSource.SCANNED,
+            resolution="1080p",
+            media_source="WEB-DL",
+            bit_rate=5_000_000,
+        )
+        new_row = LibraryFile(
+            library_id=library.id,
+            media_item_id=item.id,
+            season_number=1,
+            episode_number=1,
+            file_path=str(fallback_file),
+            size_bytes=fallback_file.stat().st_size,
+            source=FileSource.IMPORTED,
+            site_id="mteam",
+            torrent_id="up2160",
+            resolution="2160p",
+            media_source="WEB-DL",
+            bit_rate=20_000_000,
+            release_name=incoming_src.stem,
+        )
+        attempt = SubscriptionDownloadAttempt(
+            subscription_id=sub.id,
+            info_hash="new2160",
+            site_id="mteam",
+            torrent_id="up2160",
+            units=[[1, 1]],
+            quality={"resolution": "2160p", "media_source": "WEB-DL"},
+            purpose="upgrade",
+            status=DownloadAttemptStatus.COMPLETED,
+            last_progress_at=utcnow(),
+        )
+        session.add_all([wanted, old_row, new_row, attempt])
+        await session.commit()
+        await session.refresh(new_row)
+        library_id, item_id, new_row_id, old_row_id = library.id, item.id, new_row.id, old_row.id
+
+    async with db.session() as session:
+        await close_fulfilled_wanted(session, item_id)
+        updated_new = await session.get(LibraryFile, new_row_id)
+        updated_old = await session.get(LibraryFile, old_row_id)
+        assert updated_old is not None and updated_old.state == FileState.TRASHED
+        assert updated_new is not None and updated_new.state == FileState.IN_PLACE
+        assert updated_new.file_path == str(base_target)
+        # 整理器确认已规范（零待改名）
+        lib = await session.get(Library, library_id)
+        plan = await build_organize_plan(session, lib)
+        assert plan.already_ok == 1 and plan.renames == []
+
+    # 磁盘验证：主文件与全部附属文件均已安全改回基础主名，退让名与旧附属均不在原地
+    assert base_target.read_bytes() == b"new-2160p-bytes-much-better"
+    assert not fallback_file.exists()
+    assert (season_dir / "罗小黑战记 (2011) - S01E01.nfo").read_text(encoding="utf-8") == "new-nfo"
+    assert (season_dir / "罗小黑战记 (2011) - S01E01-thumb.jpg").read_bytes() == b"new-thumb"
+    assert (
+        (season_dir / "罗小黑战记 (2011) - S01E01.zh.srt").read_text(encoding="utf-8") == "new-srt"
+    )
+    assert (season_dir / "罗小黑战记 (2011) - S01E01-320-10.bif").read_bytes() == b"new-bif"
+    assert not (season_dir / "罗小黑战记 (2011) - S01E01 - 2160p.nfo").exists()
+    assert not (season_dir / "罗小黑战记 (2011) - S01E01 - 2160p-thumb.jpg").exists()
+    assert not (season_dir / "罗小黑战记 (2011) - S01E01 - 2160p.zh.srt").exists()
+    assert not (season_dir / "罗小黑战记 (2011) - S01E01 - 2160p-320-10.bif").exists()
+    # 同内容再次走入库目标计算：识别已在基础主名，幂等返回 None 不重复复制
+    assert _resolve_transfer_target(incoming_src, base_target, "2160p") is None
+
+
+@pytest.mark.asyncio
+async def test_upgrade_movie_reclaims_canonical_name(db, tmp_path):
+    """电影洗版确认后同样把退让名（`` - 2160p``）改回电影主名。"""
+    root = tmp_path / "movies"
+    entry_dir = root / "九门 (2025)"
+    entry_dir.mkdir(parents=True)
+    old_file = entry_dir / "九门 (2025).mkv"
+    new_file = entry_dir / "九门 (2025) - 2160p.mkv"
+    _write_seeded(old_file, b"old-1080p")
+    _write_seeded(new_file, b"new-2160p")
+    (entry_dir / "九门 (2025) - 2160p.nfo").write_text("movie-nfo", encoding="utf-8")
+
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="电影库", kind="movie", root_paths=[str(root)]
+        )
+        item = MediaItem(
+            kind="movie", tmdb_id=501, title="九门", original_title="Nine Gates", year=2025
+        )
+        rule_set = RuleSet(name="洗版", spec={"upgrade_source": "remux"})
+        session.add_all([item, rule_set])
+        await session.commit()
+        await session.refresh(item)
+        await session.refresh(rule_set)
+        sub = Subscription(
+            media_item_id=item.id, kind="movie", rule_set_id=rule_set.id, library_id=library.id
+        )
+        session.add(sub)
+        await session.commit()
+        await session.refresh(sub)
+        wanted = WantedItem(
+            subscription_id=sub.id,
+            media_item_id=item.id,
+            season_number=0,
+            episode_number=0,
+            status=WantedStatus.IMPORTED,
+            quality=_WEBDL,
+            info_hash="old1",
+            imported_at=utcnow(),
+        )
+        old_row = LibraryFile(
+            library_id=library.id,
+            media_item_id=item.id,
+            season_number=0,
+            episode_number=0,
+            file_path=str(old_file),
+            size_bytes=9,
+            source=FileSource.IMPORTED,
+            resolution="1080p",
+            media_source="WEB-DL",
+        )
+        new_row = LibraryFile(
+            library_id=library.id,
+            media_item_id=item.id,
+            season_number=0,
+            episode_number=0,
+            file_path=str(new_file),
+            size_bytes=9,
+            source=FileSource.IMPORTED,
+            resolution="2160p",
+            media_source="WEB-DL",
+            bit_rate=25_000_000,
+        )
+        session.add_all([wanted, old_row, new_row])
+        await session.commit()
+        await session.refresh(new_row)
+        item_id, new_row_id = item.id, new_row.id
+
+    async with db.session() as session:
+        await close_fulfilled_wanted(session, item_id)
+        refreshed = await session.get(LibraryFile, new_row_id)
+        assert refreshed is not None and refreshed.file_path == str(old_file)
+
+    assert old_file.read_bytes() == b"new-2160p"
+    assert not new_file.exists()
+    assert (entry_dir / "九门 (2025).nfo").read_text(encoding="utf-8") == "movie-nfo"
+
+
+@pytest.mark.asyncio
+async def test_upgrade_keep_old_and_custom_template_do_not_strip_suffix(db, tmp_path):
+    """边界保护：
+    1. 保留共存（upgrade_keep_old=True）时不改名；
+    2. 库命名模板本身含 `` - {resolution}`` 时不误剥后缀；
+    3. 非版本标签的自定义后缀（如 `` - 导演剪辑版``）不误改名。
+    """
+    from movieclaw_api.services.library.organize import reclaim_canonical_name
+
+    # 场景 1：保留共存模式，旧版还在位，退让名原样保留
+    root1 = tmp_path / "tv_keep"
+    season1 = root1 / "保留剧 (2024)" / "Season 01"
+    season1.mkdir(parents=True)
+    old1 = season1 / "保留剧 (2024) - S01E01.mkv"
+    new1 = season1 / "保留剧 (2024) - S01E01 - 2160p.mkv"
+    _write_seeded(old1, b"old")
+    _write_seeded(new1, b"new")
+
+    async with db.session() as session:
+        lib1 = await LibraryRepository(session).create(
+            name="共存剧集库", kind="tv", root_paths=[str(root1)]
+        )
+        item1 = MediaItem(
+            kind="tv", tmdb_id=601, title="保留剧", original_title="KeepShow", year=2024
+        )
+        rule1 = RuleSet(name="共存", spec={"upgrade_source": "remux", "upgrade_keep_old": True})
+        session.add_all([item1, rule1])
+        await session.commit()
+        await session.refresh(item1)
+        await session.refresh(rule1)
+        sub1 = Subscription(
+            media_item_id=item1.id, kind="tv", rule_set_id=rule1.id, library_id=lib1.id
+        )
+        session.add(sub1)
+        await session.commit()
+        await session.refresh(sub1)
+        session.add_all(
+            [
+                WantedItem(
+                    subscription_id=sub1.id,
+                    media_item_id=item1.id,
+                    season_number=1,
+                    episode_number=1,
+                    status=WantedStatus.IMPORTED,
+                    quality=_WEBDL,
+                    info_hash="h1",
+                    imported_at=utcnow(),
+                ),
+                LibraryFile(
+                    library_id=lib1.id,
+                    media_item_id=item1.id,
+                    season_number=1,
+                    episode_number=1,
+                    file_path=str(old1),
+                    size_bytes=3,
+                    source=FileSource.IMPORTED,
+                    resolution="1080p",
+                    media_source="WEB-DL",
+                ),
+                LibraryFile(
+                    library_id=lib1.id,
+                    media_item_id=item1.id,
+                    season_number=1,
+                    episode_number=1,
+                    file_path=str(new1),
+                    size_bytes=3,
+                    source=FileSource.IMPORTED,
+                    resolution="2160p",
+                    media_source="WEB-DL",
+                ),
+            ]
+        )
+        await session.commit()
+        await close_fulfilled_wanted(session, item1.id)
+    assert old1.exists() and new1.exists()
+
+    # 场景 2：库模板本身以 " - {resolution}" 结尾 → 已经是主名，不剥离
+    root2 = tmp_path / "movies_tpl"
+    entry2 = root2 / "模板片 (2024)"
+    entry2.mkdir(parents=True)
+    tpl_file = entry2 / "模板片 (2024) - 2160p.mkv"
+    tpl_file.write_bytes(b"tpl")
+    # 场景 3：非版本标签后缀（如 " - 导演剪辑版"）→ 不误改名
+    custom_file = entry2 / "自定义片 (2024) - 导演剪辑版.mkv"
+    custom_dir = root2 / "自定义片 (2024)"
+    custom_dir.mkdir(parents=True)
+    custom_file = custom_dir / "自定义片 (2024) - 导演剪辑版.mkv"
+    custom_file.write_bytes(b"custom")
+
+    async with db.session() as session:
+        lib2 = await LibraryRepository(session).create(
+            name="模板电影库", kind="movie", root_paths=[str(root2)]
+        )
+        lib2.scrape_overrides = {"naming_movie_file": "{title} ({year}) - {resolution}"}
+        lib3 = await LibraryRepository(session).create(
+            name="默认电影库", kind="movie", root_paths=[str(root2)]
+        )
+        item2 = MediaItem(
+            kind="movie", tmdb_id=602, title="模板片", original_title="Tpl", year=2024
+        )
+        item3 = MediaItem(
+            kind="movie", tmdb_id=603, title="自定义片", original_title="Cust", year=2024
+        )
+        session.add_all([lib2, item2, item3])
+        await session.commit()
+        await session.refresh(item2)
+        await session.refresh(item3)
+        row2 = LibraryFile(
+            library_id=lib2.id,
+            media_item_id=item2.id,
+            file_path=str(tpl_file),
+            size_bytes=3,
+            source=FileSource.IMPORTED,
+            resolution="2160p",
+        )
+        row3 = LibraryFile(
+            library_id=lib3.id,
+            media_item_id=item3.id,
+            file_path=str(custom_file),
+            size_bytes=6,
+            source=FileSource.SCANNED,
+            resolution="2160p",
+        )
+        session.add_all([row2, row3])
+        await session.commit()
+        await session.refresh(row2)
+        await session.refresh(row3)
+        assert await reclaim_canonical_name(session, row2, item=item2) is None
+        assert await reclaim_canonical_name(session, row3, item=item3) is None
+    assert tpl_file.exists() and custom_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_upgrade_reclaim_skips_when_base_path_occupied_in_ledger(db, tmp_path):
+    """目标主名在台账里仍被其他行（如 missing 行）占用时，跳过改名，
+    不报唯一键冲突、不阻断洗版确认。"""
+    root = tmp_path / "movies_occ"
+    entry = root / "占位片 (2024)"
+    entry.mkdir(parents=True)
+    old_file = entry / "占位片 (2024) - 1080p.mkv"
+    new_file = entry / "占位片 (2024) - 2160p.mkv"
+    base_path = entry / "占位片 (2024).mkv"
+    _write_seeded(old_file, b"old")
+    _write_seeded(new_file, b"new")
+
+    async with db.session() as session:
+        lib = await LibraryRepository(session).create(
+            name="电影库-占位", kind="movie", root_paths=[str(root)]
+        )
+        item = MediaItem(
+            kind="movie", tmdb_id=604, title="占位片", original_title="Occ", year=2024
+        )
+        rule = RuleSet(name="洗版", spec={"upgrade_source": "remux"})
+        session.add_all([item, rule])
+        await session.commit()
+        await session.refresh(item)
+        await session.refresh(rule)
+        sub = Subscription(
+            media_item_id=item.id, kind="movie", rule_set_id=rule.id, library_id=lib.id
+        )
+        session.add(sub)
+        await session.commit()
+        await session.refresh(sub)
+        missing_row = LibraryFile(
+            library_id=lib.id,
+            media_item_id=item.id,
+            file_path=str(base_path),
+            size_bytes=1,
+            source=FileSource.SCANNED,
+            state=FileState.MISSING,
+            missing_since=utcnow(),
+        )
+        old_row = LibraryFile(
+            library_id=lib.id,
+            media_item_id=item.id,
+            file_path=str(old_file),
+            size_bytes=3,
+            source=FileSource.IMPORTED,
+            resolution="1080p",
+            media_source="WEB-DL",
+        )
+        new_row = LibraryFile(
+            library_id=lib.id,
+            media_item_id=item.id,
+            file_path=str(new_file),
+            size_bytes=3,
+            source=FileSource.IMPORTED,
+            resolution="2160p",
+            media_source="WEB-DL",
+        )
+        wanted = WantedItem(
+            subscription_id=sub.id,
+            media_item_id=item.id,
+            season_number=0,
+            episode_number=0,
+            status=WantedStatus.IMPORTED,
+            quality=_WEBDL,
+            info_hash="old1",
+            imported_at=utcnow(),
+        )
+        session.add_all([missing_row, old_row, new_row, wanted])
+        await session.commit()
+        await session.refresh(new_row)
+        item_id, new_row_id, wanted_id = item.id, new_row.id, wanted.id
+
+    async with db.session() as session:
+        await close_fulfilled_wanted(session, item_id)
+        assert (await session.get(WantedItem, wanted_id)).quality["resolution"] == "2160p"
+        assert (await session.get(LibraryFile, new_row_id)).file_path == str(new_file)
+    assert not old_file.exists() and new_file.exists() and not base_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_upgrade_reclaim_during_scan_only_reclaims_vacated_path(db, tmp_path):
+    """扫描进行中触发洗版时：只认本轮刚腾空的主名路径（保证该路径在 scan seen_paths 内），
+    不盲改到扫描未遍历过的新路径以避免收尾误标 missing。"""
+    import movieclaw_api.services.library.scan as scan_mod
+    from movieclaw_api.services.library.organize import reclaim_canonical_name
+
+    root = tmp_path / "movies_scan"
+    entry = root / "扫描片 (2024)"
+    entry.mkdir(parents=True)
+    base = entry / "扫描片 (2024).mkv"
+    fallback = entry / "扫描片 (2024) - 2160p.mkv"
+    fallback.write_bytes(b"4k")
+
+    async with db.session() as session:
+        lib = await LibraryRepository(session).create(
+            name="电影库-扫描中", kind="movie", root_paths=[str(root)]
+        )
+        item = MediaItem(
+            kind="movie", tmdb_id=605, title="扫描片", original_title="Scan", year=2024
+        )
+        session.add(item)
+        await session.commit()
+        await session.refresh(item)
+        row = LibraryFile(
+            library_id=lib.id,
+            media_item_id=item.id,
+            file_path=str(fallback),
+            size_bytes=2,
+            source=FileSource.IMPORTED,
+            resolution="2160p",
+        )
+        session.add(row)
+        await session.commit()
+        await session.refresh(row)
+
+        scan_mod._scan_tasks.try_start(
+            lib.id, scan_mod.ScanState(phase=scan_mod.ScanPhase.INGESTING)
+        )
+        try:
+            # 未在 vacated_paths 中：扫描进行中不改名
+            assert (
+                await reclaim_canonical_name(session, row, item=item, vacated_paths=set()) is None
+            )
+            assert fallback.exists() and not base.exists()
+            # 在 vacated_paths 中：允许安全改回主名
+            reclaimed = await reclaim_canonical_name(
+                session, row, item=item, vacated_paths={str(base)}
+            )
+            assert reclaimed == str(base)
+        finally:
+            scan_mod._scan_tasks.finish(lib.id)
+    assert base.read_bytes() == b"4k" and not fallback.exists()

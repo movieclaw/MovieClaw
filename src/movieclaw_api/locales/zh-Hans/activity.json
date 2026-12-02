@@ -105,6 +105,8 @@
     "dispatched": "{parts}{dryRun, select, yes {——模拟投递，未真实提交下载器} other {}}",
     "trialSubmitted": "已提交同品质替代源验证{units}：{title}；确认新源有进度后再切换",
     "upgradeGrabbed": "{units}发现更高版本，已提交洗版下载：来自 {site} 的「{title}」（{label}）",
+    "manualVersionGrabbed": "已手动投递{units}（{relation, select, same {与当前同档，非升级} lower {低于当前版本，非升级} notHigher {未高于当前版本，非升级} other {无法证明更高，待入库实测比对}}）：来自 {site} 的「{title}」（{label}）；入库后若未能证明更优将共存保留",
+    "manualPartialUpgradeGrabbed": "已手动投递{units}：来自 {site} 的「{title}」（{label}）；仅 {upgradeUnits}高于当前版本，其余 {otherUnits}非升级（入库后若未能证明更优将共存保留）",
     "upgradeLabel": "{new}（当前 {old}）",
     "grabbed": "已投递{units}：来自 {site} 的「{title}」（{spec}）",
     "grabbedUpgradeUnits": "其中 {units}为洗版",

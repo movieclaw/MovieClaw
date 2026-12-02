@@ -3258,8 +3258,9 @@ async def test_upgrade_delivery_follows_rule_set_ladder_not_neutral(db, tmp_path
         _fixed_rule(watch, library_id=library_id), library, execute_inline=True
     )
 
-    # 预检放行：1080p 文件落成版本名进库，不再是「无需整理」
-    assert (season_dir / "测试剧集 (2024) - S01E01 - 1080p.mkv").exists()
+    # 预检放行：1080p 文件先按退让名进库，洗版确认送走旧 2160p 后安全改回基础主名
+    assert existing.exists() and existing.read_bytes() == b"upgrade-1080p"
+    assert not (season_dir / "测试剧集 (2024) - S01E01 - 1080p.mkv").exists()
     async with db.session() as session:
         record = (await session.execute(select(IngestEntry))).scalar_one()
         wanted = (await session.execute(select(WantedItem))).scalar_one()
