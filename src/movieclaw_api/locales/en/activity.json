@@ -105,6 +105,8 @@
     "dispatched": "{parts}{dryRun, select, yes { (simulated; nothing was sent to the downloader)} other {}}",
     "trialSubmitted": "Submitted a same-quality replacement for {units} for verification: {title}. It switches once the new source makes progress",
     "upgradeGrabbed": "{units}: found a better version and submitted an upgrade download: “{title}” from {site} ({label})",
+    "manualVersionGrabbed": "Manually submitted {units} ({relation, select, same {same tier as current, not an upgrade} lower {lower tier than current, not an upgrade} notHigher {not higher than current, not an upgrade} other {cannot prove higher yet, pending post-import check}}): “{title}” from {site} ({label}); if not proven better after import, both versions will be kept",
+    "manualPartialUpgradeGrabbed": "Manually submitted {units}: “{title}” from {site} ({label}); higher tier applies only to {upgradeUnits}, not {otherUnits} (both versions will be kept if not proven better after import)",
     "upgradeLabel": "{new} (currently {old})",
     "grabbed": "Submitted {units}: “{title}” from {site} ({spec})",
     "grabbedUpgradeUnits": "{units} of them are upgrades",

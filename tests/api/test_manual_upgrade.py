@@ -332,3 +332,310 @@ def test_wanted_upgrades_marks_indeterminate_units():
     assert views[(1, 2)].indeterminate and views[(1, 2)].current_label == "1080p 片源未知"
     assert not views[(1, 3)].indeterminate and views[(1, 3)].active
     assert (1, 4) not in views
+
+
+# ---------------------------------------------------------------------------
+# Issue #1371：手动选种同档/非升级候选不再误报「发现更高版本」
+# ---------------------------------------------------------------------------
+
+
+_WEBDL_4K = {"resolution": "2160p", "media_source": "WEB-DL"}
+_WEBDL_4K_ATTRS = {
+    "resolution": "2160p",
+    "media_source": "WEB-DL",
+    "seasons": [1],
+    "episodes": [1],
+}
+
+
+@pytest.mark.asyncio
+async def test_manual_grab_same_tier_does_not_claim_higher_version(db, tmp_path):
+    """手动选种同档候选（如 2160p WEB-DL vs 当前 2160p WEB-DL）：
+    不再写成 UPGRADE_GRABBED / 「发现更高版本」，改为准确说明同档非升级与共存保留语义。"""
+    _library, _item_id, sub_id, wanted_id, _root, _old = await _seed(
+        db, tmp_path, quality=_WEBDL_4K
+    )
+    async with db.session() as session:
+        covered = await grab_manual(
+            session,
+            sub_id,
+            site_id="mteam",
+            torrent_id="same-1",
+            title="Testshow 2024 S01E01 2160p WEB-DL HDR10 H.265",
+            attrs=_WEBDL_4K_ATTRS,
+        )
+        assert [(w.season_number, w.episode_number) for w in covered] == [(1, 1)]
+        wanted = await session.get(WantedItem, wanted_id)
+        assert wanted.status == WantedStatus.IMPORTED
+        activities = list(
+            (
+                await session.execute(
+                    select(SubscriptionActivity).where(
+                        SubscriptionActivity.subscription_id == sub_id,
+                        SubscriptionActivity.type.in_(  # type: ignore[attr-defined]
+                            (ActivityType.GRABBED, ActivityType.UPGRADE_GRABBED)
+                        ),
+                    )
+                )
+            ).scalars()
+        )
+        assert len(activities) == 1
+        act = activities[0]
+        assert act.type == ActivityType.GRABBED
+        assert act.payload.get("upgrade_relation") == "same"
+        assert "发现更高版本" not in act.message
+        assert "与当前同档，非升级" in act.message
+        assert "2160p WEB-DL（当前 2160p WEB-DL）" in act.message
+        assert "共存保留" in act.message
+        with use_locale("en"):
+            english = stored_message(act.message, act.message_key, act.message_params)
+        assert "found a better version" not in english
+        assert "same tier as current, not an upgrade" in english
+        assert "2160p WEB-DL (currently 2160p WEB-DL)" in english
+
+
+@pytest.mark.asyncio
+async def test_manual_grab_lower_and_indeterminate_do_not_claim_higher_version(db, tmp_path):
+    """低于当前版本或当前版本无法识别时，手动选种动态同样不得误报「发现更高版本」。"""
+    # 1. 低于当前版本：当前 2160p WEB-DL，候选 1080p WEB-DL
+    _library, _item_id, sub_id, _wid, _root, _old = await _seed(db, tmp_path, quality=_WEBDL_4K)
+    async with db.session() as session:
+        await grab_manual(
+            session,
+            sub_id,
+            site_id="mteam",
+            torrent_id="lower-1",
+            title="Testshow 2024 S01E01 1080p WEB-DL",
+            attrs={
+                "resolution": "1080p",
+                "media_source": "WEB-DL",
+                "seasons": [1],
+                "episodes": [1],
+            },
+        )
+        act = (
+            await session.execute(
+                select(SubscriptionActivity).where(
+                    SubscriptionActivity.subscription_id == sub_id,
+                    SubscriptionActivity.type.in_(  # type: ignore[attr-defined]
+                        (ActivityType.GRABBED, ActivityType.UPGRADE_GRABBED)
+                    ),
+                )
+            )
+        ).scalar_one()
+        assert act.type == ActivityType.GRABBED
+        assert act.payload.get("upgrade_relation") == "lower"
+        assert "发现更高版本" not in act.message
+        assert "低于当前版本，非升级" in act.message
+        with use_locale("en"):
+            english = stored_message(act.message, act.message_key, act.message_params)
+        assert "lower tier than current, not an upgrade" in english
+
+    # 2. 当前版本未识别（{} 哨兵）：无法证明更高，待入库实测比对
+    async with db.session() as session:
+        wanted = (
+            await session.execute(select(WantedItem).where(WantedItem.subscription_id == sub_id))
+        ).scalar_one()
+        wanted.quality = {}
+        await session.commit()
+        await grab_manual(
+            session,
+            sub_id,
+            site_id="mteam",
+            torrent_id="unknown-1",
+            title="Testshow 2024 S01E01 2160p WEB-DL",
+            attrs=_WEBDL_4K_ATTRS,
+        )
+        acts = list(
+            (
+                await session.execute(
+                    select(SubscriptionActivity)
+                    .where(
+                        SubscriptionActivity.subscription_id == sub_id,
+                        SubscriptionActivity.type.in_(  # type: ignore[attr-defined]
+                            (ActivityType.GRABBED, ActivityType.UPGRADE_GRABBED)
+                        ),
+                    )
+                    .order_by(SubscriptionActivity.id)
+                )
+            ).scalars()
+        )
+        act2 = acts[-1]
+        assert act2.type == ActivityType.GRABBED
+        assert act2.payload.get("upgrade_relation") == "unknown"
+        assert "发现更高版本" not in act2.message
+        assert "无法证明更高，待入库实测比对" in act2.message
+        with use_locale("en"):
+            english2 = stored_message(act2.message, act2.message_key, act2.message_params)
+        assert "cannot prove higher yet, pending post-import check" in english2
+
+
+@pytest.mark.asyncio
+async def test_manual_grab_mixed_season_pack_reports_only_upgraded_subset(db, tmp_path):
+    """复现 Issue #1371 场景：同季大部分集已是 2160p WEB-DL，仅少数集是 1080p WEB-DL，
+    手选 2160p WEB-DL 整季包时，不得宣称整季「发现更高版本」，也不得展示
+    ``2160p WEB-DL（当前 2160p WEB-DL）``，而是如实区分升级子集与非升级子集。"""
+    from datetime import date
+
+    library, item_id, sub_id, wid, _root, _old = await _seed(db, tmp_path, quality=_WEBDL_4K)
+    async with db.session() as session:
+        # 整季包展开要求各集有已播出的 air_date
+        ep1 = await session.get(WantedItem, wid)
+        ep1.air_date = date(2024, 1, 1)
+        # 追加 E02/E03（同档 2160p WEB-DL）和 E04（低档 1080p WEB-DL）
+        for ep, qual in ((2, _WEBDL_4K), (3, _WEBDL_4K), (4, _WEBDL)):
+            session.add(
+                WantedItem(
+                    subscription_id=sub_id,
+                    media_item_id=item_id,
+                    season_number=1,
+                    episode_number=ep,
+                    status=WantedStatus.IMPORTED,
+                    air_date=date(2024, 1, ep),
+                    quality=qual,
+                    info_hash=f"old-{ep}",
+                    imported_at=utcnow(),
+                )
+            )
+        await session.commit()
+
+        covered = await grab_manual(
+            session,
+            sub_id,
+            site_id="mteam",
+            torrent_id="pack-1",
+            title="Testshow S01 2024 2160p WEB-DL HDR10 H.265",
+            attrs={
+                "resolution": "2160p",
+                "media_source": "WEB-DL",
+                "seasons": [1],
+                "episodes": [],
+            },
+        )
+        assert len(covered) == 4
+        act = (
+            await session.execute(
+                select(SubscriptionActivity).where(
+                    SubscriptionActivity.subscription_id == sub_id,
+                    SubscriptionActivity.type.in_(  # type: ignore[attr-defined]
+                        (ActivityType.GRABBED, ActivityType.UPGRADE_GRABBED)
+                    ),
+                )
+            )
+        ).scalar_one()
+        assert act.type == ActivityType.GRABBED
+        assert act.payload.get("upgrade_relation") == "partial"
+        assert "发现更高版本" not in act.message
+        assert "2160p WEB-DL（当前 2160p WEB-DL）" not in act.message
+        assert "2160p WEB-DL（当前 1080p WEB-DL）" in act.message
+        assert "仅 S01E04高于当前版本" in act.message
+        assert "其余 S01E01 等 3 集非升级" in act.message
+        with use_locale("en"):
+            english = stored_message(act.message, act.message_key, act.message_params)
+        assert "found a better version" not in english
+        assert "2160p WEB-DL (currently 1080p WEB-DL)" in english
+        assert "higher tier applies only to S01E04" in english
+
+
+@pytest.mark.asyncio
+async def test_manual_grab_smart_subscription_same_tier_not_misreported(db, tmp_path):
+    """智能订阅（allow_upgrade=True）手动选种同档候选同样不误报「发现更高版本」。"""
+    from movieclaw_matcher.smart import SmartPolicy
+
+    _library, _item_id, sub_id, _wid, _root, _old = await _seed(db, tmp_path, quality=_WEBDL_4K)
+    async with db.session() as session:
+        sub = await session.get(Subscription, sub_id)
+        sub.selection_mode = "smart"
+        sub.rule_set_id = None
+        sub.smart_policy = SmartPolicy(
+            kind="tv",
+            profile_revision=1,
+            resolution="2160p",
+            source="web-dl",
+            allow_upgrade=True,
+            strict_resolution=False,
+        ).model_dump(mode="json")
+        await session.commit()
+        await grab_manual(
+            session,
+            sub_id,
+            site_id="mteam",
+            torrent_id="smart-same",
+            title="Testshow 2024 S01E01 2160p WEB-DL",
+            attrs=_WEBDL_4K_ATTRS,
+        )
+        act = (
+            await session.execute(
+                select(SubscriptionActivity).where(
+                    SubscriptionActivity.subscription_id == sub_id,
+                    SubscriptionActivity.type.in_(  # type: ignore[attr-defined]
+                        (ActivityType.GRABBED, ActivityType.UPGRADE_GRABBED)
+                    ),
+                )
+            )
+        ).scalar_one()
+        assert act.type == ActivityType.GRABBED
+        assert act.payload.get("upgrade_relation") == "same"
+        assert "发现更高版本" not in act.message
+        assert "与当前同档，非升级" in act.message
+
+
+@pytest.mark.asyncio
+async def test_manual_grab_same_tier_http_e2e(db, tmp_path, monkeypatch):
+    """端到端 HTTP 接口验证：通过真实路由提交同档手动选种，读取订阅动态接口，
+    分别以 zh-Hans 与 en 校验呈现给用户的真实时间线文案。"""
+    from httpx import ASGITransport, AsyncClient
+
+    from movieclaw_api.api.deps import (
+        require_direct_download_capability,
+        require_login,
+        require_subscribe_capability,
+    )
+    from movieclaw_api.app import create_app
+    from movieclaw_api.services.auth import Principal
+
+    monkeypatch.setenv("SECRET_KEY_FILE", str(tmp_path / ".secret_key"))
+    get_settings.cache_clear()
+    _library, _item_id, sub_id, _wid, _root, _old = await _seed(db, tmp_path, quality=_WEBDL_4K)
+
+    app = create_app()
+    admin = Principal(kind="admin", name="tester")
+    app.dependency_overrides[require_login] = lambda: admin
+    app.dependency_overrides[require_subscribe_capability] = lambda: admin
+    app.dependency_overrides[require_direct_download_capability] = lambda: admin
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        res = await client.post(
+            f"/api/v1/subscriptions/{sub_id}/selected-torrent-downloads",
+            json={
+                "site_id": "mteam",
+                "torrent_id": "1198325",
+                "title": "Testshow 2024 S01E01 2160p WEB-DL HDR10 H.265",
+                "attrs": _WEBDL_4K_ATTRS,
+            },
+            headers={"Accept-Language": "zh-Hans"},
+        )
+        assert res.status_code == 200, res.text
+        zh_acts = (
+            await client.get(
+                f"/api/v1/subscriptions/{sub_id}/activities",
+                headers={"Accept-Language": "zh-Hans"},
+            )
+        ).json()["data"]
+        en_acts = (
+            await client.get(
+                f"/api/v1/subscriptions/{sub_id}/activities",
+                headers={"Accept-Language": "en"},
+            )
+        ).json()["data"]
+
+    zh_grab = next(a for a in zh_acts if a["type"] in ("grabbed", "upgrade_grabbed"))
+    en_grab = next(a for a in en_acts if a["id"] == zh_grab["id"])
+    assert zh_grab["type"] == "grabbed"
+    assert "发现更高版本" not in zh_grab["message"]
+    assert "与当前同档，非升级" in zh_grab["message"]
+    assert "2160p WEB-DL（当前 2160p WEB-DL）" in zh_grab["message"]
+    assert "found a better version" not in en_grab["message"]
+    assert "same tier as current, not an upgrade" in en_grab["message"]
