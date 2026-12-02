@@ -134,6 +134,9 @@ async def dispatch(
             upgrade_relation = None
         elif not strictly_upgraded:
             upgrade_relation = "notHigher"
+            # 原 upgrade_labels 取自已被过滤掉的可升级单元基线，继续沿用会导致
+            # 文案写「未高于当前版本」却括号展示旧低档标签，退回候选规格描述
+            upgrade_labels = None
     intent = submission_intent
     if subscription.selection_mode == "smart":
         from movieclaw_api.services.subscription.smart_submission import claim_intent
