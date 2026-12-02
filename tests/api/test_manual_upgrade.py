@@ -639,3 +639,72 @@ async def test_manual_grab_same_tier_http_e2e(db, tmp_path, monkeypatch):
     assert "2160p WEB-DL（当前 2160p WEB-DL）" in zh_grab["message"]
     assert "found a better version" not in en_grab["message"]
     assert "same tier as current, not an upgrade" in en_grab["message"]
+
+
+@pytest.mark.asyncio
+async def test_manual_grab_partial_degraded_to_not_higher_clears_stale_upgrade_labels(
+    db, tmp_path
+):
+    """混合整季包（E01 同档 2160p + E02 低档 1080p）投递时，若可升级的 E02 已有
+    在途洗版任务被 _filter_upgrade_in_flight 剔除，剩余 E01 降级为 notHigher，
+    必须清除源自 E02 的旧低档 upgrade_labels，避免出现「未高于当前版本（当前 1080p）」。"""
+    from datetime import date
+
+    _library, item_id, sub_id, wid, _root, _old = await _seed(db, tmp_path, quality=_WEBDL_4K)
+    async with db.session() as session:
+        ep1 = await session.get(WantedItem, wid)
+        ep1.air_date = date(2024, 1, 1)
+        ep2 = WantedItem(
+            subscription_id=sub_id,
+            media_item_id=item_id,
+            season_number=1,
+            episode_number=2,
+            status=WantedStatus.IMPORTED,
+            air_date=date(2024, 1, 2),
+            quality=_WEBDL,
+            info_hash="old-2",
+            imported_at=utcnow(),
+        )
+        # E02 已有在途洗版 attempt：dispatch 内的 _filter_upgrade_in_flight 会把它剔除
+        in_flight = SubscriptionDownloadAttempt(
+            subscription_id=sub_id,
+            info_hash="inflight-e2",
+            site_id="site-a",
+            torrent_id="up-e2",
+            units=[[1, 2]],
+            quality=_WEBDL_4K,
+            purpose="upgrade",
+            status=DownloadAttemptStatus.ACTIVE,
+            last_progress_at=utcnow(),
+        )
+        session.add_all([ep2, in_flight])
+        await session.commit()
+
+        await grab_manual(
+            session,
+            sub_id,
+            site_id="mteam",
+            torrent_id="pack-degrade",
+            title="Testshow S01 2024 2160p WEB-DL HDR10 H.265",
+            attrs={
+                "resolution": "2160p",
+                "media_source": "WEB-DL",
+                "seasons": [1],
+                "episodes": [],
+            },
+        )
+        act = (
+            await session.execute(
+                select(SubscriptionActivity).where(
+                    SubscriptionActivity.subscription_id == sub_id,
+                    SubscriptionActivity.type.in_(  # type: ignore[attr-defined]
+                        (ActivityType.GRABBED, ActivityType.UPGRADE_GRABBED)
+                    ),
+                )
+            )
+        ).scalar_one()
+        assert act.type == ActivityType.GRABBED
+        assert act.payload.get("upgrade_relation") == "notHigher"
+        assert "未高于当前版本，非升级" in act.message
+        assert "当前 1080p" not in act.message
+        assert "发现更高版本" not in act.message

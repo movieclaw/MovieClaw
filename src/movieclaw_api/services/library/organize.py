@@ -1126,6 +1126,10 @@ async def reclaim_canonical_name(
         row.release_name = src.stem
     row.file_path = target_path
     row.container = dst.suffix.lstrip(".").lower() or None
+    if sidecars_moved or row.external_subtitles:
+        from movieclaw_api.services.library.subtitles import discover_external_subtitles_async
+
+        row.external_subtitles = await discover_external_subtitles_async(dst)
     row.updated_at = utcnow()
     logger.info(
         "洗版后最佳版本已改回主名：%s → %s（附属文件 %d）",

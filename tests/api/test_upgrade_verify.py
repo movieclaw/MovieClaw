@@ -894,6 +894,7 @@ async def test_upgrade_reclaims_canonical_name_with_sidecars_and_idempotent_inge
     基础主名，台账同步更新，重复入库幂等跳过，存量整理识别为已规范。"""
     from movieclaw_api.services.library.ingest import _resolve_transfer_target, _transfer
     from movieclaw_api.services.library.organize import build_organize_plan
+    from movieclaw_api.services.library.subtitles import discover_external_subtitles_async
     from movieclaw_db.models import Library
 
     root = tmp_path / "tv"
@@ -983,6 +984,7 @@ async def test_upgrade_reclaims_canonical_name_with_sidecars_and_idempotent_inge
             media_source="WEB-DL",
             bit_rate=20_000_000,
             release_name=incoming_src.stem,
+            external_subtitles=await discover_external_subtitles_async(fallback_file),
         )
         attempt = SubscriptionDownloadAttempt(
             subscription_id=sub.id,
@@ -1007,6 +1009,10 @@ async def test_upgrade_reclaims_canonical_name_with_sidecars_and_idempotent_inge
         assert updated_old is not None and updated_old.state == FileState.TRASHED
         assert updated_new is not None and updated_new.state == FileState.IN_PLACE
         assert updated_new.file_path == str(base_target)
+        # 外挂字幕台账同步刷新为改回主名后的新文件名，避免播放器按旧路径 404
+        assert [s["filename"] for s in (updated_new.external_subtitles or [])] == [
+            "罗小黑战记 (2011) - S01E01.zh.srt"
+        ]
         # 整理器确认已规范（零待改名）
         lib = await session.get(Library, library_id)
         plan = await build_organize_plan(session, lib)
@@ -1190,7 +1196,6 @@ async def test_upgrade_keep_old_and_custom_template_do_not_strip_suffix(db, tmp_
     tpl_file = entry2 / "模板片 (2024) - 2160p.mkv"
     tpl_file.write_bytes(b"tpl")
     # 场景 3：非版本标签后缀（如 " - 导演剪辑版"）→ 不误改名
-    custom_file = entry2 / "自定义片 (2024) - 导演剪辑版.mkv"
     custom_dir = root2 / "自定义片 (2024)"
     custom_dir.mkdir(parents=True)
     custom_file = custom_dir / "自定义片 (2024) - 导演剪辑版.mkv"
@@ -1372,3 +1377,175 @@ async def test_upgrade_reclaim_during_scan_only_reclaims_vacated_path(db, tmp_pa
         finally:
             scan_mod._scan_tasks.finish(lib.id)
     assert base.read_bytes() == b"4k" and not fallback.exists()
+
+
+@pytest.mark.asyncio
+async def test_scan_library_backfill_upgrade_reclaim_does_not_overwrite_trashed_old_row(
+    db, tmp_path, monkeypatch
+):
+    """端到端回归：真实 scan_library(..., backfill_existing_specs=True) 遍历同目录
+    新旧双文件（退让名 `` - 2160p.mkv`` 字典序排在主名 ``.mkv`` 之前）：
+    1. 扫描先处理退让名新版，触发洗版确认把旧版送进回收站，并将新版改回主名；
+    2. 紧接着遍历到主名时，known 快照仍指向已 TRASHED 的旧行——必须直接跳过，
+       绝不能把新版 2160p/hevc/size_bytes 覆写到回收站旧行上，且新版不误标 missing。"""
+    import httpx
+
+    import movieclaw_api.services.library.scan as scan_mod
+    from movieclaw_api.services.library.scan import scan_library
+    from movieclaw_api.services.media_probe import MediaSpec
+    from movieclaw_media.tmdb import TmdbClient
+
+    root = tmp_path / "tv_scan_reclaim"
+    season_dir = root / "罗小黑战记 (2011)" / "Season 01"
+    season_dir.mkdir(parents=True)
+    base_file = season_dir / "罗小黑战记 (2011) - S01E01.mkv"
+    fallback_file = season_dir / "罗小黑战记 (2011) - S01E01 - 2160p.mkv"
+    old_bytes = b"old-1080p-h264"
+    new_bytes = b"new-2160p-hevc-much-larger-payload"
+    _write_seeded(base_file, old_bytes)
+    _write_seeded(fallback_file, new_bytes)
+    assert fallback_file.name < base_file.name  # 确认字典序：退让名排在主名之前
+
+    routes = {
+        "/3/tv/407": {
+            "id": 407,
+            "name": "罗小黑战记",
+            "original_name": "罗小黑战记",
+            "first_air_date": "2011-03-17",
+            "status": "Returning Series",
+            "external_ids": {},
+            "alternative_titles": {"results": []},
+            "translations": {"translations": []},
+            "seasons": [{"season_number": 1}],
+        },
+        "/3/tv/407/season/1": {
+            "name": "第 1 季",
+            "air_date": "2011-03-17",
+            "episodes": [{"episode_number": 1, "name": "E1", "air_date": "2011-03-17"}],
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/search/tv":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "id": 407,
+                            "name": "罗小黑战记",
+                            "original_name": "罗小黑战记",
+                            "first_air_date": "2011-03-17",
+                        }
+                    ]
+                },
+            )
+        payload = routes.get(request.url.path)
+        return httpx.Response(200 if payload else 404, json=payload or {})
+
+    fake_tmdb = TmdbClient(
+        "0123456789abcdef0123456789abcdef", transport=httpx.MockTransport(handler)
+    )
+    monkeypatch.setattr(scan_mod, "get_tmdb_client", lambda: fake_tmdb)
+    monkeypatch.setattr(scan_mod, "NEW_FILE_QUIET_SECONDS", 0)
+    # 探测桩：对任何落到主名或退让名的新版字节返回 2160p hevc，验证若未跳过旧行会被覆写
+    monkeypatch.setattr(
+        scan_mod,
+        "probe_media",
+        lambda _path: MediaSpec(
+            resolution="2160p",
+            video_codec="hevc",
+            hdr="HDR10",
+            bit_depth=10,
+            bit_rate=24_000_000,
+            duration_seconds=360,
+            audio_streams=[{"codec": "aac", "channels": 2, "default": True}],
+        ),
+    )
+
+    old_mtime_ns = base_file.stat().st_mtime_ns - 10_000_000_000  # 与新版 mtime 不同
+    async with db.session() as session:
+        lib = await LibraryRepository(session).create(
+            name="剧集库-扫描洗版", kind="tv", root_paths=[str(root)]
+        )
+        item = MediaItem(
+            kind="tv",
+            tmdb_id=407,
+            title="罗小黑战记",
+            original_title="罗小黑战记",
+            year=2011,
+            aliases=["罗小黑战记"],
+        )
+        rule = RuleSet(
+            name="4K洗版",
+            spec={"upgrade_source": "web-dl", "resolutions": ["2160p", "1080p"]},
+        )
+        session.add_all([item, rule])
+        await session.commit()
+        await session.refresh(item)
+        await session.refresh(rule)
+        sub = Subscription(
+            media_item_id=item.id, kind="tv", rule_set_id=rule.id, library_id=lib.id
+        )
+        session.add(sub)
+        await session.commit()
+        await session.refresh(sub)
+        wanted = WantedItem(
+            subscription_id=sub.id,
+            media_item_id=item.id,
+            season_number=1,
+            episode_number=1,
+            status=WantedStatus.IMPORTED,
+            quality=_WEBDL,
+            info_hash="old1",
+            imported_at=utcnow(),
+        )
+        old_row = LibraryFile(
+            library_id=lib.id,
+            media_item_id=item.id,
+            season_number=1,
+            episode_number=1,
+            file_path=str(base_file),
+            size_bytes=len(old_bytes),
+            file_mtime_ns=old_mtime_ns,
+            source=FileSource.SCANNED,
+            resolution="1080p",
+            media_source="WEB-DL",
+            video_codec="h264",
+            bit_rate=5_000_000,
+            resolved_version=0,  # 同时验证旧行不会触发 _review_identity
+        )
+        session.add_all([wanted, old_row])
+        await session.commit()
+        await session.refresh(old_row)
+        library_id, old_row_id = lib.id, old_row.id
+
+    summary = await scan_library(library_id, backfill_existing_specs=True)
+    assert summary.marked_missing == 0
+
+    assert base_file.read_bytes() == new_bytes
+    assert not fallback_file.exists()
+    async with db.session() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(LibraryFile).where(LibraryFile.library_id == library_id)
+                )
+            ).scalars()
+        )
+        trashed = next(r for r in rows if r.id == old_row_id)
+        in_place = next(r for r in rows if r.id != old_row_id)
+        # 回收站旧行原规格完整保留，绝不被新版 2160p/hevc 覆写
+        assert trashed.state == FileState.TRASHED
+        assert ".movieclaw-trash" in trashed.file_path
+        assert trashed.resolution == "1080p"
+        assert trashed.video_codec == "h264"
+        assert trashed.size_bytes == len(old_bytes)
+        assert trashed.bit_rate == 5_000_000
+        assert trashed.file_mtime_ns == old_mtime_ns
+        # 新版在位并已占回基础主名
+        assert in_place.state == FileState.IN_PLACE
+        assert in_place.file_path == str(base_file)
+        assert in_place.resolution == "2160p"
+        assert in_place.video_codec == "hevc"
+        assert in_place.size_bytes == len(new_bytes)
