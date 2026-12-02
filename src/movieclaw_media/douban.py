@@ -40,6 +40,29 @@ _CAST_LIMIT = 16
 _CJK = re.compile(r"[㐀-鿿぀-ヿ가-힯]")
 _LATIN_ROLE_TAIL = re.compile(r"\s+[A-Za-z][A-Za-z0-9 .'’-]*$")
 
+# 豆瓣未录入角色名时，character 会回落为职业占位（celebrities 如「演员」「配音」，
+# credits 如「演员 Actor」「演员 Actress」「配音 Voice」）。剥离拉丁尾巴后若仍是
+# 职业占位，就视为无角色名，避免前端统一加「饰」后变成「饰 演员」。
+_PLACEHOLDER_ROLES = frozenset(
+    {
+        "演员",
+        "配音",
+        "配音演员",
+        "导演",
+        "编剧",
+        "制片人",
+        "主演",
+        "actor",
+        "actress",
+        "voice",
+        "voice actor",
+        "voice actress",
+        "director",
+        "writer",
+        "producer",
+    }
+)
+
 DEFAULT_API_BASE_URL = "https://m.douban.com/rexxar/api/v2"
 _PAGE_TTL = 6 * 60 * 60
 # 完整榜单聚合中途分页失败（半截结果）时的短缓存：不能按 _PAGE_TTL 把残缺
@@ -238,13 +261,42 @@ class DoubanClient:
         await self._client.aclose()
 
 
+def _strip_latin_tail(text: str) -> str:
+    return _LATIN_ROLE_TAIL.sub("", text).strip() if _CJK.search(text) else text
+
+
+def _normalize_role(person: dict[str, Any]) -> str | None:
+    raw = person.get("character")
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
+    if not raw:
+        return None
+    has_role_prefix = raw.startswith(("饰 ", "饰演 "))
+    role = _strip_latin_tail(raw.removeprefix("饰 ").removeprefix("饰演 ").strip())
+    if not role:
+        return None
+    if not has_role_prefix:
+        folded = role.casefold()
+        if folded in _PLACEHOLDER_ROLES:
+            return None
+        raw_category = person.get("category")
+        if isinstance(raw_category, str):
+            category = _strip_latin_tail(raw_category.strip())
+            if category and folded == category.casefold():
+                return None
+    return role
+
+
 def _people_members(people: Any) -> list[MediaCastMember]:
     """豆瓣人物数组 → 结构化演职员（演职员表与详情接口的两种形态都吃）。
 
     豆瓣这个字段的形态不稳定：avatar 有时是字符串，有时是 {small,normal,large}
     的字典；演员的 character 常带「饰 」前缀（如「饰 老东家」），去掉前缀交给
     前端统一加，中文角色名后缀的原文（「安迪·杜佛兰 Andy Dufresne」）在窄卡片里
-    只会被截断，一并去掉。导演没有 character，也复用同一转换保留头像。
+    只会被截断，一并去掉；未录入角色名时豆瓣会把职业占位（「演员」「演员 Actor」
+    「配音 Voice」等或与 category 相同的词）填进 character，这类占位视为空角色。
+    导演没有 character，也复用同一转换保留头像。
     """
     members: list[MediaCastMember] = []
     for person in (people or [])[:_CAST_LIMIT]:
@@ -256,13 +308,10 @@ def _people_members(people: Any) -> list[MediaCastMember]:
         avatar = person.get("avatar") or person.get("cover_url")
         if isinstance(avatar, dict):
             avatar = avatar.get("large") or avatar.get("normal") or avatar.get("small")
-        role = (person.get("character") or "").strip()
-        role = role.removeprefix("饰 ").removeprefix("饰演 ").strip()
-        role = _LATIN_ROLE_TAIL.sub("", role) if _CJK.search(role) else role
         members.append(
             MediaCastMember(
                 name=name,
-                role=role or None,
+                role=_normalize_role(person),
                 avatar_url=avatar if isinstance(avatar, str) and avatar else None,
             )
         )
