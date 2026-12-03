@@ -39,6 +39,7 @@ from pathlib import Path
 
 from movieclaw_api.i18n.stored import reference
 from movieclaw_api.services.library.layout import (
+    anime_episode,
     explicit_episode,
     explicit_unit,
     has_explicit_multi_unit,
@@ -136,9 +137,9 @@ def _file_evidence(file: Path) -> _Evidence:
     attrs = enrich(stem)
     episode = bare if bare is not None else (attrs.episodes[0] if attrs.episodes else 0)
     if not episode:
-        # 常规集号全灭才退回裸尾号：常规标记语义强得多，兜底抢跑会把
-        # 「S01E03.特辑2」这类名字带偏
-        episode = trailing_index_episode(stem) or 0
+        # 常规集号与模型全灭才退回番剧发布组命名（" - 05 " / "[01]"）与裸尾号兜底：
+        # 常规标记语义强得多，兜底抢跑会把「S01E03.特辑2」这类名字带偏
+        episode = anime_episode(stem) or trailing_index_episode(stem) or 0
 
     model_season = attrs.seasons[0] if attrs.seasons else None
     if model_season is not None and bare is not None and model_season == bare:
@@ -153,6 +154,10 @@ def _file_evidence(file: Path) -> _Evidence:
         # 只有"单文件、无季目录、无台账"三者同时成立时才真正丢结论——那正是
         # 库扫描逐文件走的场景，回落特别季与修复前行为一致，不构成回归。
         model_season = None
+    if model_season is None:
+        # 文件名含明确的「第三季 / S03 / Season 3」而模型缺席或漏抽时由确定性规则补齐；
+        # 仍归入 model_season 走批次共识与台账/映射守卫，不压过 SxxEyy 与季目录声明
+        model_season = pack_season(stem)
 
     return _Evidence(
         episode=episode,
@@ -217,13 +222,40 @@ def resolve_units(
         # 都哑火时，"这剧统共就一季"才成为可用的推断
         batch_season = (
             # 包名声明的季号：一句话管整批，比单集文件名强
-            (_sole(enrich(entry_name).seasons) if entry_name else None)
+            (
+                (_sole(enrich(entry_name).seasons) or pack_season(entry_name))
+                if entry_name
+                else None
+            )
             # 模型在各文件上的共识（幻觉指纹已在取证阶段去噪）
             or _sole([e.model_season for e in evidence.values() if e.model_season is not None])
             or ledger_sole
         )
-        if batch_season is not None and known_seasons and batch_season not in known_seasons:
+
+        def _mapped_to_known_season(season_num: int) -> bool:
+            if not known_seasons:
+                return False
+            if season_mapping_for is not None:
+                mappings = [season_mapping_for(file) for file in files]
+                return bool(mappings) and all(
+                    (block := m.by_site_season(season_num)) is not None
+                    and block.season in known_seasons
+                    for m in mappings
+                )
+            if season_mapping is None:
+                return False
+            block = season_mapping.by_site_season(season_num)
+            return block is not None and block.season in known_seasons
+
+        if (
+            batch_season is not None
+            and known_seasons
+            and batch_season not in known_seasons
+            and not _mapped_to_known_season(batch_season)
+        ):
             # 台账否决幻觉季：1 季的剧推断出第 36 季，落盘就会建出 Season 36/。
+            # 命中站点季号映射（指向台账真实存在的季）的推断季号不视为幻觉，
+            # 保留交给下方 _unit 经 normalize_unit 平移成 TMDB 季集号（issue #1327）。
             # 否决之后不是直接放弃——推断值既然已被证伪，台账里若只有一个正片季，
             # 它就是唯一可能的答案（NAS 实测《人生第二次》：模型误判第 2 季被拦下，
             # 改判台账唯一的第 1 季即为正确结果）。台账有多季才真的没法定案
