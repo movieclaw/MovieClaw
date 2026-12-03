@@ -50,7 +50,11 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
+
+from opencc import OpenCC
 
 from movieclaw_api.i18n.stored import stored_fields
 from movieclaw_media.models import MediaKind
@@ -64,11 +68,19 @@ _RUNTIME_STRONG_SECONDS = 180
 _RUNTIME_WEAK_SECONDS = 600
 
 _NON_WORD = re.compile(r"[^\w]+", re.UNICODE)
+_OPENCC_T2S = OpenCC("t2s")
 
 
+def _to_simplified(text: str) -> str:
+    """繁体汉字归一到简体（ASCII 文本直接短路，零额外开销）。"""
+    return text if text.isascii() else _OPENCC_T2S.convert(text)
+
+
+@lru_cache(maxsize=8192)
 def normalize_title(text: str) -> str:
-    """标题归一形态：casefold 后去掉全部标点/空白，只留字母数字与汉字。"""
-    return _NON_WORD.sub("", text).replace("_", "").casefold()
+    """标题归一形态：繁转简 + NFKC + casefold 后去掉全部标点/空白，只留字母数字与汉字。"""
+    folded = unicodedata.normalize("NFKC", _to_simplified(text)).casefold()
+    return _NON_WORD.sub("", folded).replace("_", "")
 
 
 @dataclass
@@ -222,6 +234,10 @@ def _degraded_evidences(evidence: LocalEvidence) -> list[tuple[LocalEvidence, st
     ):
         # i18n-ignore: identification log text
         forms.append((replace(evidence, title=" ".join(tokens[:half]), alt_title=None), "双写折叠"))
+    simplified = _to_simplified(spaced)
+    if simplified != spaced:
+        # i18n-ignore: identification log text
+        forms.append((replace(evidence, title=simplified, alt_title=None), "繁转简"))
     return forms
 
 

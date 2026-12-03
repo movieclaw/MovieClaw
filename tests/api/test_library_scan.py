@@ -3664,3 +3664,170 @@ async def test_scanned_files_keep_scan_time_name_for_release_name(db, tmp_path) 
         assert (season_dir / "测试剧集.S01E01.1080p.mkv").read_bytes() == b"e1"
     finally:
         scrape_cfg.reset_scrape_config()
+
+
+async def test_anime_traditional_episode_fallback_and_split_season_scan_e2e(
+    db, tmp_path, monkeypatch
+) -> None:
+    """issue #1327 端到端扫描回归：繁体片名收敛、番剧集号兜底、合季条目第三季平移。
+
+    使用受控假 TMDB 与受控 enrich 输出，验证不依赖 ONNX 模型文件即可在完整
+    scan_library 链路中一次落对条目、季号与集号。
+    """
+    import movieclaw_api.services.library.units as units_mod
+    from movieclaw_enrich.models import TorrentAttrs
+
+    routes = {
+        "/3/tv/210232": {
+            "id": 210232,
+            "name": "魔都精兵的奴隶",
+            "original_name": "魔都精兵のスレイブ",
+            "first_air_date": "2024-01-04",
+            "status": "Ended",
+            "number_of_seasons": 1,
+            "genres": [{"id": 16, "name": "动画"}],
+            "external_ids": {},
+            "alternative_titles": {"results": []},
+            "translations": {"translations": []},
+            "seasons": [{"season_number": 1, "episode_count": 12}],
+        },
+        "/3/tv/210232/season/1": {
+            "name": "第 1 季",
+            "air_date": "2024-01-04",
+            "episodes": [
+                {"episode_number": n, "name": f"E{n}", "air_date": f"2024-01-{n:02d}"}
+                for n in range(1, 13)
+            ],
+        },
+        "/3/tv/65942": {
+            "id": 65942,
+            "name": "Re：从零开始的异世界生活",
+            "original_name": "Re:ゼロから始める異世界生活",
+            "first_air_date": "2016-04-04",
+            "status": "Returning Series",
+            "number_of_seasons": 1,
+            "genres": [{"id": 16, "name": "动画"}],
+            "external_ids": {},
+            "alternative_titles": {"results": []},
+            "translations": {"translations": []},
+            "seasons": [
+                {"season_number": 0, "episode_count": 1},
+                {"season_number": 1, "episode_count": 6},
+            ],
+        },
+        "/3/tv/65942/season/0": {
+            "name": "特别篇",
+            "air_date": "2018-10-06",
+            "episodes": [{"episode_number": 1, "name": "SP1", "air_date": "2018-10-06"}],
+        },
+        "/3/tv/65942/season/1": {
+            "name": "第 1 季",
+            "air_date": "2016-04-04",
+            "episodes": [
+                # 三段相隔 > 90 天：自动推导出站点 S02→(1, 3..4)、S03→(1, 5..6)
+                {"episode_number": 1, "name": "E1", "air_date": "2016-04-04"},
+                {"episode_number": 2, "name": "E2", "air_date": "2016-04-11"},
+                {"episode_number": 3, "name": "E3", "air_date": "2020-07-08"},
+                {"episode_number": 4, "name": "E4", "air_date": "2020-07-15"},
+                {"episode_number": 5, "name": "E5", "air_date": "2024-10-02"},
+                {"episode_number": 6, "name": "E6", "air_date": "2024-10-09"},
+            ],
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/search/tv":
+            query = request.url.params.get("query", "")
+            if "魔都精兵" in query:
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "id": 210232,
+                                "name": "魔都精兵的奴隶",
+                                "original_name": "魔都精兵のスレイブ",
+                                "first_air_date": "2024-01-04",
+                            }
+                        ]
+                    },
+                )
+            if "从零开始" in query:
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "id": 65942,
+                                "name": "Re：从零开始的异世界生活",
+                                "original_name": "Re:ゼロから始める異世界生活",
+                                "first_air_date": "2016-04-04",
+                            }
+                        ]
+                    },
+                )
+            return httpx.Response(200, json={"results": []})
+        payload = routes.get(request.url.path)
+        return httpx.Response(200 if payload is not None else 404, json=payload or {})
+
+    client = TmdbClient(_KEY, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(scan_mod, "get_tmdb_client", lambda: client)
+    monkeypatch.setattr(discover_mod, "get_tmdb_client", lambda: client)
+
+    # 模拟模型对部分集漏抽 episodes（此前会静默落成 E0）
+    enrich_map = {
+        "[ANi] 魔都精兵的奴隸 - 02 [1080P][Baha][WEB-DL][AAC AVC][CHT]": TorrentAttrs(
+            titles_zh=["魔都精兵的奴隸"], episodes=[2]
+        ),
+        "[ANi] 魔都精兵的奴隸 - 05 [1080P][Baha][WEB-DL][AAC AVC][CHT]": TorrentAttrs(
+            titles_zh=["魔都精兵的奴隸"]
+        ),
+        "[Skymoon] 魔都精兵的奴隸 [06][CHS]": TorrentAttrs(titles_zh=["魔都精兵的奴隸"]),
+        "[ANi] Re：從零開始的異世界生活 第三季 - 02 [1080P][Baha][WEB-DL][AAC AVC][CHT]": (
+            TorrentAttrs(titles_zh=["Re：從零開始的異世界生活"], seasons=[3])
+        ),
+    }
+    monkeypatch.setattr(
+        scan_mod, "enrich", lambda text, *_a, **_kw: enrich_map.get(text, TorrentAttrs())
+    )
+    monkeypatch.setattr(
+        units_mod, "enrich", lambda text, *_a, **_kw: enrich_map.get(text, TorrentAttrs())
+    )
+
+    root = tmp_path / "media" / "anime"
+    root.mkdir(parents=True)
+    for idx, stem in enumerate(enrich_map, start=1):
+        (root / f"{stem}.mkv").write_bytes(b"v" * (16 + idx))
+
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="动漫库", kind="tv", root_paths=[str(root)]
+        )
+
+    summary = await scan_library(library.id)
+    assert summary.identified == 4 and summary.unidentified == 0
+
+    async with db.session() as session:
+        rows = list((await session.execute(select(LibraryFile))).scalars().all())
+        items = {
+            item.id: item for item in (await session.execute(select(MediaItem))).scalars().all()
+        }
+
+    by_name = {
+        Path(r.file_path).name: (
+            items[r.media_item_id].tmdb_id,
+            r.season_number,
+            r.episode_number,
+        )
+        for r in rows
+    }
+    assert by_name == {
+        "[ANi] 魔都精兵的奴隸 - 02 [1080P][Baha][WEB-DL][AAC AVC][CHT].mkv": (210232, 1, 2),
+        "[ANi] 魔都精兵的奴隸 - 05 [1080P][Baha][WEB-DL][AAC AVC][CHT].mkv": (210232, 1, 5),
+        "[Skymoon] 魔都精兵的奴隸 [06][CHS].mkv": (210232, 1, 6),
+        "[ANi] Re：從零開始的異世界生活 第三季 - 02 [1080P][Baha][WEB-DL][AAC AVC][CHT].mkv": (
+            65942,
+            1,
+            6,
+        ),
+    }

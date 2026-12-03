@@ -88,6 +88,7 @@ from movieclaw_api.services.library.layout import (
     SCAN_VIDEO_EXTS,
     STRM_EXT,
     VIDEO_EXTS,
+    anime_episode,
     entry_dirs,
     explicit_episode,
     explicit_unit,
@@ -5112,7 +5113,11 @@ def _stem_episode(stem: str) -> int | None:
     所以结论在进程内始终有效。
     """
     attrs = enrich(stem)
-    return attrs.episodes[0] if attrs.episodes else trailing_index_episode(stem)
+    return (
+        attrs.episodes[0]
+        if attrs.episodes
+        else (anime_episode(stem) or trailing_index_episode(stem))
+    )
 
 
 def _unit_for(

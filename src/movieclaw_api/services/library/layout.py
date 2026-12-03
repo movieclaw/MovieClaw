@@ -165,6 +165,21 @@ _CN_DIGITS = {
 # 的 "003" 也因前一位是数字而不中）
 _TRAILING_INDEX = re.compile(r"(?<![0-9A-Za-z])(\d{1,3})\s*$")
 
+# 番剧发布组常见的两种单集集号形态（确定性兜底，仅在显式 SxxEyy / E01 / 第N集
+# 与模型均未给出集号时启用，见 units._file_evidence 与 scan._stem_episode）：
+# ① 横线分隔："[ANi] 亂世千金… - 05 [1080P]" / "[Kamigami] Steins;Gate 0 - 10 [1080p]"
+# ② 方括号单号："[Skymoon] 黑暗召喚師… [01][CHS]" / "[Group][Show][10][BDRip][1080P]"
+# 区间写法（"[01-12]"、" - 01-12"、" - 01 - 12"）、小数集（" - 05.5"）、四位年份
+# 与技术参数（1080p/10bit/5.1）全部挡在外面；出现多个不同候选时按歧义返回 None。
+_ANIME_EPISODE_RANGE = re.compile(
+    r"[\[【]\s*\d{1,3}(?:[vV]\d)?\s*[-–—~～至到]\s*\d{1,3}(?:[vV]\d)?\s*[\]】]"
+    r"|\s[-–—]\s+\d{1,3}(?:[vV]\d)?\s*[-–—~～]\s*\d{1,3}(?![0-9A-Za-z])"
+)
+_ANIME_DASH_EPISODE = re.compile(
+    r"\s[-–—]\s+(\d{1,3})(?:[vV]\d)?(?=(?:\s|$|[\[【(（])(?!\s*[-~～]\s*\d))(?!\.\d)"
+)
+_ANIME_BRACKET_EPISODE = re.compile(r"[\[【]\s*(\d{2,3})(?:[vV]\d)?\s*[\]】]")
+
 # 显式 SxxEyy 标记及同季多集尾巴。ASCII/Unicode 横线、``+ & ~ _ .`` 与
 # 连写 E 都共用这一处；完成核验也调用 :func:`explicit_sxx_units`，避免各自
 # 维护一套更窄的正则。裸第二集仅认 1~3 位，挡住 ``S01E01-1080p``。
@@ -243,6 +258,24 @@ def _cn_episodes(stem: str) -> set[int]:
             return {-1, -2}  # 认不出的中文数字：按歧义处理
         values.add(value)
     return values
+
+
+def anime_episode(stem: str) -> int | None:
+    """番剧发布组命名（`` - 05 `` / ``[01]``）的确定性集号兜底；歧义或区间返回 None。
+
+    仅在常规集号解析（SxxExx / E01 / 第N集）与模型均未产出集号时兜底，避免
+    干扰显式标记或季号幻觉指纹判定。
+    """
+    if has_explicit_multi_unit(stem) or _ANIME_EPISODE_RANGE.search(stem):
+        return None
+    values: set[int] = set()
+    for pattern in (_ANIME_DASH_EPISODE, _ANIME_BRACKET_EPISODE):
+        for match in pattern.finditer(stem):
+            values.add(int(match.group(1)))
+    if len(values) != 1:
+        return None
+    value = values.pop()
+    return value if value >= 1 else None
 
 
 def trailing_index_episode(stem: str) -> int | None:

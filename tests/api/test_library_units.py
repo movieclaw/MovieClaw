@@ -13,7 +13,7 @@ import pytest
 
 import movieclaw_api.services.library.units as units_mod
 from movieclaw_api.i18n.stored import source_render
-from movieclaw_api.services.library.layout import explicit_episode
+from movieclaw_api.services.library.layout import anime_episode, explicit_episode
 from movieclaw_api.services.library.units import DeliveryUnitHint, resolve_units
 from movieclaw_enrich.models import TorrentAttrs
 from movieclaw_matcher.seasons import EpisodeRange, SeasonMapping
@@ -712,3 +712,103 @@ def test_frozen_mapping_snapshot_and_multi_file_extra_episode_stay_intact(tmp_pa
         delivery_hint_for=lambda _f: pack_hint,
     )
     assert [(pack_units[f].season, pack_units[f].episode) for f in pack_files] == [(1, 1), (1, 2)]
+
+
+# ---------------------------------------------------------------------------
+# issue #1327：番剧集号兜底与合季条目推断季号映射
+# ---------------------------------------------------------------------------
+
+
+def test_anime_episode_dash_and_bracket_patterns() -> None:
+    """issue #1327：横线分隔与方括号集号在模型漏抽时确定性兜底。"""
+    assert (
+        anime_episode(
+            "[ANi] 亂世千金倪亞．利斯頓轉生為嬌弱千金的弒神武人華麗無雙錄 - 05 "
+            "[1080P][Baha][WEB-DL][AAC AVC][CHT]"
+        )
+        == 5
+    )
+    assert anime_episode("[ANi] 膽大黨 - 05 [1080P][Baha][WEB-DL][AAC AVC][CHT]") == 5
+    assert anime_episode("[ANi] 迷宮飯 - 12 [1080P][Baha][WEB-DL][AAC AVC][CHT]") == 12
+    assert anime_episode("[Kamigami] Steins;Gate 0 - 10 [1080p][CHS]") == 10
+    assert anime_episode("[Skymoon] 黑暗召喚師在地下戀愛中 [01][CHS]") == 1
+    assert anime_episode("[Group][Steins;Gate 0][10][BDRip][1080P]") == 10
+    assert anime_episode("[Group] Show - 05v2 [1080P]") == 5
+    assert anime_episode("[Group] Show 【08】【CHS】") == 8
+
+
+@pytest.mark.parametrize(
+    "stem",
+    [
+        "[Group] Show [01-12][1080p]",
+        "[Group] Show - 01-12 [1080p]",
+        "[Group] Show - 01 - 12 [1080p]",
+        "[Group] Show - 05.5 [1080p]",
+        "[Group] Show - 2024 [1080p]",
+        "[Group] Show [2024][1080p]",
+        "[Group] Show - 1080p",
+        "[Group] Show - 10bit",
+        "[Group] Show - 5.1",
+        "[Group] Show [00][1080p]",
+        "[Group] Show - 00 [1080p]",
+        "[Group] Show [01][02][1080p]",
+        "[Group] Show - 01 - 02 [1080p]",
+        "[Group] Show [E5F1A2B3]",
+    ],
+)
+def test_anime_episode_rejects_ranges_decimals_years_and_ambiguity(stem: str) -> None:
+    assert anime_episode(stem) is None
+
+
+def test_resolve_units_rescues_anime_episode_when_model_drops_it(tmp_path, monkeypatch) -> None:
+    """模型漏抽集号时，番剧命名仍落到正确集号而非 E0。"""
+    _fake_enrich(monkeypatch, {})
+    _, files = _pack(
+        tmp_path,
+        "Anime",
+        [
+            "[ANi] 亂世千金 - 05 [1080P][Baha][CHT].mkv",
+            "[Skymoon] 黑暗召喚師在地下戀愛中 [01][CHS].mkv",
+            "[Group][Steins;Gate 0][10][BDRip][1080P].mkv",
+        ],
+    )
+    units = resolve_units(files, known_seasons={0, 1})
+    assert [(units[f].season, units[f].episode) for f in files] == [(1, 5), (1, 1), (1, 10)]
+
+
+def test_mapped_site_season_from_filename_not_clobbered_by_single_season_ledger(
+    tmp_path, monkeypatch
+) -> None:
+    """issue #1327：合季条目（TMDB 只有 S1）的文件名写「第三季 - 02」且无 Season 03 目录时，
+    推断出的 site_season=3 命中 season_mapping，不得被单季台账守卫提前改成 1。"""
+    from movieclaw_matcher.seasons import SeasonBlock, SeasonMapping
+
+    rezero_mapping = SeasonMapping(
+        blocks=(
+            SeasonBlock(site_season=2, season=1, start=26, end=50),
+            SeasonBlock(site_season=3, season=1, start=51, end=66),
+        )
+    )
+    stem = "[ANi] Re：從零開始的異世界生活 第三季 - 02 [1080P][Baha][CHT]"
+    _, files = _pack(tmp_path, "ReZero", [f"{stem}.mkv"])
+
+    # 1. 模型返回 seasons=[3]
+    _fake_enrich(monkeypatch, {stem: TorrentAttrs(seasons=[3], episodes=[2])})
+    unit = resolve_units(files, known_seasons={0, 1}, season_mapping=rezero_mapping)[files[0]]
+    assert (unit.season, unit.episode) == (1, 52)
+    assert unit.rejected_reason is None
+
+    # 2. 模型缺席/漏抽时，确定性 pack_season + anime_episode 仍能走通同一映射
+    _fake_enrich(monkeypatch, {})
+    unit_no_model = resolve_units(files, known_seasons={0, 1}, season_mapping=rezero_mapping)[
+        files[0]
+    ]
+    assert (unit_no_model.season, unit_no_model.episode) == (1, 52)
+
+    # 3. 未命中映射的幻觉季（第 36 季）仍被台账守卫拦下（两季条目不猜测）
+    _, bad_files = _pack(tmp_path, "Hallucinated", ["Show.Episode.Five.mkv"])
+    _fake_enrich(monkeypatch, {"Show.Episode.Five": TorrentAttrs(seasons=[36], episodes=[5])})
+    bad_unit = resolve_units(
+        bad_files, known_seasons={1, 2}, season_mapping=rezero_mapping
+    )[bad_files[0]]
+    assert bad_unit.season is None and bad_unit.rejected_reason is not None
