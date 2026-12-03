@@ -31,8 +31,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -70,10 +72,11 @@ class ServerAddressBook @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
-    private val probeClient = OkHttpClient.Builder()
+    internal var probeClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .build()
+    internal var networkSnapshotProvider: (() -> NetSnapshot?)? = null
 
     private val _selection = MutableStateFlow<Selection?>(null)
     val selection: StateFlow<Selection?> = _selection.asStateFlow()
@@ -81,8 +84,11 @@ class ServerAddressBook @Inject constructor(
     private val _book = MutableStateFlow<List<Entry>>(emptyList())
     val book: StateFlow<List<Entry>> = _book.asStateFlow()
 
-    /** 上一次成功拉到的地址簿：网络刚断开/刚出门时当前入口不可达，用它直接竞速（§4.5） */
+    /** 上一次成功拉到的地址簿（按登录 origin 索引，并持久化到 DataStore）：蜂窝冷启动/网络断开时直接拿它竞速（§4.5） */
+    private val booksByOrigin = ConcurrentHashMap<String, ServerAddressesView>()
     @Volatile private var lastBook: ServerAddressesView? = null
+    @Volatile private var lastBookOrigin: String? = null
+    @Volatile private var activeOrigin: String? = null
 
     @Volatile private var selecting = false
     @Volatile private var reselectQueued = false
@@ -95,9 +101,62 @@ class ServerAddressBook @Inject constructor(
         return s.url.trimEnd('/')
     }
 
+    /**
+     * 冷启动 / 切账号前：仅读本地持久化地址簿与记忆（不发任何网络请求），
+     * 有可信预选入口（例如蜂窝下的 https 外网）时立即挂上，避免首屏与 revalidate 先撞不可达的内网登录地址。
+     */
+    suspend fun prepareForColdStart(origin: String?) {
+        if (origin.isNullOrBlank()) return
+        val normalizedOrigin = normalizeOrigin(origin)
+        activeOrigin = normalizedOrigin
+        registerNetworkCallback()
+        selectionMutex.withLock {
+            if (activeOrigin != normalizedOrigin) return@withLock
+            val cached = loadCachedBook(normalizedOrigin) ?: return@withLock
+            val entries = cached.addresses.map { Entry(it.url.trimEnd('/'), it.kind, it.source) }
+            _book.value = entries
+            val fp = fingerprint()
+            val net = readNetwork()
+            val candidates = (entries.map { it.url } + normalizedOrigin).distinct()
+            val remembered = readRemembered(normalizedOrigin, fp)
+                ?.let { r -> candidates.firstOrNull { it == r } }
+            val plan = planRoutes(
+                entries = entries,
+                loginUrl = normalizedOrigin,
+                remembered = remembered,
+                cellular = net?.cellularOnly == true,
+                vpn = net?.vpn != null,
+                inSameSubnet = { inSameSubnet(it, net) },
+            )
+            val prePick = plan.prePick ?: return@withLock
+            val trusted = listOf(normalizedOrigin, prePick).distinct()
+            ServerTrust.allow(normalizedOrigin, trusted)
+            apply(normalizedOrigin, prePick, kindOf(entries, prePick), verified = false, alternates = trusted)
+            android.util.Log.i("McRoutes", "冷启动预选 $prePick")
+        }
+    }
+
+    /** 退出登录 / 切换服务器前清掉内存里的当前选路，避免跨账号串路由 */
+    fun clear() {
+        val prev = activeOrigin
+        activeOrigin = null
+        reselectQueued = false
+        lostRounds = 0
+        lostFingerprint = null
+        _selection.value = null
+        _book.value = emptyList()
+        if (prev != null) apiFactory.setRoutedBase(prev, null)
+        ServerRoutes.provider = null
+        ServerRoutes.entry = null
+        ServerRoutes.route = ServerRoutes.Route.WAN
+        ServerRoutes.alternates = emptyList()
+    }
+
     /** 冷启动 / 登录后 / 网络变化时调用：选一个地址并挂上 */
     fun selectAndApply(origin: String?) {
         if (origin.isNullOrBlank()) return
+        val normalizedOrigin = normalizeOrigin(origin)
+        activeOrigin = normalizedOrigin
         if (selecting) {
             // 选路期间又来了事件（比如连着换网络）：记一笔，本轮结束后再选一次，不能丢
             reselectQueued = true
@@ -108,14 +167,14 @@ class ServerAddressBook @Inject constructor(
             // finally 复位：任何异常/超时都不能把「正在选路」永久卡住
             // （否则网络变化与设置页「重新选择」会被永久忽略，见 PR #1001 评审）
             try {
-                val won = runCatching { select(origin) }.getOrDefault(false)
-                scheduleRetryIfLost(origin, won)
+                val won = runCatching { select(normalizedOrigin) }.getOrDefault(false)
+                scheduleRetryIfLost(normalizedOrigin, won)
             } finally {
                 selecting = false
                 registerNetworkCallback()
                 if (reselectQueued) {
                     reselectQueued = false
-                    _selection.value?.let { selectAndApply(it.origin) }
+                    activeOrigin?.let(::selectAndApply)
                 }
             }
         }
@@ -123,12 +182,15 @@ class ServerAddressBook @Inject constructor(
 
     /** 设置 → 网络：手动重选（忽略记忆里的结论重新竞速） */
     fun reselect(origin: String?) {
+        if (origin.isNullOrBlank()) return
+        val normalizedOrigin = normalizeOrigin(origin)
         scope.launch {
             context.addressStore.edit { prefs ->
                 val fp = fingerprint()
-                prefs.remove(stringPreferencesKey(key(fp)))
+                prefs.remove(stringPreferencesKey(choiceKey(normalizedOrigin, fp)))
+                prefs.remove(stringPreferencesKey(legacyKey(fp)))
             }
-            selectAndApply(origin)
+            selectAndApply(normalizedOrigin)
         }
     }
 
@@ -143,7 +205,7 @@ class ServerAddressBook @Inject constructor(
             val now = android.os.SystemClock.elapsedRealtime()
             if (now - lastHardErrorAt >= 15_000L) {
                 lastHardErrorAt = now
-                _selection.value?.let { selectAndApply(it.origin) }
+                activeOrigin?.let(::selectAndApply)
             }
         }
     }
@@ -167,7 +229,7 @@ class ServerAddressBook @Inject constructor(
         scope.launch {
             delay(wait)
             // 期间换了账号 / 服务器就不补了（新账号自己会选）
-            _selection.value?.takeIf { it.origin == origin }?.let { selectAndApply(it.origin) }
+            if (activeOrigin == origin) selectAndApply(origin)
         }
     }
 
@@ -180,45 +242,45 @@ class ServerAddressBook @Inject constructor(
         val at = backgroundedAt.getAndSet(0L)
         if (at == 0L) return
         if (android.os.SystemClock.elapsedRealtime() - at < 10 * 60_000L) return
-        _selection.value?.let { selectAndApply(it.origin) }
+        activeOrigin?.let(::selectAndApply)
     }
 
     private val selectionMutex = Mutex()
 
     /** 播放断流：串行等待正在进行的选路，再强制竞速一轮；不能只发事件就重开旧入口。 */
     suspend fun reselectAndAwait(origin: String) = withContext(Dispatchers.IO) {
-        selectionMutex.withLock { selectLocked(origin, force = true) }
+        val normalizedOrigin = normalizeOrigin(origin)
+        activeOrigin = normalizedOrigin
+        selectionMutex.withLock { selectLocked(normalizedOrigin, force = true) }
     }
 
     /** 选一轮；返回本轮是否有入口验证通过（没有的话调用方稍后再试） */
     private suspend fun select(origin: String): Boolean = selectionMutex.withLock { selectLocked(origin) }
 
-    private suspend fun selectLocked(origin: String, force: Boolean = false): Boolean {
-        val api = apiFactory.forOrigin(origin)
+    private suspend fun selectLocked(
+        origin: String,
+        force: Boolean = false,
+        allowBookRefresh: Boolean = true,
+    ): Boolean {
+        val loginUrl = normalizeOrigin(origin)
         val fp = fingerprint()
-        val previousSelection = _selection.value
-        val networkJustChanged = previousSelection != null && previousSelection.fingerprint != fp
-        val cached = lastBook
-        // 网络刚变（Wi-Fi 掉线 / 出门 / 回家）且手里有上次的地址簿：直接拿它竞速。
-        // 此时当前入口往往已经不可达，先去内网入口拉地址簿会干等 5 秒超时，切换就“感觉没反应”。
-        // 当前入口没验过（上一轮一个都没通、这是补试）同理：别先去它那儿拉地址簿。
-        val currentUnverified = previousSelection?.verified == false
-        val fetched = if ((force || networkJustChanged || currentUnverified) && cached != null) {
+        val previousSelection = _selection.value?.takeIf { it.origin == loginUrl }
+        val cached = loadCachedBook(loginUrl)
+        // 手里已有本地地址簿（含冷启动从 DataStore 恢复的）：先拿它立即竞速，不先向可能不可达的登录地址拉地址簿；
+        // 竞速验过可用入口后再顺手刷新地址簿（见 docs/design/server-addresses.md §3.2 / §4.5）。
+        val fetched = if (cached != null) {
             null
         } else {
-            runCatching { api.serverAddresses().dataOrThrow() }.getOrNull()
+            runCatching { apiFactory.forOrigin(loginUrl).serverAddresses().dataOrThrow() }.getOrNull()
         }
-        if (fetched != null) lastBook = fetched
+        if (fetched != null) saveBook(loginUrl, fetched)
         val book = fetched ?: cached ?: return false
         val entries = book.addresses.map { Entry(it.url.trimEnd('/'), it.kind, it.source) }
         _book.value = entries
-        val loginUrl = origin.trimEnd('/')
         val candidates = (entries.map { it.url } + loginUrl).distinct()
 
         val net = readNetwork()
-        val remembered = withTimeoutOrNull(2_000) {
-            context.addressStore.data.first()[stringPreferencesKey(key(fp))]
-        }?.trimEnd('/')
+        val remembered = readRemembered(loginUrl, fp)
         val rememberedValid = remembered?.let { r -> candidates.firstOrNull { it == r } }
 
         val plan = planRoutes(
@@ -234,7 +296,7 @@ class ServerAddressBook @Inject constructor(
         val prePick = plan.prePick
 
         // 当前在外网、网络变化后预筛出了内网候选：只探内网，不重探外网（§4.5）
-        val previous = _selection.value
+        val previous = previousSelection
         val onlyLanUpgrade = !force && previous != null && previous.kind != "lan" &&
             previous.fingerprint != fp && lanOrdered.isNotEmpty()
         val wanToRace = if (onlyLanUpgrade) emptyList() else wanOrdered
@@ -242,13 +304,16 @@ class ServerAddressBook @Inject constructor(
 
         if (prePick != null) {
             val trusted = listOf(loginUrl, prePick).distinct()
-            ServerTrust.allow(origin, trusted)
-            apply(origin, prePick, kindOf(entries, prePick), verified = false, alternates = trusted)
-            android.util.Log.i("McRoutes", "预选 $prePick")
+            ServerTrust.allow(loginUrl, trusted)
+            val alreadyApplied = previous != null && previous.url.trimEnd('/') == prePick && previous.fingerprint == fp
+            if (!alreadyApplied) {
+                apply(loginUrl, prePick, kindOf(entries, prePick), verified = false, alternates = trusted)
+                android.util.Log.i("McRoutes", "预选 $prePick")
+            }
         } else if (isStaleLan(previousSelection, fp)) {
             // 网络变了又预选不出：上个网络的内网入口（连同 lan / vpn 路线）不留着等竞速，先回登录地址（#1089）
-            ServerTrust.allow(origin, listOf(loginUrl))
-            apply(origin, loginUrl, "login", verified = false, alternates = listOf(loginUrl))
+            ServerTrust.allow(loginUrl, listOf(loginUrl))
+            apply(loginUrl, loginUrl, "login", verified = false, alternates = listOf(loginUrl))
         }
 
         // 竞速核实：每个候选独立超时；第一个通过就切；内网后到就升级（§4.3）
@@ -263,9 +328,9 @@ class ServerAddressBook @Inject constructor(
         ) { url, isLan ->
             if (url !in verified) verified += url
             val trusted = (listOf(loginUrl) + verified).distinct()
-            ServerTrust.allow(origin, trusted)
+            ServerTrust.allow(loginUrl, trusted)
             if (shouldSwitchTo(_selection.value, fp, url, isLan)) {
-                apply(origin, url, kindOf(entries, url), verified = true, alternates = trusted)
+                apply(loginUrl, url, kindOf(entries, url), verified = true, alternates = trusted)
                 android.util.Log.i(
                     "McRoutes",
                     "验证通过 $url（${if (isLan) "内网" else "外网"}），已切换",
@@ -276,16 +341,33 @@ class ServerAddressBook @Inject constructor(
         val settle = settleRound(_selection.value, fp, prePicked = prePick != null, verified = verified)
         if (settle.fallbackToLogin) {
             // 一个都验不过（出门、服务器不可达…）：回到登录地址本身
-            ServerTrust.allow(origin, listOf(loginUrl))
-            apply(origin, loginUrl, "login", verified = false, alternates = listOf(loginUrl))
+            ServerTrust.allow(loginUrl, listOf(loginUrl))
+            apply(loginUrl, loginUrl, "login", verified = false, alternates = listOf(loginUrl))
         }
         if (settle.remember) {
-            _selection.value?.let { rememberChoice(fp, it.url) }
+            _selection.value?.let { rememberChoice(loginUrl, fp, it.url) }
         }
         val finalUrl = (_selection.value?.url ?: loginUrl).trimEnd('/')
         ServerRoutes.alternates = (verified + loginUrl).map { it.trimEnd('/') }
             .filter { it != finalUrl }
             .distinct()
+
+        // 用本地缓存竞速完后顺手刷新地址簿（此时 apiFactory 已切到刚验过的可用入口）；
+        // 若地址簿变化（新增/变更入口或主机密钥），再按最新地址簿补跑一轮。
+        if (cached != null && fetched == null && !force && allowBookRefresh) {
+            val skipUnreachableLanFallback = verified.isEmpty() &&
+                net?.cellularOnly == true && net.vpn == null && isPrivateLiteral(loginUrl)
+            if (!skipUnreachableLanFallback) {
+                val refreshed = runCatching { apiFactory.forOrigin(loginUrl).serverAddresses().dataOrThrow() }.getOrNull()
+                if (refreshed != null) {
+                    saveBook(loginUrl, refreshed)
+                    _book.value = refreshed.addresses.map { Entry(it.url.trimEnd('/'), it.kind, it.source) }
+                    if (bookChanged(book, refreshed)) {
+                        return selectLocked(loginUrl, force = false, allowBookRefresh = false)
+                    }
+                }
+            }
+        }
         return verified.isNotEmpty()
     }
 
@@ -296,28 +378,30 @@ class ServerAddressBook @Inject constructor(
         verified: Boolean,
         alternates: List<String>,
     ) {
-        val apiBase = url + "/api/v1"
-        if (url.trimEnd('/') == origin.trimEnd('/')) {
-            apiFactory.setRoutedBase(origin, null)
+        val cleanOrigin = normalizeOrigin(origin)
+        val cleanUrl = url.trimEnd('/')
+        val apiBase = "$cleanUrl/api/v1"
+        if (cleanUrl == cleanOrigin) {
+            apiFactory.setRoutedBase(cleanOrigin, null)
         } else {
-            apiFactory.setRoutedBase(origin, apiBase)
+            apiFactory.setRoutedBase(cleanOrigin, apiBase)
         }
         // 图片等按 origin 拼 URL 的地方跟着换入口
-        ServerRoutes.provider = { o -> if (o == null || o == origin) url.trimEnd('/') else null }
-        ServerRoutes.entry = url.trimEnd('/')
+        ServerRoutes.provider = { o -> if (o == null || normalizeOrigin(o) == cleanOrigin) cleanUrl else null }
+        ServerRoutes.entry = cleanUrl
         // 服务端按这个头判内外网（§5.2）：内网走 lan；经 VPN 回家走 vpn；其余 wan。
         // 开着 VPN 不等于回家（出国代理也是系统 VPN）：没验过的不标 vpn，探测通过才算（#1089）
-        ServerRoutes.route = routeFor(kind, url).let {
+        ServerRoutes.route = routeFor(kind, cleanUrl).let {
             if (!verified && it == ServerRoutes.Route.VPN) ServerRoutes.Route.WAN else it
         }
         // 其它已验证入口：当前地址硬错误时幂等请求换过去
         ServerRoutes.alternates = alternates.map { it.trimEnd('/') }
-            .filter { it != url.trimEnd('/') }
+            .filter { it != cleanUrl }
             .distinct()
-        _selection.value = Selection(origin, url, kind, fingerprint(), verified)
+        _selection.value = Selection(cleanOrigin, cleanUrl, kind, fingerprint(), verified)
         android.util.Log.i(
             "McRoutes",
-            "当前入口 $url（${if (verified) "已验证" else "预选"}，路线 ${ServerRoutes.route.header}，" +
+            "当前入口 $cleanUrl（${if (verified) "已验证" else "预选"}，路线 ${ServerRoutes.route.header}，" +
                 "备选 ${ServerRoutes.alternates.size} 个）",
         )
     }
@@ -483,25 +567,84 @@ class ServerAddressBook @Inject constructor(
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
-    // ── 网络指纹与回调 ──
+    // ── 持久化、网络指纹与回调 ──
 
-    private fun key(fingerprint: String) = "chosen_" + fingerprint.hashCode().toString()
+    private fun normalizeOrigin(origin: String): String =
+        ServerAddress.normalize(origin)?.origin ?: origin.trim().trimEnd('/')
 
-    /** 记这个网络选中的入口；只留最近 8 个网络（§4.4） */
-    private suspend fun rememberChoice(fingerprint: String, url: String) {
+    private fun originHash(origin: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(normalizeOrigin(origin).toByteArray(Charsets.UTF_8))
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(digest).take(22)
+    }
+
+    private fun bookKey(origin: String) = "book_${originHash(origin)}"
+
+    private fun choiceKey(origin: String, fingerprint: String) =
+        "chosen_${originHash(origin)}_${fingerprint.hashCode()}"
+
+    private fun choiceAtKey(origin: String, fingerprint: String) =
+        "at_${originHash(origin)}_${fingerprint.hashCode()}"
+
+    private fun legacyKey(fingerprint: String) = "chosen_${fingerprint.hashCode()}"
+
+    private suspend fun loadCachedBook(origin: String): ServerAddressesView? {
+        booksByOrigin[origin]?.let { return it }
+        val persisted = withTimeoutOrNull(2_000) {
+            context.addressStore.data.first()[stringPreferencesKey(bookKey(origin))]
+        }?.let { raw ->
+            runCatching { json.decodeFromString(ServerAddressesView.serializer(), raw) }.getOrNull()
+        }
+        if (persisted != null) {
+            booksByOrigin[origin] = persisted
+            return persisted
+        }
+        return lastBook?.takeIf { lastBookOrigin == null || lastBookOrigin == origin }
+    }
+
+    private suspend fun saveBook(origin: String, book: ServerAddressesView) {
+        booksByOrigin[origin] = book
+        lastBookOrigin = origin
+        lastBook = book
+        runCatching {
+            val encoded = json.encodeToString(ServerAddressesView.serializer(), book)
+            context.addressStore.edit { prefs ->
+                prefs[stringPreferencesKey(bookKey(origin))] = encoded
+            }
+        }
+    }
+
+    private suspend fun readRemembered(origin: String, fingerprint: String): String? =
+        withTimeoutOrNull(2_000) {
+            val prefs = context.addressStore.data.first()
+            prefs[stringPreferencesKey(choiceKey(origin, fingerprint))]
+                ?: prefs[stringPreferencesKey(legacyKey(fingerprint))]
+        }?.trimEnd('/')
+
+    private fun bookChanged(old: ServerAddressesView, fresh: ServerAddressesView): Boolean {
+        if (old.instanceId != fresh.instanceId || old.hostKey != fresh.hostKey) return true
+        val oldSet = old.addresses.map { it.url.trimEnd('/') to it.kind }.toSet()
+        val freshSet = fresh.addresses.map { it.url.trimEnd('/') to it.kind }.toSet()
+        return oldSet != freshSet
+    }
+
+    /** 记这个网络选中的入口；每台服务器只留最近 8 个网络（§4.4） */
+    private suspend fun rememberChoice(origin: String, fingerprint: String, url: String) {
+        val originTag = originHash(origin)
+        val prefix = "chosen_${originTag}_"
+        val atPrefix = "at_${originTag}_"
         context.addressStore.edit { prefs ->
-            val hash = fingerprint.hashCode().toString()
-            prefs[stringPreferencesKey("chosen_$hash")] = url
-            prefs[stringPreferencesKey("at_$hash")] = System.currentTimeMillis().toString()
-            val chosen = prefs.asMap().keys.filter { it.name.startsWith("chosen_") }
+            prefs[stringPreferencesKey(choiceKey(origin, fingerprint))] = url
+            prefs[stringPreferencesKey(choiceAtKey(origin, fingerprint))] = System.currentTimeMillis().toString()
+            val chosen = prefs.asMap().keys.filter { it.name.startsWith(prefix) }
             if (chosen.size > 8) {
                 val oldest = chosen.sortedBy { k ->
-                    prefs[stringPreferencesKey("at_" + k.name.removePrefix("chosen_"))]
+                    prefs[stringPreferencesKey(atPrefix + k.name.removePrefix(prefix))]
                         ?.toLongOrNull() ?: 0L
                 }
                 oldest.take(oldest.size - 8).forEach { k ->
                     prefs.remove(k)
-                    prefs.remove(stringPreferencesKey("at_" + k.name.removePrefix("chosen_")))
+                    prefs.remove(stringPreferencesKey(atPrefix + k.name.removePrefix(prefix)))
                 }
             }
         }
@@ -515,6 +658,7 @@ class ServerAddressBook @Inject constructor(
      * 传输类型和网段按实体网络算，隧道网段单独记。
      */
     private fun readNetwork(): NetSnapshot? {
+        networkSnapshotProvider?.let { return it() }
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
         val active = cm.activeNetwork ?: return null
         val activeCaps = cm.getNetworkCapabilities(active) ?: return null
@@ -577,16 +721,31 @@ class ServerAddressBook @Inject constructor(
         if (callbackRegistered) return
         callbackRegistered = true
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val request = android.net.NetworkRequest.Builder().build()
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 private var lastFingerprint = fingerprint()
-                override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
+
+                private fun onNetworkChanged() {
                     val fp = fingerprint()
                     if (fp != lastFingerprint) {
                         lastFingerprint = fp
-                        _selection.value?.let { selectAndApply(it.origin) }
+                        activeOrigin?.let(::selectAndApply)
                     }
+                }
+
+                override fun onAvailable(network: android.net.Network) {
+                    onNetworkChanged()
+                }
+
+                override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
+                    onNetworkChanged()
+                }
+
+                override fun onLinkPropertiesChanged(
+                    network: android.net.Network,
+                    linkProperties: android.net.LinkProperties,
+                ) {
+                    onNetworkChanged()
                 }
             })
         }
@@ -700,26 +859,30 @@ internal fun planRoutes(
         .filter { lanReachable }
     val wanCandidates = entries.filter { it.kind == "wan" }.map { it.url }
     val inSubnet = lanCandidates.firstOrNull { !cellular && inSameSubnet(it) }
+    val usableCandidates = (lanCandidates + wanCandidates + listOfNotNull(
+        loginUrl.takeIf { lanReachable || !isPrivateLiteral(it) },
+    )).distinct()
+    val usableRemembered = remembered?.takeIf { it in usableCandidates }
 
     fun ordered(list: List<String>): List<String> {
-        val rememberedOne = remembered?.takeIf { it in list }
+        val rememberedOne = usableRemembered?.takeIf { it in list }
         val inSubnetOne = inSubnet?.takeIf { it in list }
         return listOfNotNull(rememberedOne, inSubnetOne) + list.filter { it != rememberedOne && it != inSubnetOne }
     }
 
     val lan = ordered(
-        lanCandidates.ifEmpty { listOfNotNull(loginUrl.takeIf { isPrivateLiteral(it) }) },
+        lanCandidates.ifEmpty { listOfNotNull(loginUrl.takeIf { lanReachable && isPrivateLiteral(it) }) },
     )
     val wan = ordered(
-        (wanCandidates + listOfNotNull(loginUrl.takeIf { wanCandidates.isEmpty() && !cellular }))
+        (wanCandidates + listOfNotNull(loginUrl.takeIf { !isPrivateLiteral(it) }))
             .filter { it !in lanCandidates }
             .distinct(),
     )
 
-    val loginUsable = !isPrivateLiteral(loginUrl) || remembered == loginUrl ||
-        (!cellular && inSameSubnet(loginUrl))
+    val loginUsable = !isPrivateLiteral(loginUrl) ||
+        (lanReachable && (usableRemembered == loginUrl || (!cellular && inSameSubnet(loginUrl))))
     val prePick = buildList {
-        remembered?.let(::add)
+        usableRemembered?.let(::add)
         inSubnet?.let(::add)
         add(loginUrl)
         addAll(wan)
