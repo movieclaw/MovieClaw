@@ -2,7 +2,7 @@
 id = "strm-prefetch"
 title = "网盘规格预探"
 title_localized = { en = "Cloud media specification checks" }
-version = "1.0.1"
+version = "1.2.1"
 entry = "strm_prefetch"
 runtime = "process"
 sdk = "^1.0"
