@@ -758,11 +758,20 @@ export class PlaybackController {
     return engine === this.engine ? tracks : [];
   }
   private async restoreTracks(engine: PlayerEngine): Promise<void> {
-    if (this.intent.audio === null && this.intent.subtitle === null && !this.intent.subtitlesOff) { return; }
+    // AVP 的文本字幕一律宿主自绘（avpSubtitleCues + onSnapshot tick），内核零字幕
+    // 参与：histreamer 会自动选中直连源容器里的内封文本轨自渲染，与宿主自绘层
+    // 叠成双字幕——avp 下无论意图如何都反选内核字幕轨（引擎无活动轨时静默空操
+    // 作）；mpv 的原生 sid 选择不受影响。
+    const hostDrawnSubs = engine.id === 'avplayer';
+    if (this.intent.audio === null && this.intent.subtitle === null
+      && !this.intent.subtitlesOff && !hostDrawnSubs) { return; }
     const tracks = await engine.tracks();
     for (const kind of ['audio', 'subtitle']) {
       const preference = kind === 'audio' ? this.intent.audio : this.intent.subtitle;
-      if (kind === 'subtitle' && this.intent.subtitlesOff) { await engine.selectTrack(kind, -1); continue; }
+      if (kind === 'subtitle' && (this.intent.subtitlesOff || hostDrawnSubs)) {
+        await engine.selectTrack(kind, -1);
+        continue;
+      }
       if (preference === null) { continue; }
       const candidates = tracks.filter((track: EngineTrack): boolean => track.kind === kind);
       if (kind === 'audio' && preference.sourceCount !== undefined && candidates.length !== preference.sourceCount) {

@@ -943,6 +943,21 @@ export default function playbackControllerTest() {
       expect(controller.current().phase).assertEqual('playing');
       await controller.release();
     });
+    it('avp_deselects_the_kernel_subtitle_track_because_the_host_draws_text', 0, async () => {
+      // histreamer 会自动选中直连源内封文本轨自渲染，宿主旁挂 cue 再自绘一层就
+      // 是双字幕——avp 的 restore 无论字幕开关都必须反选内核轨。
+      const factory = new FakeFactory(); const controller = new PlaybackController(factory);
+      factory.avp.fixtureTracks = [
+        { id: 1, kind: 'audio', language: 'chi', title: '', selected: true },
+        { id: 2, kind: 'subtitle', language: 'chi', title: '', selected: true }
+      ];
+      await controller.open(new FakeMedia(factory.order), 'surface', new PlaybackIntent());
+      factory.avp.frame(); await microtasks(); await microtasks();
+      expect(factory.avp.calls.includes('subtitle:-1')).assertTrue();
+      expect(factory.mpv.calls.length).assertEqual(0);
+      expect(controller.current().phase).assertEqual('playing');
+      await controller.release();
+    });
     it('frozen_recovery_budget_survives_release_and_reopen_of_the_same_session', 0, async () => {
       // 跨档切换走 release→同 key 重进：预算随会话存活，不因 release 清零
       // （P2-1）——重进后第三次冻结仍能恢复，第四次才转 decode 失败。
