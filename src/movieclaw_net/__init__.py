@@ -25,6 +25,7 @@ from movieclaw_net.egress import (
     get_egress_config,
     resolve_proxy_url,
 )
+from movieclaw_net.socks import build_async_http_transport, build_sync_http_transport
 
 __all__ = [
     "PROXY_SCHEMES",
@@ -36,6 +37,8 @@ __all__ = [
     "ProxyMode",
     "apply_egress_config",
     "browser_tls_context",
+    "build_async_http_transport",
+    "build_sync_http_transport",
     "egress_transport",
     "env_proxy_url",
     "get_breaker",

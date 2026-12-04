@@ -102,7 +102,9 @@ class _RemoteTransport(httpx.AsyncBaseTransport):
             if self._inner is None or proxy != self._proxy:
                 if self._inner is not None:
                     self._retired.append(self._inner)
-                self._inner = httpx.AsyncHTTPTransport(proxy=proxy, verify=self._verify)
+                from movieclaw_net import build_async_http_transport
+
+                self._inner = build_async_http_transport(proxy=proxy, verify=self._verify)
                 self._proxy = proxy
         return await self._inner.handle_async_request(request)
 

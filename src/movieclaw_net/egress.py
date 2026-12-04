@@ -35,6 +35,7 @@ from enum import StrEnum
 import httpx
 
 from movieclaw_net.breaker import CircuitBreaker, get_breaker
+from movieclaw_net.socks import build_async_http_transport
 
 logger = logging.getLogger("movieclaw_net.egress")
 
@@ -181,7 +182,7 @@ class EgressTransport(httpx.AsyncBaseTransport):
                 logger.info(
                     "服务 %s 的出口配置变更，已切换连接（代理=%s）", self._service, proxy or "直连"
                 )
-            self._inner = httpx.AsyncHTTPTransport(
+            self._inner = build_async_http_transport(
                 proxy=proxy, http2=self._http2, verify=self._verify
             )
             self._inner_epoch = current_epoch()
