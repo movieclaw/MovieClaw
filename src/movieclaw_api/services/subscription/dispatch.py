@@ -387,7 +387,8 @@ async def dispatch(
                 payload = dict(intent.submission or {})
                 failures = int(payload.get("recover_failures", 0)) + 1
                 retry_after = min(
-                    SMART_RECOVER_BASE_DELAY * 2 ** (failures - 1), SMART_RECOVER_MAX_DELAY
+                    SMART_RECOVER_BASE_DELAY * (2 ** min(max(0, failures - 1), 20)),
+                    SMART_RECOVER_MAX_DELAY,
                 )
                 intent.submission = {
                     **payload,

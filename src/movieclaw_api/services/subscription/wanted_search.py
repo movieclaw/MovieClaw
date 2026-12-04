@@ -118,16 +118,51 @@ def recall_keywords(item: MediaItem) -> list[str]:
 _tick_lock = asyncio.Lock()
 
 # fire-and-forget 任务的强引用集合：asyncio 只持弱引用，不留强引用的话
-# 任务可能在执行前被垃圾回收。
+# 任务可能在执行前被垃圾回收；停机时由 close_kicks() 统一取消回收。
 _kick_tasks: set[asyncio.Task] = set()
+# 正在等待 _tick_lock 的即时搜索任务（至多保留 1 个排队，重复踢自动合并）。
+_waiting_task: asyncio.Task | None = None
+
+
+async def _run_search_wanted_locked() -> None:
+    """在持有 _tick_lock 时执行一轮缺口搜索。"""
+    db = get_database()
+    async with db.session() as session:
+        media_ids = await _due_media_groups(session)
+    if not media_ids:
+        return
+    logger.info(
+        "本轮缺口搜索：%d 个条目组候选，预算 %d 次搜索",
+        len(media_ids),
+        SEARCH_REQUESTS_PER_TICK,
+    )
+    budget = _SearchBudget(SEARCH_REQUESTS_PER_TICK)
+    for media_id in media_ids:
+        if budget.exhausted:
+            logger.info("本轮搜索预算已用满，其余条目组下轮再来")
+            break
+        try:
+            await _search_one_media(media_id, budget)
+        except Exception:  # noqa: BLE001 -- 单组失败不拖垮整轮
+            logger.exception("条目 #%s 的缺口搜索执行失败", media_id)
 
 
 async def _kick_once() -> None:
     """即时 tick 的执行体：失败只记日志，绝不向上抛（兜底永远是定时任务）。"""
+    global _waiting_task
+    current = asyncio.current_task()
     try:
-        await search_wanted()
+        async with _tick_lock:
+            if _waiting_task is current:
+                _waiting_task = None
+            await _run_search_wanted_locked()
+    except asyncio.CancelledError:
+        raise
     except Exception:  # noqa: BLE001 -- 环境未就绪（如测试/关停中）时静默降级
         logger.debug("即时缺口搜索未能执行，等待定时任务兜底", exc_info=True)
+    finally:
+        if _waiting_task is current:
+            _waiting_task = None
 
 
 def kick_search_soon() -> None:
@@ -135,16 +170,32 @@ def kick_search_soon() -> None:
 
     订阅域的写操作（创建/调整/恢复/缺失重下）产生"立刻可搜"的工单后调用。
     仓储层逐操作即时 commit，调用时数据已落库，不存在"未提交就开搜"的竞态；
-    search_wanted 自带互斥锁与节流闸门，重复踢只会空转，天然幂等。
+    search_wanted 自带互斥锁与节流闸门，重复踢自动合并为至多 1 个排队任务。
     没有运行中的事件循环时（如同步脚本）静默跳过，交给定时任务兜底。
     """
+    global _waiting_task
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
+    if _waiting_task is not None and not _waiting_task.done():
+        return
     task = loop.create_task(_kick_once())
+    _waiting_task = task
     _kick_tasks.add(task)
     task.add_done_callback(_kick_tasks.discard)
+
+
+async def close_kicks() -> None:
+    """停机时取消并等待所有即时缺口搜索任务退出，避免关库后抢锁发请求。"""
+    global _waiting_task
+    tasks = list(_kick_tasks)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+    _kick_tasks.clear()
+    _waiting_task = None
 
 
 @register_task(
@@ -170,25 +221,7 @@ async def search_wanted() -> None:
     截断——合并去重要求一轮把该组的词全部下发完。
     """
     async with _tick_lock:
-        db = get_database()
-        async with db.session() as session:
-            media_ids = await _due_media_groups(session)
-        if not media_ids:
-            return
-        logger.info(
-            "本轮缺口搜索：%d 个条目组候选，预算 %d 次搜索",
-            len(media_ids),
-            SEARCH_REQUESTS_PER_TICK,
-        )
-        budget = _SearchBudget(SEARCH_REQUESTS_PER_TICK)
-        for media_id in media_ids:
-            if budget.exhausted:
-                logger.info("本轮搜索预算已用满，其余条目组下轮再来")
-                break
-            try:
-                await _search_one_media(media_id, budget)
-            except Exception:  # noqa: BLE001 -- 单组失败不拖垮整轮
-                logger.exception("条目 #%s 的缺口搜索执行失败", media_id)
+        await _run_search_wanted_locked()
 
 
 @dataclass

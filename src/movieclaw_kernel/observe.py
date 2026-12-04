@@ -152,7 +152,10 @@ class Breaker:
         self.consecutive_failures += 1
         if self.half_open or self.consecutive_failures >= self.threshold:
             self.trips += 1
-            cooldown = min(self.base_cooldown * (2 ** (self.trips - 1)), self.max_cooldown)
+            cooldown = min(
+                self.base_cooldown * (2 ** min(max(0, self.trips - 1), 20)),
+                self.max_cooldown,
+            )
             self.open_until = now + cooldown
             self.consecutive_failures = 0
             self.half_open = False
