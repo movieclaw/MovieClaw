@@ -476,6 +476,38 @@ class TestFileSelection:
 
         assert fake.priority_calls == []
 
+    async def test_pack_extension_re_enables_previously_skipped_files(self):
+        fake = FakeQbtClient()
+        fake.files[TORRENT_HASH] = [
+            SimpleNamespace(index=0, name="Pack/S01E01.mkv", priority=1),
+            SimpleNamespace(index=1, name="Pack/S01E02.mkv", priority=1),
+            SimpleNamespace(index=2, name="Pack/S01E03.mkv", priority=0),
+            SimpleNamespace(index=3, name="Pack/S01E04.mkv", priority=0),
+        ]
+        downloader = make_downloader(fake)
+
+        await downloader.set_file_selection(TORRENT_HASH, [0, 1, 2])
+
+        # 仅把先前跳过的新增文件置 priority=1；已跳过的 3 与已选中的 0/1 不产生多余调用
+        assert fake.priority_calls == [
+            {"torrent_hash": TORRENT_HASH, "file_ids": [2], "priority": 1}
+        ]
+
+    async def test_switch_selection_updates_both_sides(self):
+        fake = FakeQbtClient()
+        fake.files[TORRENT_HASH] = [
+            SimpleNamespace(index=0, name="Pack/S01E01.mkv", priority=1),
+            SimpleNamespace(index=1, name="Pack/S01E02.mkv", priority=0),
+        ]
+        downloader = make_downloader(fake)
+
+        await downloader.set_file_selection(TORRENT_HASH, [1])
+
+        assert fake.priority_calls == [
+            {"torrent_hash": TORRENT_HASH, "file_ids": [1], "priority": 1},
+            {"torrent_hash": TORRENT_HASH, "file_ids": [0], "priority": 0},
+        ]
+
     async def test_resume(self):
         fake = FakeQbtClient()
         downloader = make_downloader(fake)
