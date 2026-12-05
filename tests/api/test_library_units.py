@@ -385,6 +385,40 @@ def test_explicit_site_season_is_translated_by_mapping(tmp_path) -> None:
     assert unit.rejected_reason is None
 
 
+def test_season_block_absolute_file_and_out_of_range_file(tmp_path) -> None:
+    """issue #1394：站点 S03 目录下的绝对集号文件不二次平移；越界块则安全挂起。"""
+    from movieclaw_matcher.seasons import SeasonBlock, SeasonMapping
+
+    valid = SeasonMapping(blocks=(SeasonBlock(site_season=3, season=1, start=41, end=46),))
+    _, files = _pack(
+        tmp_path / "valid",
+        "The.Legend.of.LUOXIAOHEI.2011.S03",
+        ["The.Legend.of.LUOXIAOHEI.2011.E43.mp4"],
+    )
+    unit = resolve_units(
+        files,
+        entry_name="The.Legend.of.LUOXIAOHEI.2011.S03",
+        known_seasons={1, 2},
+        season_mapping=valid,
+    )[files[0]]
+    assert (unit.season, unit.episode) == (1, 43)
+    assert unit.rejected_reason is None
+
+    stale = SeasonMapping(blocks=(SeasonBlock(site_season=3, season=1, start=4, end=4),))
+    _, bad_files = _pack(
+        tmp_path / "stale",
+        "The.Legend.of.LUOXIAOHEI.2011.S03",
+        ["The.Legend.of.LUOXIAOHEI.2011.E43.mp4"],
+    )
+    bad = resolve_units(
+        bad_files,
+        entry_name="The.Legend.of.LUOXIAOHEI.2011.S03",
+        known_seasons={1, 2},
+        season_mapping=stale,
+    )[bad_files[0]]
+    assert bad.season is None and bad.rejected_reason is not None
+
+
 def test_real_season_two_is_not_rewritten_on_ingest(tmp_path) -> None:
     """PR #1176 评审第 1 点：TMDB S01 中途停播 + 真有 S02，入库不能把 S02 改写成 S01E13+。
 

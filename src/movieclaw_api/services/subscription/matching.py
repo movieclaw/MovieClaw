@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -113,6 +114,8 @@ UPGRADE_FIRST_SEARCH_SPREAD_HOURS = 24  # 首搜在 24h 内错峰，避免瞬时
 # 定长哨兵会在多维阶梯下与真实向量按位比较出无意义的结果
 _NO_UPGRADE_RANK: tuple[int, ...] = ()
 UNIT_UNRESOLVED_MEMORY_KEY = "unit_unresolved"
+IMPORTED_CONFLICT_SOURCES_KEY = "imported_conflict_sources"
+IMPORTED_UNIT_CONFLICT_CODE = "imported_unit_conflict"
 
 
 def upgrade_backoff_delay(attempts: int) -> timedelta:
@@ -186,6 +189,11 @@ class MediaContext:
     # 条目完整的 TMDB 季列表（media_season）。identity.season_numbers 只是本轮
     # 缺口/洗版涉及的季，判"站点的季号是不是 TMDB 根本没有的"要看这一份
     tmdb_seasons: frozenset[int] = frozenset()
+    # 本订阅已作为其他单元入库的来源：{(站点, 种子ID): (info_hash, frozenset[(季, 集)])}
+    # 防止 TMDB 重复列集时同一种子跨单元重复投递（issue #1394）
+    imported_sources: dict[tuple[str, str], tuple[str, frozenset[tuple[int, int]]]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -601,6 +609,78 @@ async def load_match_context(
         media_id: ctx for media_id, ctx in contexts.items() if ctx.open_wanted or ctx.upgrade_wanted
     }
 
+    # -- 同 info_hash 已入库单元记忆（issue #1394）----------------------------
+    # 同一份资源已经作为别的单元入库时，后续搜索即使命中季号映射也不能再静默
+    # 投给另一组单元。按 (subscription_id, info_hash) 查真实在库工单，再通过
+    # attempt 反查已知站点来源（含跨站冲突后补记的来源）。
+    active_contexts_by_sub = {
+        ctx.subscription.id: ctx
+        for ctx in contexts.values()
+        if ctx.subscription.id is not None
+    }
+    if active_contexts_by_sub:
+        from movieclaw_db.models import SubscriptionDownloadAttempt
+
+        imported_by_hash: dict[tuple[int, str], set[tuple[int, int]]] = {}
+        imported_rows = (
+            await session.execute(
+                select(
+                    WantedItem.subscription_id,
+                    WantedItem.info_hash,
+                    WantedItem.season_number,
+                    WantedItem.episode_number,
+                ).where(
+                    WantedItem.subscription_id.in_(active_contexts_by_sub),  # type: ignore[union-attr]
+                    WantedItem.status == WantedStatus.IMPORTED,
+                    WantedItem.info_hash.is_not(None),  # type: ignore[union-attr]
+                )
+            )
+        ).tuples()
+        for sub_id, info_hash, season, episode in imported_rows:
+            if info_hash:
+                imported_by_hash.setdefault((sub_id, info_hash.lower()), set()).add(
+                    (int(season), int(episode))
+                )
+        if imported_by_hash:
+            sub_ids_with_imported = {sub_id for sub_id, _ in imported_by_hash}
+            imported_attempts = (
+                await session.execute(
+                    select(SubscriptionDownloadAttempt).where(
+                        SubscriptionDownloadAttempt.subscription_id.in_(sub_ids_with_imported),  # type: ignore[union-attr]
+                    )
+                )
+            ).scalars()
+            for attempt in imported_attempts:
+                normalized_hash = attempt.info_hash.lower()
+                units = imported_by_hash.get((attempt.subscription_id, normalized_hash))
+                if not units:
+                    continue
+                ctx = active_contexts_by_sub.get(attempt.subscription_id)
+                if ctx is None:
+                    continue
+                submission = attempt.submission or {}
+                current_mapping = ctx.item.season_mapping or []
+                retrying_new_mapping = (
+                    SNAPSHOT_KEY in submission
+                    and submission[SNAPSHOT_KEY] != current_mapping
+                    and any(
+                        record.get("mapping") == submission.get(SNAPSHOT_KEY)
+                        for record in submission.get(UNIT_UNRESOLVED_MEMORY_KEY, [])
+                        if isinstance(record, dict)
+                    )
+                )
+                if retrying_new_mapping:
+                    continue
+                sources: set[tuple[str, str]] = set()
+                if attempt.site_id and attempt.torrent_id:
+                    sources.add((attempt.site_id, attempt.torrent_id))
+                for entry in submission.get(IMPORTED_CONFLICT_SOURCES_KEY, []):
+                    if isinstance(entry, list) and len(entry) == 2:
+                        sources.add((str(entry[0]), str(entry[1])))
+                frozen_units = frozenset(units)
+                for source_key in sources:
+                    ctx.imported_sources[source_key] = (normalized_hash, frozen_units)
+
     # 回填已知季号（"无季号单集"的安全推断依赖它；从工单推导即覆盖订阅关心的季）
     for ctx in contexts.values():
         seasons = tuple(
@@ -970,6 +1050,26 @@ async def evaluate_and_dispatch(
                     await _log_uncovered(repo, ctx, candidate, match, source)
                 continue  # 身份命中但既无缺口也无可洗单元，无需任何动作
             summary.identity_hits += 1
+            imported_record = ctx.imported_sources.get((candidate.site_id, candidate.torrent_id))
+            if imported_record is not None:
+                imported_hash, imported_units = imported_record
+                target_rows = covered or upgrade_covered
+                target_units = {(w.season_number, w.episode_number) for w in covered} | {
+                    (w.season_number, w.episode_number) for w in upgrade_covered
+                }
+                if has_imported_unit_conflict(imported_units, target_units, match):
+                    summary.rejected += 1
+                    assert ctx.subscription.id is not None
+                    await log_imported_unit_conflict(
+                        repo,
+                        ctx.subscription.id,
+                        candidate,
+                        target_rows,
+                        imported_units,
+                        source,
+                        info_hash=imported_hash,
+                    )
+                    continue
             if match.season_normalized:
                 # 站点季号换算成功且真的覆盖到了单元：留一条说明，回答
                 # "为什么站点的第 2 季能补第 13 集"（设计 §8）
@@ -1325,6 +1425,108 @@ async def plugin_rank(
         logger.warning("插件给出的候选顺序不是原候选的重排，已忽略，保持核心顺序")
         return entries
     return [by_key[key] for key in result.order]
+
+
+def format_unit_codes(units: Collection[tuple[int, int]]) -> str:
+    """单元集合 → 简短编号串（如 ``S02E03`` / ``S02E01、S02E02``），供冲突提示用。"""
+    ordered = sorted(units)
+    labels = [f"S{season:02d}E{episode:02d}" for season, episode in ordered[:6]]
+    text = "、".join(labels)
+    return f"{text}…" if len(ordered) > 6 else text
+
+
+def has_imported_unit_conflict(
+    imported_units: Collection[tuple[int, int]],
+    target_units: Collection[tuple[int, int]],
+    match: IdentityMatch | None,
+    *,
+    retrying_new_mapping: bool = False,
+) -> bool:
+    """同一 info_hash 已作为别的单元入库时，判定本次投递是否跨单元冲突（issue #1394）。
+
+    允许的合法复用：
+    - 整季包/多季包在所覆盖季内补选新增单元（如调大订阅上限）；
+    - 多集资源且已入库单元就在它声明的集集合内（如 S01E01-E02 已入 E01、再补 E02，
+      或映射后的整季包继续补选同一块内的其余集）；
+    - 映射变更后重试旧快照未决单元（``retrying_new_mapping``）。
+    """
+    imported = set(imported_units)
+    targets = set(target_units)
+    if not imported or not targets or retrying_new_mapping:
+        return False
+    new_units = targets - imported
+    if not new_units:
+        return False
+    if match is None:
+        return True
+    if match.is_complete_series:
+        return False
+    if match.episodes and imported <= match.episodes:
+        return False
+    return not (
+        not match.season_normalized
+        and match.pack_seasons
+        and {season for season, _ in imported} <= match.pack_seasons
+        and {season for season, _ in new_units} <= match.pack_seasons
+    )
+
+
+async def log_imported_unit_conflict(
+    repo: SubscriptionRepository,
+    subscription_id: int,
+    candidate: TorrentCandidate,
+    covered: list[WantedItem],
+    imported_units: Collection[tuple[int, int]],
+    source: str,
+    *,
+    info_hash: str | None = None,
+) -> None:
+    """记一条「同一资源已作为其他单元入库」的冲突活动；按 (订阅, 站点, 种子) 去重。"""
+    recent = await repo.list_activities(subscription_id, limit=200)
+    for activity in recent:
+        if (
+            activity.type == ActivityType.MATCH_REJECTED
+            and activity.payload.get("site_id") == candidate.site_id
+            and activity.payload.get("torrent_id") == candidate.torrent_id
+            and activity.payload.get("reason_code") == IMPORTED_UNIT_CONFLICT_CODE
+        ):
+            return
+    reason_ref = reference(
+        "subscription.matching.importedUnitConflict",
+        imported=format_unit_codes(imported_units),
+    )
+    reason_note = reference(
+        "subscription.matching.rejectNote",
+        reason=reason_ref,
+        site=candidate.site_id,
+        title=candidate.title[:60],
+    )
+    rendered_note = source_render(reason_note)
+    for w in covered:
+        w.last_reject_reason = rendered_note
+    payload: dict = {
+        "site_id": candidate.site_id,
+        "torrent_id": candidate.torrent_id,
+        "reason_code": IMPORTED_UNIT_CONFLICT_CODE,
+        "source": source,
+        "units": [[w.season_number, w.episode_number] for w in covered],
+        "imported_units": [[season, episode] for season, episode in sorted(imported_units)],
+    }
+    if info_hash:
+        payload["info_hash"] = info_hash.lower()
+    await repo.add_activity(
+        SubscriptionActivity(
+            subscription_id=subscription_id,
+            wanted_item_id=covered[0].id if covered else None,
+            type=ActivityType.MATCH_REJECTED,
+            payload=payload,
+            **stored_fields(
+                "activity.subscription.candidatesRejected",
+                units=units_reference(covered),
+                reason=reason_note,
+            ),
+        )
+    )
 
 
 async def _log_rejection(

@@ -210,6 +210,49 @@ _ROUTES.update(
         {1: _weekly(1, 12, "2024-01-07") + _weekly(13, 13, "2025-01-05", undated=(24, 25))},
     )
 )
+# issue #1394：TMDB 88319《罗小黑战记》——S01 前段多次断档停播，且学前篇同时列在
+# S01E41–46 与 S02E01–06（播出日期一一对应）
+_LUOXIAOHEI_S1 = (
+    [
+        {"episode_number": 1, "name": "E1", "air_date": "2011-03-17"},
+        {"episode_number": 2, "name": "E2", "air_date": "2011-06-01"},
+        {"episode_number": 3, "name": "E3", "air_date": "2011-09-23"},
+        {"episode_number": 4, "name": "E4", "air_date": "2012-01-17"},
+    ]
+    + _weekly(5, 36, "2021-04-24")
+    + _weekly(41, 6, "2026-10-30")
+)
+_LUOXIAOHEI_S2 = _weekly(1, 6, "2026-10-30")
+_ROUTES.update(
+    {
+        "/3/tv/88319": {
+            "id": 88319,
+            "name": "罗小黑战记",
+            "original_name": "The Legend of LUOXIAOHEI",
+            "first_air_date": "2011-03-17",
+            "status": "Returning Series",
+            "external_ids": {},
+            "alternative_titles": {"results": []},
+            "translations": {"translations": []},
+            "seasons": [{"season_number": 0}, {"season_number": 1}, {"season_number": 2}],
+        },
+        "/3/tv/88319/season/0": {
+            "name": "特别篇",
+            "air_date": "2011-01-01",
+            "episodes": [{"episode_number": 1, "name": "SP", "air_date": "2011-01-01"}],
+        },
+        "/3/tv/88319/season/1": {
+            "name": "第 1 季",
+            "air_date": "2011-03-17",
+            "episodes": _LUOXIAOHEI_S1,
+        },
+        "/3/tv/88319/season/2": {
+            "name": "学前篇",
+            "air_date": "2026-10-30",
+            "episodes": _LUOXIAOHEI_S2,
+        },
+    }
+)
 
 
 def _fake_tmdb() -> TmdbClient:
@@ -944,3 +987,214 @@ async def test_smart_recovery_selects_files_with_the_frozen_mapping(db, monkeypa
         assert attempt.status == "active"
         assert attempt.submission["season_mapping"] == frozen
         assert await _claimed(session, sub_id) == {(1, ep) for ep in range(13, 26)}
+
+
+# ---------------------------------------------------------------------------
+# issue #1394：TMDB 重复列集（S01E41–46 与 S02E01–06）+ 站点 S03 映射越界与同 hash 冲突
+# ---------------------------------------------------------------------------
+
+
+async def test_luoxiaohei_hiatus_show_does_not_map_s03_to_s01e04_or_overflow_to_e46(
+    db, monkeypatch
+) -> None:
+    """issue #1394 端到端（问题二）：
+    1. 《罗小黑战记》S01 多次断档且真有 S02，建档推导的 season_mapping 必须为空，
+       不能生成 S03→S01E04 的错位映射；
+    2. 即使老库里残留陈旧的 [{"number": 3, "season": 1, "start": 4, "end": 4}]，
+       S03E03（附带绝对号 43）也必须因越界被拒绝，绝不投递到 S01E46。
+    """
+    monkeypatch.setattr(__name__ + ".utcnow", lambda: datetime(2026, 12, 5))
+    async with db.session() as session:
+        sub = await _service(session).create(MediaKind.TV, 88319, selected_seasons=[1, 2])
+        item = await _item(session, 88319)
+        assert item.season_mapping == []
+
+        # 模拟老库升级前残留的错位块 S03 → S01E04
+        item.season_mapping = [{"number": 3, "season": 1, "start": 4, "end": 4}]
+        session.add(item)
+        await session.commit()
+
+        torrent = await _torrent(
+            session,
+            "1291087",
+            "The Legend of LUOXIAOHEI 2011 S03E03 4K Bilibili WEB-DL",
+            {"seasons": [3], "episodes": [3, 43], "year": 2011, "resolution": "2160p"},
+        )
+        summary = await evaluate_and_dispatch(session, [torrent], source="主动搜索")
+
+        assert summary.dispatched_units == 0
+        assert summary.rejected == 1
+        wanted = await _wanted(session, sub.id)
+        assert wanted[(1, 46)].status == WantedStatus.WANTED
+        assert wanted[(1, 6)].status == WantedStatus.WANTED
+        assert await _activities(session, sub.id, ActivityType.SEASON_MAPPED) == []
+        rejected = await _activities(session, sub.id, ActivityType.MATCH_REJECTED)
+        assert [r.payload["reason_code"] for r in rejected] == ["episode_out_of_range"]
+
+
+async def test_already_imported_info_hash_is_blocked_across_units_for_same_site_and_mirror(
+    db, monkeypatch
+) -> None:
+    """issue #1394 端到端（问题一）：
+    同一个 info_hash 已作为 S02E03 入库后，订阅同时追 S01E41–46 与 S02E01–06，
+    即使季号映射把 S03E03（文件 E43）准确落到 S01E43，也必须识别冲突并跳过：
+    - 同站点来源在匹配层即拦截、不触达下载器、写冲突活动并去重；
+    - 跨站镜像返回同一 info_hash 时在投递层提交前拦截、回滚工单、不篡改原尝试、
+      写冲突活动并记住镜像来源，下一轮搜索不再重复取种。
+    """
+    from movieclaw_db.models import DownloadAttemptStatus
+
+    monkeypatch.setattr(__name__ + ".utcnow", lambda: datetime(2026, 12, 5))
+    submit_calls: list[tuple[str, str]] = []
+
+    async def submit(session, candidate, **kwargs):
+        submit_calls.append((candidate.site_id, candidate.torrent_id))
+        if kwargs.get("before_submit") is not None:
+            await kwargs["before_submit"](_HASH, None)
+        return (
+            SubmitResult(info_hash=_HASH, name="LUOXIAOHEI.E43", already_exists=False),
+            SimpleNamespace(id=None),
+        )
+
+    _real_dispatch(monkeypatch, submit)
+    async with db.session() as session:
+        sub = await _service(session).create(MediaKind.TV, 88319, selected_seasons=[1, 2])
+        item = await _item(session, 88319)
+        # 假设站点 S03 准确映射到学前篇 S01E41–46
+        item.season_mapping = [{"number": 3, "season": 1, "start": 41, "end": 46}]
+        session.add(item)
+
+        wanted = await _wanted(session, sub.id)
+        wanted[(2, 3)].status = WantedStatus.IMPORTED
+        wanted[(2, 3)].info_hash = _HASH
+        session.add(wanted[(2, 3)])
+        attempt = SubscriptionDownloadAttempt(
+            subscription_id=sub.id,
+            info_hash=_HASH,
+            site_id="testsite",
+            torrent_id="1291087",
+            torrent_title="The Legend of LUOXIAOHEI 2011 S03E03 4K Bilibili WEB-DL",
+            units=[[2, 3]],
+            status=DownloadAttemptStatus.IMPORTED,
+            last_progress_at=utcnow(),
+        )
+        session.add(attempt)
+        await session.commit()
+
+        same_site = await _torrent(
+            session,
+            "1291087",
+            "The Legend of LUOXIAOHEI 2011 S03E03 4K Bilibili WEB-DL",
+            {"seasons": [3], "episodes": [3, 43], "year": 2011, "resolution": "2160p"},
+        )
+        mirror = SiteTorrent(
+            site_id="mirror",
+            torrent_id="999999",
+            title="The Legend of LUOXIAOHEI 2011 S03E03 4K Bilibili WEB-DL",
+            subtitle="",
+            attrs={
+                "media_type": "tv",
+                "seasons": [3],
+                "episodes": [3, 43],
+                "year": 2011,
+                "resolution": "2160p",
+            },
+            enrich_version=1,
+            source=TorrentSource.LIST,
+            seeders=10,
+            download_volume_factor=0.0,
+            is_free=True,
+            publish_time=utcnow(),
+        )
+        session.add(mirror)
+        await session.commit()
+        await session.refresh(mirror)
+
+        # 第 1、2 轮：同站点来源在匹配层直接拦截，不取种不投递，且活动去重
+        s1 = await evaluate_and_dispatch(session, [same_site], source="主动搜索")
+        s2 = await evaluate_and_dispatch(session, [same_site], source="主动搜索")
+        assert s1.dispatched_units == 0 and s2.dispatched_units == 0
+        assert submit_calls == []
+        wanted = await _wanted(session, sub.id)
+        assert wanted[(1, 43)].status == WantedStatus.WANTED
+        assert wanted[(1, 43)].info_hash is None
+        rejected = await _activities(session, sub.id, ActivityType.MATCH_REJECTED)
+        assert len(rejected) == 1
+        assert rejected[0].payload["reason_code"] == "imported_unit_conflict"
+        assert rejected[0].payload["info_hash"] == _HASH
+        assert rejected[0].payload["imported_units"] == [[2, 3]]
+        assert "S02E03" in rejected[0].message
+
+        # 第 3 轮：跨站镜像共享同一 info_hash，投递层在提交下载器前拦截并记住该镜像来源
+        s3 = await evaluate_and_dispatch(session, [mirror], source="主动搜索")
+        assert s3.dispatched_units == 0
+        assert submit_calls == [("mirror", "999999")]
+        wanted = await _wanted(session, sub.id)
+        assert wanted[(1, 43)].status == WantedStatus.WANTED
+        assert wanted[(1, 43)].info_hash is None
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.subscription_id == sub.id
+                )
+            )
+        ).scalar_one()
+        assert attempt.units == [[2, 3]]
+        assert attempt.status == DownloadAttemptStatus.IMPORTED
+        assert ["mirror", "999999"] in (attempt.submission or {}).get(
+            "imported_conflict_sources", []
+        )
+
+        # 第 4 轮：下一轮主动搜索时，该镜像已在匹配层被直接跳过，不再二次取种
+        s4 = await evaluate_and_dispatch(session, [mirror], source="主动搜索")
+        assert s4.dispatched_units == 0
+        assert submit_calls == [("mirror", "999999")]
+        rejected = await _activities(session, sub.id, ActivityType.MATCH_REJECTED)
+        assert [r.payload["site_id"] for r in rejected] == ["testsite", "mirror"]
+
+
+async def test_imported_pack_can_still_extend_to_additional_episodes_in_same_season(
+    db, monkeypatch
+) -> None:
+    """正例回归：已入库 S01E01–E03 的整季包，继续补选同季 S01E04–E10 不得被误判冲突。"""
+    from movieclaw_db.models import DownloadAttemptStatus
+
+    async def submit(session, candidate, **kwargs):
+        if kwargs.get("before_submit") is not None:
+            await kwargs["before_submit"](_HASH, None)
+        return (
+            SubmitResult(info_hash=_HASH, name="Plain.Show.S01", already_exists=True),
+            SimpleNamespace(id=None),
+        )
+
+    _real_dispatch(monkeypatch, submit)
+    async with db.session() as session:
+        sub = await _service(session).create(MediaKind.TV, 300, selected_seasons=[1])
+        wanted = await _wanted(session, sub.id)
+        for ep in (1, 2, 3):
+            wanted[(1, ep)].status = WantedStatus.IMPORTED
+            wanted[(1, ep)].info_hash = _HASH
+            session.add(wanted[(1, ep)])
+        session.add(
+            SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                info_hash=_HASH,
+                site_id="testsite",
+                torrent_id="plain-s01",
+                torrent_title="Plain Show S01 Complete 1080p WEB-DL",
+                units=[[1, 1], [1, 2], [1, 3]],
+                status=DownloadAttemptStatus.IMPORTED,
+                last_progress_at=utcnow(),
+            )
+        )
+        await session.commit()
+
+        pack = await _torrent(
+            session,
+            "plain-s01",
+            "Plain Show S01 Complete 1080p WEB-DL",
+            {"seasons": [1], "complete": True},
+        )
+        summary = await evaluate_and_dispatch(session, [pack], source="主动搜索")
+        assert summary.dispatched_units == 7
+        assert await _activities(session, sub.id, ActivityType.MATCH_REJECTED) == []

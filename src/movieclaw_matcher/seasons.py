@@ -163,6 +163,11 @@ class SeasonBlock:
         """站点集号 → TMDB 集号的平移量：``site_ep + offset == tmdb_ep``。"""
         return self.start - 1
 
+    @property
+    def length(self) -> int:
+        """本块包含的集数。"""
+        return self.end - self.start + 1
+
     def __post_init__(self) -> None:
         if self.site_season < 1 or self.season < 1:
             raise ValueError("站点季号与 TMDB 季号都必须从 1 开始")
@@ -255,12 +260,14 @@ class SeasonMapping:
         seen: set[int] = set()
         result: list[SeasonBlock] = []
         for block in self.blocks:  # 已按首播日期升序
-            if (
-                block.season in seen  # 这个 TMDB 季已被前面的块占过 → 细化出来的新季
-                and block.site_season not in self.tmdb_seasons
-                and block.certain
-            ):
-                result.append(block)
+            if block.season in seen:
+                if block.site_season in self.tmdb_seasons:
+                    # 细化出来的站点季号撞上 TMDB 真实存在的季，说明后续按顺序
+                    # 递增推出来的站点季号已与 TMDB 季表错位（issue #1394），整段
+                    # 停止落库，不再把停播后的零碎单集编成不存在的新季号。
+                    break
+                if block.certain:
+                    result.append(block)
             seen.add(block.season)
         return tuple(result)
 
@@ -511,10 +518,22 @@ def normalize_unit(
     block = mapping.by_site_season(site_season)
     if block is None:
         return UnitTranslation(site_season, site_episode)
+    if site_episode <= block.length:
+        return UnitTranslation(
+            block.season,
+            site_episode + block.offset,
+            mode="season_block",
+        )
+    if block.start <= site_episode <= block.end:
+        return UnitTranslation(
+            block.season,
+            site_episode,
+            mode="season_block",
+        )
     return UnitTranslation(
-        block.season,
-        site_episode + block.offset,
-        mode="season_block",
+        site_season,
+        site_episode,
+        reason=EPISODE_OUT_OF_RANGE,
     )
 
 
