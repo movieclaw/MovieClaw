@@ -256,6 +256,7 @@
   },
   "matching": {
     "idConflict": "The site’s info doesn’t match this title ({conflict}). If the site labeled it wrong, pick it manually from Search",
+    "importedUnitConflict": "This release was already imported as {imported}, which conflicts with the target episode, so it was skipped",
     "absurdSize": "{reason}. If this is the release you want, pick it manually from Search",
     "recheckFailed": "A recheck before submitting couldn’t confirm that “{title}” belongs to this title, so it was skipped",
     "identityRejected": "{title}: {reason}",

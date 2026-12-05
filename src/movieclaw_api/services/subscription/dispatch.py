@@ -30,9 +30,14 @@ from movieclaw_api.i18n.stored import (
 )
 from movieclaw_api.services.subscription.attempt_notes import note_fields, set_note
 from movieclaw_api.services.subscription.matching import (
+    IMPORTED_CONFLICT_SOURCES_KEY,
     UNIT_UNRESOLVED_MEMORY_KEY,
+    format_unit_codes,
+    has_imported_unit_conflict,
+    log_imported_unit_conflict,
     units_reference,
 )
+from movieclaw_api.services.subscription.smart_submission import SubmissionRejected
 from movieclaw_db.models import (
     ActivityType,
     DownloadAttemptStatus,
@@ -69,6 +74,86 @@ def _has_unresolved_snapshot(submission: dict) -> bool:
         for record in submission.get(UNIT_UNRESOLVED_MEMORY_KEY, [])
         if isinstance(record, dict)
     )
+
+
+class _ImportedUnitConflict(SubmissionRejected):
+    """同一 info_hash 已作为其他单元入库，拒绝重复跨单元投递（issue #1394）。"""
+
+    def __init__(self, info_hash: str, imported_units: set[tuple[int, int]]) -> None:
+        self.info_hash = info_hash
+        self.imported_units = frozenset(imported_units)
+        super().__init__(
+            "subscription.matching.importedUnitConflict",
+            imported=format_unit_codes(imported_units),
+        )
+
+
+async def _find_imported_hash_conflict(
+    session: AsyncSession,
+    *,
+    subscription_id: int,
+    item: MediaItem,
+    candidate: TorrentCandidate,
+    all_targets: list[WantedItem],
+    match: IdentityMatch | None,
+    info_hash: str,
+    exclude_attempt_id: int | None = None,
+    existing_attempt: SubscriptionDownloadAttempt | None = None,
+) -> set[tuple[int, int]] | None:
+    """检查该 info_hash 是否已在本订阅作为其他单元入库且与本次目标冲突。
+
+    命中冲突时顺手把本次来源记进既有 attempt，供后续匹配轮次在取种前直接跳过。
+    """
+    normalized_hash = info_hash.lower()
+    imported_rows = (
+        await session.execute(
+            select(WantedItem.season_number, WantedItem.episode_number).where(
+                WantedItem.subscription_id == subscription_id,
+                WantedItem.info_hash == normalized_hash,
+                WantedItem.status == WantedStatus.IMPORTED,
+            )
+        )
+    ).tuples()
+    imported_units = {(int(season), int(episode)) for season, episode in imported_rows}
+    if not imported_units:
+        return None
+    attempt = existing_attempt
+    if attempt is None:
+        stmt = select(SubscriptionDownloadAttempt).where(
+            SubscriptionDownloadAttempt.subscription_id == subscription_id,
+            SubscriptionDownloadAttempt.info_hash == normalized_hash,
+        )
+        if exclude_attempt_id is not None:
+            stmt = stmt.where(SubscriptionDownloadAttempt.id != exclude_attempt_id)  # type: ignore[arg-type]
+        attempt = (await session.execute(stmt)).scalar_one_or_none()
+    current_mapping = item.season_mapping or []
+    frozen = dict((attempt.submission if attempt is not None else None) or {})
+    retrying_new_mapping = (
+        attempt is not None
+        and SNAPSHOT_KEY in frozen
+        and frozen[SNAPSHOT_KEY] != current_mapping
+        and _has_unresolved_snapshot(frozen)
+    )
+    target_units = {(w.season_number, w.episode_number) for w in all_targets}
+    if not has_imported_unit_conflict(
+        imported_units, target_units, match, retrying_new_mapping=retrying_new_mapping
+    ):
+        return None
+    if attempt is not None and candidate.site_id and candidate.torrent_id:
+        sources = {
+            (str(entry[0]), str(entry[1]))
+            for entry in frozen.get(IMPORTED_CONFLICT_SOURCES_KEY, [])
+            if isinstance(entry, list) and len(entry) == 2
+        }
+        source_pair = (candidate.site_id, candidate.torrent_id)
+        if source_pair not in sources and (attempt.site_id, attempt.torrent_id) != source_pair:
+            sources.add(source_pair)
+            frozen[IMPORTED_CONFLICT_SOURCES_KEY] = [
+                [site, tid] for site, tid in sorted(sources)
+            ]
+            attempt.submission = frozen
+            session.add(attempt)
+    return imported_units
 
 
 async def dispatch(
@@ -257,6 +342,19 @@ async def dispatch(
                 from movieclaw_api.services.subscription.smart_submission import prepare_remote
 
                 async def before_submit(info_hash, downloader_id):
+                    if not is_trial:
+                        conflict_units = await _find_imported_hash_conflict(
+                            session,
+                            subscription_id=subscription.id,  # type: ignore[arg-type]
+                            item=item,
+                            candidate=candidate,
+                            all_targets=all_targets,
+                            match=match,
+                            info_hash=info_hash,
+                            exclude_attempt_id=intent.id,
+                        )
+                        if conflict_units:
+                            raise _ImportedUnitConflict(info_hash.lower(), conflict_units)
                     await prepare_remote(session, intent, info_hash, downloader_id, dispatch_dir)
 
                 async def before_resume():
@@ -272,6 +370,21 @@ async def dispatch(
                     "selection_owner": (intent.submission or {}).get("selection_owner"),
                     "before_resume": before_resume,
                 }
+            elif not is_trial:
+                async def before_submit(info_hash, _downloader_id):
+                    conflict_units = await _find_imported_hash_conflict(
+                        session,
+                        subscription_id=subscription.id,  # type: ignore[arg-type]
+                        item=item,
+                        candidate=candidate,
+                        all_targets=all_targets,
+                        match=match,
+                        info_hash=info_hash,
+                    )
+                    if conflict_units:
+                        raise _ImportedUnitConflict(info_hash.lower(), conflict_units)
+
+                submit_options["before_submit"] = before_submit
             recovered = None
             if intent is not None:
                 from movieclaw_api.services.subscription.smart_submission import reconcile_remote
@@ -328,12 +441,29 @@ async def dispatch(
             skipped_files = submit_result.skipped_file_count
         except Exception as exc:  # noqa: BLE001 -- 投递失败退回调度通道重试
             reason = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, _ImportedUnitConflict):
+                if intent is not None:
+                    from movieclaw_api.services.subscription.smart_submission import reject_intent
+
+                    await reject_intent(session, intent, all_targets, exc.ref)
+                else:
+                    await _rollback_claim(session, claimed, retry_delay=DISPATCH_RETRY_DELAY)
+                await log_imported_unit_conflict(
+                    repo,
+                    subscription.id,
+                    candidate,
+                    all_targets,
+                    exc.imported_units,
+                    source,
+                    info_hash=exc.info_hash,
+                )
+                await recompute_subscription_status(session, subscription, item)
+                return False
             if intent is not None:
                 from movieclaw_api.services.subscription.file_selection import (
                     UnsatisfiableSelection,
                 )
                 from movieclaw_api.services.subscription.smart_submission import (
-                    SubmissionRejected,
                     reject_intent,
                 )
 
@@ -488,6 +618,43 @@ async def dispatch(
                         candidate.site_id,
                         candidate.torrent_id,
                     )
+                    return False
+            elif not is_trial:
+                conflict_units = await _find_imported_hash_conflict(
+                    session,
+                    subscription_id=subscription.id,
+                    item=item,
+                    candidate=candidate,
+                    all_targets=all_targets,
+                    match=match,
+                    info_hash=normalized_hash,
+                    exclude_attempt_id=intent.id if intent is not None else None,
+                    existing_attempt=(
+                        existing_attempt
+                        if intent is None or (existing_attempt and existing_attempt.id != intent.id)
+                        else None
+                    ),
+                )
+                if conflict_units:
+                    conflict_exc = _ImportedUnitConflict(normalized_hash, conflict_units)
+                    if intent is not None:
+                        from movieclaw_api.services.subscription.smart_submission import (
+                            reject_intent,
+                        )
+
+                        await reject_intent(session, intent, all_targets, conflict_exc.ref)
+                    else:
+                        await _rollback_claim(session, claimed, retry_delay=DISPATCH_RETRY_DELAY)
+                    await log_imported_unit_conflict(
+                        repo,
+                        subscription.id,
+                        candidate,
+                        all_targets,
+                        conflict_units,
+                        source,
+                        info_hash=normalized_hash,
+                    )
+                    await recompute_subscription_status(session, subscription, item)
                     return False
             for wanted in [] if is_trial else claimed:
                 await session.execute(

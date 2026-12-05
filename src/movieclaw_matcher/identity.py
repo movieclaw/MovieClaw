@@ -47,7 +47,7 @@ from datetime import date
 from typing import TypeVar
 
 from movieclaw_matcher.models import IdentityMatch, MediaIdentity, TorrentCandidate
-from movieclaw_matcher.seasons import EpisodeRange, SeasonMapping, normalize_unit
+from movieclaw_matcher.seasons import EpisodeRange, SeasonBlock, SeasonMapping, normalize_unit
 
 # 短别名守卫阈值：归一化后 ≤3 个字符的别名（Her / Up / 24 / 色戒）误报风险极高，
 # 必须叠加"提取到的年份与条目年份精确相等"才允许命中
@@ -805,14 +805,25 @@ def _derive_units(
             season not in media.season_numbers
             and (block := _season_block(media, season)) is not None
         ):
-            tmdb_season, start, _end = block
+            tmdb_season, start, end = block
+            mapping = SeasonMapping(
+                blocks=(
+                    SeasonBlock(site_season=season, season=tmdb_season, start=start, end=end),
+                )
+            )
+            translated = [normalize_unit(mapping, season, episode) for episode in episodes]
+            reasons = {item.reason for item in translated if item.reason}
+            if reasons:
+                return IdentityMatch(
+                    confidence=confidence,
+                    matched_alias=alias,
+                    site_seasons=frozenset({season}),
+                    unit_rejection=sorted(reasons)[0],
+                )
+            # E00 不换算：normalize_unit 在 episode_ranges 为空时原样保留 (season, 0)
+            units = frozenset(item.unit for item in translated if item.unit is not None)
             return IdentityMatch(
-                # E00 不换算：站点 S02E00 是站点第 2 季的先导/特辑，平移成 (1, 12)
-                # 就成了正片第 12 集；原样留成 (2, 0)，谁也覆盖不到
-                episodes=frozenset(
-                    (tmdb_season, episode + start - 1) if episode > 0 else (season, episode)
-                    for episode in episodes
-                ),
+                episodes=units,
                 is_pack=is_pack,
                 confidence=confidence,
                 matched_alias=alias,
