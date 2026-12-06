@@ -96,7 +96,7 @@
     "unknownPublication": "发布时间不明确，只进行一次有上限的观察；不会把本次发现时间当作发布时间。",
     "subtitlesExpired": "等待期已过，仍没有你看得懂的字幕或音轨版本；不会自动下载原版，出现后立即选择。",
     "subtitlesWaiting": "已找到的资源都没有你看得懂的字幕或音轨，继续等待带字幕的版本。",
-    "choice": "优先分辨率与片源；同品质延续跟随版本，再比较版本覆盖、核验记录、单包覆盖和做种数；仍相同时按固定标识选择。本版本覆盖 {groupCount} 集，本资源拟覆盖 {resourceCount} 集；{hasVerified, select, yes {有 {verified} 集成功核验记录。} other {暂无成功核验记录，不推断制作组品质。}}做种数：{hasSeeders, select, yes {{seeders}} other {未知}}。"
+    "choice": "优先分辨率与片源；同品质档内做种存活度过低（濒死）的源降级，再比较版本覆盖、核验记录、单包覆盖和做种数；仍相同时按固定标识选择。本版本覆盖 {groupCount} 集，本资源拟覆盖 {resourceCount} 集；{hasVerified, select, yes {有 {verified} 集成功核验记录。} other {暂无成功核验记录，不推断制作组品质。}}做种数：{hasSeeders, select, yes {{seeders}} other {未知}}。"
   },
   "health": {
     "goSites": "去接入站点",
