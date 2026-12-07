@@ -308,8 +308,17 @@ class MikanStore:
                 sub = sub.model_copy(update={"created_at": now})
             sub = sub.model_copy(update={"updated_at": now})
             await self._store.set("config", sub.model_dump(mode="json"), scope=sub_scope(sub.id))
-            eps = await self.get_season_episodes(sub.id, sub.season)
-            delivered = [int(k) for k, v in eps.items() if str(k).isdigit() and v.get("status") == "delivered"]
+            all_eps = await self.get_all_season_episodes(sub.id, hint_season=sub.season)
+            if sub.season is not None:
+                eps_pool = [all_eps.get(sub.season) or {}]
+            else:
+                eps_pool = list(all_eps.values())
+            delivered = [
+                int(k)
+                for eps in eps_pool
+                for k, v in eps.items()
+                if str(k).isdigit() and v.get("status") == "delivered"
+            ]
             summary = SubscriptionSummary(
                 id=sub.id,
                 category=sub.category,
@@ -381,7 +390,7 @@ class MikanStore:
                         await delete_fn(key, scope=scope)
                     else:
                         await self._store.set(key, None, scope=scope)
-                if existing is not None:
+                if existing is not None and existing.season is not None:
                     ekey = season_eps_key(existing.season)
                     if callable(delete_fn):
                         await delete_fn(ekey, scope=scope)
@@ -410,12 +419,43 @@ class MikanStore:
         raw = await self._store.get(season_eps_key(season), scope=sub_scope(sub_id), default={})
         return dict(raw) if isinstance(raw, dict) else {}
 
-    async def mark_episode(self, sub: Subscription, episode: int, entry: dict) -> None:
+    async def get_all_season_episodes(
+        self, sub_id: str, *, hint_season: int | None = None
+    ) -> dict[int, dict[str, dict]]:
+        result: dict[int, dict[str, dict]] = {}
+        items_fn = getattr(self._store, "items", None)
+        if callable(items_fn):
+            scope_items = await items_fn(scope=sub_scope(sub_id)) or {}
+            for key, val in scope_items.items():
+                if isinstance(key, str) and key.startswith("eps:s") and key[5:].isdigit() and isinstance(val, dict):
+                    result[int(key[5:])] = dict(val)
+        if hint_season is not None and hint_season not in result:
+            eps = await self.get_season_episodes(sub_id, hint_season)
+            if eps:
+                result[hint_season] = eps
+        return result
+
+    async def mark_episode(
+        self, sub: Subscription, episode: int, entry: dict, *, season: int | None = None
+    ) -> None:
         async with self._lock:
-            eps = await self.get_season_episodes(sub.id, sub.season)
+            target_season = season if season is not None else (sub.season if sub.season is not None else 1)
+            eps = await self.get_season_episodes(sub.id, target_season)
             eps[f"{episode:02d}"] = dict(entry)
-            await self._store.set(season_eps_key(sub.season), eps, scope=sub_scope(sub.id))
-            delivered = [int(k) for k, v in eps.items() if str(k).isdigit() and v.get("status") == "delivered"]
+            await self._store.set(season_eps_key(target_season), eps, scope=sub_scope(sub.id))
+            if sub.season is not None:
+                delivered = [
+                    int(k) for k, v in eps.items() if str(k).isdigit() and v.get("status") == "delivered"
+                ]
+            else:
+                all_eps = await self.get_all_season_episodes(sub.id, hint_season=target_season)
+                all_eps[target_season] = eps
+                delivered = [
+                    int(k)
+                    for season_map in all_eps.values()
+                    for k, v in season_map.items()
+                    if str(k).isdigit() and v.get("status") == "delivered"
+                ]
             summary = SubscriptionSummary(
                 id=sub.id,
                 category=sub.category,

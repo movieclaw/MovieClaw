@@ -240,7 +240,7 @@ async def setup(
     from movieclaw_mcp.dispatch import build_request
 
     manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
-    assert manifest.plugin.version == "0.1.20"
+    assert manifest.plugin.version == "0.1.21"
     installed = packages.Installed(
         id=manifest.plugin.id, version=manifest.plugin.version, title=manifest.plugin.title,
         entry=manifest.plugin.entry, runtime=manifest.plugin.runtime,
@@ -1088,10 +1088,11 @@ async def test_real_durable_events_outbox_delivers_from_mikan_event_to_pan_deliv
     # 校验两个插件清单均符合宿主 Manifest 契约与事件声明规则
     pan_manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
     mikan_manifest = packages.Manifest.model_validate(tomllib.loads((mikan_root / "movieclaw-plugin.toml").read_text()))
-    assert pan_manifest.plugin.version == "0.1.20"
+    assert pan_manifest.plugin.version == "0.1.21"
     assert "kernel/durable-events" in pan_manifest.requires
     assert {"library.items.list", "library.items.get"} <= set(pan_manifest.permissions.operations)
-    assert mikan_manifest.plugin.version == "0.1.4"
+    assert mikan_manifest.plugin.version == "0.1.5"
+    assert "library.items.list-episodes" in mikan_manifest.permissions.operations
     mikan_events, _, _ = mikan_manifest.declarations()
     assert "mikan-subscribe.deliver-requested" in mikan_events
 
@@ -1358,3 +1359,62 @@ async def test_rename_to_episode_format_and_multi_version_suffix(monkeypatch, db
     s1_off = next(e for e in fake_off.tree[res_off["directory_id"]] if e.get("n") == "Season 01")
     assert [e["n"] for e in fake_off.tree[s1_off["cid"]]] == ["[RawGroup] 凡人修仙传 - 177.mp4"]
     assert "rename" not in fake_off.events
+
+
+async def test_frieren_3821_cross_season_s02e10_lands_in_season_02(monkeypatch, db):
+    """3821（芙莉莲第二季）换算为 S02E10 后，pan-deliver 正确落盘到 Season 02/葬送的芙莉莲 - S02E10.mp4。"""
+    fake = Fake115()
+    fake.libraries = [library(6, "tv", "10", display_path="/影视/番剧/日番")]
+    fake.landing = {"20": [fake.file("501", "[UHA-Wing][Sousou no Frieren][38][1080p].mp4", size=9000)]}
+    client, handle, ops = await setup(monkeypatch, fake, override=6)
+    ops.expected_sidecar = "tvshow.nfo"
+
+    note = {
+        "link": MAGNET,
+        "title": "葬送的芙莉莲",
+        "media_type": "tv",
+        "year": 2023,
+        "tmdb_id": 209867,
+        "target_directory_id": "10",
+        "directory_name": "葬送的芙莉莲 (2023)",
+        "season": 2,
+        "episode": 10,
+        "library_id": 6,
+    }
+    async with client:
+        assert (await client.post(URL, json=note)).status_code == 202
+    res = await handle(Job(), await queued_input(db))
+    show_entries = fake.tree[res["directory_id"]]
+    season2 = next(e for e in show_entries if e.get("n") == "Season 02")
+    assert [e["n"] for e in fake.tree[season2["cid"]]] == ["葬送的芙莉莲 - S02E10.mp4"]
+    assert ops.scan_calls == [
+        {"library_id": 6, "body": {"cloud_paths": ["/影视/番剧/日番/葬送的芙莉莲 (2023)"]}}
+    ]
+
+
+async def test_episode_without_season_does_not_guess_season_1_in_library_check(monkeypatch, db):
+    """仅有 episode 而无 season 时，入库查重不猜 season=1。"""
+    fake = Fake115()
+    fake.libraries = [library(6, "tv", "10", display_path="/影视/番剧/日番")]
+    fake.landing = {"20": [fake.file("502", "ep38.mp4", size=9000)]}
+    client, handle, ops = await setup(monkeypatch, fake, override=6, skip_if_in_library=True)
+    ops.expected_sidecar = "tvshow.nfo"
+    ops.library_items[6] = [{"media_item_id": 1, "kind": "tv", "title": "葬送的芙莉莲", "tmdb_id": 209867}]
+    ops.library_details[(6, 1)] = {
+        "files": [{"state": "in_place", "missing": False, "season_number": 1, "episode_number": 38}]
+    }
+    note = {
+        "link": MAGNET,
+        "title": "葬送的芙莉莲",
+        "media_type": "tv",
+        "tmdb_id": 209867,
+        "target_directory_id": "10",
+        "directory_name": "葬送的芙莉莲 (2023)",
+        "episode": 38,
+        "library_id": 6,
+    }
+    async with client:
+        assert (await client.post(URL, json=note)).status_code == 202
+    res = await handle(Job(), await queued_input(db))
+    assert res.get("already_in_library") is not True
+    assert "submit" in fake.events

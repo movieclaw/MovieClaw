@@ -1,7 +1,7 @@
 [plugin]
 id = "mikan-subscribe"
 title = "蜜柑追番"
-version = "0.1.4"
+version = "0.1.5"
 entry = "mikan_subscribe"
 runtime = "process"
 sdk = "^1.0"
@@ -21,6 +21,7 @@ operations = [
   "library.list",
   "library.items.list",
   "library.items.get",
+  "library.items.list-episodes",
   "library.scan.start",
   "search.titles",
   "discover.get-title-details",

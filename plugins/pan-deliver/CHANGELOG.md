@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.1.21
+
+- `_resolve_target_season_episode` 不再在缺少 `season` 时猜测 `season=1`，与 `mikan-subscribe 0.1.5` 跨季自动换算契约对齐（未明确季号时不误查 S01）。
+- README 补充两条已知限制（跨季绝对集号需 TMDB 季集数据或手动 offset；同一 BTIH 在 115 侧二次投递需先删除 115 旧离线记录）。
+
 ## 0.1.20
 
 - 修复定向扫库 `library.scan.start` 入参嵌套错误：改为 `{"library_id": ..., "body": {"cloud_paths": [...]}}`；降级全库扫描仅针对真实路径/范围 400 错误，不再吞掉 `INVALID_ARGUMENTS`。

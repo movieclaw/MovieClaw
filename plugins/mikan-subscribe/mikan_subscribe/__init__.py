@@ -17,7 +17,7 @@ from movieclaw_sdk.ops import HOST_OPS
 from .config import Settings
 from .credentials import MISSING_MESSAGE, CredentialResolver
 from .delivery import deliver_episode
-from .engine import JOB_TYPE_DELIVER, poll_once
+from .engine import JOB_TYPE_DELIVER, poll_once, resolve_season_episode
 from .mikan import (
     RSS_CONNECT_TIMEOUT_SECONDS,
     RSS_TIMEOUT_SECONDS,
@@ -25,6 +25,7 @@ from .mikan import (
     fetch_bangumi_subject,
     fetch_mikan_bangumi,
     fetch_rss,
+    fetch_tmdb_season_map,
     parse_rss_ids,
     resolve_tmdb_metadata,
     search_mikan,
@@ -89,6 +90,7 @@ def _make_sub_id(rss_url: str, bangumi_id: str, subgroup_id: str) -> str:
         "library.list",
         "library.items.list",
         "library.items.get",
+        "library.items.list-episodes",
         "library.scan.start",
         "search.titles",
         "discover.get-title-details",
@@ -185,6 +187,7 @@ async def apply(ctx: Context) -> None:
                 ctx.logger,
                 sub_ids=sub_ids,
                 emit_deliver_request=_emit_deliver_requested if settings.delivery_mode == "event" else None,
+                ops=ops,
             )
 
     async def scheduled_poll() -> None:
@@ -247,9 +250,13 @@ async def apply(ctx: Context) -> None:
         subs = await mikan_store.list_subscriptions()
         items = []
         for sub in subs:
-            eps = await mikan_store.get_season_episodes(sub.id, sub.season)
+            all_eps = await mikan_store.get_all_season_episodes(sub.id, hint_season=sub.season)
+            eps_pool = [all_eps.get(sub.season) or {}] if sub.season is not None else list(all_eps.values())
             delivered_nums = sorted(
-                int(k) for k, v in eps.items() if str(k).isdigit() and v.get("status") == "delivered"
+                int(k)
+                for eps in eps_pool
+                for k, v in eps.items()
+                if str(k).isdigit() and v.get("status") == "delivered"
             )
             items.append(
                 {
@@ -298,7 +305,8 @@ async def apply(ctx: Context) -> None:
             library_id=body.library_id,
         )
         saved = await mikan_store.save_subscription(sub)
-        ctx.logger.info("新增蜜柑订阅：%s（%s，S%02d）", saved.title, saved.id, saved.season)
+        season_label = f"S{saved.season:02d}" if saved.season is not None else "自动季号"
+        ctx.logger.info("新增蜜柑订阅：%s（%s，%s）", saved.title, saved.id, season_label)
         return {"item": saved.model_dump(mode="json")}
 
     @router.patch(
@@ -448,18 +456,25 @@ async def apply(ctx: Context) -> None:
 
         preview_title = body.title.strip() or (suggested or {}).get("title") or (mikan_info or {}).get("title") or "未命名番剧"
         preview_year = body.year if body.year is not None else (suggested or {}).get("year")
-        preview_season = body.season if body.title.strip() else int((suggested or {}).get("season") or body.season)
+        preview_tmdb_id = (suggested or {}).get("tmdb_id")
+        preview_season = body.season if body.season is not None else (suggested or {}).get("season")
         dummy_sub = Subscription(
             id="preview",
             rss_url=rss_url,
             title=preview_title,
             year=preview_year,
+            tmdb_id=preview_tmdb_id,
             season=preview_season,
             start_episode=body.start_episode,
             episode_offset=body.episode_offset,
             include_keywords=body.include_keywords,
             exclude_keywords=body.exclude_keywords,
             exclude_batch=body.exclude_batch,
+        )
+        preview_tmdb_seasons = (
+            await fetch_tmdb_season_map(ops, int(preview_tmdb_id))
+            if preview_tmdb_id and body.episode_offset == 0
+            else None
         )
         merged_exclude = list(dict.fromkeys([*settings.exclude_keywords(), *body.exclude_keywords]))
 
@@ -472,6 +487,7 @@ async def apply(ctx: Context) -> None:
                 exclude_batch=body.exclude_batch,
             )
             parsed = parse_episode(item.title) if not reason else None
+            target_season = None
             target_ep = None
             target_path = ""
             status = "ok"
@@ -487,15 +503,22 @@ async def apply(ctx: Context) -> None:
                 status = "skipped"
                 reason = "非正片/特别篇"
             else:
-                target_ep = parsed.raw_episode + body.episode_offset
-                if target_ep < body.start_episode or target_ep <= 0:
+                resolved = resolve_season_episode(
+                    dummy_sub, parsed.raw_episode, tmdb_seasons=preview_tmdb_seasons
+                )
+                if resolved is None:
                     status = "skipped"
-                    reason = f"低于起始集（计算为 E{target_ep:02d}）"
+                    reason = "season_unresolved"
                 else:
-                    target_path = (
-                        f"{dummy_sub.show_dir_name()}/{dummy_sub.season_dir_name()}/"
-                        f"{dummy_sub.episode_stem(target_ep)}.mkv"
-                    )
+                    target_season, target_ep = resolved
+                    if target_ep < body.start_episode or target_ep <= 0:
+                        status = "skipped"
+                        reason = f"低于起始集（计算为 S{target_season:02d}E{target_ep:02d}）"
+                    else:
+                        target_path = (
+                            f"{dummy_sub.show_dir_name()}/{dummy_sub.season_dir_name(target_season)}/"
+                            f"{dummy_sub.episode_stem(target_ep, target_season)}.mkv"
+                        )
             rows.append(
                 {
                     "raw_title": item.title,
@@ -504,6 +527,7 @@ async def apply(ctx: Context) -> None:
                     "size_bytes": item.size_bytes,
                     "raw_episode": parsed.raw_episode if parsed else None,
                     "revision": parsed.revision if parsed else 1,
+                    "target_season": target_season,
                     "target_episode": target_ep,
                     "target_path": target_path,
                     "status": status,

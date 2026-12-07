@@ -29,7 +29,7 @@ class Subscription(BaseModel):
     bgm_id: int | None = None
     poster_url: str = ""
 
-    season: int = Field(default=1, ge=0, le=99)
+    season: int | None = Field(default=None, ge=0, le=99)
     start_episode: int = Field(default=1, ge=1)
     episode_offset: int = 0
     include_keywords: list[str] = Field(default_factory=list)
@@ -47,12 +47,14 @@ class Subscription(BaseModel):
             return f"{clean} ({self.year})"
         return clean
 
-    def season_dir_name(self) -> str:
-        return "Specials" if self.season == 0 else f"Season {self.season:02d}"
+    def season_dir_name(self, season: int | None = None) -> str:
+        s = season if season is not None else (self.season if self.season is not None else 1)
+        return "Specials" if s == 0 else f"Season {s:02d}"
 
-    def episode_stem(self, episode: int) -> str:
+    def episode_stem(self, episode: int, season: int | None = None) -> str:
         base = self.show_dir_name()
-        return f"{base} - S{self.season:02d}E{episode:02d}"
+        s = season if season is not None else (self.season if self.season is not None else 1)
+        return f"{base} - S{s:02d}E{episode:02d}"
 
 
 class SubscriptionSummary(BaseModel):
@@ -62,7 +64,7 @@ class SubscriptionSummary(BaseModel):
     category: AnimeCategory = "jp"
     title: str
     year: int | None = None
-    season: int = 1
+    season: int | None = None
     subgroup_name: str = ""
     poster_url: str = ""
     enabled: bool = True
@@ -85,7 +87,7 @@ class SubscriptionCreateRequest(BaseModel):
     subgroup_id: str = ""
     subgroup_name: str = ""
     poster_url: str = ""
-    season: int = Field(default=1, ge=0, le=99)
+    season: int | None = Field(default=None, ge=0, le=99)
     start_episode: int = Field(default=1, ge=1)
     episode_offset: int = 0
     include_keywords: list[str] = Field(default_factory=list)
@@ -126,7 +128,7 @@ class PreviewRssRequest(BaseModel):
     category: AnimeCategory = "jp"
     title: str = Field(default="", max_length=200)
     year: int | None = None
-    season: int = Field(default=1, ge=0, le=99)
+    season: int | None = Field(default=None, ge=0, le=99)
     start_episode: int = Field(default=1, ge=1)
     episode_offset: int = 0
     include_keywords: list[str] = Field(default_factory=list)
@@ -201,7 +203,7 @@ class ParsedEpisode:
     is_batch: bool = False
 
 
-HistoryStatus = Literal["delivered", "skipped", "failed", "retry_pending", "queued"]
+HistoryStatus = Literal["delivered", "skipped", "failed", "retry_pending", "queued", "season_unresolved"]
 
 
 def sanitize_segment(name: str) -> str:

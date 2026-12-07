@@ -14,7 +14,7 @@ import httpx
 
 from .config import Settings
 from .delivery import MAX_CROSS_ROUND_RETRIES
-from .mikan import fetch_rss
+from .mikan import TmdbSeasonMap, fetch_rss, fetch_tmdb_season_map
 from .models import DeliverRequestedEvent, RssItem, Subscription
 from .parser import check_keywords, parse_episode, pick_best_revisions
 from .storage import MikanStore
@@ -30,6 +30,89 @@ def _extract_subgroup_tag(title: str) -> str:
     return match.group(1).strip().casefold() if match else ""
 
 
+def resolve_season_episode(
+    sub: Subscription,
+    raw_episode: int,
+    *,
+    tmdb_seasons: TmdbSeasonMap | None = None,
+) -> tuple[int, int] | None:
+    """将蜜柑解析出的集号换算为 ``(season, episode)``，无法确定时返回 ``None``（不猜 season=1）。
+
+    优先级：
+    1. 订阅级手动偏移（``episode_offset != 0``）：须同时指定 ``season``，返回 ``(season, raw + offset)``。
+    2. 订阅级固定季号（``season is not None`` 且 ``episode_offset == 0``）：
+       - 特别篇（``season == 0``）直接返回 ``(0, raw)``；
+       - 若有 TMDB 季集数据且前面各正季有集数：当 ``raw > prev_total`` 自动减去前季累计集数（如 38 - 28 → S02E10）；
+         若 TMDB 根本没有该季信息且 ``raw <= prev_total``（如 TMDB 209867 仅有 S1=38 无 S2，却把 38 硬塞进 S2），
+         返回 ``None``（``season_unresolved``）避免产生错误集号；
+       - 无 TMDB 季集数据时尊重手动固定季号，返回 ``(season, raw)``。
+    3. 自动换算（``season is None`` 且 ``episode_offset == 0``）：
+       - 必须有 ``tmdb_id`` 且 ``tmdb_seasons`` 含正季集数；
+       - 末季集数为 0 时，若有 ``total_episodes`` 则按 ``total_episodes - 前面各季集数`` 推算；
+       - 按各正季集数累加定位 ``(season, raw - acc)``；查不到或超出已知范围均返回 ``None``。
+    """
+    if raw_episode <= 0:
+        return None
+
+    # 1a) 手动偏移覆盖
+    if sub.episode_offset != 0:
+        if sub.season is None:
+            return None
+        mapped = raw_episode + sub.episode_offset
+        return (sub.season, mapped) if mapped >= 1 else None
+
+    # 1b) 手动固定季号覆盖（offset == 0）
+    if sub.season is not None:
+        if sub.season == 0:
+            return (0, raw_episode)
+        if tmdb_seasons is not None and tmdb_seasons.seasons and sub.season >= 2:
+            regular = {s: c for s, c in tmdb_seasons.seasons.items() if s >= 1}
+            prior_seasons = list(range(1, sub.season))
+            if prior_seasons and all(regular.get(s, 0) > 0 for s in prior_seasons):
+                prev_total = sum(regular[s] for s in prior_seasons)
+                this_count = regular.get(sub.season, 0)
+                later_has_positive = any(c > 0 for s, c in regular.items() if s > sub.season)
+                if this_count == 0 and not later_has_positive and tmdb_seasons.total_episodes:
+                    inferred = tmdb_seasons.total_episodes - prev_total
+                    if inferred > 0:
+                        this_count = inferred
+                if raw_episode > prev_total:
+                    mapped = raw_episode - prev_total
+                    if this_count == 0 or mapped <= this_count:
+                        return (sub.season, mapped)
+                    return (sub.season, mapped)
+                if sub.season in regular and this_count > 0:
+                    return (sub.season, raw_episode)
+                # TMDB 中不存在该季（例如 TMDB 209867 把 S1+S2 全放进 S1=38），
+                # 此时绝对集号 <= prev_total 不能直接塞进 S2，须由用户显式填 episode_offset。
+                return None
+        return (sub.season, raw_episode)
+
+    # 2) 纯自动换算（season is None）
+    if sub.tmdb_id is None or tmdb_seasons is None or not tmdb_seasons.seasons:
+        return None
+    regular_list = sorted((s, c) for s, c in tmdb_seasons.seasons.items() if s >= 1)
+    if not regular_list:
+        return None
+    # 末季集数缺失（0）时尝试用 total_episodes - 前面各季集数 推算
+    last_s, last_c = regular_list[-1]
+    if last_c == 0 and tmdb_seasons.total_episodes:
+        known_prev = [c for _, c in regular_list[:-1]]
+        if all(c > 0 for c in known_prev):
+            inferred = tmdb_seasons.total_episodes - sum(known_prev)
+            if inferred > 0:
+                regular_list[-1] = (last_s, inferred)
+
+    acc = 0
+    for s, c in regular_list:
+        if c <= 0:
+            return None
+        if acc < raw_episode <= acc + c:
+            return (s, raw_episode - acc)
+        acc += c
+    return None
+
+
 def evaluate_rss_items(
     sub: Subscription,
     items: list[RssItem],
@@ -39,21 +122,23 @@ def evaluate_rss_items(
     seen_btihs: dict[str, dict],
     now: int | None = None,
     same_episode_policy: str = "first_only",
+    tmdb_seasons: TmdbSeasonMap | None = None,
+    season_episodes_by_season: dict[int, dict[str, dict]] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """纯函数评估 RSS 条目：返回 ``(to_deliver_list, skipped_list)``。
 
     处理规则：
     1. BTIH 已成功 / 已永久失败 / 仍在重试冷却期 → 跳过；
     2. 合集过滤、全局+单番排除词、包含词过滤；
-    3. 集号解析 + ``episode_offset`` + ``start_episode`` 判定；
-    4. 同批次多版本（v1/v2）只保留最高版本；
-    5. 与已落库集数水位比对：未落库则投递，已落库且 ``revision > existing_rev`` 则标记 ``replace_existing=True`` 洗版升级，否则跳过。
+    3. 集号解析 + 季集换算（手动覆盖优先，其次 TMDB 累加换算；换算不出记 ``season_unresolved`` 跳过）；
+    4. 同批次多版本收敛（``first_only`` 按 ``(season, episode)`` 保留最高版；``allow_alternatives`` 按字幕组保留）；
+    5. 与已落库集数水位比对，支持 ``same_episode_policy``。
     """
     current_ts = int(time.time()) if now is None else now
     merged_exclude = list(dict.fromkeys([*global_exclude, *sub.exclude_keywords]))
 
     skipped: list[dict] = []
-    parsed_candidates: list[tuple[int, int, RssItem]] = []
+    parsed_candidates: list[tuple[tuple[int, int], int, RssItem]] = []
 
     for item in items:
         seen = seen_btihs.get(item.btih)
@@ -90,37 +175,59 @@ def evaluate_rss_items(
             skipped.append({"item": item, "reason": "非正片/特别篇跳过"})
             continue
 
-        target_ep = parsed.raw_episode + sub.episode_offset
+        resolved = resolve_season_episode(sub, parsed.raw_episode, tmdb_seasons=tmdb_seasons)
+        if resolved is None:
+            skipped.append(
+                {
+                    "item": item,
+                    "code": "season_unresolved",
+                    "reason": "season_unresolved",
+                    "raw_episode": parsed.raw_episode,
+                }
+            )
+            continue
+
+        target_season, target_ep = resolved
         if target_ep < sub.start_episode or target_ep <= 0:
             skipped.append(
                 {
                     "item": item,
-                    "reason": f"目标集号 E{target_ep:02d} 低于起始集 E{sub.start_episode:02d}",
+                    "reason": f"目标集号 S{target_season:02d}E{target_ep:02d} 低于起始集 E{sub.start_episode:02d}",
+                    "season": target_season,
                     "episode": target_ep,
                 }
             )
             continue
 
-        parsed_candidates.append((target_ep, parsed.revision, item))
+        parsed_candidates.append(((target_season, target_ep), parsed.revision, item))
 
     # 同批次收敛：first_only 每集只取最高版本；allow_alternatives 允许不同字幕组同集各自保留最高版本
     if same_episode_policy == "allow_alternatives":
-        best_by_ep_group: dict[tuple[int, str], tuple[int, int, RssItem]] = {}
-        for target_ep, rev, item in parsed_candidates:
-            key = (target_ep, _extract_subgroup_tag(item.title) or item.btih)
+        best_by_ep_group: dict[tuple[int, int, str], tuple[tuple[int, int], int, RssItem]] = {}
+        for se_key, rev, item in parsed_candidates:
+            key = (se_key[0], se_key[1], _extract_subgroup_tag(item.title) or item.btih)
             cur = best_by_ep_group.get(key)
             if cur is None or rev > cur[1]:
-                best_by_ep_group[key] = (target_ep, rev, item)
-        best_per_ep = sorted(best_by_ep_group.values(), key=lambda x: (x[0], x[2].btih))
+                best_by_ep_group[key] = (se_key, rev, item)
+        best_per_ep = sorted(best_by_ep_group.values(), key=lambda x: (x[0][0], x[0][1], x[2].btih))
     else:
-        best_per_ep = pick_best_revisions(parsed_candidates)
+        best_by_se: dict[tuple[int, int], tuple[tuple[int, int], int, RssItem]] = {}
+        for se_key, rev, item in parsed_candidates:
+            cur = best_by_se.get(se_key)
+            if cur is None or rev > cur[1]:
+                best_by_se[se_key] = (se_key, rev, item)
+        best_per_ep = sorted(best_by_se.values(), key=lambda x: x[0])
 
     to_deliver: list[dict] = []
-    for target_ep, revision, payload in best_per_ep:
-        item = payload  # type: ignore[assignment]
-        assert isinstance(item, RssItem)
+    for (target_season, target_ep), revision, item in best_per_ep:
         ep_key = f"{target_ep:02d}"
-        existing = season_episodes.get(ep_key)
+        if season_episodes_by_season is not None:
+            eps_for_season = season_episodes_by_season.get(target_season) or {}
+        elif sub.season is None or sub.season == target_season:
+            eps_for_season = season_episodes
+        else:
+            eps_for_season = {}
+        existing = eps_for_season.get(ep_key)
         replace_existing = False
         if existing and existing.get("status") == "delivered":
             if same_episode_policy == "allow_alternatives":
@@ -140,7 +247,8 @@ def evaluate_rss_items(
                     skipped.append(
                         {
                             "item": item,
-                            "reason": f"E{target_ep:02d} 已投递（first_only 策略跳过其他版本）",
+                            "reason": f"S{target_season:02d}E{target_ep:02d} 已投递（first_only 策略跳过其他版本）",
+                            "season": target_season,
                             "episode": target_ep,
                         }
                     )
@@ -150,6 +258,7 @@ def evaluate_rss_items(
             {
                 "sub_id": sub.id,
                 "category": sub.category,
+                "season": target_season,
                 "episode": target_ep,
                 "revision": revision,
                 "btih": item.btih,
@@ -183,6 +292,7 @@ def build_deliver_request(
     library_id = sub.library_id if sub.library_id is not None else settings.resolve_library_id(sub.category)
     raw_poster = (sub.poster_url or "").strip()
     poster_url = raw_poster if raw_poster.startswith(("http://", "https://")) else None
+    season_val = task.get("season") if task.get("season") is not None else sub.season
     ep_val = task.get("episode")
     rev_val = task.get("revision")
     return DeliverRequestedEvent(
@@ -194,7 +304,7 @@ def build_deliver_request(
         target_directory_id=target_directory_id,
         poster_url=poster_url,
         directory_name=sub.show_dir_name(),
-        season=sub.season,
+        season=int(season_val) if season_val is not None else None,
         episode=int(ep_val) if ep_val is not None else None,
         revision=int(rev_val) if rev_val is not None else None,
         library_id=library_id,
@@ -211,8 +321,10 @@ async def poll_once(
     jitter_fn: Callable[[], float] | None = None,
     sub_ids: list[str] | None = None,
     emit_deliver_request: Callable[[DeliverRequestedEvent], Awaitable[None]] | None = None,
+    ops: Any = None,
+    tmdb_season_resolver: Callable[[int], Awaitable[TmdbSeasonMap | None]] | None = None,
 ) -> dict:
-    """串行轮询启用的订阅，按增量结果创建持久化投递任务。"""
+    """串行轮询启用的订阅，按增量结果创建持久化投递任务或发布跨插件事件。"""
     started_at = int(time.time())
     if not settings.enabled and not sub_ids:
         return {
@@ -239,6 +351,7 @@ async def poll_once(
     queued = 0
     skipped_count = 0
     errors: list[str] = []
+    tmdb_cache: dict[int, TmdbSeasonMap | None] = {}
 
     for idx, sub in enumerate(targets):
         if idx > 0:
@@ -268,7 +381,27 @@ async def poll_once(
         if new_etag or new_lm:
             await mikan_store.set_feed_cache(sub.id, etag=new_etag, last_modified=new_lm)
 
-        season_eps = await mikan_store.get_season_episodes(sub.id, sub.season)
+        tmdb_seasons: TmdbSeasonMap | None = None
+        need_tmdb_lookup = sub.tmdb_id is not None and sub.episode_offset == 0 and (
+            sub.season is None or sub.season >= 2
+        )
+        if need_tmdb_lookup and sub.tmdb_id is not None:
+            if sub.tmdb_id not in tmdb_cache:
+                if tmdb_season_resolver is not None:
+                    tmdb_cache[sub.tmdb_id] = await tmdb_season_resolver(sub.tmdb_id)
+                elif ops is not None:
+                    pref_lib = sub.library_id or settings.resolve_library_id(sub.category)
+                    tmdb_cache[sub.tmdb_id] = await fetch_tmdb_season_map(
+                        ops,
+                        sub.tmdb_id,
+                        preferred_library_ids=[pref_lib] if pref_lib else None,
+                    )
+                else:
+                    tmdb_cache[sub.tmdb_id] = None
+            tmdb_seasons = tmdb_cache[sub.tmdb_id]
+
+        all_season_eps = await mikan_store.get_all_season_episodes(sub.id, hint_season=sub.season)
+        season_eps = all_season_eps.get(sub.season, {}) if sub.season is not None else {}
         seen_btihs = await mikan_store.get_seen_btihs(sub.id)
         to_deliver, skipped = evaluate_rss_items(
             sub,
@@ -277,12 +410,42 @@ async def poll_once(
             season_episodes=season_eps,
             seen_btihs=seen_btihs,
             same_episode_policy=settings.same_episode_policy,
+            tmdb_seasons=tmdb_seasons,
+            season_episodes_by_season=all_season_eps,
         )
         skipped_count += len(skipped)
 
         now = int(time.time())
+        for skip_entry in skipped:
+            if skip_entry.get("code") == "season_unresolved":
+                s_item: RssItem = skip_entry["item"]
+                raw_ep = skip_entry.get("raw_episode")
+                log.warning(
+                    "《%s》第 %s 集无法确定季集归属（season_unresolved），已跳过：%s（请检查 TMDB 季集数据或手动配置 season / episode_offset）",
+                    sub.title,
+                    raw_ep,
+                    s_item.title,
+                )
+                await mikan_store.record_history(
+                    sub.id,
+                    f"unresolved:e{raw_ep}:{s_item.btih[:8]}",
+                    {
+                        "title": sub.title,
+                        "season": sub.season,
+                        "episode": raw_ep,
+                        "revision": 1,
+                        "subgroup": sub.subgroup_name,
+                        "raw_title": s_item.title,
+                        "btih": s_item.btih,
+                        "status": "season_unresolved",
+                        "reason": "season_unresolved",
+                        "at": now,
+                    },
+                )
+
         use_event_handoff = settings.delivery_mode == "event" and emit_deliver_request is not None
         for task in to_deliver:
+            target_season = int(task["season"])
             ep = task["episode"]
             btih = task["btih"]
             if use_event_handoff:
@@ -291,7 +454,7 @@ async def poll_once(
                 try:
                     await emit_deliver_request(event_payload)
                 except Exception as exc:  # noqa: BLE001
-                    msg = f"《{sub.title}》S{sub.season:02d}E{ep:02d} 发送投递事件失败：{exc}"
+                    msg = f"《{sub.title}》S{target_season:02d}E{ep:02d} 发送投递事件失败：{exc}"
                     log.warning(msg)
                     errors.append(msg)
                     continue
@@ -302,6 +465,7 @@ async def poll_once(
                     sub,
                     ep,
                     {
+                        "season": target_season,
                         "episode": ep,
                         "revision": task["revision"],
                         "btih": btih,
@@ -311,12 +475,14 @@ async def poll_once(
                         "via": "pan-deliver",
                         "delivered_at": now,
                     },
+                    season=target_season,
                 )
                 await mikan_store.update_seen_btih(
                     sub.id,
                     btih,
                     {
                         "btih": btih,
+                        "season": target_season,
                         "episode": ep,
                         "revision": task["revision"],
                         "status": "queued",
@@ -327,10 +493,10 @@ async def poll_once(
                 )
                 await mikan_store.record_history(
                     sub.id,
-                    f"s{sub.season:02d}e{ep:02d}:{btih[:8]}",
+                    f"s{target_season:02d}e{ep:02d}:{btih[:8]}",
                     {
                         "title": sub.title,
-                        "season": sub.season,
+                        "season": target_season,
                         "episode": ep,
                         "revision": task["revision"],
                         "subgroup": sub.subgroup_name,
@@ -343,8 +509,8 @@ async def poll_once(
                 )
                 continue
 
-            dedupe_key = f"{sub.id}:s{sub.season:02d}e{ep:02d}:{btih}"
-            subject = f"{sub.title} S{sub.season:02d}E{ep:02d}"
+            dedupe_key = f"{sub.id}:s{target_season:02d}e{ep:02d}:{btih}"
+            subject = f"{sub.title} S{target_season:02d}E{ep:02d}"
             ref = await jobs.create(
                 JOB_TYPE_DELIVER,
                 input=task,
@@ -359,6 +525,7 @@ async def poll_once(
                     btih,
                     {
                         "btih": btih,
+                        "season": target_season,
                         "episode": ep,
                         "revision": task["revision"],
                         "status": "queued",
@@ -369,10 +536,10 @@ async def poll_once(
                 )
                 await mikan_store.record_history(
                     sub.id,
-                    f"s{sub.season:02d}e{ep:02d}:{btih[:8]}",
+                    f"s{target_season:02d}e{ep:02d}:{btih[:8]}",
                     {
                         "title": sub.title,
-                        "season": sub.season,
+                        "season": target_season,
                         "episode": ep,
                         "revision": task["revision"],
                         "subgroup": sub.subgroup_name,

@@ -7,6 +7,8 @@ import html
 import logging
 import re
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import parse_qs, quote, urljoin, urlparse, urlunparse
 
 import httpx
@@ -569,3 +571,134 @@ async def resolve_tmdb_metadata(
         "poster_url": poster_url,
         "season": inferred_season,
     }
+
+
+@dataclass(frozen=True)
+class TmdbSeasonMap:
+    """TMDB 剧集的正季集数结构（仅含 season_number >= 1）。"""
+
+    seasons: dict[int, int]
+    total_episodes: int | None = None
+    source: str = ""
+
+
+def parse_tmdb_seasons_from_details(details: Any) -> TmdbSeasonMap | None:
+    """从 discover.get-title-details 或 TMDB 详情字典中提取各正季集数与总集数。"""
+    if not isinstance(details, dict):
+        return None
+    containers = [
+        details,
+        details.get("metadata") if isinstance(details.get("metadata"), dict) else {},
+        details.get("title") if isinstance(details.get("title"), dict) else {},
+    ]
+    raw_seasons = None
+    total_eps: int | None = None
+    for box in containers:
+        if raw_seasons is None and isinstance(box.get("seasons"), list):
+            raw_seasons = box["seasons"]
+        if total_eps is None:
+            raw_total = box.get("number_of_episodes") or box.get("total_episodes")
+            if isinstance(raw_total, int) and raw_total > 0:
+                total_eps = raw_total
+    if not isinstance(raw_seasons, list):
+        return None
+    seasons: dict[int, int] = {}
+    for entry in raw_seasons:
+        if not isinstance(entry, dict):
+            continue
+        sn = entry.get("season_number")
+        if not isinstance(sn, int) or sn < 1:
+            continue
+        ec = entry.get("episode_count")
+        seasons[sn] = int(ec) if isinstance(ec, int) and ec >= 0 else 0
+    if not seasons:
+        return None
+    return TmdbSeasonMap(seasons=seasons, total_episodes=total_eps, source="discover")
+
+
+async def fetch_tmdb_season_map(
+    ops: Any,
+    tmdb_id: int,
+    *,
+    preferred_library_ids: list[int] | None = None,
+) -> TmdbSeasonMap | None:
+    """通过宿主只读接口获取 TMDB 剧集的分季集数结构（discover 优先，库元数据兜底）。"""
+    if ops is None or not tmdb_id:
+        return None
+
+    # 1) 优先查 discover.get-title-details（若宿主版本返回结构化 seasons）
+    try:
+        details = await ops.call("discover.get-title-details", {"title_ref": f"tmdb:tv:{tmdb_id}"})
+        parsed = parse_tmdb_seasons_from_details(details)
+        if parsed is not None:
+            return parsed
+    except Exception:  # noqa: BLE001
+        logger.debug("discover.get-title-details 未返回季集结构（tmdb_id=%s）", tmdb_id, exc_info=True)
+
+    # 2) 从宿主 TV 媒体库已缓存的 TMDB 季集结构读取（library.items.get + library.items.list-episodes）
+    try:
+        libs = await ops.call("library.list", {"scope": "all"})
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(libs, list):
+        return None
+
+    preferred = list(dict.fromkeys(lid for lid in (preferred_library_ids or ()) if lid))
+    tv_lib_ids = [
+        int(lib["id"]) for lib in libs
+        if isinstance(lib, dict) and lib.get("kind") == "tv" and lib.get("id")
+    ]
+    ordered_ids = [lid for lid in preferred if lid in tv_lib_ids] + [
+        lid for lid in tv_lib_ids if lid not in preferred
+    ]
+    for lib_id in ordered_ids:
+        try:
+            items = await ops.call("library.items.list", {"library_id": lib_id})
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(items, list):
+            continue
+        matched = next(
+            (it for it in items if isinstance(it, dict) and it.get("tmdb_id") == tmdb_id and it.get("media_item_id")),
+            None,
+        )
+        if matched is None:
+            continue
+        media_item_id = int(matched["media_item_id"])
+        try:
+            detail = await ops.call(
+                "library.items.get",
+                {"library_id": lib_id, "media_item_id": media_item_id},
+            )
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(detail, dict):
+            continue
+        raw_season_nums = detail.get("seasons") or []
+        season_nums = sorted({int(s) for s in raw_season_nums if isinstance(s, int) and s >= 1})
+        if not season_nums:
+            continue
+        counts: dict[int, int] = {}
+        for sn in season_nums:
+            try:
+                ep_view = await ops.call(
+                    "library.items.list-episodes",
+                    {"library_id": lib_id, "media_item_id": media_item_id, "season_number": sn},
+                )
+            except Exception:  # noqa: BLE001
+                counts[sn] = 0
+                continue
+            eps = ep_view.get("episodes") if isinstance(ep_view, dict) else None
+            if isinstance(eps, list) and eps:
+                nums = [
+                    int(e["episode_number"]) for e in eps
+                    if isinstance(e, dict) and isinstance(e.get("episode_number"), int) and e["episode_number"] > 0
+                ]
+                counts[sn] = max(nums) if nums else len(eps)
+            else:
+                counts[sn] = 0
+        total_raw = detail.get("number_of_episodes") or detail.get("episode_count")
+        total_eps = int(total_raw) if isinstance(total_raw, int) and total_raw > 0 else None
+        if counts:
+            return TmdbSeasonMap(seasons=counts, total_episodes=total_eps, source="library")
+    return None

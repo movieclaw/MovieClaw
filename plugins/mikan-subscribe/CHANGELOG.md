@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.1.5
+
+- 新增跨季绝对集号自动换算：按 TMDB 季集结构累加映射 `{season, episode}`（末季集数缺失时按 `total_episodes - 前面各季集数` 推算），新增只读权限 `library.items.list-episodes` 从宿主媒体库 TMDB 季集缓存兜底读取。
+- 订阅级覆盖字段 `season` 默认值改为 `None`（走自动换算），配合 `episode_offset`（默认 `0`）提供高于自动换算的手动覆盖；`season` / `episode` 换算结果同步传给 `pan-deliver` 控制 `Season XX/` 目录与 `SxxEyy` 落盘文件名。
+- 无法确定季集时不再猜测 `season=1`，直接记为 `season_unresolved` 跳过并输出告警日志。
+- README 补充跨季绝对集号换算策略与两条已知限制。
+
 ## 0.1.4
 
 - 修复 `event` 模式下发布事件后未调用 `mark_episode` 导致 `season_episodes` 始终为空、`delivered_count` 恒为 0 及同集被多字幕组重复投递的 bug。

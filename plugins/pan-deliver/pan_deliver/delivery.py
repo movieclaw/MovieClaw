@@ -190,9 +190,9 @@ def _norm_title_key(text: str) -> str:
 
 
 def _resolve_target_season_episode(note: DeliveryNote) -> tuple[int | None, int | None]:
-    """解析目标 (season, episode)：优先用投递单显式字段，缺省时尝试从标题或磁力 dn 提取 SxxEyy。"""
-    if note.episode is not None:
-        return (note.season if note.season is not None else 1, note.episode)
+    """解析目标 (season, episode)：仅使用投递单显式字段或标题/磁力 dn 中的显式 SxxEyy，不猜 season=1。"""
+    if note.season is not None and note.episode is not None:
+        return note.season, note.episode
     candidates = [note.title]
     if note.link.lower().startswith("magnet:?"):
         for dn in parse_qs(urlsplit(note.link).query).get("dn", []):
@@ -201,8 +201,9 @@ def _resolve_target_season_episode(note: DeliveryNote) -> tuple[int | None, int 
         match = _SXXEYY_RE.search(text or "")
         if match:
             season_num = note.season if note.season is not None else int(match.group(1))
-            return season_num, int(match.group(2))
-    return note.season, None
+            ep_num = note.episode if note.episode is not None else int(match.group(2))
+            return season_num, ep_num
+    return note.season, note.episode
 
 
 async def _library_has_episode(

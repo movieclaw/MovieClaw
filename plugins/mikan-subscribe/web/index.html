@@ -420,7 +420,7 @@ async function loadSubscriptions() {
     const empty = document.getElementById("subsEmpty");
     const sel = document.getElementById("hSubFilter");
     const prevSel = sel.value;
-    sel.innerHTML = `<option value="">全部番剧</option>` + subsCache.map((s) => `<option value="${esc(s.id)}">${esc(s.title)} (S${String(s.season).padStart(2,"0")})</option>`).join("");
+    sel.innerHTML = `<option value="">全部番剧</option>` + subsCache.map((s) => `<option value="${esc(s.id)}">${esc(s.title)} (${s.season != null ? "S" + String(s.season).padStart(2,"0") : "自动"})</option>`).join("");
     sel.value = prevSel;
 
     if (!subsCache.length) {
@@ -448,7 +448,7 @@ async function loadSubscriptions() {
             <div class="meta">
               ${badge}
               ${catBadge}
-              <span>Season ${String(s.season).padStart(2,"0")}</span>
+              <span>${s.season != null ? "Season " + String(s.season).padStart(2,"0") : "自动季号"}</span>
               ${s.subgroup_name ? `<span>${esc(s.subgroup_name)}</span>` : ""}
               ${s.tmdb_id ? `<span>TMDB #${s.tmdb_id}</span>` : ""}
               ${offsetTxt ? `<span>${offsetTxt}</span>` : ""}

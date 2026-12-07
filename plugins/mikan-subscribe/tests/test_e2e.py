@@ -946,3 +946,136 @@ async def test_event_mode_marks_episode_and_enforces_same_episode_policy():
         )
         assert stat5["queued"] == 0
         assert len(emitted) == 3
+
+
+@pytest.mark.asyncio
+async def test_frieren_3821_cross_season_absolute_episode_mapping(caplog):
+    """3821（葬送的芙莉莲第二季，TMDB 209867）真实案例：绝对集号 38 → S02E10、末季缺失推算、手动覆盖与 season_unresolved 拦截。"""
+    from mikan_subscribe.engine import resolve_season_episode
+    from mikan_subscribe.mikan import TmdbSeasonMap, fetch_tmdb_season_map
+    from mikan_subscribe.models import DeliverRequestedEvent
+
+    # 1) TMDB 有 S1=28, S2=10：自动换算 38 → S02E10（无论 season=None 还是 season=2）
+    tmdb_split = TmdbSeasonMap(seasons={1: 28, 2: 10}, total_episodes=38, source="discover")
+    sub_auto = Subscription(
+        id="sub_3821_auto",
+        category="jp",
+        mikan_bangumi_id="3821",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=3821",
+        title="葬送的芙莉莲",
+        year=2023,
+        tmdb_id=209867,
+        # season 默认 None → 自动换算
+    )
+    assert sub_auto.season is None
+    assert sub_auto.episode_offset == 0
+    assert resolve_season_episode(sub_auto, 28, tmdb_seasons=tmdb_split) == (1, 28)
+    assert resolve_season_episode(sub_auto, 29, tmdb_seasons=tmdb_split) == (2, 1)
+    assert resolve_season_episode(sub_auto, 38, tmdb_seasons=tmdb_split) == (2, 10)
+    assert resolve_season_episode(sub_auto, 39, tmdb_seasons=tmdb_split) is None
+
+    # 2) TMDB 209867 S2 集数为 0（元数据空）但有 total_episodes=38：用 total - sum(前季) 推算出 S2=10 → 38 → S02E10
+    tmdb_s2_empty = TmdbSeasonMap(seasons={1: 28, 2: 0}, total_episodes=38, source="discover")
+    assert resolve_season_episode(sub_auto, 38, tmdb_seasons=tmdb_s2_empty) == (2, 10)
+
+    # 3) 实测 NAS TMDB 209867 现状（TMDB 仅录 S1=38、无 S2）：
+    tmdb_real_209867 = TmdbSeasonMap(seasons={1: 38}, total_episodes=38, source="library")
+    # 3a) season=None 跟随 TMDB 结构 → S01E38（不会错写成 S01E66）
+    assert resolve_season_episode(sub_auto, 38, tmdb_seasons=tmdb_real_209867) == (1, 38)
+    # 3b) 手动固定 season=2 但未给 offset → TMDB 无 S2 信息，记 season_unresolved（拒绝把 38 硬塞进 S02）
+    sub_s2_no_offset = sub_auto.model_copy(update={"season": 2, "episode_offset": 0})
+    assert resolve_season_episode(sub_s2_no_offset, 38, tmdb_seasons=tmdb_real_209867) is None
+    # 3c) 订阅级手动覆盖 season=2 + episode_offset=-28 → 优先级最高 → S02E10
+    sub_manual_override = sub_auto.model_copy(update={"season": 2, "episode_offset": -28})
+    assert resolve_season_episode(sub_manual_override, 38, tmdb_seasons=tmdb_real_209867) == (2, 10)
+
+    # 4) 无 tmdb_id 且无手动覆盖 → season_unresolved（绝不猜 season=1）
+    sub_no_tmdb = Subscription(
+        id="sub_no_tmdb",
+        category="jp",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=9999",
+        title="未知新番",
+        tmdb_id=None,
+    )
+    assert resolve_season_episode(sub_no_tmdb, 1, tmdb_seasons=None) is None
+
+    # 5) poll_once 端到端验证：3821 绝对集号 38 通过宿主库元数据换算为 S02E10 发出事件；无 TMDB 订阅记 season_unresolved 并跳过
+    raw_store = FakePluginStore()
+    mikan_store = MikanStore(raw_store)
+    jobs = FakeJobsService()
+    await mikan_store.save_subscription(sub_auto)
+    await mikan_store.save_subscription(sub_no_tmdb)
+
+    ep38_hash = "8" * 40
+    unk_hash = "9" * 40
+
+    def rss_handler(req: httpx.Request) -> httpx.Response:
+        if "3821" in str(req.url):
+            xml = _rss_xml([("[UHA-Wing] 葬送的芙莉莲 - 38 [1080p][简日]", ep38_hash)])
+        else:
+            xml = _rss_xml([("[SubX] 未知新番 - 01 [1080p]", unk_hash)])
+        return httpx.Response(200, text=xml)
+
+    from movieclaw_api.services.host_ops import _operation_index
+    from movieclaw_mcp.dispatch import build_request
+
+    op_index = _operation_index()
+
+    class MockSeasonOps:
+        async def call(self, op_id: str, params: dict):
+            # 用真实宿主 build_request 校验所有 host-op 入参
+            build_request(op_index[op_id], params or {})
+            if op_id == "discover.get-title-details":
+                # 模拟实测宿主 discover 不带 seasons 字段，触发 library 兜底
+                return {"title": {"title_ref": "tmdb:tv:209867", "extent_label": "2 季"}, "metadata": {}}
+            if op_id == "library.list":
+                return [{"id": 6, "kind": "tv", "name": "日番剧集"}]
+            if op_id == "library.items.list":
+                return [{"media_item_id": 95214, "tmdb_id": 209867, "kind": "tv", "title": "葬送的芙莉莲"}]
+            if op_id == "library.items.get":
+                return {"media_item_id": 95214, "seasons": [1, 2], "number_of_episodes": 38}
+            if op_id == "library.items.list-episodes":
+                if params["season_number"] == 1:
+                    return {"episodes": [{"episode_number": i} for i in range(1, 29)]}
+                if params["season_number"] == 2:
+                    # 模拟 S2 元数据为空，验证 total_episodes - sum(前季) 推算
+                    return {"episodes": []}
+            return {}
+
+    mock_ops = MockSeasonOps()
+    fetched_map = await fetch_tmdb_season_map(mock_ops, 209867, preferred_library_ids=[6])
+    assert fetched_map == TmdbSeasonMap(seasons={1: 28, 2: 0}, total_episodes=38, source="library")
+
+    emitted: list[DeliverRequestedEvent] = []
+
+    async def capture(evt: DeliverRequestedEvent) -> None:
+        emitted.append(evt)
+
+    settings = Settings(target_dir_cid_jp="1001", target_library_id_jp=6)
+    with caplog.at_level("WARNING"):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(rss_handler)) as rss_client:
+            stat = await poll_once(
+                mikan_store,
+                settings,
+                jobs,
+                rss_client,
+                logging.getLogger("test-3821"),
+                jitter_fn=lambda: 0,
+                emit_deliver_request=capture,
+                ops=mock_ops,
+            )
+
+    assert stat["queued"] == 1
+    assert len(emitted) == 1
+    assert emitted[0].title == "葬送的芙莉莲"
+    assert emitted[0].season == 2
+    assert emitted[0].episode == 10
+    assert emitted[0].library_id == 6
+
+    # 3821 的 S02E10 正确记入 Season 02 水位
+    s2_eps = await mikan_store.get_season_episodes(sub_auto.id, 2)
+    assert s2_eps["10"]["status"] == "delivered"
+    # 未知新番没有瞎投 season=1，而是记为 season_unresolved 并写告警日志
+    assert "season_unresolved" in caplog.text
+    unk_items, _ = await mikan_store.query_history(sub_id=sub_no_tmdb.id)
+    assert any(h.get("status") == "season_unresolved" for h in unk_items)
