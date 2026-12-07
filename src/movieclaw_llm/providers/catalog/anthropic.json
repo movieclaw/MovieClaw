@@ -1,6 +1,6 @@
 {
  "api": null,
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-12-07T11:33:19Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
   "claude-fable-5": {
@@ -81,6 +81,45 @@
    "temperature": false,
    "tool_call": true
   },
+  "claude-fable-5-2": {
+   "cost": {
+    "cache_read": 0.2,
+    "cache_write": 10,
+    "input": 8,
+    "output": 40
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 128000
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Claude Fable 5.2",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-11-09",
+   "temperature": false,
+   "tool_call": true
+  },
   "claude-haiku-4-5": {
    "cost": {
     "cache_read": 0.1,
@@ -105,6 +144,9 @@
    "name": "Claude Haiku 4.5 (latest)",
    "reasoning": true,
    "reasoning_options": [
+    {
+     "type": "toggle"
+    },
     {
      "min": 1024,
      "type": "budget_tokens"
@@ -138,6 +180,9 @@
    "name": "Claude Haiku 4.5",
    "reasoning": true,
    "reasoning_options": [
+    {
+     "type": "toggle"
+    },
     {
      "min": 1024,
      "type": "budget_tokens"
@@ -226,6 +271,9 @@
    "reasoning": true,
    "reasoning_options": [
     {
+     "type": "toggle"
+    },
+    {
      "type": "effort",
      "values": [
       "low",
@@ -239,6 +287,7 @@
     }
    ],
    "release_date": "2025-11-24",
+   "status": "deprecated",
    "temperature": true,
    "tool_call": true
   },
@@ -267,6 +316,9 @@
    "reasoning": true,
    "reasoning_options": [
     {
+     "type": "toggle"
+    },
+    {
      "type": "effort",
      "values": [
       "low",
@@ -280,6 +332,7 @@
     }
    ],
    "release_date": "2025-11-24",
+   "status": "deprecated",
    "temperature": true,
    "tool_call": true
   },
@@ -307,6 +360,9 @@
    "name": "Claude Opus 4.6",
    "reasoning": true,
    "reasoning_options": [
+    {
+     "type": "toggle"
+    },
     {
      "type": "effort",
      "values": [
@@ -350,6 +406,9 @@
    "reasoning": true,
    "reasoning_options": [
     {
+     "type": "toggle"
+    },
+    {
      "type": "effort",
      "values": [
       "low",
@@ -389,6 +448,9 @@
    "reasoning": true,
    "reasoning_options": [
     {
+     "type": "toggle"
+    },
+    {
      "type": "effort",
      "values": [
       "low",
@@ -427,6 +489,9 @@
    "name": "Claude Opus 5",
    "reasoning": true,
    "reasoning_options": [
+    {
+     "type": "toggle"
+    },
     {
      "type": "effort",
      "values": [
@@ -481,72 +546,6 @@
    "temperature": false,
    "tool_call": true
   },
-  "claude-sonnet-4-5": {
-   "cost": {
-    "cache_read": 0.3,
-    "cache_write": 3.75,
-    "input": 3,
-    "output": 15
-   },
-   "limit": {
-    "context": 200000,
-    "output": 64000
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "pdf"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Claude Sonnet 4.5 (latest)",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "min": 1024,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2025-09-29",
-   "temperature": true,
-   "tool_call": true
-  },
-  "claude-sonnet-4-5-20250929": {
-   "cost": {
-    "cache_read": 0.3,
-    "cache_write": 3.75,
-    "input": 3,
-    "output": 15
-   },
-   "limit": {
-    "context": 200000,
-    "output": 64000
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "pdf"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Claude Sonnet 4.5",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "min": 1024,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2025-09-29",
-   "temperature": true,
-   "tool_call": true
-  },
   "claude-sonnet-4-6": {
    "cost": {
     "cache_read": 0.3,
@@ -571,6 +570,9 @@
    "name": "Claude Sonnet 4.6",
    "reasoning": true,
    "reasoning_options": [
+    {
+     "type": "toggle"
+    },
     {
      "type": "effort",
      "values": [

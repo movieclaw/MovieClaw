@@ -1,6 +1,6 @@
 {
  "api": "https://ollama.com/v1",
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-12-07T11:33:19Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
   "beam": {
@@ -42,7 +42,7 @@
    },
    "limit": {
     "context": 1048576,
-    "output": 1048576
+    "output": 65536
    },
    "modalities": {
     "input": [
@@ -79,7 +79,7 @@
    },
    "limit": {
     "context": 1048576,
-    "output": 1048576
+    "output": 65536
    },
    "modalities": {
     "input": [
@@ -188,6 +188,41 @@
    ],
    "release_date": "2026-10-17",
    "temperature": true,
+   "tool_call": true
+  },
+  "ergo": {
+   "cost": {
+    "cache_read": 0.033,
+    "input": 1.1,
+    "output": 3.3
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Ergo 1.0",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "medium",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-12-01",
+   "temperature": false,
    "tool_call": true
   },
   "gemma4:31b": {
@@ -335,6 +370,44 @@
    "temperature": true,
    "tool_call": true
   },
+  "glm-5.4": {
+   "cost": {
+    "cache_read": 0.26,
+    "input": 1.4,
+    "output": 4.4
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "GLM-5.4",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-11-23",
+   "temperature": true,
+   "tool_call": true
+  },
   "gpt-oss:120b": {
    "cost": {
     "cache_read": 0.014,
@@ -343,7 +416,7 @@
    },
    "limit": {
     "context": 131072,
-    "output": 32768
+    "output": 131072
    },
    "modalities": {
     "input": [
@@ -377,7 +450,7 @@
    },
    "limit": {
     "context": 131072,
-    "output": 32768
+    "output": 131072
    },
    "modalities": {
     "input": [
@@ -400,6 +473,80 @@
     }
    ],
    "release_date": "2025-08-05",
+   "temperature": true,
+   "tool_call": true
+  },
+  "hy4": {
+   "cost": {
+    "cache_read": 0.042,
+    "input": 0.834,
+    "output": 2.501
+   },
+   "limit": {
+    "context": 1048576,
+    "input": 983040,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "hy4",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "none",
+      "high"
+     ]
+    }
+   ],
+   "release_date": "2026-11-04",
+   "temperature": true,
+   "tool_call": true
+  },
+  "inkling-2-small": {
+   "cost": {
+    "cache_read": 0.03,
+    "input": 0.3,
+    "output": 1
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 262144
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Inkling 2 Small",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "medium",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-11-05",
    "temperature": true,
    "tool_call": true
   },
@@ -471,7 +618,7 @@
    },
    "limit": {
     "context": 1048576,
-    "output": 131072
+    "output": 1048576
    },
    "modalities": {
     "input": [
@@ -499,6 +646,105 @@
    ],
    "release_date": "2026-07-16",
    "temperature": false,
+   "tool_call": true
+  },
+  "kimi-k3.1-pro": {
+   "cost": {
+    "cache_read": 0.2,
+    "input": 2,
+    "output": 10
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 1048576
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Kimi K3.1 Pro",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "medium",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-10-23",
+   "temperature": false,
+   "tool_call": true
+  },
+  "mimo-v2.6-flash": {
+   "cost": {
+    "cache_read": 0.0028,
+    "input": 0.14,
+    "output": 0.28
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "MiMo-V2.6-Flash",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    }
+   ],
+   "release_date": "2026-09-22",
+   "temperature": true,
+   "tool_call": true
+  },
+  "mimo-v2.6-pro": {
+   "cost": {
+    "cache_read": 0.0036,
+    "input": 0.435,
+    "output": 0.87
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "MiMo-V2.6-Pro",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    }
+   ],
+   "release_date": "2026-09-22",
+   "temperature": true,
    "tool_call": true
   },
   "minimax-m2.7": {
@@ -574,7 +820,7 @@
    },
    "limit": {
     "context": 1000000,
-    "output": 512000
+    "output": 524288
    },
    "modalities": {
     "input": [
@@ -658,7 +904,7 @@
      ]
     }
    ],
-   "release_date": "2026-10-06",
+   "release_date": "2026-10-05",
    "temperature": true,
    "tool_call": true
   },

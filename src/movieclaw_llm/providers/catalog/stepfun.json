@@ -1,8 +1,34 @@
 {
  "api": "https://api.stepfun.com/v1",
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-12-07T11:33:19Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
+  "step-1o-turbo-vision": {
+   "cost": {
+    "cache_read": 0.074858,
+    "input": 0.37429,
+    "output": 1.1977
+   },
+   "limit": {
+    "context": 32768,
+    "output": 32768
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Step-1o Turbo Vision",
+   "reasoning": false,
+   "release_date": "2025-01-21",
+   "temperature": true,
+   "tool_call": true
+  },
   "step-3.5-flash": {
    "cost": {
     "cache_read": 0.02092,
@@ -117,6 +143,48 @@
    "temperature": true,
    "tool_call": true
   },
+  "step-5": {
+   "cost": {
+    "cache_read": 0.10504,
+    "input": 1.05043,
+    "output": 3.00124
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "input": 1000000,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Step 5",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-12-01",
+   "temperature": true,
+   "tool_call": true
+  },
   "step-5-preview": {
    "cost": {
     "cache_read": 0.10461,
@@ -196,6 +264,31 @@
    "temperature": false,
    "tool_call": false,
    "type": "transcription"
+  },
+  "stepaudio-2.5-chat": {
+   "cost": {
+    "cache_read": 0.44915,
+    "input": 1.9463,
+    "output": 4.7909
+   },
+   "limit": {
+    "context": 0,
+    "output": 0
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "audio"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "StepAudio 2.5 Chat",
+   "reasoning": false,
+   "release_date": "2026-05-09",
+   "temperature": true,
+   "tool_call": false
   },
   "stepaudio-2.5-tts": {
    "limit": {

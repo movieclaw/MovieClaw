@@ -1,6 +1,6 @@
 {
  "api": "https://open.bigmodel.cn/api/paas/v4",
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-12-07T11:33:19Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
   "glm-4.5": {
@@ -172,7 +172,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 204800,
+    "context": 202752,
     "output": 131072
    },
    "modalities": {
@@ -217,7 +217,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 128000,
+    "context": 131072,
     "output": 32768
    },
    "modalities": {
@@ -252,7 +252,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 128000,
+    "context": 131072,
     "output": 32768
    },
    "modalities": {
@@ -299,7 +299,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 204800,
+    "context": 202752,
     "output": 131072
    },
    "modalities": {
@@ -332,7 +332,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 200000,
+    "context": 202752,
     "output": 131072
    },
    "modalities": {
@@ -365,7 +365,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 200000,
+    "context": 202752,
     "output": 131072
    },
    "modalities": {
@@ -410,7 +410,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 204800,
+    "context": 202752,
     "output": 131072
    },
    "modalities": {
@@ -455,7 +455,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 200000,
+    "context": 202752,
     "output": 131072
    },
    "modalities": {
@@ -637,6 +637,88 @@
    "temperature": true,
    "tool_call": true
   },
+  "glm-5.3-flashx-legal": {
+   "cost": {
+    "cache_read": 0.08534,
+    "cache_write": 0,
+    "input": 0.29943,
+    "output": 1.04801
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "GLM-5.3-FlashX-Legal",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-11-02",
+   "temperature": true,
+   "tool_call": true
+  },
+  "glm-5.4": {
+   "cost": {
+    "cache_read": 0.29879,
+    "cache_write": 0,
+    "input": 1.19516,
+    "output": 4.18306
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "GLM-5.4",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-11-23",
+   "temperature": true,
+   "tool_call": true
+  },
   "glm-5v-turbo": {
    "cost": {
     "cache_read": 0.17927,
@@ -660,7 +742,7 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 200000,
+    "context": 202752,
     "output": 131072
    },
    "modalities": {

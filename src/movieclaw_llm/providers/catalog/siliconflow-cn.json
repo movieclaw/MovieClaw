@@ -1,6 +1,6 @@
 {
  "api": "https://api.siliconflow.cn/v1",
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-12-07T11:33:19Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
   "ByteDance-Seed/Seed-OSS-36B-Instruct": {
@@ -163,36 +163,6 @@
    "temperature": true,
    "tool_call": true
   },
-  "Pro/moonshotai/Kimi-K2.5": {
-   "cost": {
-    "cache_read": 0.07,
-    "input": 0.45,
-    "output": 2.25
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 262000,
-    "output": 262000
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Pro/moonshotai/Kimi-K2.5",
-   "reasoning": true,
-   "reasoning_options": [],
-   "release_date": "2026-01-27",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
   "Pro/moonshotai/Kimi-K2.6": {
    "cost": {
     "cache_read": 0.16439223,
@@ -219,79 +189,6 @@
    "reasoning": true,
    "reasoning_options": [],
    "release_date": "2026-04-20",
-   "temperature": true,
-   "tool_call": true
-  },
-  "Pro/zai-org/GLM-5": {
-   "cost": {
-    "input": 1,
-    "output": 3.2
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 205000,
-    "output": 205000
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Pro/zai-org/GLM-5",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    }
-   ],
-   "release_date": "2026-02-12",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "Pro/zai-org/GLM-5.1": {
-   "cost": {
-    "cache_read": 0.19428172,
-    "cache_write": 0,
-    "input": 0.89668487,
-    "output": 3.58673947,
-    "tiers": [
-     {
-      "cache_read": 0.29889496,
-      "cache_write": 0,
-      "input": 1.19557982,
-      "output": 4.18452938,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 205000,
-    "output": 205000
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Pro/zai-org/GLM-5.1",
-   "reasoning": true,
-   "reasoning_options": [],
-   "release_date": "2026-04-07",
    "temperature": true,
    "tool_call": true
   },
@@ -463,29 +360,6 @@
    "temperature": true,
    "tool_call": true
   },
-  "Qwen/Qwen3-Coder-30B-A3B-Instruct": {
-   "cost": {
-    "input": 0.10461323,
-    "output": 0.41845294
-   },
-   "limit": {
-    "context": 262000,
-    "output": 262000
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
-   "reasoning": false,
-   "release_date": "2025-07-31",
-   "temperature": true,
-   "tool_call": true
-  },
   "Qwen/Qwen3-VL-30B-A3B-Instruct": {
    "cost": {
     "input": 0.10461323,
@@ -508,38 +382,6 @@
    "name": "Qwen/Qwen3-VL-30B-A3B-Instruct",
    "reasoning": false,
    "release_date": "2025-10-04",
-   "temperature": true,
-   "tool_call": true
-  },
-  "Qwen/Qwen3-VL-30B-A3B-Thinking": {
-   "cost": {
-    "input": 0.10461323,
-    "output": 0.41845294
-   },
-   "limit": {
-    "context": 262000,
-    "output": 262000
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "video"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen/Qwen3-VL-30B-A3B-Thinking",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "max": 32768,
-     "min": 128,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2025-10-11",
    "temperature": true,
    "tool_call": true
   },
@@ -622,51 +464,6 @@
    "name": "Qwen/Qwen3-VL-8B-Instruct",
    "reasoning": false,
    "release_date": "2025-10-15",
-   "temperature": true,
-   "tool_call": true
-  },
-  "Qwen/Qwen3.5-122B-A10B": {
-   "cost": {
-    "input": 0.11955798,
-    "output": 0.95646386,
-    "tiers": [
-     {
-      "input": 0.29889496,
-      "output": 2.39115964,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "limit": {
-    "context": 262144,
-    "output": 65536
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "video"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Qwen/Qwen3.5-122B-A10B",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "max": 32768,
-     "min": 128,
-     "type": "budget_tokens"
-    }
-   ],
-   "release_date": "2026-02-23",
    "temperature": true,
    "tool_call": true
   },
@@ -840,6 +637,40 @@
    "temperature": true,
    "tool_call": true
   },
+  "Qwen/Qwen3.6-27B": {
+   "cost": {
+    "input": 0.44980438,
+    "output": 2.69882628
+   },
+   "limit": {
+    "context": 262144,
+    "output": 65536
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Qwen3.6 27B",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "max": 32768,
+     "min": 128,
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-04-22",
+   "temperature": true,
+   "tool_call": true
+  },
   "Qwen/Qwen3.6-35B-A3B": {
    "cost": {
     "input": 0.26900546,
@@ -862,6 +693,48 @@
    "name": "Qwen/Qwen3.6-35B-A3B",
    "reasoning": false,
    "release_date": "2026-04-17",
+   "temperature": true,
+   "tool_call": true
+  },
+  "Qwen/Qwen3.8-27B": {
+   "cost": {
+    "input": 0.44980438,
+    "output": 1.79921752
+   },
+   "limit": {
+    "context": 262144,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Qwen3.8 27B",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "medium",
+      "xhigh"
+     ]
+    },
+    {
+     "max": 32768,
+     "min": 128,
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-08-14",
    "temperature": true,
    "tool_call": true
   },
@@ -1072,6 +945,41 @@
    "temperature": true,
    "tool_call": true
   },
+  "deepseek-ai/DeepSeek-V4.1-Flash": {
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 384000
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "DeepSeek V4.1 Flash",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "toggle"
+    },
+    {
+     "type": "effort",
+     "values": [
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-09-10",
+   "temperature": true,
+   "tool_call": true
+  },
   "inclusionAI/Ling-flash-2.0": {
    "cost": {
     "input": 0.14944748,
@@ -1095,14 +1003,18 @@
    "temperature": true,
    "tool_call": true
   },
-  "stepfun-ai/Step-3.5-Flash": {
+  "meituan-longcat/LongCat-2.0": {
    "cost": {
-    "input": 0.10461323,
-    "output": 0.3138397
+    "cache_read": 0.01499348,
+    "input": 0.74967397,
+    "output": 2.99869587
+   },
+   "interleaved": {
+    "field": "reasoning_content"
    },
    "limit": {
-    "context": 262000,
-    "output": 262000
+    "context": 1048576,
+    "output": 131072
    },
    "modalities": {
     "input": [
@@ -1112,40 +1024,53 @@
      "text"
     ]
    },
-   "name": "stepfun-ai/Step-3.5-Flash",
-   "reasoning": true,
-   "reasoning_options": [],
-   "release_date": "2026-01-29",
-   "temperature": true,
-   "tool_call": true
-  },
-  "tencent/Hunyuan-A13B-Instruct": {
-   "cost": {
-    "input": 0.14944748,
-    "output": 0.59778991
-   },
-   "limit": {
-    "context": 131000,
-    "output": 131000
-   },
-   "modalities": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "tencent/Hunyuan-A13B-Instruct",
+   "name": "LongCat-2.0",
    "reasoning": true,
    "reasoning_options": [
     {
-     "type": "toggle"
+     "max": 32768,
+     "min": 128,
+     "type": "budget_tokens"
     }
    ],
-   "release_date": "2025-06-30",
+   "release_date": "2026-06-30",
    "temperature": true,
-   "tool_call": false
+   "tool_call": true
+  },
+  "moonshotai/Kimi-K2.7-Code": {
+   "cost": {
+    "cache_read": 0.19491523,
+    "input": 0.97457616,
+    "output": 4.04823942
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 262144,
+    "output": 262144
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Kimi K2.7 Code",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "max": 32768,
+     "min": 128,
+     "type": "budget_tokens"
+    }
+   ],
+   "release_date": "2026-06-12",
+   "temperature": false,
+   "tool_call": true
   },
   "zai-org/GLM-4.5-Air": {
    "cost": {
@@ -1204,6 +1129,81 @@
     }
    ],
    "release_date": "2026-06-13",
+   "temperature": true,
+   "tool_call": true
+  },
+  "zai-org/GLM-5.3": {
+   "cost": {
+    "cache_read": 0.29986959,
+    "input": 1.19947835,
+    "output": 4.19817421
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "GLM-5.3",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-08-14",
+   "temperature": true,
+   "tool_call": true
+  },
+  "zai-org/GLM-5.3-Flash": {
+   "cost": {
+    "cache_read": 0.034485,
+    "input": 0.11994783,
+    "output": 0.41981742
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "GLM-5.3-Flash",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-08-26",
    "temperature": true,
    "tool_call": true
   }

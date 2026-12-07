@@ -1,8 +1,131 @@
 {
  "api": "https://ark.cn-beijing.volces.com/api/v3",
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-12-07T11:33:19Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
+  "deepseek-v4-1-flash-260910": {
+   "cost": {
+    "cache_read": 0.00299,
+    "input": 0.14972,
+    "output": 0.59886
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 384000
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "DeepSeek V4.1 Flash",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "none",
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-09-10",
+   "temperature": true,
+   "tool_call": true
+  },
+  "deepseek-v4-1-flash-261017": {
+   "cost": {
+    "cache_read": 0.00299,
+    "input": 0.14972,
+    "output": 0.59886
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 384000
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "DeepSeek V4.1 Flash 1017",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "none",
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-10-17",
+   "temperature": true,
+   "tool_call": true
+  },
+  "deepseek-v4-1-flash-economy-261017": {
+   "cost": {
+    "cache_read": 0.0024,
+    "input": 0.11977,
+    "output": 0.47909
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 384000
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "DeepSeek V4.1 Flash 1017 Economy",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "none",
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-10-17",
+   "temperature": true,
+   "tool_call": true
+  },
   "deepseek-v4-flash-ga-260731": {
    "cost": {
     "cache_read": 0.01484,
@@ -28,15 +151,12 @@
    "reasoning": true,
    "reasoning_options": [
     {
-     "type": "toggle"
-    },
-    {
      "type": "effort",
      "values": [
-      "minimal",
+      "none",
       "low",
-      "medium",
-      "high"
+      "high",
+      "max"
      ]
     }
    ],
@@ -69,15 +189,12 @@
    "reasoning": true,
    "reasoning_options": [
     {
-     "type": "toggle"
-    },
-    {
      "type": "effort",
      "values": [
-      "minimal",
+      "none",
       "low",
-      "medium",
-      "high"
+      "high",
+      "max"
      ]
     }
    ],
@@ -85,310 +202,11 @@
    "temperature": true,
    "tool_call": true
   },
-  "doubao-seed-1-6-251015": {
-   "cost": {
-    "cache_read": 0.02375,
-    "input": 0.11875,
-    "output": 1.18747,
-    "tiers": [
-     {
-      "cache_read": 0.02375,
-      "input": 0.17812,
-      "output": 2.37494,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "cache_read": 0.02375,
-      "input": 0.35624,
-      "output": 3.56241,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 256000,
-    "output": 64000
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "video"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Seed 1.6",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    },
-    {
-     "type": "effort",
-     "values": [
-      "minimal",
-      "low",
-      "medium",
-      "high"
-     ]
-    }
-   ],
-   "release_date": "2025-10-15",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "doubao-seed-1-6-flash-250828": {
-   "cost": {
-    "cache_read": 0.00445,
-    "input": 0.02227,
-    "output": 0.22265,
-    "tiers": [
-     {
-      "cache_read": 0.00445,
-      "input": 0.04453,
-      "output": 0.4453,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "cache_read": 0.00445,
-      "input": 0.08906,
-      "output": 0.8906,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 256000,
-    "output": 32000
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "video"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Seed 1.6 Flash",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    }
-   ],
-   "release_date": "2025-08-28",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "doubao-seed-1-6-vision-250815": {
-   "cost": {
-    "cache_read": 0.02375,
-    "input": 0.11875,
-    "output": 1.18747,
-    "tiers": [
-     {
-      "cache_read": 0.02375,
-      "input": 0.17812,
-      "output": 2.37494,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "cache_read": 0.02375,
-      "input": 0.35624,
-      "output": 3.56241,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 256000,
-    "output": 32000
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Seed 1.6 Vision",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "toggle"
-    }
-   ],
-   "release_date": "2025-08-15",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "doubao-seed-1-8-251228": {
-   "cost": {
-    "cache_read": 0.02375,
-    "input": 0.11875,
-    "output": 1.18747,
-    "tiers": [
-     {
-      "cache_read": 0.02375,
-      "input": 0.17812,
-      "output": 2.37494,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "cache_read": 0.02375,
-      "input": 0.35624,
-      "output": 3.56241,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 256000,
-    "output": 64000
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Seed 1.8",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "effort",
-     "values": [
-      "none",
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max"
-     ]
-    }
-   ],
-   "release_date": "2025-12-28",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
-  "doubao-seed-2-0-code-preview-260215": {
-   "cost": {
-    "cache_read": 0.095,
-    "input": 0.47499,
-    "output": 2.37494,
-    "tiers": [
-     {
-      "cache_read": 0.1425,
-      "input": 0.71248,
-      "output": 3.56241,
-      "tier": {
-       "size": 32000,
-       "type": "context"
-      }
-     },
-     {
-      "cache_read": 0.28499,
-      "input": 1.42496,
-      "output": 7.12482,
-      "tier": {
-       "size": 128000,
-       "type": "context"
-      }
-     }
-    ]
-   },
-   "interleaved": {
-    "field": "reasoning_content"
-   },
-   "limit": {
-    "context": 262144,
-    "output": 131072
-   },
-   "modalities": {
-    "input": [
-     "text",
-     "image",
-     "video"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "name": "Seed 2.0 Code",
-   "reasoning": true,
-   "reasoning_options": [
-    {
-     "type": "effort",
-     "values": [
-      "none",
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max"
-     ]
-    }
-   ],
-   "release_date": "2026-02-14",
-   "status": "deprecated",
-   "temperature": true,
-   "tool_call": true
-  },
   "doubao-seed-2-0-lite-260428": {
    "cost": {
     "cache_read": 0.01781,
     "input": 0.08906,
+    "input_audio": 1.3359,
     "output": 0.53436,
     "tiers": [
      {
@@ -416,13 +234,16 @@
    },
    "limit": {
     "context": 256000,
+    "input": 224000,
     "output": 131072
    },
    "modalities": {
     "input": [
      "text",
      "image",
-     "video"
+     "audio",
+     "video",
+     "pdf"
     ],
     "output": [
      "text"
@@ -435,12 +256,9 @@
      "type": "effort",
      "values": [
       "none",
-      "minimal",
       "low",
       "medium",
-      "high",
-      "xhigh",
-      "max"
+      "high"
      ]
     }
    ],
@@ -452,6 +270,7 @@
    "cost": {
     "cache_read": 0.00594,
     "input": 0.02969,
+    "input_audio": 0.4453,
     "output": 0.29687,
     "tiers": [
      {
@@ -479,13 +298,16 @@
    },
    "limit": {
     "context": 256000,
+    "input": 224000,
     "output": 131072
    },
    "modalities": {
     "input": [
      "text",
      "image",
-     "video"
+     "audio",
+     "video",
+     "pdf"
     ],
     "output": [
      "text"
@@ -498,12 +320,9 @@
      "type": "effort",
      "values": [
       "none",
-      "minimal",
       "low",
       "medium",
-      "high",
-      "xhigh",
-      "max"
+      "high"
      ]
     }
    ],
@@ -542,13 +361,15 @@
    },
    "limit": {
     "context": 256000,
+    "input": 224000,
     "output": 128000
    },
    "modalities": {
     "input": [
      "text",
      "image",
-     "video"
+     "video",
+     "pdf"
     ],
     "output": [
      "text"
@@ -561,18 +382,58 @@
      "type": "effort",
      "values": [
       "none",
-      "minimal",
       "low",
       "medium",
-      "high",
-      "xhigh",
-      "max"
+      "high"
      ]
     }
    ],
    "release_date": "2026-02-14",
    "status": "deprecated",
    "temperature": false,
+   "tool_call": true
+  },
+  "doubao-seed-2-1-lite-260915": {
+   "cost": {
+    "cache_read": 0.02395,
+    "input": 0.11977,
+    "input_audio": 1.7966,
+    "output": 0.40423
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1024000,
+    "output": 256000
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "audio",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Seed 2.1 Lite",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "none",
+      "low",
+      "medium",
+      "high"
+     ]
+    }
+   ],
+   "release_date": "2026-09-15",
+   "temperature": true,
    "tool_call": true
   },
   "doubao-seed-2-1-pro-260628": {
@@ -586,13 +447,15 @@
    },
    "limit": {
     "context": 256000,
+    "input": 256000,
     "output": 256000
    },
    "modalities": {
     "input": [
      "text",
      "image",
-     "video"
+     "video",
+     "pdf"
     ],
     "output": [
      "text"
@@ -605,12 +468,50 @@
      "type": "effort",
      "values": [
       "none",
-      "minimal",
       "low",
       "medium",
-      "high",
-      "xhigh",
-      "max"
+      "high"
+     ]
+    }
+   ],
+   "release_date": "2026-06-23",
+   "temperature": true,
+   "tool_call": true
+  },
+  "doubao-seed-2-1-pro-260915": {
+   "cost": {
+    "cache_read": 0.17966,
+    "input": 0.8983,
+    "output": 4.49149
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1024000,
+    "output": 256000
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Seed 2.1 Pro",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "none",
+      "low",
+      "medium",
+      "high"
      ]
     }
    ],
@@ -635,7 +536,8 @@
     "input": [
      "text",
      "image",
-     "video"
+     "video",
+     "pdf"
     ],
     "output": [
      "text"
@@ -648,12 +550,9 @@
      "type": "effort",
      "values": [
       "none",
-      "minimal",
       "low",
       "medium",
-      "high",
-      "xhigh",
-      "max"
+      "high"
      ]
     }
    ],
@@ -682,14 +581,16 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 256000,
-    "output": 256000
+    "context": 128000,
+    "input": 128000,
+    "output": 32000
    },
    "modalities": {
     "input": [
      "text",
      "image",
-     "video"
+     "video",
+     "pdf"
     ],
     "output": [
      "text"
@@ -699,13 +600,11 @@
    "reasoning": true,
    "reasoning_options": [
     {
-     "type": "toggle"
-    },
-    {
      "type": "effort",
      "values": [
-      "minimal",
+      "none",
       "low",
+      "medium",
       "high"
      ]
     }
@@ -724,14 +623,15 @@
     "field": "reasoning_content"
    },
    "limit": {
-    "context": 256000,
+    "context": 1024000,
     "output": 256000
    },
    "modalities": {
     "input": [
      "text",
      "image",
-     "video"
+     "video",
+     "pdf"
     ],
     "output": [
      "text"
@@ -744,18 +644,39 @@
      "type": "effort",
      "values": [
       "none",
-      "minimal",
       "low",
       "medium",
-      "high",
-      "xhigh",
-      "max"
+      "high"
      ]
     }
    ],
    "release_date": "2026-06-23",
    "temperature": true,
    "tool_call": true
+  },
+  "doubao-seed-translation-250915": {
+   "cost": {
+    "input": 0.17989,
+    "output": 0.53966
+   },
+   "limit": {
+    "context": 4000,
+    "input": 1000,
+    "output": 3000
+   },
+   "modalities": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Seed Translation",
+   "reasoning": false,
+   "release_date": "2025-09-15",
+   "temperature": true,
+   "tool_call": false
   },
   "glm-5-2-260617": {
    "cost": {
@@ -782,15 +703,11 @@
    "reasoning": true,
    "reasoning_options": [
     {
-     "type": "toggle"
-    },
-    {
      "type": "effort",
      "values": [
-      "minimal",
-      "low",
-      "medium",
-      "high"
+      "none",
+      "high",
+      "max"
      ]
     }
    ],
@@ -836,6 +753,86 @@
    ],
    "release_date": "2026-08-26",
    "temperature": true,
+   "tool_call": true
+  },
+  "glm-5-4-261123": {
+   "cost": {
+    "cache_read": 0.29952,
+    "input": 1.19808,
+    "output": 4.19328
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1000000,
+    "output": 131072
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "GLM-5.4",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-11-23",
+   "temperature": true,
+   "tool_call": true
+  },
+  "kimi-k3-1-pro-261024": {
+   "cost": {
+    "cache_read": 0.19463,
+    "input": 1.94631,
+    "output": 10.18071
+   },
+   "interleaved": {
+    "field": "reasoning_content"
+   },
+   "limit": {
+    "context": 1048576,
+    "output": 1048576
+   },
+   "modalities": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "name": "Kimi K3.1 Pro",
+   "reasoning": true,
+   "reasoning_options": [
+    {
+     "type": "effort",
+     "values": [
+      "low",
+      "high",
+      "max"
+     ]
+    }
+   ],
+   "release_date": "2026-10-23",
+   "temperature": false,
    "tool_call": true
   }
  },

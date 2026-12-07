@@ -1,6 +1,6 @@
 {
  "api": "https://api.moonshot.cn/v1",
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-12-07T11:33:19Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
   "kimi-k2.6": {
@@ -34,6 +34,7 @@
     }
    ],
    "release_date": "2026-04-20",
+   "status": "deprecated",
    "temperature": false,
    "tool_call": true
   },
@@ -64,6 +65,7 @@
    "reasoning": true,
    "reasoning_options": [],
    "release_date": "2026-06-12",
+   "status": "deprecated",
    "temperature": false,
    "tool_call": true
   },
@@ -94,6 +96,7 @@
    "reasoning": true,
    "reasoning_options": [],
    "release_date": "2026-06-12",
+   "status": "deprecated",
    "temperature": false,
    "tool_call": true
   },
