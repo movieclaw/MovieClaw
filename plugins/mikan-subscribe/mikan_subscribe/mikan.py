@@ -156,6 +156,27 @@ def strip_season_suffix(title: str) -> str:
     return " ".join(cleaned.split()).strip()
 
 
+_CN_DUB_BRACKET_RE = re.compile(
+    r"\s*[\(\[（【]\s*(?:国语版|国语|中配版|中配|中文配音|普通话版|普通话|国漫|国配版|国配)\s*[\)\]）】]",
+)
+_CN_DUB_TAIL_RE = re.compile(
+    r"(?:[\s\-·•/]+|^)(?:国语版|国语|中配版|中配|中文配音|普通话版|普通话|国配版|国配)\s*$",
+)
+
+
+def clean_cn_dub_suffix(title: str) -> str:
+    """清理国漫标题中常见的「国语 / 国语版 / 中配 / 中配版 / 普通话」等后缀，避免 TMDB 搜索失配。"""
+    text = (title or "").strip()
+    if not text:
+        return ""
+    prev = None
+    while prev != text:
+        prev = text
+        text = _CN_DUB_BRACKET_RE.sub("", text).strip()
+        text = _CN_DUB_TAIL_RE.sub("", text).strip()
+    return " ".join(text.split()).strip(" -·•/")
+
+
 def extract_titles_from_rss(items: list[RssItem], *, max_samples: int = 5) -> list[str]:
     """从蜜柑 RSS 条目标题中提取中日/英文候选番名，供 Bangumi 不可达时查宿主 TMDB 兜底。"""
     candidates: list[str] = []
@@ -425,30 +446,38 @@ async def resolve_tmdb_metadata(
     mikan_title: str,
     bgm_info: dict | None = None,
     rss_titles: list[str] | None = None,
+    category: str = "jp",
 ) -> dict:
     """结合 Bangumi.tv（可选）、蜜柑标题与 RSS 抽出的中日文名，调宿主 TMDB 接口锁定剧集。
 
+    当 ``category == "cn"`` 时，查询前先剥离「国语 / 中配」等国漫配音后缀提高 TMDB 命中率。
     即使 Bangumi 不可达或 TMDB 查无结果，也返回结构化兜底结果并置 ``needs_confirm=True``，
     绝不将「元数据查不到」当成「番剧不存在」报错卡死订阅。
     """
+    is_cn = (category or "jp").strip().lower() == "cn"
+
+    def _prep(raw: str) -> str:
+        s = strip_season_suffix(raw)
+        return clean_cn_dub_suffix(s) if is_cn else s
+
     queries: list[str] = []
     if bgm_info:
         if bgm_info.get("name_cn"):
-            queries.append(strip_season_suffix(bgm_info["name_cn"]))
+            queries.append(_prep(bgm_info["name_cn"]))
         if bgm_info.get("name"):
-            queries.append(strip_season_suffix(bgm_info["name"]))
+            queries.append(_prep(bgm_info["name"]))
     if mikan_title:
-        queries.append(strip_season_suffix(mikan_title))
+        queries.append(_prep(mikan_title))
     for rt in rss_titles or []:
         if rt:
-            queries.append(strip_season_suffix(rt))
+            queries.append(_prep(rt))
     queries = [q for q in dict.fromkeys(q.strip() for q in queries) if q]
 
     inferred_season = infer_season_from_title(
         (bgm_info or {}).get("name_cn") or mikan_title or (rss_titles[0] if rss_titles else "")
     )
     fallback_title = (
-        strip_season_suffix((bgm_info or {}).get("name_cn") or mikan_title or "")
+        _prep((bgm_info or {}).get("name_cn") or mikan_title or "")
         or (queries[0] if queries else mikan_title)
     )
     fallback_year = (bgm_info or {}).get("year")

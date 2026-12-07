@@ -53,6 +53,11 @@ function statusMeta(status) {
   }
 }
 
+function categoryMeta(category) {
+  if (category === "cn") return { label: "国漫", cls: "info" };
+  return { label: "日番", cls: "muted" };
+}
+
 function formatSeasonEp(season, episode) {
   const s = String(Math.max(0, Number(season || 0))).padStart(2, "0");
   const e = episode != null ? String(Math.max(0, Number(episode))).padStart(2, "0") : "--";
@@ -60,5 +65,5 @@ function formatSeasonEp(season, episode) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseKeywords, formatSize, formatTime, statusMeta, formatSeasonEp };
+  module.exports = { parseKeywords, formatSize, formatTime, statusMeta, categoryMeta, formatSeasonEp };
 }

@@ -115,6 +115,7 @@ def evaluate_rss_items(
         to_deliver.append(
             {
                 "sub_id": sub.id,
+                "category": sub.category,
                 "episode": target_ep,
                 "revision": revision,
                 "btih": item.btih,

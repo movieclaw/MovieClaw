@@ -8,10 +8,14 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+AnimeCategory = Literal["jp", "cn"]
+
+
 class Subscription(BaseModel):
     """单部番剧订阅规则（存于 scope='sub:<id>' 的 config 键）。"""
 
     id: str
+    category: AnimeCategory = "jp"
     enabled: bool = True
     completed: bool = False
     mikan_bangumi_id: str = ""
@@ -55,6 +59,7 @@ class SubscriptionSummary(BaseModel):
     """全局索引（subs:index）中的轻量摘要。"""
 
     id: str
+    category: AnimeCategory = "jp"
     title: str
     year: int | None = None
     season: int = 1
@@ -72,6 +77,7 @@ class SubscriptionCreateRequest(BaseModel):
 
     rss_url: str = Field(..., min_length=8)
     title: str = Field(..., min_length=1, max_length=200)
+    category: AnimeCategory = "jp"
     year: int | None = Field(default=None, ge=1900, le=2100)
     tmdb_id: int | None = Field(default=None, ge=1)
     bgm_id: int | None = Field(default=None, ge=1)
@@ -93,6 +99,7 @@ class SubscriptionCreateRequest(BaseModel):
 class SubscriptionUpdateRequest(BaseModel):
     """更新订阅请求体（所有字段可选）。"""
 
+    category: AnimeCategory | None = None
     enabled: bool | None = None
     completed: bool | None = None
     rss_url: str | None = Field(default=None, min_length=8)
@@ -116,6 +123,7 @@ class PreviewRssRequest(BaseModel):
     """添加页实时预览解析与改名效果。"""
 
     rss_url: str = Field(..., min_length=8)
+    category: AnimeCategory = "jp"
     title: str = Field(default="", max_length=200)
     year: int | None = None
     season: int = Field(default=1, ge=0, le=99)

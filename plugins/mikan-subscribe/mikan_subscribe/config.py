@@ -1,4 +1,4 @@
-"""蜜柑追番插件设置（克制精简）。"""
+"""蜜柑追番插件设置（支持日番/国漫分目录分库，并向下兼容原单值配置）。"""
 
 from __future__ import annotations
 
@@ -30,17 +30,43 @@ class Settings(BaseModel):
         description="粘贴包含 UID、CID、SEID、KID 的整段 115 Cookie",
     )
 
+    target_dir_cid_jp: str = Field(
+        default="",
+        title="日番 115 目录 CID / 路径",
+        description="日番落库位置：可填 115 目录 CID 或多级路径（如 影视/番剧/日番，缺失自动建）；留空回退默认目录",
+    )
+
+    target_library_id_jp: int | None = Field(
+        default=None,
+        ge=1,
+        title="日番目标媒体库 ID",
+        description="日番对应的剧集媒体库 ID；留空按目录自动匹配或回退默认库 ID",
+    )
+
+    target_dir_cid_cn: str = Field(
+        default="",
+        title="国漫 115 目录 CID / 路径",
+        description="国漫落库位置：可填 115 目录 CID 或多级路径（如 影视/番剧/国漫，缺失自动建）；留空回退默认目录",
+    )
+
+    target_library_id_cn: int | None = Field(
+        default=None,
+        ge=1,
+        title="国漫目标媒体库 ID",
+        description="国漫对应的剧集媒体库 ID；留空按目录自动匹配或回退默认库 ID",
+    )
+
     target_directory_id: str = Field(
         default="",
-        title="番剧 115 目录 CID",
-        description="网盘地址栏 cid= 后的纯数字，必须位于某个剧集媒体库挂载路径下",
+        title="默认番剧 115 目录 CID（兼容兜底）",
+        description="分类目录未单独配置时使用；可填纯数字 CID 或多级路径",
     )
 
     library_id: int | None = Field(
         default=None,
         ge=1,
-        title="目标剧集库 ID",
-        description="留空自动按 115 目录匹配；仅当多个剧集库同时包含该目录时填写",
+        title="默认目标剧集库 ID（兼容兜底）",
+        description="分类媒体库 ID 未单独配置时使用；留空自动按 115 目录匹配",
     )
 
     mikan_domain: Literal["mikanime.tv", "mikanani.me"] = Field(
@@ -70,3 +96,22 @@ class Settings(BaseModel):
 
     def exclude_keywords(self) -> list[str]:
         return split_lines(self.default_exclude)
+
+    def resolve_target_dir(self, category: str) -> str:
+        """按分类（jp/cn）解析目标 115 目录 CID 或多级路径，未配时回退默认 target_directory_id。"""
+        cat = (category or "jp").strip().lower()
+        if cat == "cn":
+            return (self.target_dir_cid_cn or self.target_directory_id or "").strip()
+        return (self.target_dir_cid_jp or self.target_directory_id or "").strip()
+
+    def resolve_library_id(self, category: str) -> int | None:
+        """按分类（jp/cn）解析目标媒体库 ID，未配时回退默认 library_id。"""
+        cat = (category or "jp").strip().lower()
+        if cat == "cn":
+            return self.target_library_id_cn if self.target_library_id_cn is not None else self.library_id
+        return self.target_library_id_jp if self.target_library_id_jp is not None else self.library_id
+
+    def has_any_target_dir(self) -> bool:
+        return bool(
+            (self.target_dir_cid_jp or self.target_dir_cid_cn or self.target_directory_id or "").strip()
+        )

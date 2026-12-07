@@ -110,3 +110,50 @@ async def test_sharded_history_under_64kb_stress() -> None:
     writes_delta = raw.write_count - writes_before
     # 只写最后 1 片 + 1 次 meta = 2 次写入
     assert writes_delta <= 2
+
+
+@pytest.mark.asyncio
+async def test_category_persistence_and_legacy_migration() -> None:
+    raw = FakePluginStore()
+    store = MikanStore(raw)
+
+    # 模拟 0.1.0/0.1.1 存量订阅（config 与 subs:index 中均无 category 字段）
+    await raw.set(
+        "subs:index",
+        [{"id": "sub_legacy_1", "title": "旧日番", "season": 1, "enabled": True, "completed": False}],
+    )
+    await raw.set(
+        "config",
+        {
+            "id": "sub_legacy_1",
+            "rss_url": "https://mikanime.tv/RSS/Bangumi?bangumiId=1",
+            "title": "旧日番",
+            "season": 1,
+        },
+        scope=sub_scope("sub_legacy_1"),
+    )
+
+    migrated = await store.migrate_legacy_categories()
+    assert migrated == 1
+    # 幂等：再次迁移应为 0
+    assert await store.migrate_legacy_categories() == 0
+
+    legacy_sub = await store.get_subscription("sub_legacy_1")
+    assert legacy_sub is not None and legacy_sub.category == "jp"
+    summaries = await store.list_summaries()
+    assert summaries[0].category == "jp"
+
+    # 新增国漫订阅，确认 category="cn" 正确落库
+    cn_sub = Subscription(
+        id="sub_cn_100",
+        category="cn",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=100",
+        title="凡人修仙传",
+        year=2020,
+        season=1,
+    )
+    await store.save_subscription(cn_sub)
+    loaded_cn = await store.get_subscription("sub_cn_100")
+    assert loaded_cn is not None and loaded_cn.category == "cn"
+    cn_summary = next(s for s in await store.list_summaries() if s.id == "sub_cn_100")
+    assert cn_summary.category == "cn"

@@ -18,6 +18,7 @@ from movieclaw_sdk.ops import OpsError
 
 from .config import Settings
 from .cover import select_poster
+from .credentials import CredentialMissingError, CredentialResolver
 from .models import DeliveryFailedEvent, EpisodeLandedEvent, Subscription
 from .pan115 import Pan115Client, Pan115Entry, Pan115Error, _clean_name, file_basename
 from .storage import MikanStore
@@ -409,6 +410,22 @@ async def _lookup_host_show(
     return result
 
 
+async def ensure_dir_path(pan: Pan115Client, target: str, *, base_cid: str = "0") -> str:
+    """解析目标 115 目录：纯数字直接作为 CID；多级路径（如 ``影视/番剧/日番``）逐级 ``ensure_dir`` 自动创建。"""
+    raw = str(target or "").strip()
+    if not raw:
+        raise JobFailed("未配置番剧 115 目标目录 CID 或路径", code="CONFIG_MISSING")
+    if raw.isdecimal():
+        return raw
+    segments = [seg.strip() for seg in raw.replace("\\", "/").split("/") if seg.strip()]
+    if not segments:
+        raise JobFailed("115 目标目录路径无效", code="CONFIG_MISSING")
+    cur = base_cid
+    for seg in segments:
+        cur = await pan.ensure_dir(cur, seg)
+    return cur
+
+
 async def _locate_existing_dir(pan: Pan115Client, root_cid: str, rel_parts: tuple[str, ...]) -> str | None:
     """沿相对路径在 115 上定位已有目录 CID；任一段不存在返回 None。"""
     cur = root_cid
@@ -644,6 +661,7 @@ async def deliver_episode(
     emit_failed: Callable[[DeliveryFailedEvent], object] | None = None,
     pan_factory: Callable[[str], Pan115Client] | None = None,
     poster_client_factory: Callable[[], httpx.AsyncClient] | None = None,
+    credential_resolver: CredentialResolver | None = None,
 ) -> dict:
     """持久化后台任务：防冲突查重 → 115 库外暂存离线 → 整形重命名 → 入库 → 定向扫描。"""
     sub_id = str(data["sub_id"])
@@ -658,13 +676,20 @@ async def deliver_episode(
     if sub is None:
         raise JobFailed(f"订阅 {sub_id} 已被删除，取消投递", code="SUBSCRIPTION_DELETED")
 
-    parent = (sub.target_dir_id or settings.target_directory_id or "").strip()
-    if not parent:
-        raise JobFailed("未配置番剧 115 目标目录 CID", code="CONFIG_MISSING")
+    raw_cat = str(data.get("category") or sub.category or "jp").strip().lower()
+    category = "cn" if raw_cat == "cn" else "jp"
 
-    cookie = settings.cookie_115.get_secret_value().strip()
-    if not cookie:
-        raise JobFailed("未配置 115 网盘 Cookie", code="CONFIG_MISSING")
+    raw_parent = (sub.target_dir_id or settings.resolve_target_dir(category) or "").strip()
+    if not raw_parent:
+        cat_label = "国漫" if category == "cn" else "日番"
+        raise JobFailed(f"未配置{cat_label} 115 目标目录 CID 或路径", code="CONFIG_MISSING")
+
+    resolver = credential_resolver or CredentialResolver(settings, getattr(mikan_store, "_store", None))
+    try:
+        cred = await resolver.resolve(log_result=True)
+    except CredentialMissingError as exc:
+        raise JobFailed(str(exc), code="CONFIG_MISSING") from None
+    cookie = cred.cookie
 
     checkpoint = (await job.current_progress()).get("details") or {}
 
@@ -782,7 +807,10 @@ async def deliver_episode(
             work_cid = checkpoint.get("work_cid")
             try:
                 pan = make_pan(cookie)
-                override_lib = sub.library_id if sub.library_id is not None else settings.library_id
+                parent = await ensure_dir_path(pan, raw_parent)
+                override_lib = (
+                    sub.library_id if sub.library_id is not None else settings.resolve_library_id(category)
+                )
                 library, parent_cloud_path, mount_cid, mount_display = await _resolve_target_library(
                     pan, ops, parent, override_lib
                 )
@@ -1023,6 +1051,7 @@ async def deliver_episode(
 
     return {
         "sub_id": sub_id,
+        "category": category,
         "title": sub.title,
         "season": sub.season,
         "episode": target_ep,

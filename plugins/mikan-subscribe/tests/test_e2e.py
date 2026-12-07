@@ -601,3 +601,109 @@ async def test_no_conflict_skip_scan_when_host_scan_in_flight(monkeypatch: pytes
     assert res["scan_triggered"] is False
     assert res["scan_skipped_reason"] == "library_busy"
     assert ops.scan_calls == []
+
+
+@pytest.mark.asyncio
+async def test_category_routing_and_multilevel_dir_auto_create(monkeypatch: pytest.MonkeyPatch) -> None:
+    """按日番/国漫分类取不同目录与媒体库，且多级路径缺失时由 ensure_dir 自动建齐。"""
+    _fast_delivery(monkeypatch)
+    mikan_store = MikanStore(FakePluginStore())
+    backend = Fake115Backend()
+    # 预先只建「影视」根目录（cid=300），「番剧/日番」与「番剧/国漫」均不存在，验证自动逐级创建
+    yingshi_cid = backend.mkdir_path("0", ["影视"])
+
+    class DualLibOps:
+        def __init__(self) -> None:
+            self.scan_calls: list[dict] = []
+
+        async def call(self, op_id: str, params: dict):
+            if op_id == "library.list":
+                return [
+                    {
+                        "id": 11,
+                        "name": "日番",
+                        "kind": "tv",
+                        "scanning": False,
+                        "organizing": False,
+                        "cloud_folders": [
+                            {"backend": "cloud-115", "remote_dir_id": yingshi_cid, "display_path": "影视"}
+                        ],
+                    },
+                    {
+                        "id": 12,
+                        "name": "国漫",
+                        "kind": "tv",
+                        "scanning": False,
+                        "organizing": False,
+                        "cloud_folders": [
+                            {"backend": "cloud-115", "remote_dir_id": yingshi_cid, "display_path": "影视"}
+                        ],
+                    },
+                ]
+            if op_id == "library.items.list":
+                return []
+            if op_id == "library.scan.start":
+                self.scan_calls.append(params)
+                return {"started": True, "job_id": "scan-1", "created": True}
+            raise AssertionError(op_id)
+
+    ops = DualLibOps()
+    jobs = FakeJobsService()
+    settings = Settings(
+        cookie_115=SecretStr(FAKE_COOKIE),
+        target_dir_cid_jp="影视/番剧/日番",
+        target_library_id_jp=11,
+        target_dir_cid_cn="影视/番剧/国漫",
+        target_library_id_cn=12,
+    )
+
+    cn_sub = Subscription(
+        id="sub_cn_200",
+        category="cn",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=200",
+        title="凡人修仙传",
+        year=2020,
+        tmdb_id=107089,
+        season=1,
+    )
+    await mikan_store.save_subscription(cn_sub)
+
+    cn_hash = "f" * 40
+    backend.offline_plan[cn_hash] = [("[LoliHouse] 凡人修仙传 - 01.mkv", b"CN-VIDEO")]
+    xml = _rss_xml([("[LoliHouse] 凡人修仙传 - 01 [1080p][简日]", cn_hash)])
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200, text=xml))) as rss_client:
+        stat = await poll_once(mikan_store, settings, jobs, rss_client, logging.getLogger("test-cat"), jitter_fn=lambda: 0)
+        assert stat["queued"] == 1
+        job_input = jobs.created[0]["input"]
+        # 验证 deliver job 载荷显式包含 category
+        assert job_input["category"] == "cn"
+
+    res = await deliver_episode(
+        FakeJobContext("job-cn-1"),
+        job_input,
+        settings,
+        ops,
+        mikan_store,
+        pan_factory=lambda c: FakePan115Client(c, backend),
+    )
+    assert res["category"] == "cn"
+    assert res["cloud_path"] == "影视/番剧/国漫/凡人修仙传 (2020)"
+    assert backend.find_by_path("0", ["影视", "番剧", "国漫", "凡人修仙传 (2020)", "Season 01", "凡人修仙传 (2020) - S01E01.mkv"]) is not None
+    assert ops.scan_calls[-1] == {
+        "library_id": 12,
+        "body": {"cloud_paths": ["影视/番剧/国漫/凡人修仙传 (2020)"]},
+    }
+
+    # 验证缺失凭据时返回明确 CONFIG_MISSING 报错文案
+    empty_settings = Settings(target_dir_cid_cn="影视/番剧/国漫", target_library_id_cn=12)
+    with pytest.raises(JobFailed) as exc_info:
+        await deliver_episode(
+            FakeJobContext("job-no-cred"),
+            job_input,
+            empty_settings,
+            ops,
+            mikan_store,
+            pan_factory=lambda c: FakePan115Client(c, backend),
+        )
+    assert exc_info.value.code == "CONFIG_MISSING"
+    assert "宿主未取到 115 会话" in str(exc_info.value)

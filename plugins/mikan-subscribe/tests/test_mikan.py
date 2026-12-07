@@ -10,6 +10,7 @@ from mikan_subscribe.config import Settings
 from mikan_subscribe.mikan import (
     BGM_CONNECT_TIMEOUT_SECONDS,
     BGM_TIMEOUT_SECONDS,
+    clean_cn_dub_suffix,
     extract_titles_from_rss,
     fallback_mikan_url,
     fetch_bangumi_subject,
@@ -309,3 +310,59 @@ async def test_primary_mikan_domain_auto_falls_back_to_mirror(monkeypatch: pytes
         assert cards[0]["rss_url"].startswith("https://mikanime.tv/")
         assert requested_urls[0].startswith("https://mikanani.me/")
         assert requested_urls[1].startswith("https://mikanime.tv/")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("凡人修仙传 国语版", "凡人修仙传"),
+        ("凡人修仙传（国语）", "凡人修仙传"),
+        ("灵笼 [中配]", "灵笼"),
+        ("吞噬星空 中配版", "吞噬星空"),
+        ("牧神记【国语版】", "牧神记"),
+        ("斗破苍穹 - 普通话", "斗破苍穹"),
+        ("时光代理人", "时光代理人"),
+    ],
+)
+def test_clean_cn_dub_suffix(raw: str, expected: str) -> None:
+    assert clean_cn_dub_suffix(raw) == expected
+
+
+@pytest.mark.asyncio
+async def test_resolve_tmdb_cleans_cn_dub_suffix_for_cn_category() -> None:
+    queries: list[str] = []
+
+    class FakeOps:
+        async def call(self, op_id: str, params: dict):
+            if op_id == "search.titles":
+                queries.append(params["query"])
+                if params["query"] == "凡人修仙传":
+                    return {
+                        "titles": [
+                            {
+                                "title_ref": "tmdb:tv:107089",
+                                "provider": "tmdb",
+                                "external_id": "107089",
+                                "media_type": "tv",
+                                "title": "凡人修仙传",
+                                "original_title": "凡人修仙传",
+                                "release_year": 2020,
+                                "poster_url": "https://image.tmdb.org/t/p/w500/fr.jpg",
+                            }
+                        ]
+                    }
+                return {"titles": []}
+            if op_id == "discover.get-title-details":
+                return {"title": {"title": "凡人修仙传", "release_year": 2020}, "metadata": {}, "posters": []}
+            raise AssertionError(op_id)
+
+    res = await resolve_tmdb_metadata(
+        FakeOps(),
+        mikan_title="凡人修仙传 第三季（国语版）",
+        bgm_info=None,
+        category="cn",
+    )
+    assert res["matched"] is True
+    assert res["tmdb_id"] == 107089
+    assert res["season"] == 3
+    assert queries == ["凡人修仙传"]

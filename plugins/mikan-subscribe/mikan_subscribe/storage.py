@@ -312,6 +312,7 @@ class MikanStore:
             delivered = [int(k) for k, v in eps.items() if str(k).isdigit() and v.get("status") == "delivered"]
             summary = SubscriptionSummary(
                 id=sub.id,
+                category=sub.category,
                 title=sub.title,
                 year=sub.year,
                 season=sub.season,
@@ -325,6 +326,38 @@ class MikanStore:
             )
             await self._upsert_summary(summary)
             return sub
+
+    async def migrate_legacy_categories(self) -> int:
+        """存量订阅迁移：为缺少 category 字段的旧订阅补齐默认值 ``jp``（幂等）。"""
+        async with self._lock:
+            raw_index = await self._store.get("subs:index", default=[]) or []
+            if not isinstance(raw_index, list) or not raw_index:
+                return 0
+            migrated = 0
+            index_changed = False
+            new_index: list[dict] = []
+            for item in raw_index:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                sub_id = str(item["id"])
+                raw_cfg = await self._store.get("config", scope=sub_scope(sub_id), default=None)
+                effective_cat = "jp"
+                if isinstance(raw_cfg, dict):
+                    if raw_cfg.get("category") not in ("jp", "cn"):
+                        patched_cfg = {**raw_cfg, "category": "jp"}
+                        await self._store.set("config", patched_cfg, scope=sub_scope(sub_id))
+                        migrated += 1
+                    else:
+                        effective_cat = str(raw_cfg["category"])
+                if item.get("category") not in ("jp", "cn"):
+                    item = {**item, "category": effective_cat}
+                    index_changed = True
+                    if not isinstance(raw_cfg, dict):
+                        migrated += 1
+                new_index.append(item)
+            if index_changed:
+                await self._store.set("subs:index", new_index)
+            return migrated
 
     async def delete_subscription(self, sub_id: str) -> bool:
         async with self._lock:
@@ -385,6 +418,7 @@ class MikanStore:
             delivered = [int(k) for k, v in eps.items() if str(k).isdigit() and v.get("status") == "delivered"]
             summary = SubscriptionSummary(
                 id=sub.id,
+                category=sub.category,
                 title=sub.title,
                 year=sub.year,
                 season=sub.season,

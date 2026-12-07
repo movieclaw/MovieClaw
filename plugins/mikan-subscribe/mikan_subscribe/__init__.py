@@ -15,6 +15,7 @@ from movieclaw_sdk.jobs import JOB_HANDLERS, PLUGIN_JOBS, JobContext, Registered
 from movieclaw_sdk.ops import HOST_OPS
 
 from .config import Settings
+from .credentials import CredentialMissingError, CredentialResolver
 from .delivery import deliver_episode
 from .engine import JOB_TYPE_DELIVER, poll_once
 from .mikan import (
@@ -95,6 +96,14 @@ async def apply(ctx: Context) -> None:
     ops = await ctx.use(HOST_OPS).client(ctx)
     jobs = ctx.use(PLUGIN_JOBS).scoped(ctx)
     routes = ctx.use(PLUGIN_ROUTES)
+    cred_resolver = CredentialResolver(settings, raw_store, log=ctx.logger)
+
+    try:
+        migrated = await mikan_store.migrate_legacy_categories()
+        if migrated:
+            ctx.logger.info("已将 %d 条存量订阅的分类迁移为默认值 jp（日番）", migrated)
+    except Exception:  # noqa: BLE001
+        ctx.logger.warning("存量订阅分类迁移失败，读取时将按默认值 jp 兜底", exc_info=True)
 
     try:
         events = await ctx.use(PLUGIN_EVENTS).register(ctx, EPISODE_LANDED, DELIVERY_FAILED)
@@ -104,8 +113,10 @@ async def apply(ctx: Context) -> None:
         events = None
         ctx.logger.warning("事件登记冲突，本进程暂不发送通知：%s", exc)
 
-    if not settings.cookie_115.get_secret_value().strip() or not settings.target_directory_id.strip():
-        ctx.logger.info("蜜柑追番尚未填完 115 Cookie 或目标目录 CID，请先在「设置 → 插件 → 蜜柑追番」填写")
+    # 启动时做一次 115 凭据解析（仅记脱敏摘要，不打印明文）
+    startup_cred = await cred_resolver.try_resolve(log_result=True)
+    if startup_cred is None or not settings.has_any_target_dir():
+        ctx.logger.info("蜜柑追番尚未完成 115 凭据或分类目标目录配置，请在「设置 → 插件 → 蜜柑追番」补充")
 
     async def _emit_landed(evt: EpisodeLandedEvent) -> None:
         if events is None:
@@ -133,6 +144,7 @@ async def apply(ctx: Context) -> None:
             plugin_id=PLUGIN_ID,
             emit_landed=_emit_landed,
             emit_failed=_emit_failed,
+            credential_resolver=cred_resolver,
         )
 
     ctx.contribute(
@@ -144,6 +156,8 @@ async def apply(ctx: Context) -> None:
     poll_lock = asyncio.Lock()
 
     async def run_poll(sub_ids: list[str] | None = None) -> dict:
+        # 每次 poll 前解析一次凭据（优先宿主通道，失败回落手动配置，仅打脱敏日志）
+        await cred_resolver.try_resolve(log_result=True)
         async with _http_client(settings) as client:
             return await poll_once(mikan_store, settings, jobs, client, ctx.logger, sub_ids=sub_ids)
 
@@ -180,12 +194,12 @@ async def apply(ctx: Context) -> None:
     async def get_status() -> dict:
         summaries = await mikan_store.list_summaries()
         last_run = await mikan_store.get_last_run()
-        configured = bool(
-            settings.cookie_115.get_secret_value().strip() and settings.target_directory_id.strip()
-        )
+        cred = await cred_resolver.try_resolve(log_result=False)
+        configured = bool(cred is not None and settings.has_any_target_dir())
         return {
             "enabled": settings.enabled,
             "configured": configured,
+            "credential_source": cred.source if cred is not None else None,
             "running": poll_lock.locked(),
             "subscription_count": len(summaries),
             "active_count": sum(1 for s in summaries if s.enabled and not s.completed),
@@ -228,6 +242,7 @@ async def apply(ctx: Context) -> None:
 
         sub = Subscription(
             id=sub_id,
+            category=body.category,
             enabled=body.enabled,
             mikan_bangumi_id=mikan_bid,
             subgroup_id=subgroup_id,
@@ -312,7 +327,10 @@ async def apply(ctx: Context) -> None:
         operation_id=f"plugins.{PLUGIN_ID}.mikan.bangumi",
         summary="读取蜜柑番剧详情并自动关联 Bangumi/TMDB 元数据",
     )
-    async def mikan_bangumi_detail(bangumi_id: str) -> dict:
+    async def mikan_bangumi_detail(
+        bangumi_id: str,
+        category: str = Query(default="jp"),
+    ) -> dict:
         if not bangumi_id.isdigit():
             raise HTTPException(status_code=400, detail="bangumi_id 须为纯数字")
         try:
@@ -343,6 +361,7 @@ async def apply(ctx: Context) -> None:
             mikan_title=info.get("title") or "",
             bgm_info=bgm_info,
             rss_titles=rss_titles,
+            category=category,
         )
         if not tmdb.get("poster_url") and info.get("poster_url"):
             tmdb["poster_url"] = info["poster_url"]
@@ -384,6 +403,7 @@ async def apply(ctx: Context) -> None:
                             mikan_title=(mikan_info or {}).get("title") or "",
                             bgm_info=bgm_info,
                             rss_titles=rss_titles,
+                            category=body.category,
                         )
                         if not suggested.get("poster_url") and (mikan_info or {}).get("poster_url"):
                             suggested["poster_url"] = mikan_info["poster_url"]

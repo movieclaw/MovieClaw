@@ -202,6 +202,13 @@
         <button class="btn" id="previewBtn" onclick="previewRss()">读取并预览</button>
       </div>
       <div class="row" style="margin-bottom:10px;">
+        <div class="field narrow">
+          <label>分类</label>
+          <select id="fCategory">
+            <option value="jp" selected>日番</option>
+            <option value="cn">国漫</option>
+          </select>
+        </div>
         <div class="field">
           <label>规范番名（目录名）</label>
           <input id="fTitle" placeholder="例如：葬送的芙莉莲" />
@@ -314,6 +321,13 @@
   <h2 style="margin:0 0 12px; font-size:16px;">编辑追番规则</h2>
   <input type="hidden" id="eId" />
   <div class="row" style="margin-bottom:10px;">
+    <div class="field narrow">
+      <label>分类</label>
+      <select id="eCategory">
+        <option value="jp">日番</option>
+        <option value="cn">国漫</option>
+      </select>
+    </div>
     <div class="field"><label>番名</label><input id="eTitle" /></div>
     <div class="field narrow"><label>年份</label><input id="eYear" type="number" /></div>
     <div class="field narrow"><label>TMDB ID</label><input id="eTmdbId" type="number" /></div>
@@ -414,6 +428,8 @@ async function loadSubscriptions() {
         : s.enabled
           ? `<span class="badge ok">追更中</span>`
           : `<span class="badge warn">已暂停</span>`;
+      const cat = categoryMeta(s.category);
+      const catBadge = `<span class="badge ${cat.cls}">${cat.label}</span>`;
       const epInfo = s.delivered_count > 0 ? `已入库 ${s.delivered_count} 集（最新 E${String(s.max_episode).padStart(2,"0")}）` : "暂无已入库集数";
       const offsetTxt = s.episode_offset ? `偏移 ${s.episode_offset > 0 ? "+" : ""}${s.episode_offset}` : "";
       const poster = s.poster_url ? `<img class="poster" src="${esc(s.poster_url)}" alt="" />` : `<div class="poster"></div>`;
@@ -424,6 +440,7 @@ async function loadSubscriptions() {
             <div class="card-title" title="${esc(s.title)}">${esc(s.title)} ${s.year ? `(${s.year})` : ""}</div>
             <div class="meta">
               ${badge}
+              ${catBadge}
               <span>Season ${String(s.season).padStart(2,"0")}</span>
               ${s.subgroup_name ? `<span>${esc(s.subgroup_name)}</span>` : ""}
               ${s.tmdb_id ? `<span>TMDB #${s.tmdb_id}</span>` : ""}
@@ -493,6 +510,7 @@ function openEdit(id) {
   const s = subsCache.find((x) => x.id === id);
   if (!s) return;
   document.getElementById("eId").value = s.id;
+  document.getElementById("eCategory").value = s.category === "cn" ? "cn" : "jp";
   document.getElementById("eTitle").value = s.title || "";
   document.getElementById("eYear").value = s.year || "";
   document.getElementById("eTmdbId").value = s.tmdb_id || "";
@@ -508,6 +526,7 @@ function openEdit(id) {
 async function submitEdit() {
   const id = document.getElementById("eId").value;
   const payload = {
+    category: document.getElementById("eCategory").value || "jp",
     title: document.getElementById("eTitle").value.trim(),
     year: document.getElementById("eYear").value ? Number(document.getElementById("eYear").value) : null,
     tmdb_id: document.getElementById("eTmdbId").value ? Number(document.getElementById("eTmdbId").value) : null,
@@ -559,8 +578,9 @@ async function searchMikan() {
 
 async function pickBangumi(bid) {
   toast("正在读取字幕组与 TMDB 元数据...");
+  const cat = document.getElementById("fCategory").value || "jp";
   try {
-    const data = await req(`/mikan/bangumi/${encodeURIComponent(bid)}`);
+    const data = await req(`/mikan/bangumi/${encodeURIComponent(bid)}?category=${encodeURIComponent(cat)}`);
     const m = data.mikan || {};
     const sug = data.suggested || {};
     document.getElementById("fMikanBid").value = m.mikan_bangumi_id || bid;
@@ -601,6 +621,7 @@ async function previewRss() {
       method: "POST",
       body: JSON.stringify({
         rss_url: rssUrl,
+        category: document.getElementById("fCategory").value || "jp",
         title: document.getElementById("fTitle").value.trim(),
         year: document.getElementById("fYear").value ? Number(document.getElementById("fYear").value) : null,
         season: Number(document.getElementById("fSeason").value || 1),
@@ -666,6 +687,7 @@ async function createSubscription() {
       method: "POST",
       body: JSON.stringify({
         rss_url: rssUrl,
+        category: document.getElementById("fCategory").value || "jp",
         title,
         year: document.getElementById("fYear").value ? Number(document.getElementById("fYear").value) : null,
         tmdb_id: document.getElementById("fTmdbId").value ? Number(document.getElementById("fTmdbId").value) : null,
