@@ -134,6 +134,23 @@ class PreviewRssRequest(BaseModel):
     exclude_batch: bool = True
 
 
+class DeliverRequestedEvent(BaseModel):
+    """插件事件：请求 pan-deliver 投递单集资源（字段与 pan-deliver DeliveryNote 对齐，冻结）。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    link: str
+    title: str
+    media_type: Literal["auto", "movie", "tv"] = "tv"
+    year: int | None = None
+    tmdb_id: int | None = None
+    target_directory_id: str | None = None
+    poster_url: str | None = None
+    directory_name: str
+    season: int | None = 1
+    library_id: int | None = None
+
+
 class EpisodeLandedEvent(BaseModel):
     """插件事件：单集入库完成（冻结，跨进程序列化）。"""
 
@@ -186,8 +203,8 @@ HistoryStatus = Literal["delivered", "skipped", "failed", "retry_pending", "queu
 
 
 def sanitize_segment(name: str) -> str:
-    """清理单段目录/文件名中不合法字符（与宿主/115 口径一致）。"""
+    """清理单段目录/文件名中不合法字符（与宿主/115/pan-deliver 口径一致）。"""
     text = str(name or "").strip()
-    for ch in ("/", "\\", ":", "*", "?", '"', "<", ">", "|"):
+    for ch in ("/", "\\", ":", "*", "?", '"', "<", ">", "|", "%"):
         text = text.replace(ch, " ")
     return " ".join(text.split()).strip(". ")

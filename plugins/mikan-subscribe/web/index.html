@@ -159,7 +159,7 @@
   </div>
 
   <div class="banner" id="configBanner" style="display:none;">
-    <span>尚未完成 115 Cookie 或目标目录 CID 配置，请先到插件设置填写后再开始追番。</span>
+    <span id="configBannerText">尚未就绪：115 会话由宿主提供，目标目录 CID 也还没配。</span>
     <a class="btn sm primary" href="/settings/plugins" target="_top">去配置</a>
   </div>
 
@@ -394,6 +394,13 @@ async function loadStatus() {
   try {
     const st = await req("/status");
     document.getElementById("configBanner").style.display = st.configured ? "none" : "flex";
+    if (!st.configured) {
+      // 凭据只走宿主：宿主没开放接口就如实说，不引导手填 Cookie
+      const parts = [];
+      if (!st.credential_source) parts.push(st.credential_hint || "宿主未开放网盘凭据接口");
+      parts.push("追番前请确认宿主里 115 已登录、日番/国漫目录 CID 已填");
+      document.getElementById("configBannerText").textContent = `尚未就绪：${parts.join("；")}。`;
+    }
     const last = st.last_run;
     const lastTxt = last
       ? `上次检查：${formatTime(last.finished_at)}（新投递 ${last.queued || 0}，跳过 ${last.skipped || 0}）`

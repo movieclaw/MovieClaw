@@ -6,7 +6,7 @@ import asyncio
 import logging
 import random
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -14,7 +14,7 @@ import httpx
 from .config import Settings
 from .delivery import MAX_CROSS_ROUND_RETRIES
 from .mikan import fetch_rss
-from .models import RssItem, Subscription
+from .models import DeliverRequestedEvent, RssItem, Subscription
 from .parser import check_keywords, parse_episode, pick_best_revisions
 from .storage import MikanStore
 
@@ -128,6 +128,41 @@ def evaluate_rss_items(
     return to_deliver, skipped
 
 
+def build_deliver_request(
+    sub: Subscription,
+    task: dict[str, Any],
+    settings: Settings,
+    log: logging.Logger | None = None,
+) -> DeliverRequestedEvent:
+    """将发现的新集构造为与 pan-deliver DeliveryNote 对齐的事件载荷。"""
+    raw_target = (sub.target_dir_id or "").strip() or settings.resolve_target_dir(sub.category)
+    target_directory_id: str | None = None
+    if raw_target:
+        if raw_target.isdecimal():
+            target_directory_id = raw_target
+        elif log is not None:
+            log.warning(
+                "《%s》目标目录 %r 不是纯数字 115 CID，事件投递将省略 target_directory_id（由 pan-deliver 默认目录兜底）",
+                sub.title,
+                raw_target,
+            )
+    library_id = sub.library_id if sub.library_id is not None else settings.resolve_library_id(sub.category)
+    raw_poster = (sub.poster_url or "").strip()
+    poster_url = raw_poster if raw_poster.startswith(("http://", "https://")) else None
+    return DeliverRequestedEvent(
+        link=str(task["magnet"]),
+        title=sub.title,
+        media_type="tv",
+        year=sub.year,
+        tmdb_id=sub.tmdb_id,
+        target_directory_id=target_directory_id,
+        poster_url=poster_url,
+        directory_name=sub.show_dir_name(),
+        season=sub.season,
+        library_id=library_id,
+    )
+
+
 async def poll_once(
     mikan_store: MikanStore,
     settings: Settings,
@@ -137,6 +172,7 @@ async def poll_once(
     *,
     jitter_fn: Callable[[], float] | None = None,
     sub_ids: list[str] | None = None,
+    emit_deliver_request: Callable[[DeliverRequestedEvent], Awaitable[None]] | None = None,
 ) -> dict:
     """串行轮询启用的订阅，按增量结果创建持久化投递任务。"""
     started_at = int(time.time())
@@ -206,9 +242,53 @@ async def poll_once(
         skipped_count += len(skipped)
 
         now = int(time.time())
+        use_event_handoff = settings.delivery_mode == "event" and emit_deliver_request is not None
         for task in to_deliver:
             ep = task["episode"]
             btih = task["btih"]
+            if use_event_handoff:
+                assert emit_deliver_request is not None
+                event_payload = build_deliver_request(sub, task, settings, log=log)
+                try:
+                    await emit_deliver_request(event_payload)
+                except Exception as exc:  # noqa: BLE001
+                    msg = f"《{sub.title}》S{sub.season:02d}E{ep:02d} 发送投递事件失败：{exc}"
+                    log.warning(msg)
+                    errors.append(msg)
+                    continue
+                queued += 1
+                prev = seen_btihs.get(btih) or {}
+                await mikan_store.update_seen_btih(
+                    sub.id,
+                    btih,
+                    {
+                        "btih": btih,
+                        "episode": ep,
+                        "revision": task["revision"],
+                        "status": "queued",
+                        "attempts": int(prev.get("attempts") or 0),
+                        "via": "pan-deliver",
+                        "updated_at": now,
+                    },
+                )
+                await mikan_store.record_history(
+                    sub.id,
+                    f"s{sub.season:02d}e{ep:02d}:{btih[:8]}",
+                    {
+                        "title": sub.title,
+                        "season": sub.season,
+                        "episode": ep,
+                        "revision": task["revision"],
+                        "subgroup": sub.subgroup_name,
+                        "raw_title": task["raw_title"],
+                        "btih": btih,
+                        "status": "queued",
+                        "via": "pan-deliver",
+                        "at": now,
+                    },
+                )
+                continue
+
             dedupe_key = f"{sub.id}:s{sub.season:02d}e{ep:02d}:{btih}"
             subject = f"{sub.title} S{sub.season:02d}E{ep:02d}"
             ref = await jobs.create(

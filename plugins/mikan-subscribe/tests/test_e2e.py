@@ -694,7 +694,7 @@ async def test_category_routing_and_multilevel_dir_auto_create(monkeypatch: pyte
         "body": {"cloud_paths": ["影视/番剧/国漫/凡人修仙传 (2020)"]},
     }
 
-    # 验证缺失凭据时返回明确 CONFIG_MISSING 报错文案
+    # 验证缺失凭据时返回明确的 HOST_CREDENTIAL_UNAVAILABLE（宿主没开放网盘凭据接口）
     empty_settings = Settings(target_dir_cid_cn="影视/番剧/国漫", target_library_id_cn=12)
     with pytest.raises(JobFailed) as exc_info:
         await deliver_episode(
@@ -705,5 +705,124 @@ async def test_category_routing_and_multilevel_dir_auto_create(monkeypatch: pyte
             mikan_store,
             pan_factory=lambda c: FakePan115Client(c, backend),
         )
-    assert exc_info.value.code == "CONFIG_MISSING"
-    assert "宿主未取到 115 会话" in str(exc_info.value)
+    assert exc_info.value.code == "HOST_CREDENTIAL_UNAVAILABLE"
+    assert "宿主未开放网盘凭据接口" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_event_handoff_mode_emits_pan_deliver_compatible_payload_without_cookie():
+    """0.1.3 默认 event 模式：无需 115 Cookie，发现新集后发 mikan-subscribe.deliver-requested，载荷通过 pan-deliver 严格校验。"""
+    import sys
+    from pathlib import Path
+
+    pan_deliver_root = str(Path(__file__).resolve().parents[2] / "pan-deliver")
+    if pan_deliver_root not in sys.path:
+        sys.path.insert(0, pan_deliver_root)
+    from pan_deliver.note import DeliveryEventPayload
+
+    from mikan_subscribe.models import DeliverRequestedEvent
+
+    raw_store = FakePluginStore()
+    mikan_store = MikanStore(raw_store)
+    jobs = FakeJobsService()
+
+    # 不填任何 115 Cookie，按日番/国漫分别配纯数字 CID 与库 ID
+    settings = Settings(
+        target_dir_cid_jp="1001",
+        target_library_id_jp=10,
+        target_dir_cid_cn="1002",
+        target_library_id_cn=11,
+    )
+    assert settings.delivery_mode == "event"
+
+    jp_sub = Subscription(
+        id="sub_jp_evt",
+        category="jp",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=4126",
+        title="葬送的芙莉莲",
+        year=2023,
+        tmdb_id=209867,
+        poster_url="https://image.tmdb.org/t/p/w500/frieren.jpg",
+        season=1,
+    )
+    cn_sub = Subscription(
+        id="sub_cn_evt",
+        category="cn",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=5002",
+        title="凡人修仙传 100%",
+        year=2020,
+        tmdb_id=106436,
+        poster_url="",
+        season=2,
+    )
+    await mikan_store.save_subscription(jp_sub)
+    await mikan_store.save_subscription(cn_sub)
+
+    jp_hash = "1" * 40
+    cn_hash = "2" * 40
+
+    def rss_handler(req: httpx.Request) -> httpx.Response:
+        if "4126" in str(req.url):
+            xml = _rss_xml([("[LoliHouse] 葬送的芙莉莲 - 01 [WebRip 1080p][简日]", jp_hash)])
+        else:
+            xml = _rss_xml([("[国漫组] 凡人修仙传 - 03 [1080p]", cn_hash)])
+        return httpx.Response(200, text=xml)
+
+    emitted: list[DeliverRequestedEvent] = []
+
+    async def capture_event(evt: DeliverRequestedEvent) -> None:
+        emitted.append(evt)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(rss_handler)) as rss_client:
+        stat = await poll_once(
+            mikan_store,
+            settings,
+            jobs,
+            rss_client,
+            logging.getLogger("test-event-handoff"),
+            jitter_fn=lambda: 0,
+            emit_deliver_request=capture_event,
+        )
+        assert stat["queued"] == 2
+        assert stat["errors"] == []
+        # 不创建本地 115 投递 Job
+        assert jobs.created == []
+        assert len(emitted) == 2
+
+        # 再跑一轮，已发事件的 BTIH 幂等跳过
+        stat2 = await poll_once(
+            mikan_store,
+            settings,
+            jobs,
+            rss_client,
+            logging.getLogger("test-event-handoff"),
+            jitter_fn=lambda: 0,
+            emit_deliver_request=capture_event,
+        )
+        assert stat2["queued"] == 0
+        assert len(emitted) == 2
+
+    by_title = {evt.title: evt for evt in emitted}
+    jp_evt = by_title["葬送的芙莉莲"]
+    cn_evt = by_title["凡人修仙传 100%"]
+
+    assert jp_evt.media_type == "tv"
+    assert jp_evt.season == 1
+    assert jp_evt.target_directory_id == "1001"
+    assert jp_evt.library_id == 10
+    assert jp_evt.directory_name == "葬送的芙莉莲 (2023)"
+    assert jp_evt.poster_url == "https://image.tmdb.org/t/p/w500/frieren.jpg"
+
+    assert cn_evt.season == 2
+    assert cn_evt.target_directory_id == "1002"
+    assert cn_evt.library_id == 11
+    assert "%" not in cn_evt.directory_name
+    assert cn_evt.poster_url is None
+
+    # 跨插件契约严格校验：必须通过 pan-deliver 的 DeliveryEventPayload（extra="forbid"）
+    for evt in emitted:
+        validated = DeliveryEventPayload.model_validate(evt.model_dump(mode="json"))
+        assert validated.link == evt.link
+        assert validated.season == evt.season
+        assert validated.library_id == evt.library_id
+        assert validated.target_directory_id == evt.target_directory_id

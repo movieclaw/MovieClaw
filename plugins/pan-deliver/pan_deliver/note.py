@@ -1,0 +1,122 @@
+"""投递单与插件配置。"""
+
+import re
+from typing import Literal, Annotated, Self
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator, model_validator
+
+from .pan115 import magnet_info_hash
+
+DirectoryID = Annotated[str, Field(pattern=r"^[0-9]+$", max_length=32)]
+_DIRECTORY_FORBIDDEN = re.compile(r'[\\/:*?"<>|%\x00-\x1f]')
+_ED2K = re.compile(r'ed2k://\|file\|([^|]+)\|([1-9][0-9]*)\|([a-f0-9]{32})\|/', re.I)
+
+
+def offline_identity(link: str) -> tuple[str, str, int | None]:
+    """磁力按 BTIH，ED2K 使用 MD4 并保留文件名供任务列表回查。"""
+    if link.lower().startswith("magnet:?"):
+        values = parse_qs(urlsplit(link).query).get("xt", [])
+        for value in values:
+            if re.fullmatch(r"urn:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})", value, re.I):
+                return magnet_info_hash("xt=" + value), "", None
+    match = _ED2K.fullmatch(link)
+    if match:
+        return match[3].upper(), unquote(match[1]), int(match[2])
+    raise ValueError("需要带 BTIH 的磁力链接或标准 ED2K 文件链接")
+
+
+class Settings(BaseModel):
+    cookie_115: SecretStr = Field(default=SecretStr(""), title="115 Cookie")
+    default_directory_id: DirectoryID = Field(default="0", title="115 默认目标目录 ID")
+    library_id: int | None = Field(
+        default=None, gt=0, title="媒体库 ID（留空仅自动匹配 movie/tv）",
+        description="通常留空。多个电影或电视剧库同样匹配时可指定；video 类型库始终拒绝。",
+    )
+    scan_after_delivery: bool = Field(default=True, title="投递后自动扫描媒体库")
+    scan_delay_seconds: int = Field(default=10, ge=0, le=600, title="扫描前等待秒数")
+    subscribe_events: list[str] = Field(
+        default_factory=lambda: ["mikan-subscribe.deliver-requested"],
+        title="订阅的跨插件投递事件",
+        description="持久订阅这些插件事件并自动创建投递任务；载荷须符合投递单格式。",
+    )
+
+    @field_validator("subscribe_events")
+    @classmethod
+    def valid_subscribe_events(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            name = item.strip()
+            if not name:
+                continue
+            if "." not in name or name.startswith(".") or name.endswith("."):
+                raise ValueError(f"事件名格式无效（须为 <插件id>.<事件名>）：{item}")
+            if name not in cleaned:
+                cleaned.append(name)
+        return cleaned
+
+
+class Metadata(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    plot: str | None = None
+    original_title: str | None = None
+    premiered: str | None = None
+    runtime: int | None = Field(default=None, gt=0)
+    genres: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    actors: list[str] = Field(default_factory=list)
+    studios: list[str] = Field(default_factory=list)
+    directors: list[str] = Field(default_factory=list)
+
+
+class DeliveryNote(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    link: str = Field(min_length=1, max_length=8192)
+    title: str = Field(min_length=1, max_length=500)
+    media_type: Literal["auto", "movie", "tv"] = "auto"
+    year: int | None = Field(default=None, ge=1, le=9999)
+    tmdb_id: int | None = Field(default=None, gt=0)
+    meta: Metadata | None = None
+    target_directory_id: DirectoryID | None = None
+    poster_url: HttpUrl | None = None
+    directory_name: str = Field(min_length=1, max_length=180)
+    season: int | None = Field(default=None, ge=0, le=99)
+    library_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("link")
+    @classmethod
+    def valid_link(cls, value: str) -> str:
+        offline_identity(value)
+        if any(char in value for char in "\r\n\x00"):
+            raise ValueError("链接含控制字符")
+        return value
+
+    @field_validator("directory_name")
+    @classmethod
+    def valid_directory_name(cls, value: str) -> str:
+        if _DIRECTORY_FORBIDDEN.search(value) or value.startswith(".") or value.endswith("."):
+            raise ValueError("期望目录名必须是普通的单级目录名")
+        return value
+
+    @field_validator("poster_url")
+    @classmethod
+    def valid_poster_url(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value and (value.username is not None or value.password is not None):
+            raise ValueError("海报 URL 不能内嵌凭据")
+        return value
+
+    @model_validator(mode="after")
+    def metadata_mode(self) -> Self:
+        if self.tmdb_id is not None and self.meta is not None:
+            raise ValueError("tmdb_id 和自由元数据 meta 只能使用其中一种")
+        if self.season is not None and self.media_type == "movie":
+            raise ValueError("电影类型不支持指定季号 season")
+        return self
+
+
+class DeliveryEventPayload(DeliveryNote):
+    """跨插件事件载荷：与 DeliveryNote 字段一致，按内核要求冻结不可变。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)

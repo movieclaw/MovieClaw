@@ -24,10 +24,22 @@ class Settings(BaseModel):
         description="关闭后定时任务保留但跳过轮询与投递",
     )
 
+    delivery_mode: Literal["event", "direct"] = Field(
+        default="event",
+        title="投递方式",
+        description=(
+            "event（推荐）：发现新集后发 mikan-subscribe.deliver-requested 事件交由 pan-deliver 插件离线落盘与扫库，蜜柑无需配置 115 Cookie；"
+            "direct：沿用旧版内置 115 直投。"
+        ),
+    )
+
     cookie_115: SecretStr = Field(
         default=SecretStr(""),
-        title="115 网盘 Cookie",
-        description="粘贴包含 UID、CID、SEID、KID 的整段 115 Cookie",
+        title="115 Cookie（兼容保留）",
+        description=(
+            "兼容保留：插件平时直接复用宿主里已登录的 115 会话，这里留空即可。"
+            "只有宿主暂时未开放网盘凭据接口、且你确定要临时导入时才填写；会像以前一样被采纳。"
+        ),
     )
 
     target_dir_cid_jp: str = Field(

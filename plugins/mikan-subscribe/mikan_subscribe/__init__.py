@@ -15,7 +15,7 @@ from movieclaw_sdk.jobs import JOB_HANDLERS, PLUGIN_JOBS, JobContext, Registered
 from movieclaw_sdk.ops import HOST_OPS
 
 from .config import Settings
-from .credentials import CredentialMissingError, CredentialResolver
+from .credentials import MISSING_MESSAGE, CredentialResolver
 from .delivery import deliver_episode
 from .engine import JOB_TYPE_DELIVER, poll_once
 from .mikan import (
@@ -30,6 +30,7 @@ from .mikan import (
     search_mikan,
 )
 from .models import (
+    DeliverRequestedEvent,
     DeliveryFailedEvent,
     EpisodeLandedEvent,
     PreviewRssRequest,
@@ -42,6 +43,11 @@ from .storage import MikanStore
 
 PLUGIN_ID = "mikan-subscribe"
 
+DELIVER_REQUESTED = plugin_event(
+    f"{PLUGIN_ID}.deliver-requested",
+    DeliverRequestedEvent,
+    title="请求网盘投递",
+)
 EPISODE_LANDED = plugin_event(
     f"{PLUGIN_ID}.episode-landed",
     EpisodeLandedEvent,
@@ -106,17 +112,29 @@ async def apply(ctx: Context) -> None:
         ctx.logger.warning("存量订阅分类迁移失败，读取时将按默认值 jp 兜底", exc_info=True)
 
     try:
-        events = await ctx.use(PLUGIN_EVENTS).register(ctx, EPISODE_LANDED, DELIVERY_FAILED)
+        events = await ctx.use(PLUGIN_EVENTS).register(
+            ctx, DELIVER_REQUESTED, EPISODE_LANDED, DELIVERY_FAILED
+        )
     except ValueError as exc:
         if "已经登记过" not in str(exc):
             raise
         events = None
-        ctx.logger.warning("事件登记冲突，本进程暂不发送通知：%s", exc)
+        ctx.logger.warning("事件登记冲突，本进程暂不发送事件：%s", exc)
 
-    # 启动时做一次 115 凭据解析（仅记脱敏摘要，不打印明文）
-    startup_cred = await cred_resolver.try_resolve(log_result=True)
-    if startup_cred is None or not settings.has_any_target_dir():
-        ctx.logger.info("蜜柑追番尚未完成 115 凭据或分类目标目录配置，请在「设置 → 插件 → 蜜柑追番」补充")
+    if settings.delivery_mode == "direct":
+        # 直投模式启动时做一次 115 凭据解析（仅记脱敏摘要，不打印明文）
+        startup_cred = await cred_resolver.try_resolve(log_result=True)
+        if startup_cred is None and cred_resolver.host_blocked():
+            ctx.logger.info("115 会话未就绪：宿主未开放网盘凭据接口，投递会在任务里报 HOST_CREDENTIAL_UNAVAILABLE")
+    else:
+        ctx.logger.info("蜜柑追番运行在事件投递模式：新集将发 %s 交由 pan-deliver 处理", DELIVER_REQUESTED.name)
+    if not settings.has_any_target_dir():
+        ctx.logger.info("蜜柑追番尚未配置分类目标目录，请在「设置 → 插件 → 蜜柑追番」补充日番/国漫目录")
+
+    async def _emit_deliver_requested(evt: DeliverRequestedEvent) -> None:
+        if events is None:
+            raise RuntimeError("插件事件总线未就绪，无法发送投递事件")
+        await events.publish(DELIVER_REQUESTED, evt)
 
     async def _emit_landed(evt: EpisodeLandedEvent) -> None:
         if events is None:
@@ -156,10 +174,18 @@ async def apply(ctx: Context) -> None:
     poll_lock = asyncio.Lock()
 
     async def run_poll(sub_ids: list[str] | None = None) -> dict:
-        # 每次 poll 前解析一次凭据（优先宿主通道，失败回落手动配置，仅打脱敏日志）
-        await cred_resolver.try_resolve(log_result=True)
+        if settings.delivery_mode == "direct":
+            await cred_resolver.try_resolve(log_result=True)
         async with _http_client(settings) as client:
-            return await poll_once(mikan_store, settings, jobs, client, ctx.logger, sub_ids=sub_ids)
+            return await poll_once(
+                mikan_store,
+                settings,
+                jobs,
+                client,
+                ctx.logger,
+                sub_ids=sub_ids,
+                emit_deliver_request=_emit_deliver_requested if settings.delivery_mode == "event" else None,
+            )
 
     async def scheduled_poll() -> None:
         if poll_lock.locked():
@@ -194,12 +220,21 @@ async def apply(ctx: Context) -> None:
     async def get_status() -> dict:
         summaries = await mikan_store.list_summaries()
         last_run = await mikan_store.get_last_run()
-        cred = await cred_resolver.try_resolve(log_result=False)
-        configured = bool(cred is not None and settings.has_any_target_dir())
+        if settings.delivery_mode == "event":
+            configured = events is not None
+            credential_source = "pan-deliver"
+            credential_hint = ""
+        else:
+            cred = await cred_resolver.try_resolve(log_result=False)
+            configured = bool(cred is not None and settings.has_any_target_dir())
+            credential_source = cred.source if cred is not None else None
+            credential_hint = "" if cred is not None else MISSING_MESSAGE
         return {
             "enabled": settings.enabled,
+            "delivery_mode": settings.delivery_mode,
             "configured": configured,
-            "credential_source": cred.source if cred is not None else None,
+            "credential_source": credential_source,
+            "credential_hint": credential_hint,
             "running": poll_lock.locked(),
             "subscription_count": len(summaries),
             "active_count": sum(1 for s in summaries if s.enabled and not s.completed),

@@ -688,7 +688,8 @@ async def deliver_episode(
     try:
         cred = await resolver.resolve(log_result=True)
     except CredentialMissingError as exc:
-        raise JobFailed(str(exc), code="CONFIG_MISSING") from None
+        # 宿主没开放网盘凭据接口：原样带上机器可读原因，不要退化成「请手填 Cookie」
+        raise JobFailed(str(exc), code=exc.code) from None
     cookie = cred.cookie
 
     checkpoint = (await job.current_progress()).get("details") or {}
@@ -1006,8 +1007,12 @@ async def deliver_episode(
                     raise JobRetry(f"115 暂时不可用：{exc}", delay_seconds=30, code="PAN_TEMPORARY") from None
                 if exc.kind == "auth":
                     await _cleanup_staging(pan, wrapper)
-                    await _record_failure("115 登录态已失效，请更新 Cookie", code="AUTH_EXPIRED", retryable_across_rounds=False)
-                    raise JobFailed("115 登录态已失效，请更新 Cookie", code="AUTH_EXPIRED") from None
+                    await _record_failure(
+                        "115 登录态已失效，需要重新登录 115 后再试",
+                        code="AUTH_EXPIRED",
+                        retryable_across_rounds=False,
+                    )
+                    raise JobFailed("115 登录态已失效，需要重新登录 115 后再试", code="AUTH_EXPIRED") from None
                 await _cleanup_staging(pan, wrapper)
                 await _record_failure(str(exc), code="PAN_ERROR", retryable_across_rounds=True)
                 raise JobFailed(str(exc), code="PAN_ERROR") from None

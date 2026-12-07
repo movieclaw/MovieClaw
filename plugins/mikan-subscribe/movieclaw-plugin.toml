@@ -1,11 +1,11 @@
 [plugin]
 id = "mikan-subscribe"
 title = "蜜柑追番"
-version = "0.1.2"
+version = "0.1.3"
 entry = "mikan_subscribe"
 runtime = "process"
 sdk = "^1.0"
-description = "订阅蜜柑计划（Mikan）番剧 RSS，自动离线至 115 网盘、按季集规范命名并触发媒体库入库。"
+description = "订阅蜜柑计划（Mikan）番剧 RSS，发现新集后经插件事件交由 pan-deliver 投递至 115 并触发媒体库入库。"
 
 [requires]
 "host-ops" = "^1.0"
@@ -26,6 +26,10 @@ operations = [
   "discover.get-title-details",
 ]
 network = true
+
+[[events]]
+name = "mikan-subscribe.deliver-requested"
+title = "请求网盘投递"
 
 [[events]]
 name = "mikan-subscribe.episode-landed"

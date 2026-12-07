@@ -1,13 +1,17 @@
-"""115 网盘凭据解析链（宿主机受支持通道 → 手动设置 cookie_115 → 加密缓存兜底）。
+"""115 网盘凭据解析链（只走宿主会话；手动 Cookie 仅是隐藏的兼容路径）。
 
 说明：
 - MovieClaw 宿主在 ``data/movieclaw.db`` 的 ``drive_account.credentials`` 列以 ``SecretBox``
   （Fernet，密钥位于环境变量 ``MASTER_KEY`` 或 ``0600`` 权限的 ``data/.secret_key``）加密存放网盘凭据；
 - ``runtime = "process"`` 沙箱子进程被宿主有意剥离了环境变量与密钥文件权限，且宿主 ``HOST_OPS``
-  目前未开放第三方插件读取网盘明文凭据的接口（仅开放 ``drives.accounts.list`` / ``drives.accounts.dirs``）；
-- 本模块按有序回落链解析凭据：先试受支持的宿主凭据回调（未来宿主开放接口或注入提供器即可零改动接入），
-  失败/未开放时回落读取 ``settings.cookie_115``，再回落插件加密缓存；全程绝不打印明文 Cookie，
-  日志仅输出凭据来源、掩码摘要与长度。
+  目前未向第三方插件开放读取网盘明文凭据的接口（``drives.*`` 只有账号列表、目录展开、登录等）；
+- 因此本模块的主路只有宿主：先试宿主凭据回调 ``host_provider``（宿主一旦开放接口，在这里接一条即可，
+  解析链不用改）；拿不到就抛 ``CredentialMissingError(code=HOST_CREDENTIAL_UNAVAILABLE)``，
+  由投递任务报 ``JobFailed(code="HOST_CREDENTIAL_UNAVAILABLE")``；
+- ``settings.cookie_115``（``manual_config``）保留为**隐藏的兼容路径**：仅当设置里显式填了才用，
+  网页引导不提它、日志也不催用户去填；插件加密缓存（``cached_host``）是此前从宿主拿到过的凭据，
+  排在手动配置之后兜底；
+- 全程绝不打印明文 Cookie，日志仅输出凭据来源、掩码摘要与长度。
 """
 
 from __future__ import annotations
@@ -24,16 +28,28 @@ from .pan115 import COOKIE_KEYS, pick_cookies
 CredentialSource = Literal["host_drive", "manual_config", "cached_host"]
 
 CACHE_KEY = "cred:115_host_cache"
-MISSING_MESSAGE = "宿主未取到 115 会话，请检查网盘账号状态或手动填 Cookie"
+#: 宿主没开放凭据接口时给人看的提示（不引导手填 Cookie）。
+MISSING_MESSAGE = "宿主未开放网盘凭据接口"
+#: 凭据缺失的机器可读原因，投递任务原样转成 ``JobFailed.code``。
+HOST_CREDENTIAL_UNAVAILABLE = "HOST_CREDENTIAL_UNAVAILABLE"
 
 HostCredentialProvider = Callable[[], Awaitable[str | dict[str, str] | None] | str | dict[str, str] | None]
 
 
 class CredentialMissingError(RuntimeError):
-    """所有来源均未取到可用 115 Cookie。"""
+    """宿主（及显式兼容配置）都没给出可用 115 会话。
 
-    def __init__(self, message: str = MISSING_MESSAGE) -> None:
+    ``code`` 供上层直接转成任务失败码；默认就是宿主未开放凭据接口。
+    """
+
+    def __init__(
+        self,
+        message: str = MISSING_MESSAGE,
+        *,
+        code: str = HOST_CREDENTIAL_UNAVAILABLE,
+    ) -> None:
         super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -88,17 +104,21 @@ def normalize_cookie(raw: str | dict[str, str] | None) -> str:
 
 
 async def default_host_provider() -> str | None:
-    """默认宿主凭据探针。
+    """默认宿主凭据探针（扩展点）。
 
-    MovieClaw v0.52.4 尚未在 ``HOST_OPS`` / SDK 中向 ``process`` 沙箱插件开放
-    网盘明文 Cookie 读取接口；此处返回 ``None`` 并交由后续回落链处理，
-    待宿主提供正式授权接口后可直接在此对接。
+    宿主一旦向 ``process`` 沙箱插件开放「读当前网盘会话」的接口（或网关注入一个能拿到
+    Cookie 的提供器），把它接在这里即可：返回 Cookie 字符串、``{UID,CID,SEID,KID}`` 字典，
+    或 ``{"cookie": "..."}``；返回 ``None`` 表示不可用。解析链本身不需要改，
+    投递任务、轮询、状态接口都走同一个 ``CredentialResolver``。
+
+    MovieClaw v0.52.4 仍未在 ``HOST_OPS`` / SDK 中开放这个接口，所以这里返回 ``None``，
+    由 :class:`CredentialResolver` 报 ``HOST_CREDENTIAL_UNAVAILABLE``。
     """
     return None
 
 
 class CredentialResolver:
-    """有序凭据解析器：宿主通道 → 手动设置 cookie_115 → 加密缓存兜底。"""
+    """凭据解析器：宿主会话为主路；手动配置只在显式填写时才用（兼容保留）。"""
 
     def __init__(
         self,
@@ -127,12 +147,12 @@ class CredentialResolver:
             res = self._host_provider()
             if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
                 res = await res  # type: ignore[misc]
-        except Exception as exc:  # noqa: BLE001 -- 宿主来源失败须回落，不阻断手动凭据
-            self._log.warning("尝试从宿主读取 115 会话失败（%s），将回落手动 Cookie", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 -- 宿主来源失败不能弄崩插件，交给上层报可读错误
+            self._log.warning("尝试从宿主读取 115 会话失败：%s", type(exc).__name__)
             return ""
         cookie = normalize_cookie(res)  # type: ignore[arg-type]
         if res and not cookie:
-            self._log.warning("宿主返回的 115 凭据缺少 UID/CID/SEID/KID，将回落手动 Cookie")
+            self._log.warning("宿主返回的 115 凭据缺少 UID/CID/SEID/KID，视为未取到")
         return cookie
 
     async def _write_cache(self, cookie: str) -> None:
@@ -152,9 +172,17 @@ class CredentialResolver:
             return ""
         return normalize_cookie(cached)
 
+    def _manual_cookie(self) -> str:
+        """隐藏的兼容路径：只有设置里显式填过 ``cookie_115`` 才有值。"""
+        raw = self._settings.cookie_115.get_secret_value() if self._settings.cookie_115 else ""
+        return normalize_cookie(raw)
+
     async def resolve(self, *, log_result: bool = True) -> ResolvedCredential:
-        """按优先级解析 115 Cookie，全部缺失时抛 ``CredentialMissingError``。"""
-        # 1. 优先尝试宿主受支持来源；命中则缓存
+        """解析 115 会话：宿主优先；宿主不可用时报 ``CredentialMissingError``。
+
+        兼容顺序（后两档都不在网页上引导）：宿主会话 → 显式填过的手动 Cookie → 插件加密缓存。
+        """
+        # 1. 主路：宿主会话；命中则缓存（下次宿主短暂不可用时还有得用）
         host_cookie = await self._try_host()
         if host_cookie:
             resolved = self._build(host_cookie, "host_drive")
@@ -164,9 +192,8 @@ class CredentialResolver:
                 self._log.info("115 凭据已就绪：source=%s %s", resolved.source, resolved.masked)
             return resolved
 
-        # 2. 回落手动填写的 settings.cookie_115
-        manual_raw = self._settings.cookie_115.get_secret_value() if self._settings.cookie_115 else ""
-        manual_cookie = normalize_cookie(manual_raw)
+        # 2. 兼容：设置里显式填过的手动 Cookie（隐藏路径，不推荐、不提示）
+        manual_cookie = self._manual_cookie()
         if manual_cookie:
             resolved = self._build(manual_cookie, "manual_config")
             self._mem_cache = resolved
@@ -174,7 +201,7 @@ class CredentialResolver:
                 self._log.info("115 凭据已就绪：source=%s %s", resolved.source, resolved.masked)
             return resolved
 
-        # 3. 回落此前从宿主导入并加密缓存的凭据
+        # 3. 兜底：此前从宿主拿到并加密缓存的会话
         cached_cookie = await self._read_cache()
         if cached_cookie:
             resolved = self._build(cached_cookie, "cached_host")
@@ -189,6 +216,12 @@ class CredentialResolver:
         if log_result:
             self._log.warning("115 凭据解析失败：%s", MISSING_MESSAGE)
         raise CredentialMissingError(MISSING_MESSAGE)
+
+    def host_blocked(self) -> bool:
+        """宿主没提供会话、也没有任何兼容兜底——界面据此提示宿主未开放接口。"""
+        if self._mem_cache is not None:
+            return False
+        return not self._manual_cookie()
 
     async def try_resolve(self, *, log_result: bool = False) -> ResolvedCredential | None:
         try:

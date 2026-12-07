@@ -99,3 +99,22 @@ async def test_resolver_all_missing_raises_clear_error() -> None:
     with pytest.raises(CredentialMissingError) as exc_info:
         await resolver.resolve(log_result=True)
     assert str(exc_info.value) == MISSING_MESSAGE
+    # 机器可读原因：宿主没开放凭据接口，不再引导手填 Cookie
+    assert exc_info.value.code == "HOST_CREDENTIAL_UNAVAILABLE"
+    assert "手填" not in str(exc_info.value)
+    assert resolver.host_blocked() is True
+
+
+@pytest.mark.asyncio
+async def test_resolver_host_only_by_default_never_uses_settings_cookie() -> None:
+    """宿主不可用时，空的手动配置不会被「顺手」当成兜底；报告的是宿主未开放接口。"""
+    store = FakePluginStore()
+    settings = Settings(cookie_115=SecretStr(""))
+
+    async def host_none() -> None:
+        return None
+
+    resolver = CredentialResolver(settings, store, host_provider=host_none)
+    with pytest.raises(CredentialMissingError) as exc_info:
+        await resolver.resolve(log_result=False)
+    assert exc_info.value.code == "HOST_CREDENTIAL_UNAVAILABLE"
