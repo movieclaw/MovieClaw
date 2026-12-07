@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.1.23
+
+- 终态回执收口与幂等化：新增 `_ReceiptDispatcher` 与后台巡检协程（新增只读权限 `jobs.show` / `jobs.list`），覆盖 `queued` 阶段被取消、过期、回收等未进入 handler 的终态路径，且同一 `job_id` 严格只发一次 `pan-deliver.delivery-finished`。
+- 扫库失败退避重试：新增设置项 `scan_retry_attempts`（默认 `3`），落盘后扫库失败按 60s / 300s / 600s 退避重试；全部耗尽时将任务结果标记为 `succeeded_with_scan_error`、输出明显 ERROR 日志（含原因原文），并发布可选通知事件 `pan-deliver.scan-failed`（经宿主通知引擎无硬依赖推送）。
+
 ## 0.1.22
 
 - 新增投递终态回执事件 `pan-deliver.delivery-finished`（依赖 `plugin-events`）：当投递 Job 进入终态（`succeeded` / `failed` / `cancelled`，中间 `JobRetry` 不触发）时发布载荷 `{job_id, btih, status, title, season, episode, error}`，供 `mikan-subscribe 0.1.6` 等上游插件确认已入库水位或在失败/取消时回滚重投。

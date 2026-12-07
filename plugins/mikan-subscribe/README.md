@@ -1,10 +1,10 @@
-# 蜜柑追番（mikan-subscribe）0.1.6
+# 蜜柑追番（mikan-subscribe）0.1.7
 
 MovieClaw 蜜柑计划（Mikan）追番插件，专注**番剧发现、RSS 增量轮询、字幕组与集号解析、跨季绝对集号换算、日番／国漫分库路由**。
 
-从 `0.1.3` 起默认采用**跨插件事件投递模式**（`delivery_mode = "event"`）：发现新集后发布宿主原生插件事件 `mikan-subscribe.deliver-requested`，由已安装的 `pan-deliver`（≥ 0.1.22）持久订阅并完成库内查重、115 离线下载、单集规范重命名、同名剧集目录合并追加、`Season XX/` 落点与定向扫库；投递结束后 `pan-deliver` 回发 `pan-deliver.delivery-finished` 持久回执，`mikan-subscribe` 收到 `succeeded` 才确认水位，收到 `failed` / `cancelled` 自动回滚重投（超上限标 `give_up`）。
+从 `0.1.3` 起默认采用**跨插件事件投递模式**（`delivery_mode = "event"`）：发现新集后发布宿主原生插件事件 `mikan-subscribe.deliver-requested`，由已安装的 `pan-deliver`（≥ 0.1.23）持久订阅并完成库内查重、115 离线下载、单集规范重命名、同名剧集目录合并追加、`Season XX/` 落点与定向扫库；投递结束后 `pan-deliver` 回发 `pan-deliver.delivery-finished` 持久回执（含 `queued` 阶段被取消/回收的终态），`mikan-subscribe` 收到 `succeeded` 才确认水位，收到 `failed` / `cancelled` 或超过 `pending_timeout_seconds`（默认 900 秒）未收到回执时自动回滚重投（超上限标 `give_up`）。
 
-> 升级顺序：因 `mikan-subscribe 0.1.6` 持久订阅 `pan-deliver.delivery-finished`，请先升级安装 `pan-deliver 0.1.22`，再升级安装 `mikan-subscribe 0.1.6`。
+> 升级顺序：因 `mikan-subscribe 0.1.7` 持久订阅 `pan-deliver.delivery-finished`，请先升级安装 `pan-deliver 0.1.23`，再升级安装 `mikan-subscribe 0.1.7`。
 
 ## 跨季绝对集号换算策略
 
@@ -29,7 +29,8 @@ MovieClaw 蜜柑计划（Mikan）追番插件，专注**番剧发现、RSS 增�
 | `delivery_mode` | `event`（默认，发事件交由 `pan-deliver` 投递）/ `direct`（兼容保留旧版直投） |
 | `same_episode_policy` | `first_only`（默认，同集已投递后不再重复投递其他字幕组版本，同字幕组 v2 仍可升级）/ `allow_alternatives`（允许不同字幕组同集继续投递，同 BTIH 仍幂等跳过） |
 | `strict_season_check` | 默认 `true`：TMDB / `extent_label` 显示只有 N 季时拒绝手动指定不存在的 M 季并记 `season_unresolved`；关闭则尊重手填 |
-| `max_event_retries` | 默认 `3`（1–20）：事件投递收到 `failed`/`cancelled` 回执时最多回滚重投次数，超限标记 `give_up` |
+| `max_event_retries` | 默认 `3`（1–20）：事件投递收到 `failed`/`cancelled` 回执或 `pending` 超时时最多回滚重投次数，超限标记 `give_up` |
+| `pending_timeout_seconds` | 默认 `900`（60–86400）：事件投递后停留在 `pending` 超过该秒数仍未收到回执时，按失败回执回滚并计入 `attempts` / 重试上限 |
 | `target_dir_cid_jp` / `target_library_id_jp` | 日番目标 115 目录 CID（事件模式需填纯数字 CID）与媒体库 ID |
 | `target_dir_cid_cn` / `target_library_id_cn` | 国漫目标 115 目录 CID 与媒体库 ID |
 | `target_directory_id` / `library_id` | 分类未单独配置时的兼容默认值 |

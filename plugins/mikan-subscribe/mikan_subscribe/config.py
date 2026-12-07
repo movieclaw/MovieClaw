@@ -59,6 +59,14 @@ class Settings(BaseModel):
         description="事件模式下 pan-deliver 回执失败或取消时，最多允许回滚重投的次数；达到上限后标记 give_up 停止重试。",
     )
 
+    pending_timeout_seconds: int = Field(
+        default=900,
+        ge=60,
+        le=86400,
+        title="待回执超时秒数",
+        description="事件模式下某集停留在 pending 超过该秒数仍未收到 pan-deliver 回执时，按失败回执处理（回滚重投并计入重试上限）。",
+    )
+
     cookie_115: SecretStr = Field(
         default=SecretStr(""),
         title="115 Cookie（兼容保留）",

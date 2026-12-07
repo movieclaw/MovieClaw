@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.1.7
+
+- 新增 `pending` 超时兜底机制：事件投递后记录 `pending_since`；新增设置项 `pending_timeout_seconds`（默认 `900` 秒，范围 `60–86400`），每轮轮询自动检查超时未收到回执的 `pending` 集数，按 `failed` 回执回滚水位并计入 `attempts` / `max_event_retries`（达到上限标记 `give_up`），且当存在超时回滚时自动绕过 RSS ETag 304 以便当轮即时重投。
+- 配合 `pan-deliver 0.1.23`（任意终态含 `queued` 阶段取消均幂等发回执，以及扫库失败退避重试与降级告警），补齐跨插件投递最后两处异常闭环。
+
 ## 0.1.6
 
 - 修复新番未入库时自动换算死锁：解析 `discover.get-title-details` 的 `extent_label`（支持中文 `1 季` 与英文 `1 Season`）；当季数 = 1 时按宿主口径直接映射 `S01E{raw}`，季数 > 1 但无各季集数时保持 `season_unresolved` 不猜。

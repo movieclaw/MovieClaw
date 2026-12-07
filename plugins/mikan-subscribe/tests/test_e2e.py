@@ -1362,3 +1362,102 @@ async def test_delivery_finished_receipt_confirm_rollback_and_retry_limit(caplog
         summary = (await mikan_store.list_summaries())[0]
         assert summary.delivered_count == 1
         assert summary.max_episode == 2
+
+
+@pytest.mark.asyncio
+async def test_pending_timeout_rolls_back_and_respects_max_event_retries(caplog):
+    """pending 超过 pending_timeout_seconds 未收到回执时自动按 failed 回滚重投（即使 RSS 304），计入 attempts 直至 give_up。"""
+    from mikan_subscribe.models import DeliverRequestedEvent
+
+    raw_store = FakePluginStore()
+    mikan_store = MikanStore(raw_store)
+    jobs = FakeJobsService()
+
+    sub = Subscription(
+        id="sub_pending_timeout",
+        category="jp",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=3821",
+        title="葬送的芙莉莲",
+        year=2023,
+        tmdb_id=209867,
+        season=1,
+    )
+    await mikan_store.save_subscription(sub)
+
+    h38 = "e" * 40
+    xml = _rss_xml([("[SubA] 葬送的芙莉莲 - 38 [1080p]", h38)])
+    emitted: list[DeliverRequestedEvent] = []
+
+    async def capture(evt: DeliverRequestedEvent) -> None:
+        emitted.append(evt)
+
+    def rss_handler(request: httpx.Request) -> httpx.Response:
+        # 模拟真实蜜柑 ETag 缓存：携带相同 ETag 时返回 304
+        if request.headers.get("If-None-Match") == '"etag-v1"':
+            return httpx.Response(304)
+        return httpx.Response(200, text=xml, headers={"ETag": '"etag-v1"'})
+
+    settings = Settings(target_dir_cid_jp="1001", target_library_id_jp=6, max_event_retries=3)
+    assert settings.pending_timeout_seconds == 900
+    log = logging.getLogger("test-pending-timeout")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(rss_handler)) as rss_client:
+        # t=1000：第 1 次发事件，记录 pending_since=1000, attempts=1
+        st1 = await poll_once(
+            mikan_store, settings, jobs, rss_client, log,
+            jitter_fn=lambda: 0, emit_deliver_request=capture, now=1000,
+        )
+        assert st1["queued"] == 1
+        ep_row = (await mikan_store.get_season_episodes(sub.id, 1))["38"]
+        assert ep_row["status"] == "pending"
+        assert ep_row["pending_since"] == 1000
+        assert ep_row["attempts"] == 1
+
+        # t=1500（仅过 500s < 900s）：未超时，保持 pending 不重投
+        st_early = await poll_once(
+            mikan_store, settings, jobs, rss_client, log,
+            jitter_fn=lambda: 0, emit_deliver_request=capture, now=1500,
+        )
+        assert st_early["queued"] == 0
+        assert len(emitted) == 1
+
+        # t=1900（已过 900s >= 900s）：超时回滚并绕过 ETag 304 当轮立即重投，attempts=2
+        st2 = await poll_once(
+            mikan_store, settings, jobs, rss_client, log,
+            jitter_fn=lambda: 0, emit_deliver_request=capture, now=1900,
+        )
+        assert st2["queued"] == 1
+        assert len(emitted) == 2
+        ep_row2 = (await mikan_store.get_season_episodes(sub.id, 1))["38"]
+        assert ep_row2["status"] == "pending"
+        assert ep_row2["pending_since"] == 1900
+        assert ep_row2["attempts"] == 2
+
+        # t=2800：再次超时回滚并第 3 次投递，attempts=3
+        st3 = await poll_once(
+            mikan_store, settings, jobs, rss_client, log,
+            jitter_fn=lambda: 0, emit_deliver_request=capture, now=2800,
+        )
+        assert st3["queued"] == 1
+        assert len(emitted) == 3
+        assert (await mikan_store.get_season_episodes(sub.id, 1))["38"]["attempts"] == 3
+
+        # t=3700：第 3 次仍超时（attempts=3 >= max_event_retries=3），标记 give_up 不再重投
+        with caplog.at_level("WARNING"):
+            st4 = await poll_once(
+                mikan_store, settings, jobs, rss_client, log,
+                jitter_fn=lambda: 0, emit_deliver_request=capture, now=3700,
+            )
+        assert st4["queued"] == 0
+        assert len(emitted) == 3
+        assert "give_up" in caplog.text
+        assert (await mikan_store.get_season_episodes(sub.id, 1))["38"]["status"] == "give_up"
+        assert (await mikan_store.get_seen_btihs(sub.id))[h38]["status"] == "give_up"
+
+        # t=5000：已 give_up 永久跳过
+        st5 = await poll_once(
+            mikan_store, settings, jobs, rss_client, log,
+            jitter_fn=lambda: 0, emit_deliver_request=capture, now=5000,
+        )
+        assert st5["queued"] == 0
+        assert len(emitted) == 3

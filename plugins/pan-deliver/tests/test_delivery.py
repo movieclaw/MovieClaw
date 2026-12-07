@@ -236,12 +236,13 @@ async def setup(
     subscribe_events=None,
     skip_if_in_library=True,
     rename_to_episode_format=True,
+    scan_retry_attempts=3,
 ):
     from movieclaw_api.services.host_ops import _operation_index
     from movieclaw_mcp.dispatch import build_request
 
     manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
-    assert manifest.plugin.version == "0.1.22"
+    assert manifest.plugin.version == "0.1.23"
     installed = packages.Installed(
         id=manifest.plugin.id, version=manifest.plugin.version, title=manifest.plugin.title,
         entry=manifest.plugin.entry, runtime=manifest.plugin.runtime,
@@ -304,6 +305,8 @@ async def setup(
             self.scan_calls = []
             self.library_items = {}
             self.library_details = {}
+            self.jobs_state = {}
+            self.scan_errors = []
 
         async def call(self, name, data):
             # 用真实宿主 build_request 校验参数格式，防止再次出现顶层/body 错位
@@ -311,6 +314,19 @@ async def setup(
                 build_request(op_index[name], data or {})
             except ValueError as exc:
                 raise OpsError(400, "INVALID_ARGUMENTS", str(exc)) from exc
+            if name == "jobs.show":
+                job_id = data["job_id"]
+                if job_id not in self.jobs_state:
+                    raise OpsError(404, "NOT_FOUND", f"job {job_id} not found")
+                return self.jobs_state[job_id]
+            if name == "jobs.list":
+                active_only = bool(data.get("active_only"))
+                active_states = {"queued", "running", "retry_wait", "cancelling", "waiting", "blocked"}
+                items = [
+                    v for v in self.jobs_state.values()
+                    if not active_only or str(v.get("status") or "").lower() in active_states
+                ]
+                return {"items": items}
             if name == "library.list":
                 assert data == {"scope": "all"}
                 return fake.libraries if fake.libraries is not None else [library(5, "movie", fake.cloud_root)]
@@ -325,6 +341,8 @@ async def setup(
                 raise OpsError(400, "INVALID_ARGUMENTS", "bad args")
             if self.scan_400_on_cloud_paths and "cloud_paths" in body:
                 raise OpsError(400, "SCOPE_NOT_FOUND", "not found")
+            if self.scan_errors:
+                raise self.scan_errors.pop(0)
             fake.scan_ids.append(data["library_id"])
             fake.events.append("scan")
             if self.busy:
@@ -366,6 +384,7 @@ async def setup(
         "scan_after_delivery": scan, "scan_delay_seconds": 3,
         "skip_if_in_library": skip_if_in_library,
         "rename_to_episode_format": rename_to_episode_format,
+        "scan_retry_attempts": scan_retry_attempts,
     }
     if subscribe_events is not None:
         config["subscribe_events"] = subscribe_events
@@ -1100,13 +1119,14 @@ async def test_real_durable_events_outbox_delivers_from_mikan_event_to_pan_deliv
     # 校验两个插件清单均符合宿主 Manifest 契约与事件声明规则
     pan_manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
     mikan_manifest = packages.Manifest.model_validate(tomllib.loads((mikan_root / "movieclaw-plugin.toml").read_text()))
-    assert pan_manifest.plugin.version == "0.1.22"
+    assert pan_manifest.plugin.version == "0.1.23"
     assert "kernel/durable-events" in pan_manifest.requires
     assert "plugin-events" in pan_manifest.requires
     pan_events, _, _ = pan_manifest.declarations()
     assert "pan-deliver.delivery-finished" in pan_events
-    assert {"library.items.list", "library.items.get"} <= set(pan_manifest.permissions.operations)
-    assert mikan_manifest.plugin.version == "0.1.6"
+    assert "pan-deliver.scan-failed" in pan_events
+    assert {"library.items.list", "library.items.get", "jobs.show", "jobs.list"} <= set(pan_manifest.permissions.operations)
+    assert mikan_manifest.plugin.version == "0.1.7"
     assert "kernel/durable-events" in mikan_manifest.requires
     assert "library.items.list-episodes" in mikan_manifest.permissions.operations
     mikan_events, _, _ = mikan_manifest.declarations()
@@ -1500,3 +1520,171 @@ async def test_delivery_finished_event_emitted_on_terminal_states_and_not_retry(
         await handle_cancel(CancelJob(), data)
     assert len(ops_cancel.published_events) == 1
     assert ops_cancel.published_events[0][1].status == "cancelled"
+
+
+async def test_queued_job_cancelled_emits_receipt_once_idempotently(monkeypatch, db):
+    """Job 在 queued 阶段被取消/回收/过期（未进 handler）仍发终态回执，且同一 job_id 严格幂等只发一次。"""
+    fake = Fake115()
+    fake.libraries = [library(6, "tv", "10", display_path="/影视/番剧/日番")]
+    fake.expected_add_dir_id = None
+    fake.landing = {"*": [fake.file("701", "ep38.mkv", size=9000)]}
+    client, handle, ops = await setup(monkeypatch, fake, override=6)
+    ops.expected_sidecar = "tvshow.nfo"
+    receipts = handle._receipts
+
+    # 1) 入队后从未进入 handler，直接被取消：巡检发现 cancelled 终态并补发回执，二次巡检不重复发
+    note_q = {
+        "link": MAGNET, "title": "葬送的芙莉莲", "media_type": "tv",
+        "directory_name": "葬送的芙莉莲 (2023)", "season": 1, "episode": 38, "library_id": 6,
+    }
+    btih3 = "c" * 40
+    note_ok = note_q | {"link": f"magnet:?xt=urn:btih:{btih3}", "episode": 40}
+    async with client:
+        resp = await client.post(URL, json=note_q)
+        assert resp.status_code == 202
+        queued_job_id = resp.json()["job_id"]
+        resp2 = await client.post(URL, json=note_ok)
+        assert resp2.status_code == 202
+        ok_job_id = resp2.json()["job_id"]
+
+    async with db.session() as session:
+        row = (await session.execute(select(JobRow).where(JobRow.id == queued_job_id))).scalar_one()
+        queued_payload = row.input_data
+        ok_row = (await session.execute(select(JobRow).where(JobRow.id == ok_job_id))).scalar_one()
+        ok_data = ok_row.input_data
+
+    ops.jobs_state[queued_job_id] = {
+        "id": queued_job_id,
+        "status": "cancelled",
+        "input_data": queued_payload,
+        "error": "cancelled while queued",
+    }
+    ops.jobs_state[ok_job_id] = {
+        "id": ok_job_id,
+        "status": "queued",
+        "input_data": ok_data,
+    }
+    assert await receipts.reconcile_once(ops) == 1
+    assert await receipts.reconcile_once(ops) == 0  # 幂等：同一 job_id 不再重复发
+    assert len(ops.published_events) == 1
+    ev_name, payload = ops.published_events[0]
+    assert ev_name == "pan-deliver.delivery-finished"
+    assert payload.job_id == queued_job_id
+    assert payload.status == "cancelled"
+    assert payload.btih == BTIH.lower()
+    assert payload.season == 1 and payload.episode == 38
+
+    # 2) 重启后通过 jobs.list 接管活跃 queued 任务，随后被回收(404)也发 failed 且只发一次
+    btih2 = "b" * 40
+    payload_reaped = {
+        "note": note_q | {"link": f"magnet:?xt=urn:btih:{btih2}", "episode": 39},
+        "target_directory_id": "10",
+        "library_id": 6,
+    }
+    ops.jobs_state["job-reaped"] = {"id": "job-reaped", "status": "queued", "input_data": payload_reaped}
+    await receipts.seed_active_jobs(ops)
+    del ops.jobs_state["job-reaped"]  # 模拟被宿主回收 404
+    assert await receipts.reconcile_once(ops) == 1
+    assert await receipts.reconcile_once(ops) == 0
+    assert ops.published_events[-1][1].job_id == "job-reaped"
+    assert ops.published_events[-1][1].status == "failed"
+    assert ops.published_events[-1][1].btih == btih2
+
+    # 3) handler 内部已成功发过回执的 job_id，即便后续巡检再查到也不会重复发第二次
+    fake.task_info_hash = btih3
+    job_ok = Job()
+    job_ok.job_id = ok_job_id
+    await handle(job_ok, ok_data)
+    count_after_handle = len(ops.published_events)
+    assert ops.published_events[-1][1].job_id == ok_job_id
+    assert ops.published_events[-1][1].status == "succeeded"
+
+    ops.jobs_state[ok_job_id] = {"id": ok_job_id, "status": "succeeded", "input_data": ok_data}
+    receipts.track(ok_job_id, ok_data)
+    assert await receipts.reconcile_once(ops) == 0
+    assert len(ops.published_events) == count_after_handle
+
+
+async def test_scan_retry_succeeds_on_retry_and_exhaustion_marks_succeeded_with_scan_error(monkeypatch, db, caplog):
+    """扫库遇到 115 额度等失败时按 60/300/600s 退避重试；重试成功则正常完成，耗尽后标记 succeeded_with_scan_error 并告警。"""
+    quota_msg = "「MIGroll」今天的后台调用额度已用到 70%"
+
+    # 1) 前 2 次扫库失败，第 3 次成功恢复
+    fake_ok = Fake115()
+    fake_ok.libraries = [library(6, "tv", "10", display_path="/影视/番剧/日番")]
+    fake_ok.expected_add_dir_id = None
+    fake_ok.landing = {"*": [fake_ok.file("801", "ep01.mkv", size=9000)]}
+    client_ok, handle_ok, ops_ok = await setup(monkeypatch, fake_ok, override=6, scan_retry_attempts=3)
+    ops_ok.expected_sidecar = "tvshow.nfo"
+    ops_ok.scan_errors = [
+        OpsError(429, "QUOTA_LIMIT", quota_msg),
+        OpsError(429, "QUOTA_LIMIT", quota_msg),
+    ]
+    note = {
+        "link": MAGNET, "title": "葬送的芙莉莲", "media_type": "tv",
+        "directory_name": "葬送的芙莉莲 (2023)", "season": 1, "episode": 1, "library_id": 6,
+    }
+    async with client_ok:
+        assert (await client_ok.post(URL, json=note)).status_code == 202
+    data_ok = await queued_input(db)
+    job_ok = Job()
+    job_ok.job_id = "job-scan-recover"
+
+    with pytest.raises(JobRetry) as r1:
+        await handle_ok(job_ok, data_ok)
+    assert r1.value.code == "SCAN_RETRY" and r1.value.delay_seconds == 60
+    assert ops_ok.published_events == []
+
+    with pytest.raises(JobRetry) as r2:
+        await handle_ok(job_ok, data_ok)
+    assert r2.value.code == "SCAN_RETRY" and r2.value.delay_seconds == 300
+    assert ops_ok.published_events == []
+
+    res_ok = await handle_ok(job_ok, data_ok)
+    assert res_ok["scan_triggered"] is True
+    assert "scan_error" not in res_ok
+    assert [ev[0] for ev in ops_ok.published_events] == ["pan-deliver.delivery-finished"]
+    assert ops_ok.published_events[0][1].status == "succeeded"
+
+    # 2) 连续失败耗尽 scan_retry_attempts=3（退避 60 / 300 / 600s）→ succeeded_with_scan_error + ERROR 日志 + scan-failed 通知事件
+    fake_ex = Fake115()
+    fake_ex.libraries = [library(6, "tv", "10", display_path="/影视/番剧/日番")]
+    fake_ex.expected_add_dir_id = None
+    fake_ex.landing = {"*": [fake_ex.file("802", "ep02.mkv", size=9000)]}
+    client_ex, handle_ex, ops_ex = await setup(monkeypatch, fake_ex, override=6, scan_retry_attempts=3)
+    ops_ex.expected_sidecar = "tvshow.nfo"
+    ops_ex.scan_errors = [OpsError(429, "QUOTA_LIMIT", quota_msg) for _ in range(4)]
+    btih_ex = "d" * 40
+    fake_ex.task_info_hash = btih_ex
+    note_ex = note | {"link": f"magnet:?xt=urn:btih:{btih_ex}", "episode": 2, "directory_name": "扫库失败测试"}
+    async with client_ex:
+        assert (await client_ex.post(URL, json=note_ex)).status_code == 202
+    async with db.session() as session:
+        rows = (await session.execute(select(JobRow).order_by(JobRow.created_at))).scalars().all()
+        data_ex = rows[-1].input_data
+    job_ex = Job()
+    job_ex.job_id = "job-scan-exhaust"
+
+    for expected_delay in (60, 300, 600):
+        with pytest.raises(JobRetry) as retry_err:
+            await handle_ex(job_ex, data_ex)
+        assert retry_err.value.code == "SCAN_RETRY"
+        assert retry_err.value.delay_seconds == expected_delay
+
+    with caplog.at_level("ERROR"):
+        res_ex = await handle_ex(job_ex, data_ex)
+
+    assert res_ex["status"] == "succeeded_with_scan_error"
+    assert res_ex["scan_triggered"] is False
+    assert quota_msg in res_ex["scan_error"]
+    assert quota_msg in caplog.text
+    event_names = [ev[0] for ev in ops_ex.published_events]
+    assert "pan-deliver.scan-failed" in event_names
+    assert "pan-deliver.delivery-finished" in event_names
+    scan_evt = next(ev[1] for ev in ops_ex.published_events if ev[0] == "pan-deliver.scan-failed")
+    assert scan_evt.job_id == "job-scan-exhaust"
+    assert scan_evt.library_id == 6
+    assert scan_evt.attempts == 4
+    assert quota_msg in scan_evt.error
+    fin_evt = next(ev[1] for ev in ops_ex.published_events if ev[0] == "pan-deliver.delivery-finished")
+    assert fin_evt.status == "succeeded"

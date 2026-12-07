@@ -35,6 +35,7 @@ from .pan115 import Pan115Client, Pan115Error
 POLL_SECONDS = 15
 LANDING_TIMEOUT_SECONDS = 30 * 60
 STAGING_DIRECTORY = "_pan-deliver-staging"
+SCAN_RETRY_DELAYS: tuple[int, ...] = (60, 300, 600)
 _SXXEYY_RE = re.compile(r"(?<![a-z0-9])s(\d{1,2})[\s._-]*e(\d{1,4})(?![a-z0-9])", re.I)
 _TRAILING_YEAR_RE = re.compile(r"\s*[\(\[（【]?\b(?:19|20)\d{2}\b[\)\]）】]?\s*$")
 _TITLE_NORM_RE = re.compile(r"[^\w\u4e00-\u9fff]+", re.UNICODE)
@@ -320,15 +321,17 @@ async def _cleanup_failed_staging(pan: Pan115Client | None, wrapper: str | None,
 
 
 async def _scan_full_library(ops, library_id: int) -> None:
-    try:
-        await ops.call("library.scan.start", {"library_id": library_id})
-    except OpsError as exc:
-        if exc.status == 409:
-            raise JobRetry("媒体库忙，稍后重试扫描", delay_seconds=30, code="LIBRARY_BUSY") from None
-        raise JobFailed("触发媒体库扫描失败", code="SCAN_FAILED") from None
+    await ops.call("library.scan.start", {"library_id": library_id})
 
 
-async def deliver(job: JobContext, data: dict, settings: Settings, ops) -> dict:
+async def deliver(
+    job: JobContext,
+    data: dict,
+    settings: Settings,
+    ops,
+    *,
+    emit_scan_failed=None,
+) -> dict:
     note = DeliveryNote.model_validate({key: value for key, value in data["note"].items() if key != "poster_layout"})
     parent = data["target_directory_id"]
     override = note.library_id if note.library_id is not None else data.get("library_id")
@@ -592,6 +595,7 @@ async def deliver(job: JobContext, data: dict, settings: Settings, ops) -> dict:
     if library_id is not None:
         await progress("waiting_to_scan")
         await _wait(job, data["scan_delay_seconds"])
+        scan_error: OpsError | None = None
         if scan_cloud_path:
             try:
                 await ops.call(
@@ -601,15 +605,73 @@ async def deliver(job: JobContext, data: dict, settings: Settings, ops) -> dict:
             except OpsError as exc:
                 if exc.status == 409:
                     raise JobRetry("媒体库忙，稍后重试扫描", delay_seconds=30, code="LIBRARY_BUSY") from None
-                if exc.status == 400 and exc.code != "INVALID_ARGUMENTS":
+                if exc.status == 400 and exc.code == "INVALID_ARGUMENTS":
+                    raise JobFailed("触发媒体库扫描失败", code="SCAN_FAILED") from None
+                if exc.status == 400:
                     logger.warning(
                         "定向扫库路径 %s 不可用，降级为全库扫描（库 %s）：%s",
                         scan_cloud_path, library_id, exc,
                     )
-                    await _scan_full_library(ops, library_id)
+                    try:
+                        await _scan_full_library(ops, library_id)
+                    except OpsError as full_exc:
+                        scan_error = full_exc
                 else:
-                    raise JobFailed("触发媒体库扫描失败", code="SCAN_FAILED") from None
+                    scan_error = exc
         else:
-            await _scan_full_library(ops, library_id)
+            try:
+                await _scan_full_library(ops, library_id)
+            except OpsError as exc:
+                scan_error = exc
+
+        if scan_error is not None:
+            if scan_error.status == 409:
+                raise JobRetry("媒体库忙，稍后重试扫描", delay_seconds=30, code="LIBRARY_BUSY") from None
+            if scan_error.status == 400 and scan_error.code == "INVALID_ARGUMENTS":
+                raise JobFailed("触发媒体库扫描失败", code="SCAN_FAILED") from None
+            err_text = scan_error.message or str(scan_error)
+            failures = int(checkpoint.get("scan_failures") or 0) + 1
+            if failures <= settings.scan_retry_attempts:
+                delay = SCAN_RETRY_DELAYS[min(failures - 1, len(SCAN_RETRY_DELAYS) - 1)]
+                logger.warning(
+                    "媒体库 #%s 扫描失败（第 %d/%d 次，%d 秒后退避重试）：%s",
+                    library_id, failures, settings.scan_retry_attempts, delay, err_text,
+                )
+                await progress(
+                    "waiting_to_retry_scan",
+                    scan_failures=failures,
+                    last_scan_error=err_text,
+                )
+                raise JobRetry(
+                    f"媒体库扫描失败，{delay} 秒后重试：{err_text}",
+                    delay_seconds=delay,
+                    code="SCAN_RETRY",
+                ) from None
+            logger.error(
+                "投递已落盘但媒体库 #%s 扫描失败（已重试 %d 次，标记 succeeded_with_scan_error），请稍后手动扫库：%s",
+                library_id, settings.scan_retry_attempts, err_text,
+            )
+            await progress(
+                "succeeded_with_scan_error",
+                status="succeeded_with_scan_error",
+                scan_failures=failures,
+                scan_error=err_text,
+            )
+            if emit_scan_failed is not None:
+                await emit_scan_failed(
+                    job_id=str(getattr(job, "job_id", "")),
+                    title=note.title,
+                    library_id=library_id,
+                    attempts=failures,
+                    error=err_text,
+                )
+            final_cid = checkpoint.get("published_cid") or cid
+            return {
+                "directory_id": final_cid,
+                "scan_triggered": False,
+                "status": "succeeded_with_scan_error",
+                "scan_error": err_text,
+                "title": note.title,
+            }
     final_cid = checkpoint.get("published_cid") or cid
     return {"directory_id": final_cid, "scan_triggered": library_id is not None, "title": note.title}

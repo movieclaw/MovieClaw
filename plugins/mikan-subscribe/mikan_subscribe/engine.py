@@ -355,9 +355,10 @@ async def poll_once(
     emit_deliver_request: Callable[[DeliverRequestedEvent], Awaitable[None]] | None = None,
     ops: Any = None,
     tmdb_season_resolver: Callable[[int], Awaitable[TmdbSeasonMap | None]] | None = None,
+    now: int | None = None,
 ) -> dict:
     """串行轮询启用的订阅，按增量结果创建持久化投递任务或发布跨插件事件。"""
-    started_at = int(time.time())
+    started_at = int(time.time()) if now is None else int(now)
     if not settings.enabled and not sub_ids:
         return {
             "started_at": started_at,
@@ -392,13 +393,15 @@ async def poll_once(
                 await asyncio.sleep(delay)
 
         checked += 1
+        poll_ts = int(time.time()) if now is None else int(now)
+        timed_out = await reconcile_timed_out_pendings(mikan_store, settings, sub, log, now=poll_ts)
         cache = await mikan_store.get_feed_cache(sub.id)
         try:
             items, new_etag, new_lm, is_304 = await fetch_rss(
                 client,
                 sub.rss_url,
-                etag=str(cache.get("etag") or ""),
-                last_modified=str(cache.get("last_modified") or ""),
+                etag="" if timed_out > 0 else str(cache.get("etag") or ""),
+                last_modified="" if timed_out > 0 else str(cache.get("last_modified") or ""),
             )
         except Exception as exc:  # noqa: BLE001
             msg = f"《{sub.title}》RSS 拉取失败：{exc}"
@@ -442,6 +445,7 @@ async def poll_once(
             global_exclude=global_exclude,
             season_episodes=season_eps,
             seen_btihs=seen_btihs,
+            now=poll_ts,
             same_episode_policy=settings.same_episode_policy,
             tmdb_seasons=tmdb_seasons,
             season_episodes_by_season=all_season_eps,
@@ -450,7 +454,7 @@ async def poll_once(
         )
         skipped_count += len(skipped)
 
-        now = int(time.time())
+        now_ts = int(time.time()) if now is None else int(now)
         for skip_entry in skipped:
             if skip_entry.get("code") == "season_unresolved":
                 s_item: RssItem = skip_entry["item"]
@@ -476,7 +480,7 @@ async def poll_once(
                         "btih": s_item.btih,
                         "status": "season_unresolved",
                         "reason": skip_reason,
-                        "at": now,
+                        "at": now_ts,
                     },
                 )
 
@@ -512,7 +516,8 @@ async def poll_once(
                         "status": "pending",
                         "attempts": attempts,
                         "via": "pan-deliver",
-                        "queued_at": now,
+                        "pending_since": now_ts,
+                        "queued_at": now_ts,
                     },
                     season=target_season,
                 )
@@ -529,7 +534,8 @@ async def poll_once(
                         "status": "pending",
                         "attempts": attempts,
                         "via": "pan-deliver",
-                        "updated_at": now,
+                        "pending_since": now_ts,
+                        "updated_at": now_ts,
                     },
                 )
                 await mikan_store.record_history(
@@ -546,7 +552,8 @@ async def poll_once(
                         "status": "pending",
                         "attempts": attempts,
                         "via": "pan-deliver",
-                        "at": now,
+                        "pending_since": now_ts,
+                        "at": now_ts,
                     },
                 )
                 continue
@@ -573,7 +580,7 @@ async def poll_once(
                         "status": "queued",
                         "attempts": int(prev.get("attempts") or 0),
                         "job_id": ref.id,
-                        "updated_at": now,
+                        "updated_at": now_ts,
                     },
                 )
                 await mikan_store.record_history(
@@ -589,7 +596,7 @@ async def poll_once(
                         "btih": btih,
                         "status": "queued",
                         "job_id": ref.id,
-                        "at": now,
+                        "at": now_ts,
                     },
                 )
 
@@ -606,16 +613,92 @@ async def poll_once(
     return stat
 
 
+async def reconcile_timed_out_pendings(
+    mikan_store: MikanStore,
+    settings: Settings,
+    sub: Subscription,
+    log: logging.Logger,
+    *,
+    now: int | None = None,
+) -> int:
+    """检查某条订阅下超时的 pending 记录，超过 ``pending_timeout_seconds`` 未收到回执时按失败回执回滚。"""
+    current_now = int(time.time()) if now is None else int(now)
+    timeout = int(settings.pending_timeout_seconds)
+    timed_out = 0
+    handled_btihs: set[str] = set()
+
+    seen_btihs = await mikan_store.get_seen_btihs(sub.id)
+    for btih, entry in list(seen_btihs.items()):
+        if not isinstance(entry, dict) or entry.get("status") != "pending":
+            continue
+        pending_since = int(
+            entry.get("pending_since") or entry.get("queued_at") or entry.get("updated_at") or 0
+        )
+        if pending_since <= 0:
+            continue
+        elapsed = current_now - pending_since
+        if elapsed < timeout:
+            continue
+        handled_btihs.add(btih.lower())
+        evt = DeliveryFinishedEvent(
+            job_id=str(entry.get("job_id") or "pending-timeout"),
+            btih=btih,
+            status="failed",
+            title=sub.title,
+            season=int(entry["season"]) if entry.get("season") is not None else sub.season,
+            episode=int(entry["episode"]) if entry.get("episode") is not None else None,
+            error=f"pending_timeout ({elapsed}s >= {timeout}s)",
+        )
+        await handle_delivery_finished(mikan_store, settings, evt, log, sub_id=sub.id, now=current_now)
+        timed_out += 1
+
+    all_season_eps = await mikan_store.get_all_season_episodes(sub.id, hint_season=sub.season)
+    for s_num, eps in all_season_eps.items():
+        for ep_key, ep_row in list(eps.items()):
+            if not isinstance(ep_row, dict) or ep_row.get("status") != "pending":
+                continue
+            row_btih = str(ep_row.get("btih") or "").strip().lower()
+            if row_btih and row_btih in handled_btihs:
+                continue
+            pending_since = int(
+                ep_row.get("pending_since") or ep_row.get("queued_at") or ep_row.get("updated_at") or 0
+            )
+            if pending_since <= 0:
+                continue
+            elapsed = current_now - pending_since
+            if elapsed < timeout:
+                continue
+            ep_num = int(ep_row["episode"]) if ep_row.get("episode") is not None else int(ep_key)
+            evt = DeliveryFinishedEvent(
+                job_id=str(ep_row.get("job_id") or "pending-timeout"),
+                btih=row_btih,
+                status="failed",
+                title=sub.title,
+                season=int(ep_row["season"]) if ep_row.get("season") is not None else int(s_num),
+                episode=ep_num,
+                error=f"pending_timeout ({elapsed}s >= {timeout}s)",
+            )
+            await handle_delivery_finished(mikan_store, settings, evt, log, sub_id=sub.id, now=current_now)
+            timed_out += 1
+
+    return timed_out
+
+
 async def handle_delivery_finished(
     mikan_store: MikanStore,
     settings: Settings,
     evt: DeliveryFinishedEvent,
     log: logging.Logger,
+    *,
+    sub_id: str | None = None,
+    now: int | None = None,
 ) -> dict:
     """处理 ``pan-deliver.delivery-finished`` 终态回执：成功转 delivered，失败/取消回滚水位并在超限时标记 give_up。"""
-    now = int(time.time())
+    current_now = int(time.time()) if now is None else int(now)
     btih = (evt.btih or "").strip().lower()
     subs = await mikan_store.list_subscriptions()
+    if sub_id is not None:
+        subs = [s for s in subs if s.id == sub_id]
     matched_count = 0
     actions: list[str] = []
 
@@ -633,6 +716,9 @@ async def handle_delivery_finished(
                 continue
             seen_entry = ep_row
             btih = str(ep_row.get("btih") or "").lower()
+
+        if evt.status != "succeeded" and seen_entry.get("status") == "delivered":
+            continue
 
         matched_count += 1
         target_season = (
@@ -665,7 +751,7 @@ async def handle_delivery_finished(
                         "status": "delivered",
                         "job_id": evt.job_id,
                         "via": "pan-deliver",
-                        "delivered_at": now,
+                        "delivered_at": current_now,
                     },
                     season=target_season,
                 )
@@ -681,7 +767,7 @@ async def handle_delivery_finished(
                         "status": "delivered",
                         "job_id": evt.job_id,
                         "via": "pan-deliver",
-                        "updated_at": now,
+                        "updated_at": current_now,
                     },
                 )
             if target_ep is not None:
@@ -699,7 +785,7 @@ async def handle_delivery_finished(
                         "status": "delivered",
                         "job_id": evt.job_id,
                         "via": "pan-deliver",
-                        "at": now,
+                        "at": current_now,
                     },
                 )
             actions.append("delivered")
@@ -734,7 +820,7 @@ async def handle_delivery_finished(
                         "job_id": evt.job_id,
                         "error": evt.error,
                         "via": "pan-deliver",
-                        "updated_at": now,
+                        "updated_at": current_now,
                     },
                     season=target_season,
                 )
@@ -752,7 +838,7 @@ async def handle_delivery_finished(
                         "job_id": evt.job_id,
                         "error": evt.error,
                         "via": "pan-deliver",
-                        "updated_at": now,
+                        "updated_at": current_now,
                     },
                 )
             if target_ep is not None:
@@ -772,7 +858,7 @@ async def handle_delivery_finished(
                         "job_id": evt.job_id,
                         "error": evt.error,
                         "via": "pan-deliver",
-                        "at": now,
+                        "at": current_now,
                     },
                 )
             actions.append("give_up")
@@ -807,7 +893,7 @@ async def handle_delivery_finished(
                         "job_id": evt.job_id,
                         "error": evt.error,
                         "via": "pan-deliver",
-                        "updated_at": now,
+                        "updated_at": current_now,
                     },
                 )
             if target_ep is not None:
@@ -827,7 +913,7 @@ async def handle_delivery_finished(
                         "job_id": evt.job_id,
                         "error": evt.error,
                         "via": "pan-deliver",
-                        "at": now,
+                        "at": current_now,
                     },
                 )
             actions.append("rolled_back")

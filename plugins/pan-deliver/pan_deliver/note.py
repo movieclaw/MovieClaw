@@ -35,6 +35,13 @@ class Settings(BaseModel):
     )
     scan_after_delivery: bool = Field(default=True, title="投递后自动扫描媒体库")
     scan_delay_seconds: int = Field(default=10, ge=0, le=600, title="扫描前等待秒数")
+    scan_retry_attempts: int = Field(
+        default=3,
+        ge=0,
+        le=10,
+        title="扫库失败最大重试次数",
+        description="落盘后触发媒体库扫描失败（如 115 后台调用额度受限）时的退避重试次数（60s / 300s / 600s）；耗尽后任务完成并标记 succeeded_with_scan_error。",
+    )
     skip_if_in_library: bool = Field(
         default=True,
         title="库中已有该集时跳过投递",
@@ -147,4 +154,16 @@ class DeliveryFinishedEvent(BaseModel):
     title: str
     season: int | None = None
     episode: int | None = None
+    error: str = ""
+
+
+class ScanFailedEvent(BaseModel):
+    """投递已落盘但扫库重试全部失败时发出的通知事件（冻结，经宿主通知引擎路由，无硬依赖）。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    job_id: str
+    title: str
+    library_id: int
+    attempts: int
     error: str = ""
