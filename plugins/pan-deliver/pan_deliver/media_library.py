@@ -38,6 +38,8 @@ def season_dir_name(season: int) -> str:
 logger = logging.getLogger(__name__)
 _SIDECAR_EXTS = frozenset({".nfo", ".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".smi", ".sup",
                            ".jpg", ".jpeg", ".png", ".webp"})
+_SUBTITLE_EXTS = frozenset({".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".smi", ".sup"})
+_EPISODE_TITLE_FORBIDDEN = re.compile(r'[\\/:*?"<>|%\x00-\x1f]')
 _ART_NAMES = frozenset({"poster", "cover", "folder", "fanart", "backdrop", "thumb", "banner"})
 #: 季 / 碟这类目录名本身带结构含义，不能当成发布包装拍平。
 _TV_SEASON_DIR = re.compile(
@@ -501,3 +503,94 @@ async def merge_directories(pan: Pan115Client, src_cid: str, dst_cid: str) -> No
     """
     await _check_merge_conflicts(pan, src_cid, dst_cid, is_root=True)
     await _execute_merge(pan, src_cid, dst_cid, is_root=True)
+
+
+def _clean_episode_title(title: str, fallback: str) -> str:
+    cleaned = _EPISODE_TITLE_FORBIDDEN.sub(" ", str(title or "")).strip()
+    cleaned = " ".join(cleaned.split()).strip(". ")
+    return cleaned or fallback
+
+
+async def rename_episode_files(
+    pan: Pan115Client,
+    cid: str,
+    tree: dict[str, list[Pan115Entry]],
+    note: DeliveryNote,
+    *,
+    existing_dir_entries: list[Pan115Entry] | None = None,
+) -> dict[str, list[Pan115Entry]]:
+    """单集剧集按 ``{剧名} - S{season:02d}E{episode:02d}{原扩展名}`` 重命名正片及同名字幕。
+
+    多版本自动追加 `` - v2`` / `` - v3`` 后缀防撞名；多视频合集包不做重命名。
+    """
+    if note.season is None or note.episode is None:
+        return tree
+    paths = folder_paths(tree, cid)
+    main_videos: list[tuple[str, Pan115Entry]] = []
+    for folder, entries in tree.items():
+        if is_aux_path(paths[folder]):
+            continue
+        for entry in videos(entries):
+            if not promo_word_in(entry.name):
+                main_videos.append((folder, entry))
+    if len(main_videos) != 1:
+        return tree
+
+    folder, video = main_videos[0]
+    folder_entries = tree.get(folder, [])
+    old_stem, dot, ext = video.name.rpartition(".")
+    if not dot or not old_stem:
+        return tree
+    ext_with_dot = f".{ext}"
+
+    show_title = _clean_episode_title(note.title, note.directory_name)
+    base_stem = f"{show_title} - S{note.season:02d}E{note.episode:02d}"
+    dest_by_name = {entry.name.casefold(): entry for entry in (existing_dir_entries or ()) if not entry.is_dir}
+    sibling_names = {entry.name.casefold() for entry in folder_entries if entry.id != video.id}
+
+    start_ver = note.revision if (note.revision is not None and note.revision > 1) else 1
+    chosen_stem = base_stem
+    for ver in range(start_ver, start_ver + 100):
+        stem = base_stem if ver == 1 else f"{base_stem} - v{ver}"
+        candidate = f"{stem}{ext_with_dot}"
+        existing = dest_by_name.get(candidate.casefold())
+        if existing is not None:
+            if _is_same_file(video, existing):
+                chosen_stem = stem
+                break
+            continue
+        if candidate.casefold() in sibling_names:
+            continue
+        chosen_stem = stem
+        break
+
+    rename_map: dict[str, str] = {}
+    new_video_name = f"{chosen_stem}{ext_with_dot}"
+    if new_video_name != video.name:
+        rename_map[video.id] = new_video_name
+
+    old_prefix = old_stem.casefold() + "."
+    used_names = {entry.name.casefold() for entry in folder_entries if entry.id != video.id}
+    used_names.add(new_video_name.casefold())
+    for entry in folder_entries:
+        if entry.is_dir or entry.id == video.id:
+            continue
+        lower = entry.name.casefold()
+        _, sub_dot, sub_ext = lower.rpartition(".")
+        if not sub_dot or f".{sub_ext}" not in _SUBTITLE_EXTS:
+            continue
+        if not lower.startswith(old_prefix):
+            continue
+        suffix = entry.name[len(old_stem):]
+        new_sub_name = f"{chosen_stem}{suffix}"
+        if new_sub_name == entry.name:
+            continue
+        if new_sub_name.casefold() in used_names:
+            continue
+        rename_map[entry.id] = new_sub_name
+        used_names.add(new_sub_name.casefold())
+
+    if not rename_map:
+        return tree
+    await pan.rename_files(rename_map)
+    return await list_tree(pan, cid)

@@ -35,6 +35,16 @@ class Settings(BaseModel):
     )
     scan_after_delivery: bool = Field(default=True, title="投递后自动扫描媒体库")
     scan_delay_seconds: int = Field(default=10, ge=0, le=600, title="扫描前等待秒数")
+    skip_if_in_library: bool = Field(
+        default=True,
+        title="库中已有该集时跳过投递",
+        description="投递剧集前查询目标媒体库是否已有同季同集；已存在则直接跳过并记录 already_in_library，不再离线下载。",
+    )
+    rename_to_episode_format: bool = Field(
+        default=True,
+        title="剧集单集规范重命名",
+        description="落盘带季/集号的单集剧集时，按「剧名 - SxxEyy.扩展名」重命名正片与同名外挂字幕；多版本自动追加 - v2 等后缀防撞名。",
+    )
     subscribe_events: list[str] = Field(
         default_factory=lambda: ["mikan-subscribe.deliver-requested"],
         title="订阅的跨插件投递事件",
@@ -83,6 +93,8 @@ class DeliveryNote(BaseModel):
     poster_url: HttpUrl | None = None
     directory_name: str = Field(min_length=1, max_length=180)
     season: int | None = Field(default=None, ge=0, le=99)
+    episode: int | None = Field(default=None, ge=1)
+    revision: int | None = Field(default=None, ge=1)
     library_id: int | None = Field(default=None, gt=0)
 
     @field_validator("link")
@@ -113,6 +125,8 @@ class DeliveryNote(BaseModel):
             raise ValueError("tmdb_id 和自由元数据 meta 只能使用其中一种")
         if self.season is not None and self.media_type == "movie":
             raise ValueError("电影类型不支持指定季号 season")
+        if self.episode is not None and self.media_type == "movie":
+            raise ValueError("电影类型不支持指定集号 episode")
         return self
 
 

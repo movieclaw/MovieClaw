@@ -25,7 +25,7 @@ SCAN = "library.scan.start"
     PLUGIN_ID,
     title="网盘投递",
     inject=(HOST_OPS, PLUGIN_JOBS, PLUGIN_ROUTES, DURABLE_EVENTS),
-    permissions=(SCAN, "library.list"),
+    permissions=(SCAN, "library.list", "library.items.list", "library.items.get"),
     config=Settings,
 )
 async def apply(ctx: Context) -> None:

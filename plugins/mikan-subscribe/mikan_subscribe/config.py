@@ -33,6 +33,15 @@ class Settings(BaseModel):
         ),
     )
 
+    same_episode_policy: Literal["first_only", "allow_alternatives"] = Field(
+        default="first_only",
+        title="同集多字幕组策略",
+        description=(
+            "first_only（默认）：同一集已由某字幕组投递后，不再重复投递其他字幕组版本（同字幕组修订版 v2 仍可升级）；"
+            "allow_alternatives：允许同一集的其他字幕组/不同种子继续投递（同 BTIH 仍幂等跳过）。"
+        ),
+    )
+
     cookie_115: SecretStr = Field(
         default=SecretStr(""),
         title="115 Cookie（兼容保留）",

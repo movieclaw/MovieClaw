@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.1.20
+
+- 修复定向扫库 `library.scan.start` 入参嵌套错误：改为 `{"library_id": ..., "body": {"cloud_paths": [...]}}`；降级全库扫描仅针对真实路径/范围 400 错误，不再吞掉 `INVALID_ARGUMENTS`。
+- 新增投递前库内查重（设置项 `skip_if_in_library`，默认开启；新增只读权限 `library.items.list` / `library.items.get`）：投递剧集前按 `tmdb_id` 或标题核对目标库是否已有同季同集，已有则直接跳过并返回 `already_in_library: true`，不再提交 115 离线下载。
+- 新增单集剧集规范重命名（设置项 `rename_to_episode_format`，默认开启）：`DeliveryNote` 新增可选 `episode` / `revision`，落盘时将单集正片及同名外挂字幕重命名为 `{剧名} - S{season:02d}E{episode:02d}{原扩展名}`，多版本自动追加 ` - v2` 等后缀防撞名。
+
 ## 0.1.19
 
 - 支持同名剧集目录合并追加：目标目录已存在同名文件夹时不再报 `DIRECTORY_CONFLICT`，在库外暂存完成后合并移入已有目录，保留既有 `tvshow.nfo` / `poster.jpg`；同名文件按 SHA1（无 SHA1 时按大小）幂等跳过，内容不同时报 `FILE_CONFLICT` 且不移动同批文件。

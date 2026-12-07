@@ -1,7 +1,7 @@
 [plugin]
 id = "pan-deliver"
 title = "网盘投递"
-version = "0.1.19"
+version = "0.1.20"
 entry = "pan_deliver_entry"
 runtime = "inline"
 sdk = "^1.0"
@@ -14,5 +14,5 @@ description = "将磁力或 ED2K 投递至 115，确认文件落地后写入电�
 "kernel/durable-events" = "^1.0"
 
 [permissions]
-operations = ["library.scan.start", "library.list"]
+operations = ["library.scan.start", "library.list", "library.items.list", "library.items.get"]
 network = true

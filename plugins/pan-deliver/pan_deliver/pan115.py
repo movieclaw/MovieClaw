@@ -1005,6 +1005,24 @@ class Pan115Client:
             raise _offline_failure(payload, "移动 115 条目失败")
         return len(ids)
 
+    async def rename_files(self, mapping: dict[str, str]) -> dict[str, str]:
+        """批量重命名 115 文件或目录（``POST /files/batch_rename``）。"""
+        cleaned: dict[str, str] = {}
+        data: dict[str, str] = {}
+        for fid, new_name in (mapping or {}).items():
+            fid_str = str(fid or "").strip()
+            clean = _clean_name(new_name)
+            if not fid_str or not clean:
+                continue
+            cleaned[fid_str] = clean
+            data[f"files_new_name[{fid_str}]"] = clean
+        if not data:
+            return {}
+        payload = await self._web_request("POST", "/files/batch_rename", data=data)
+        if payload.get("state") is not True:
+            raise _offline_failure(payload, "重命名 115 条目失败")
+        return cleaned
+
     async def recycle_files(self, fids) -> int:
         """逐个请求回收文件或空目录，返回成功条数，失败抛 Pan115Error。"""
         ids = [str(fid) for fid in fids or [] if str(fid or "").strip()]

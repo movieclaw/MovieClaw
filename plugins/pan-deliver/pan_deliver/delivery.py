@@ -2,7 +2,10 @@
 
 import asyncio
 import logging
+import re
 import time
+import unicodedata
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 from movieclaw_sdk.jobs import JobCancelled, JobContext, JobFailed, JobRetry
@@ -21,7 +24,9 @@ from .media_library import (
     merge_directories,
     place_into_season_dir,
     promo_word_in,
+    rename_episode_files,
     replace_sidecar,
+    season_dir_name,
     videos,
 )
 from .note import DeliveryNote, Settings, offline_identity
@@ -30,6 +35,9 @@ from .pan115 import Pan115Client, Pan115Error
 POLL_SECONDS = 15
 LANDING_TIMEOUT_SECONDS = 30 * 60
 STAGING_DIRECTORY = "_pan-deliver-staging"
+_SXXEYY_RE = re.compile(r"(?<![a-z0-9])s(\d{1,2})[\s._-]*e(\d{1,4})(?![a-z0-9])", re.I)
+_TRAILING_YEAR_RE = re.compile(r"\s*[\(\[（【]?\b(?:19|20)\d{2}\b[\)\]）】]?\s*$")
+_TITLE_NORM_RE = re.compile(r"[^\w\u4e00-\u9fff]+", re.UNICODE)
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +162,9 @@ def _detect_media_types(groups, paths) -> set[str]:
     }
 
 
-def _check_manual_type(requested: str, library: dict, *, season: int | None = None) -> None:
+def _check_manual_type(
+    requested: str, library: dict, *, season: int | None = None, episode: int | None = None
+) -> None:
     kind = library["kind"]
     if kind in ("movie", "tv") and requested not in ("auto", kind):
         raise JobFailed(
@@ -166,6 +176,94 @@ def _check_manual_type(requested: str, library: dict, *, season: int | None = No
             f"投递单指定季号 season={season}，但媒体库「{library['name']}」的刮削类型为 movie",
             code="MEDIA_TYPE_MISMATCH",
         )
+    if episode is not None and kind == "movie":
+        raise JobFailed(
+            f"投递单指定集号 episode={episode}，但媒体库「{library['name']}」的刮削类型为 movie",
+            code="MEDIA_TYPE_MISMATCH",
+        )
+
+
+def _norm_title_key(text: str) -> str:
+    raw = unicodedata.normalize("NFKC", str(text or "")).strip()
+    raw = _TRAILING_YEAR_RE.sub("", raw)
+    return _TITLE_NORM_RE.sub("", raw).casefold()
+
+
+def _resolve_target_season_episode(note: DeliveryNote) -> tuple[int | None, int | None]:
+    """解析目标 (season, episode)：优先用投递单显式字段，缺省时尝试从标题或磁力 dn 提取 SxxEyy。"""
+    if note.episode is not None:
+        return (note.season if note.season is not None else 1, note.episode)
+    candidates = [note.title]
+    if note.link.lower().startswith("magnet:?"):
+        for dn in parse_qs(urlsplit(note.link).query).get("dn", []):
+            candidates.append(unquote(dn))
+    for text in candidates:
+        match = _SXXEYY_RE.search(text or "")
+        if match:
+            season_num = note.season if note.season is not None else int(match.group(1))
+            return season_num, int(match.group(2))
+    return note.season, None
+
+
+async def _library_has_episode(
+    ops, *, library_id: int, note: DeliveryNote, season: int, episode: int
+) -> bool:
+    """检查目标媒体库是否已存在目标剧集的同季同集（按 tmdb_id 优先，其次标题匹配）。"""
+    try:
+        items = await ops.call("library.items.list", {"library_id": library_id})
+    except OpsError as exc:
+        logger.warning("读取目标媒体库 %s 条目失败，跳过入库前查重：%s", library_id, exc)
+        return False
+    if not isinstance(items, list):
+        return False
+
+    matched: dict | None = None
+    if note.tmdb_id is not None:
+        matched = next(
+            (it for it in items if isinstance(it, dict) and it.get("tmdb_id") == note.tmdb_id),
+            None,
+        )
+    if matched is None:
+        wanted_keys = {
+            key for key in (_norm_title_key(note.title), _norm_title_key(note.directory_name)) if key
+        }
+        for it in items:
+            if not isinstance(it, dict) or it.get("kind") != "tv":
+                continue
+            item_key = _norm_title_key(str(it.get("title") or ""))
+            if not item_key or item_key not in wanted_keys:
+                continue
+            if note.year and it.get("year") and int(it["year"]) != int(note.year):
+                continue
+            matched = it
+            break
+
+    if matched is None or not matched.get("media_item_id"):
+        return False
+
+    media_item_id = int(matched["media_item_id"])
+    try:
+        detail = await ops.call(
+            "library.items.get",
+            {"library_id": library_id, "media_item_id": media_item_id},
+        )
+    except OpsError as exc:
+        logger.warning("读取媒体条目 %s 详情失败，跳过入库前查重：%s", media_item_id, exc)
+        return False
+    if not isinstance(detail, dict):
+        return False
+
+    for row in detail.get("files") or []:
+        if not isinstance(row, dict):
+            continue
+        state = str(row.get("state") or "in_place")
+        if state != "in_place" or bool(row.get("missing")):
+            continue
+        s_num = row.get("season_number")
+        e_num = row.get("episode_number")
+        if s_num is not None and e_num is not None and int(s_num) == season and int(e_num) == episode:
+            return True
+    return False
 
 
 async def _publish(pan: Pan115Client, parent: str, name: str, wrapper: str, cid: str) -> str:
@@ -258,8 +356,50 @@ async def deliver(job: JobContext, data: dict, settings: Settings, ops) -> dict:
             library = None
             if override is not None:
                 library = _pick_library(libraries, parent, None, override)
-                _check_manual_type(note.media_type, library, season=note.season)
+                _check_manual_type(note.media_type, library, season=note.season, episode=note.episode)
             if not cid:
+                if settings.skip_if_in_library:
+                    check_season, check_episode = _resolve_target_season_episode(note)
+                    if check_season is not None and check_episode is not None:
+                        precheck_lib = library
+                        if precheck_lib is None:
+                            tv_libs = [lib for lib in libraries if lib["kind"] == "tv"]
+                            if tv_libs:
+                                max_depth = max(lib["mount_depth"] for lib in tv_libs)
+                                deepest = list(
+                                    {lib["id"]: lib for lib in tv_libs if lib["mount_depth"] == max_depth}.values()
+                                )
+                                if len(deepest) == 1:
+                                    precheck_lib = deepest[0]
+                        if precheck_lib is not None and precheck_lib["kind"] == "tv":
+                            if await _library_has_episode(
+                                ops,
+                                library_id=precheck_lib["id"],
+                                note=note,
+                                season=check_season,
+                                episode=check_episode,
+                            ):
+                                logger.info(
+                                    "目标库「%s」(#%s) 已有《%s》S%02dE%02d，跳过离线投递",
+                                    precheck_lib["name"],
+                                    precheck_lib["id"],
+                                    note.title,
+                                    check_season,
+                                    check_episode,
+                                )
+                                await progress(
+                                    "skipped",
+                                    already_in_library=True,
+                                    skipped_reason="already_in_library",
+                                    target_library_id=precheck_lib["id"],
+                                )
+                                return {
+                                    "directory_id": None,
+                                    "scan_triggered": False,
+                                    "title": note.title,
+                                    "already_in_library": True,
+                                    "skipped": True,
+                                }
                 existing_dest = await pan.find_entry(parent, note.directory_name)
                 if existing_dest is not None and not existing_dest.is_dir:
                     raise JobFailed("最终目录已有同名文件", code="DIRECTORY_CONFLICT")
@@ -320,7 +460,7 @@ async def deliver(job: JobContext, data: dict, settings: Settings, ops) -> dict:
                         raise JobFailed("同时发现电影和剧集，请拆成两条投递单", code="MEDIA_TYPE_MIXED")
                     inferred = next(iter(detected)) if len(detected) == 1 else note.media_type
                     library = _pick_library(libraries, parent, inferred, None)
-                    _check_manual_type(note.media_type, library, season=note.season)
+                    _check_manual_type(note.media_type, library, season=note.season, episode=note.episode)
                 media_type = library["kind"]
                 if media_type in ("movie", "tv") and detected != {media_type}:
                     logger.info(
@@ -333,12 +473,37 @@ async def deliver(job: JobContext, data: dict, settings: Settings, ops) -> dict:
                 existing_dest = await pan.find_entry(parent, note.directory_name)
                 if existing_dest is not None and not existing_dest.is_dir:
                     raise JobFailed("最终目录已有同名文件", code="DIRECTORY_CONFLICT")
-                existing_root_names: set[str] = set()
-                if existing_dest is not None and existing_dest.is_dir and existing_dest.id != cid:
-                    existing_root_names = {
-                        entry.name.casefold()
-                        for entry in await pan.list_dir(existing_dest.id, require_complete=True)
-                    }
+                existing_root_entries = (
+                    await pan.list_dir(existing_dest.id, require_complete=True)
+                    if existing_dest is not None and existing_dest.is_dir and existing_dest.id != cid
+                    else []
+                )
+                existing_root_names = {entry.name.casefold() for entry in existing_root_entries}
+
+                if (
+                    settings.rename_to_episode_format
+                    and media_type == "tv"
+                    and note.season is not None
+                    and note.episode is not None
+                ):
+                    existing_season_entries = existing_root_entries
+                    season_folder_name = season_dir_name(note.season).casefold()
+                    existing_season_dir = next(
+                        (
+                            entry for entry in existing_root_entries
+                            if entry.is_dir and entry.name.casefold() == season_folder_name
+                        ),
+                        None,
+                    )
+                    if existing_season_dir is not None:
+                        existing_season_entries = await pan.list_dir(
+                            existing_season_dir.id, require_complete=True
+                        )
+                    elif existing_dest is not None:
+                        existing_season_entries = []
+                    tree = await rename_episode_files(
+                        pan, cid, tree, note, existing_dir_entries=existing_season_entries
+                    )
 
                 need_poster = bool(note.poster_url) and not (
                     media_type == "tv" and "poster.jpg" in existing_root_names
@@ -430,12 +595,12 @@ async def deliver(job: JobContext, data: dict, settings: Settings, ops) -> dict:
             try:
                 await ops.call(
                     "library.scan.start",
-                    {"library_id": library_id, "cloud_paths": [scan_cloud_path]},
+                    {"library_id": library_id, "body": {"cloud_paths": [scan_cloud_path]}},
                 )
             except OpsError as exc:
                 if exc.status == 409:
                     raise JobRetry("媒体库忙，稍后重试扫描", delay_seconds=30, code="LIBRARY_BUSY") from None
-                if exc.status == 400:
+                if exc.status == 400 and exc.code != "INVALID_ARGUMENTS":
                     logger.warning(
                         "定向扫库路径 %s 不可用，降级为全库扫描（库 %s）：%s",
                         scan_cloud_path, library_id, exc,

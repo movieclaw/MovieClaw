@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -21,6 +22,12 @@ from .storage import MikanStore
 JOB_TYPE_DELIVER = "mikan-subscribe:deliver"
 JITTER_MIN_SECONDS = 1.0
 JITTER_MAX_SECONDS = 2.0
+_SUBGROUP_TAG_RE = re.compile(r"^\s*[\[\【]([^\]\】]{1,60})[\]\】]")
+
+
+def _extract_subgroup_tag(title: str) -> str:
+    match = _SUBGROUP_TAG_RE.match(str(title or ""))
+    return match.group(1).strip().casefold() if match else ""
 
 
 def evaluate_rss_items(
@@ -31,6 +38,7 @@ def evaluate_rss_items(
     season_episodes: dict[str, dict],
     seen_btihs: dict[str, dict],
     now: int | None = None,
+    same_episode_policy: str = "first_only",
 ) -> tuple[list[dict], list[dict]]:
     """纯函数评估 RSS 条目：返回 ``(to_deliver_list, skipped_list)``。
 
@@ -95,8 +103,17 @@ def evaluate_rss_items(
 
         parsed_candidates.append((target_ep, parsed.revision, item))
 
-    # 同批次同集号只取最高修订版（v2 盖掉 v1）
-    best_per_ep = pick_best_revisions(parsed_candidates)
+    # 同批次收敛：first_only 每集只取最高版本；allow_alternatives 允许不同字幕组同集各自保留最高版本
+    if same_episode_policy == "allow_alternatives":
+        best_by_ep_group: dict[tuple[int, str], tuple[int, int, RssItem]] = {}
+        for target_ep, rev, item in parsed_candidates:
+            key = (target_ep, _extract_subgroup_tag(item.title) or item.btih)
+            cur = best_by_ep_group.get(key)
+            if cur is None or rev > cur[1]:
+                best_by_ep_group[key] = (target_ep, rev, item)
+        best_per_ep = sorted(best_by_ep_group.values(), key=lambda x: (x[0], x[2].btih))
+    else:
+        best_per_ep = pick_best_revisions(parsed_candidates)
 
     to_deliver: list[dict] = []
     for target_ep, revision, payload in best_per_ep:
@@ -106,11 +123,28 @@ def evaluate_rss_items(
         existing = season_episodes.get(ep_key)
         replace_existing = False
         if existing and existing.get("status") == "delivered":
-            old_rev = int(existing.get("revision") or 1)
-            if revision > old_rev:
-                replace_existing = True
+            if same_episode_policy == "allow_alternatives":
+                # 不同字幕组/不同 BTIH 的替代版本放行（同 BTIH 已在上面 seen_btihs 拦截）
+                pass
             else:
-                continue
+                old_rev = int(existing.get("revision") or 1)
+                existing_tag = str(
+                    existing.get("subgroup_tag")
+                    or _extract_subgroup_tag(str(existing.get("raw_title") or ""))
+                )
+                incoming_tag = _extract_subgroup_tag(item.title)
+                same_group = bool(sub.subgroup_id) or (bool(existing_tag) and existing_tag == incoming_tag)
+                if revision > old_rev and same_group:
+                    replace_existing = True
+                else:
+                    skipped.append(
+                        {
+                            "item": item,
+                            "reason": f"E{target_ep:02d} 已投递（first_only 策略跳过其他版本）",
+                            "episode": target_ep,
+                        }
+                    )
+                    continue
 
         to_deliver.append(
             {
@@ -149,6 +183,8 @@ def build_deliver_request(
     library_id = sub.library_id if sub.library_id is not None else settings.resolve_library_id(sub.category)
     raw_poster = (sub.poster_url or "").strip()
     poster_url = raw_poster if raw_poster.startswith(("http://", "https://")) else None
+    ep_val = task.get("episode")
+    rev_val = task.get("revision")
     return DeliverRequestedEvent(
         link=str(task["magnet"]),
         title=sub.title,
@@ -159,6 +195,8 @@ def build_deliver_request(
         poster_url=poster_url,
         directory_name=sub.show_dir_name(),
         season=sub.season,
+        episode=int(ep_val) if ep_val is not None else None,
+        revision=int(rev_val) if rev_val is not None else None,
         library_id=library_id,
     )
 
@@ -238,6 +276,7 @@ async def poll_once(
             global_exclude=global_exclude,
             season_episodes=season_eps,
             seen_btihs=seen_btihs,
+            same_episode_policy=settings.same_episode_policy,
         )
         skipped_count += len(skipped)
 
@@ -258,6 +297,21 @@ async def poll_once(
                     continue
                 queued += 1
                 prev = seen_btihs.get(btih) or {}
+                subgroup_tag = _extract_subgroup_tag(task["raw_title"])
+                await mikan_store.mark_episode(
+                    sub,
+                    ep,
+                    {
+                        "episode": ep,
+                        "revision": task["revision"],
+                        "btih": btih,
+                        "raw_title": task["raw_title"],
+                        "subgroup_tag": subgroup_tag,
+                        "status": "delivered",
+                        "via": "pan-deliver",
+                        "delivered_at": now,
+                    },
+                )
                 await mikan_store.update_seen_btih(
                     sub.id,
                     btih,

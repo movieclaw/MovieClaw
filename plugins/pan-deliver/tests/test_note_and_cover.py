@@ -33,6 +33,9 @@ NOTE = {
     {"season": -1},
     {"season": 100},
     {"media_type": "movie", "season": 1},
+    {"episode": 0},
+    {"media_type": "movie", "episode": 1},
+    {"revision": 0},
     {"library_id": 0},
     {"unknown_extra_field": 1},
 ])
@@ -138,15 +141,21 @@ def test_default_scan_enabled_and_library_override_optional():
 
     defaults = Settings()
     assert defaults.scan_after_delivery and defaults.library_id is None
+    assert defaults.skip_if_in_library is True
+    assert defaults.rename_to_episode_format is True
     assert defaults.subscribe_events == ["mikan-subscribe.deliver-requested"]
     assert not Settings(scan_after_delivery=False, library_id=9).scan_after_delivery
     assert DeliveryNote.model_fields["media_type"].default == "auto"
     assert DeliveryNote.model_fields["season"].default is None
+    assert DeliveryNote.model_fields["episode"].default is None
+    assert DeliveryNote.model_fields["revision"].default is None
     assert DeliveryNote.model_fields["library_id"].default is None
 
-    note = DeliveryNote.model_validate(NOTE | {"media_type": "tv", "season": 0, "library_id": 12})
-    assert note.season == 0 and note.library_id == 12
+    note = DeliveryNote.model_validate(
+        NOTE | {"media_type": "tv", "season": 0, "episode": 3, "revision": 2, "library_id": 12}
+    )
+    assert note.season == 0 and note.episode == 3 and note.revision == 2 and note.library_id == 12
     event_payload = DeliveryEventPayload.model_validate(note.model_dump(mode="json"))
-    assert event_payload.season == 0 and event_payload.library_id == 12
+    assert event_payload.season == 0 and event_payload.episode == 3 and event_payload.library_id == 12
     with pytest.raises(ValidationError):
         Settings(subscribe_events=["invalid-no-dot"])

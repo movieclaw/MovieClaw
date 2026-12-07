@@ -1,6 +1,6 @@
-# 网盘投递（pan-deliver）0.1.19
+# 网盘投递（pan-deliver）0.1.20
 
-只面向 MovieClaw 的电影（`movie`）和电视剧（`tv`）库。接受管理员 HTTP 投递或跨插件持久事件提供的磁力／ED2K 链接与元数据，在 115 中准备媒体文件、同名 Kodi NFO 和可选海报（支持同名剧集目录合并追加与 `Season XX/` 分季整形），再请求宿主定向扫描目标媒体库。
+只面向 MovieClaw 的电影（`movie`）和电视剧（`tv`）库。接受管理员 HTTP 投递或跨插件持久事件提供的磁力／ED2K 链接与元数据，投递前可检查目标库是否已有该集，在 115 中完成单集规范重命名、同名剧集目录合并追加与 `Season XX/` 分季整形、写入侧车，再请求宿主定向扫描目标媒体库。
 
 ## 配置
 
@@ -11,6 +11,8 @@
 | `library_id` | 通常留空自动匹配；多个电影或电视剧库同样匹配时可指定覆盖 ID，单条投递单可按次覆盖。 |
 | `scan_after_delivery` | 成品发布后自动请求增量扫描，默认开启。 |
 | `scan_delay_seconds` | 成品目录进库后再等多久发起扫描，默认 10 秒。 |
+| `skip_if_in_library` | 投递剧集前检查目标媒体库是否已有同季同集，已有则跳过离线并返回 `already_in_library`，默认开启。 |
+| `rename_to_episode_format` | 单集剧集落盘按 `{剧名} - SxxEyy.扩展名` 重命名正片及同名字幕（多版本自动追加 ` - v2` 等后缀），默认开启。 |
 | `subscribe_events` | 持久订阅的跨插件事件名列表，默认 `["mikan-subscribe.deliver-requested"]`。 |
 
 暂存位置由插件 Cookie 对应的 115 账号推导，固定使用该账号根目录下的 `_pan-deliver-staging/`。发布目标仍由投递单或默认 CID 指定。升级时需批准新增的宿主只读权限 `library.list`，供 Job 在提交离线任务前检查宿主管理的 115 库范围。宿主纳管了 115 根目录或暂存根目录时，Job 会报错，避免提前暴露未整形的文件。请将暂存区及 `_pan-deliver-ads/` 留在库根之外。
@@ -40,8 +42,8 @@
 ```
 
 - `link`、`title`、`directory_name` 必填。磁力须带 BTIH，ED2K 使用 `ed2k://|file|文件名|大小|32 位十六进制 MD4|/`。`directory_name` 是目标单级子目录名：目标不存在时整体 atomically 移入；已存在同名目录时自动进入合并追加模式（保留已有 `tvshow.nfo` / `poster.jpg`，同名文件按 SHA1 或大小幂等跳过，内容不同时报 `FILE_CONFLICT` 拒绝）；目标为同名普通文件时仍报 `DIRECTORY_CONFLICT`。
-- `season` 可选（0–99），用于剧集按 `Season XX/` 子目录落点（种子已含季目录时不套娃）；`media_type="movie"` 或命中电影库时拒绝指定 `season`。
-- `library_id` 可选（正整数），按次覆盖插件默认 `library_id`（适合日番／国漫分库场景）；扫库时自动构造 `cloud_paths` 定向扫描目标剧集目录，不可用或返回 400 时降级全库扫描。
+- `season` 可选（0–99），用于剧集按 `Season XX/` 子目录落点（种子已含季目录时不套娃）；`episode` 可选（≥1）与 `revision` 可选（≥1），用于入库前查重与单集按 `{剧名} - SxxEyy.扩展名` 重命名（多版本自动追加 ` - v2` 等后缀）；`media_type="movie"` 或命中电影库时拒绝指定 `season` / `episode`。
+- `library_id` 可选（正整数），按次覆盖插件默认 `library_id`（适合日番／国漫分库场景）；扫库时自动构造 `{"library_id": ..., "body": {"cloud_paths": [...]}}` 定向扫描目标剧集目录，路径不可用返回 400 时降级全库扫描（`INVALID_ARGUMENTS` 不静默降级）。
 - 跨插件事件通道：依赖 `kernel/durable-events`，持久订阅 `subscribe_events` 中的事件（默认 `mikan-subscribe.deliver-requested`），载荷与 `DeliveryNote` 字段一致，与 HTTP 入口共用同一入队与按 `info_hash` 去重逻辑。
 - `media_type` 默认 `auto`，也可在单条投递单指定 `movie` 或 `tv`。季目录和分集文件名都参与判断，`Extras`、`Sample` 等辅助目录跳过。自动模式发现正片同时包含电影和剧集时要求拆单。目标库的刮削类型决定侧车格式。手填覆盖库时，文件结构和库类型不一致只记日志；投递单显式指定的电影或剧集类型与库类型冲突时会报错。
 - `year` 可选。自由元数据 `meta` 支持 `plot`、`original_title`、`premiered`、`runtime`（分钟）、`genres`、`tags`、`actors`、`studios`、`directors`。列表字段为字符串数组。可用正整数 `tmdb_id` 代替整个 `meta`，写入供宿主刮削的最小 NFO。两者均省略时写标题与已提供的年份。

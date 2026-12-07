@@ -148,6 +148,8 @@ class DeliverRequestedEvent(BaseModel):
     poster_url: str | None = None
     directory_name: str
     season: int | None = 1
+    episode: int | None = None
+    revision: int | None = None
     library_id: int | None = None
 
 

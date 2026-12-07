@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.1.4
+
+- 修复 `event` 模式下发布事件后未调用 `mark_episode` 导致 `season_episodes` 始终为空、`delivered_count` 恒为 0 及同集被多字幕组重复投递的 bug。
+- 新增设置项 `same_episode_policy`（默认 `first_only`，可选 `allow_alternatives`）：默认同一集已投递后跳过其他字幕组版本（同字幕组修订版 v2 仍允许升级；同 BTIH 始终幂等跳过）。
+- `mikan-subscribe.deliver-requested` 事件载荷补充 `episode` 与 `revision` 字段，供 `pan-deliver 0.1.20` 做库内查重与单集规范重命名。
+
 ## 0.1.3
 
 - 新增跨插件投递事件 `mikan-subscribe.deliver-requested`（载荷字段与 `pan-deliver 0.1.19` 的 `DeliveryNote` 完全对齐），默认 `delivery_mode = "event"`，发现新集后经宿主原生事件总线交由 `pan-deliver` 离线、合并落盘与定向扫库，零令牌且蜜柑侧无需 115 Cookie。

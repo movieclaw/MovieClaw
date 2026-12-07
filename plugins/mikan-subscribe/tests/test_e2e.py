@@ -824,5 +824,125 @@ async def test_event_handoff_mode_emits_pan_deliver_compatible_payload_without_c
         validated = DeliveryEventPayload.model_validate(evt.model_dump(mode="json"))
         assert validated.link == evt.link
         assert validated.season == evt.season
+        assert validated.episode == evt.episode
+        assert validated.revision == evt.revision
         assert validated.library_id == evt.library_id
         assert validated.target_directory_id == evt.target_directory_id
+
+    # event 模式下必须记录 mark_episode，delivered_count 与 season_episodes 立即增长
+    jp_eps = await mikan_store.get_season_episodes(jp_sub.id, 1)
+    assert jp_eps["01"]["status"] == "delivered"
+    summaries = {s.id: s for s in await mikan_store.list_summaries()}
+    assert summaries[jp_sub.id].delivered_count == 1
+    assert summaries[jp_sub.id].max_episode == 1
+    assert summaries[cn_sub.id].delivered_count == 1
+    assert summaries[cn_sub.id].max_episode == 3
+    assert jp_evt.episode == 1 and jp_evt.revision == 1
+    assert cn_evt.episode == 3 and cn_evt.revision == 1
+
+
+@pytest.mark.asyncio
+async def test_event_mode_marks_episode_and_enforces_same_episode_policy():
+    """event 模式：同集 E28 被三组字幕组发布时，first_only 仅投递一次并增长 delivered_count；allow_alternatives 允许其他组但同 BTIH 仍幂等跳过。"""
+    from mikan_subscribe.models import DeliverRequestedEvent
+
+    raw_store = FakePluginStore()
+    mikan_store = MikanStore(raw_store)
+    jobs = FakeJobsService()
+
+    # 全字幕组订阅（subgroup_id=""），模拟实测 E28 出现 3 个字幕组的场景
+    sub = Subscription(
+        id="sub_multi_group",
+        category="jp",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=4126",
+        title="葬送的芙莉莲",
+        year=2023,
+        tmdb_id=209867,
+        season=1,
+    )
+    await mikan_store.save_subscription(sub)
+
+    h_a1 = "a" * 40
+    h_b1 = "b" * 40
+    h_c1 = "c" * 40
+    h_b2 = "d" * 40
+    h_a2 = "e" * 40
+
+    feed_xml = {"body": _rss_xml([
+        ("[SubA] 葬送的芙莉莲 - 28 [1080p][简日]", h_a1),
+        ("[SubB] 葬送的芙莉莲 - 28 [1080p][简日]", h_b1),
+        ("[SubC] 葬送的芙莉莲 - 28 [1080p][简日]", h_c1),
+    ])}
+    emitted: list[DeliverRequestedEvent] = []
+
+    async def capture(evt: DeliverRequestedEvent) -> None:
+        emitted.append(evt)
+
+    settings_first = Settings(target_dir_cid_jp="1001", target_library_id_jp=10)
+    assert settings_first.same_episode_policy == "first_only"
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, text=feed_xml["body"]))
+    ) as rss_client:
+        # 第 1 轮：三组同时发 E28 → first_only 只投 1 次，且 mark_episode 生效
+        stat1 = await poll_once(
+            mikan_store, settings_first, jobs, rss_client, logging.getLogger("test-policy"),
+            jitter_fn=lambda: 0, emit_deliver_request=capture,
+        )
+        assert stat1["queued"] == 1
+        assert len(emitted) == 1
+        assert emitted[0].episode == 28 and emitted[0].revision == 1
+        assert h_a1 in emitted[0].link
+
+        eps = await mikan_store.get_season_episodes(sub.id, 1)
+        assert eps["28"]["status"] == "delivered"
+        assert eps["28"]["btih"] == h_a1
+        summaries = {s.id: s for s in await mikan_store.list_summaries()}
+        assert summaries[sub.id].delivered_count == 1
+        assert summaries[sub.id].max_episode == 28
+
+        # 第 2 轮：SubB 发了 28v2（不同字幕组），SubC 仍在 RSS → first_only 全部跳过
+        feed_xml["body"] = _rss_xml([
+            ("[SubA] 葬送的芙莉莲 - 28 [1080p][简日]", h_a1),
+            ("[SubB] 葬送的芙莉莲 - 28v2 [1080p][简日]", h_b2),
+            ("[SubC] 葬送的芙莉莲 - 28 [1080p][简日]", h_c1),
+        ])
+        stat2 = await poll_once(
+            mikan_store, settings_first, jobs, rss_client, logging.getLogger("test-policy"),
+            jitter_fn=lambda: 0, emit_deliver_request=capture,
+        )
+        assert stat2["queued"] == 0
+        assert len(emitted) == 1
+
+        # 第 3 轮：同一字幕组 SubA 发了 28v2 → first_only 允许同组修订版升级
+        feed_xml["body"] = _rss_xml([
+            ("[SubA] 葬送的芙莉莲 - 28v2 [1080p][简日]", h_a2),
+            ("[SubB] 葬送的芙莉莲 - 28v2 [1080p][简日]", h_b2),
+        ])
+        stat3 = await poll_once(
+            mikan_store, settings_first, jobs, rss_client, logging.getLogger("test-policy"),
+            jitter_fn=lambda: 0, emit_deliver_request=capture,
+        )
+        assert stat3["queued"] == 1
+        assert len(emitted) == 2
+        assert h_a2 in emitted[-1].link and emitted[-1].revision == 2
+
+        # 第 4 轮：切换 allow_alternatives → 允许不同字幕组新 BTIH（SubB 的 h_b2）投递
+        settings_alt = Settings(
+            target_dir_cid_jp="1001", target_library_id_jp=10, same_episode_policy="allow_alternatives",
+        )
+        stat4 = await poll_once(
+            mikan_store, settings_alt, jobs, rss_client, logging.getLogger("test-policy"),
+            jitter_fn=lambda: 0, emit_deliver_request=capture,
+        )
+        assert stat4["queued"] == 1
+        assert len(emitted) == 3
+        assert h_b2 in emitted[-1].link
+
+        # 第 5 轮：allow_alternatives 下相同 BTIH 仍然幂等跳过
+        stat5 = await poll_once(
+            mikan_store, settings_alt, jobs, rss_client, logging.getLogger("test-policy"),
+            jitter_fn=lambda: 0, emit_deliver_request=capture,
+        )
+        assert stat5["queued"] == 0
+        assert len(emitted) == 3

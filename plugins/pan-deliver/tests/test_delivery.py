@@ -183,6 +183,16 @@ class Fake115:
                 if self.move_response_lost:
                     raise httpx.ReadError("模拟目录已移动，但响应丢失", request=request)
             return httpx.Response(200, json={"state": True})
+        if path == "/files/batch_rename":
+            for key, value in body.items():
+                if key.startswith("files_new_name[") and key.endswith("]"):
+                    fid = key[len("files_new_name["):-1]
+                    for entries in self.tree.values():
+                        for item in entries:
+                            if item.get("fid") == fid or item.get("cid") == fid:
+                                item["n"] = value
+            self.events.append("rename")
+            return httpx.Response(200, json={"state": True})
         if path == "/rb/delete":
             fids = [value for key, value in sorted(body.items()) if key.startswith("fid[")]
             for fid in fids:
@@ -215,9 +225,22 @@ def library(library_id, kind, cid, *, display_path=None):
     return {"id": library_id, "name": f"库 {library_id}", "kind": kind, "cloud_folders": [folder]}
 
 
-async def setup(monkeypatch, fake, *, scan=True, override=5, cookie="UID=123_A; CID=c; SEID=s; KID=k", subscribe_events=None):
+async def setup(
+    monkeypatch,
+    fake,
+    *,
+    scan=True,
+    override=5,
+    cookie="UID=123_A; CID=c; SEID=s; KID=k",
+    subscribe_events=None,
+    skip_if_in_library=True,
+    rename_to_episode_format=True,
+):
+    from movieclaw_api.services.host_ops import _operation_index
+    from movieclaw_mcp.dispatch import build_request
+
     manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
-    assert manifest.plugin.version == "0.1.19"
+    assert manifest.plugin.version == "0.1.20"
     installed = packages.Installed(
         id=manifest.plugin.id, version=manifest.plugin.version, title=manifest.plugin.title,
         entry=manifest.plugin.entry, runtime=manifest.plugin.runtime,
@@ -226,6 +249,7 @@ async def setup(monkeypatch, fake, *, scan=True, override=5, cookie="UID=123_A; 
     entry = packages._inline(ROOT, installed)
     module = importlib.import_module("pan_deliver.delivery")
     assert entry.permissions == tuple(manifest.permissions.operations)
+    op_index = _operation_index()
     app = FastAPI()
     monkeypatch.setattr(plugin_routes, "host_router", APIRouter(prefix="/plugins"))
     routes = plugin_routes.PluginRoutes(app, None)
@@ -271,19 +295,34 @@ async def setup(monkeypatch, fake, *, scan=True, override=5, cookie="UID=123_A; 
     class Ops:
         busy = False
         scan_400_on_cloud_paths = False
+        scan_invalid_args_on_cloud_paths = False
         expected_sidecar = "旅程.nfo"
         scan_calls = None
 
         def __init__(self):
             self.scan_calls = []
+            self.library_items = {}
+            self.library_details = {}
 
         async def call(self, name, data):
+            # 用真实宿主 build_request 校验参数格式，防止再次出现顶层/body 错位
+            try:
+                build_request(op_index[name], data or {})
+            except ValueError as exc:
+                raise OpsError(400, "INVALID_ARGUMENTS", str(exc)) from exc
             if name == "library.list":
                 assert data == {"scope": "all"}
                 return fake.libraries if fake.libraries is not None else [library(5, "movie", fake.cloud_root)]
+            if name == "library.items.list":
+                return self.library_items.get(data["library_id"], [])
+            if name == "library.items.get":
+                return self.library_details.get((data["library_id"], data["media_item_id"]), {"files": []})
             assert name == "library.scan.start"
             self.scan_calls.append(dict(data))
-            if self.scan_400_on_cloud_paths and "cloud_paths" in data:
+            body = data.get("body") or {}
+            if self.scan_invalid_args_on_cloud_paths and "cloud_paths" in body:
+                raise OpsError(400, "INVALID_ARGUMENTS", "bad args")
+            if self.scan_400_on_cloud_paths and "cloud_paths" in body:
                 raise OpsError(400, "SCOPE_NOT_FOUND", "not found")
             fake.scan_ids.append(data["library_id"])
             fake.events.append("scan")
@@ -314,6 +353,8 @@ async def setup(monkeypatch, fake, *, scan=True, override=5, cookie="UID=123_A; 
     config = {
         "cookie_115": cookie, "default_directory_id": "10", "library_id": override,
         "scan_after_delivery": scan, "scan_delay_seconds": 3,
+        "skip_if_in_library": skip_if_in_library,
+        "rename_to_episode_format": rename_to_episode_format,
     }
     if subscribe_events is not None:
         config["subscribe_events"] = subscribe_events
@@ -809,7 +850,9 @@ async def test_merge_append_episode1_then_episode2_with_season(monkeypatch, db):
         season1 = next(e for e in fake.tree[show_cid] if e.get("n") == "Season 01")
         assert [e["n"] for e in fake.tree[season1["cid"]]] == ["[LoliHouse] 葬送的芙莉莲 - 01.mkv"]
         assert {"tvshow.nfo", "poster.jpg"} <= {e["n"] for e in fake.tree[show_cid]}
-        assert ops.scan_calls == [{"library_id": 10, "cloud_paths": ["/影视/番剧/日番/葬送的芙莉莲 (2023)"]}]
+        assert ops.scan_calls == [
+            {"library_id": 10, "body": {"cloud_paths": ["/影视/番剧/日番/葬送的芙莉莲 (2023)"]}}
+        ]
 
         # 第 2 集到来：复用已有剧集目录和 Season 01，不覆盖已有 tvshow.nfo/poster.jpg
         fake.polls = 0
@@ -837,7 +880,10 @@ async def test_merge_append_episode1_then_episode2_with_season(monkeypatch, db):
     assert not fake.uploads  # 不重复上传覆盖 tvshow.nfo / poster.jpg
     assert "poster_download" not in fake.events
     assert not fake.tree["50"]  # 暂存容器已清理
-    assert ops.scan_calls[-1] == {"library_id": 10, "cloud_paths": ["/影视/番剧/日番/葬送的芙莉莲 (2023)"]}
+    assert ops.scan_calls[-1] == {
+        "library_id": 10,
+        "body": {"cloud_paths": ["/影视/番剧/日番/葬送的芙莉莲 (2023)"]},
+    }
 
 
 @pytest.mark.parametrize(("existing_sha1", "incoming_sha1", "size"), [
@@ -959,9 +1005,9 @@ async def test_per_note_library_id_overrides_default_and_uses_cloud_paths_with_f
     with caplog.at_level("WARNING"):
         res = await handle(Job(), await queued_input(db))
     assert res["scan_triggered"]
-    # 先尝试带 cloud_paths 定向扫描，400 后降级为全库扫描（且都是 library_id=11）
+    # 先尝试带 body.cloud_paths 定向扫描，400 后降级为全库扫描（且都是 library_id=11）
     assert ops.scan_calls == [
-        {"library_id": 11, "cloud_paths": ["/影视/番剧/国漫/凡人修仙传"]},
+        {"library_id": 11, "body": {"cloud_paths": ["/影视/番剧/国漫/凡人修仙传"]}},
         {"library_id": 11},
     ]
     assert "降级为全库扫描" in caplog.text
@@ -1019,7 +1065,9 @@ async def test_durable_event_channel_enqueues_and_delivers_end_to_end(monkeypatc
 
     res = await handle(Job(), rows[0].input_data)
     assert res["scan_triggered"]
-    assert ops.scan_calls == [{"library_id": 10, "cloud_paths": ["/影视/番剧/日番/迷宫饭 (2024)"]}]
+    assert ops.scan_calls == [
+        {"library_id": 10, "body": {"cloud_paths": ["/影视/番剧/日番/迷宫饭 (2024)"]}}
+    ]
     season1 = next(e for e in fake.tree[res["directory_id"]] if e.get("n") == "Season 01")
     assert [e["n"] for e in fake.tree[season1["cid"]]] == ["[LoliHouse] 迷宫饭 - 01.mkv"]
 
@@ -1040,9 +1088,10 @@ async def test_real_durable_events_outbox_delivers_from_mikan_event_to_pan_deliv
     # 校验两个插件清单均符合宿主 Manifest 契约与事件声明规则
     pan_manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
     mikan_manifest = packages.Manifest.model_validate(tomllib.loads((mikan_root / "movieclaw-plugin.toml").read_text()))
-    assert pan_manifest.plugin.version == "0.1.19"
+    assert pan_manifest.plugin.version == "0.1.20"
     assert "kernel/durable-events" in pan_manifest.requires
-    assert mikan_manifest.plugin.version == "0.1.3"
+    assert {"library.items.list", "library.items.get"} <= set(pan_manifest.permissions.operations)
+    assert mikan_manifest.plugin.version == "0.1.4"
     mikan_events, _, _ = mikan_manifest.declarations()
     assert "mikan-subscribe.deliver-requested" in mikan_events
 
@@ -1126,3 +1175,186 @@ async def test_real_durable_events_outbox_delivers_from_mikan_event_to_pan_deliv
         await unsub()
         await store.close()
         await database.dispose()
+
+
+async def test_scan_invalid_arguments_does_not_silently_fallback(monkeypatch, db):
+    """定向扫库遇到 INVALID_ARGUMENTS（参数错位）时必须报错，不静默降级全库扫描。"""
+    fake = Fake115()
+    fake.libraries = [library(10, "tv", "10", display_path="/影视/番剧/日番")]
+    fake.landing = {"20": [fake.file("321", "ep01.mkv", size=9000)]}
+    client, handle, ops = await setup(monkeypatch, fake, override=10)
+    ops.expected_sidecar = "tvshow.nfo"
+    ops.scan_invalid_args_on_cloud_paths = True
+
+    note = NOTE | {"media_type": "tv", "directory_name": "测试番剧", "season": 1}
+    async with client:
+        assert (await client.post(URL, json=note)).status_code == 202
+    with pytest.raises(JobFailed) as error:
+        await handle(Job(), await queued_input(db))
+    assert error.value.code == "SCAN_FAILED"
+    assert ops.scan_calls == [
+        {"library_id": 10, "body": {"cloud_paths": ["/影视/番剧/日番/测试番剧"]}},
+    ]
+
+
+@pytest.mark.parametrize(("match_by", "missing", "skip_enabled", "expect_skip"), [
+    ("tmdb", False, True, True),
+    ("title", False, True, True),
+    ("tmdb", True, True, False),    # 库里标记缺失的文件不应跳过，需要补下
+    ("tmdb", False, False, False),  # 关闭 skip_if_in_library 时照常下载
+])
+async def test_skip_if_in_library_before_offline(
+    monkeypatch, db, match_by, missing, skip_enabled, expect_skip,
+):
+    """投递前查目标库已有同季同集（按 tmdb_id 或标题）：命中直接跳过并记 already_in_library，不提交 115 离线。"""
+    fake = Fake115()
+    fake.libraries = [library(11, "tv", "11", display_path="/影视/番剧/国漫")]
+    fake.ancestors["11"] = ["0", "11"]
+    fake.landing = {"20": [fake.file("321", "[国漫组] 凡人修仙传 - 176.mp4", size=9000)]}
+    client, handle, ops = await setup(
+        monkeypatch, fake, override=11, skip_if_in_library=skip_enabled,
+    )
+    ops.expected_sidecar = "tvshow.nfo"
+    ops.library_items[11] = [
+        {
+            "media_item_id": 88,
+            "kind": "tv",
+            "title": "凡人修仙传",
+            "year": 2020,
+            "tmdb_id": 106436 if match_by == "tmdb" else None,
+        }
+    ]
+    ops.library_details[(11, 88)] = {
+        "media_item_id": 88,
+        "files": [
+            {
+                "state": "in_place",
+                "missing": missing,
+                "season_number": 1,
+                "episode_number": 176,
+            }
+        ],
+    }
+
+    note = {
+        "link": MAGNET,
+        "title": "凡人修仙传",
+        "media_type": "tv",
+        "year": 2020,
+        "tmdb_id": 106436 if match_by == "tmdb" else None,
+        "target_directory_id": "11",
+        "directory_name": "凡人修仙传 (2020)",
+        "season": 1,
+        "episode": 176,
+        "library_id": 11,
+    }
+    async with client:
+        assert (await client.post(URL, json=note)).status_code == 202
+    job = Job()
+    res = await handle(job, await queued_input(db))
+    if expect_skip:
+        assert res["already_in_library"] is True
+        assert res["skipped"] is True
+        assert res["scan_triggered"] is False
+        assert res["directory_id"] is None
+        assert job.progress["details"]["already_in_library"] is True
+        # 未触发任何 115 离线下载或暂存目录创建
+        assert "submit" not in fake.events
+        assert not fake.tree["50"]
+    else:
+        assert res.get("already_in_library") is not True
+        assert res["scan_triggered"] is True
+        assert "submit" in fake.events
+
+
+async def test_rename_to_episode_format_and_multi_version_suffix(monkeypatch, db):
+    """落盘按「剧名 - SxxEyy.ext」重命名正片与外挂字幕；多版本自动加 - v2 防撞名；关闭开关保留原名。"""
+    fake = Fake115()
+    fake.libraries = [library(11, "tv", "11", display_path="/影视/番剧/国漫")]
+    fake.ancestors["11"] = ["0", "11"]
+    fake.expected_add_dir_id = None
+    btih1 = "3" * 40
+    btih2 = "4" * 40
+    fake.task_info_hash = btih1
+    fake.landing = {
+        "*": [
+            fake.file("321", "[UHA-Wing][凡人修仙传][176][1080p].mp4", size=9000, sha1="AAA1"),
+            fake.file("322", "[UHA-Wing][凡人修仙传][176][1080p].sc.ass", size=200, sha1="SUB1"),
+        ]
+    }
+    client, handle, ops = await setup(
+        monkeypatch, fake, override=11, skip_if_in_library=False, rename_to_episode_format=True,
+    )
+    ops.expected_sidecar = "tvshow.nfo"
+
+    ep_note_v1 = {
+        "link": f"magnet:?xt=urn:btih:{btih1}",
+        "title": "凡人修仙传",
+        "media_type": "tv",
+        "year": 2020,
+        "tmdb_id": 106436,
+        "target_directory_id": "11",
+        "directory_name": "凡人修仙传 (2020)",
+        "season": 1,
+        "episode": 176,
+        "library_id": 11,
+    }
+    ep_note_v2 = ep_note_v1 | {"link": f"magnet:?xt=urn:btih:{btih2}", "revision": 2}
+
+    async with client:
+        assert (await client.post(URL, json=ep_note_v1)).status_code == 202
+        async with db.session() as session:
+            rows = (await session.execute(select(JobRow).order_by(JobRow.created_at))).scalars().all()
+            data1 = rows[-1].input_data
+        res1 = await handle(Job(), data1)
+        show_cid = res1["directory_id"]
+        season1 = next(e for e in fake.tree[show_cid] if e.get("n") == "Season 01")
+        assert {e["n"] for e in fake.tree[season1["cid"]]} == {
+            "凡人修仙传 - S01E176.mp4",
+            "凡人修仙传 - S01E176.sc.ass",
+        }
+        assert "rename" in fake.events
+
+        # 同一集第二个版本（不同内容）落入同一 Season 01，自动追加 - v2 防撞名
+        fake.polls = 0
+        fake.task_info_hash = btih2
+        fake.events.clear()
+        ops.expected_sidecar = None
+        fake.landing = {
+            "*": [
+                fake.file("323", "[SubB][凡人修仙传][176v2][1080p].mp4", size=9500, sha1="BBB2"),
+            ]
+        }
+        assert (await client.post(URL, json=ep_note_v2)).status_code == 202
+    async with db.session() as session:
+        rows = (await session.execute(select(JobRow).order_by(JobRow.created_at))).scalars().all()
+        data2 = rows[-1].input_data
+    job2 = Job()
+    job2.job_id = "job-2"
+    res2 = await handle(job2, data2)
+    assert res2["directory_id"] == show_cid
+    assert {e["n"] for e in fake.tree[season1["cid"]]} == {
+        "凡人修仙传 - S01E176.mp4",
+        "凡人修仙传 - S01E176.sc.ass",
+        "凡人修仙传 - S01E176 - v2.mp4",
+    }
+
+    # 关闭 rename_to_episode_format 时保留原始字幕组文件名
+    fake_off = Fake115()
+    fake_off.libraries = [library(11, "tv", "11", display_path="/影视/番剧/国漫")]
+    fake_off.ancestors["11"] = ["0", "11"]
+    fake_off.task_info_hash = btih1
+    fake_off.landing = {"20": [fake_off.file("401", "[RawGroup] 凡人修仙传 - 177.mp4", size=9000)]}
+    client_off, handle_off, ops_off = await setup(
+        monkeypatch, fake_off, override=11, rename_to_episode_format=False,
+    )
+    ops_off.expected_sidecar = "tvshow.nfo"
+    async with client_off:
+        assert (await client_off.post(URL, json=ep_note_v1 | {"episode": 177, "directory_name": "原名番剧"})).status_code == 202
+    async with db.session() as session:
+        rows = (await session.execute(select(JobRow).order_by(JobRow.created_at))).scalars().all()
+        data_off = rows[-1].input_data
+    res_off = await handle_off(Job(), data_off)
+    s1_off = next(e for e in fake_off.tree[res_off["directory_id"]] if e.get("n") == "Season 01")
+    assert [e["n"] for e in fake_off.tree[s1_off["cid"]]] == ["[RawGroup] 凡人修仙传 - 177.mp4"]
+    assert "rename" not in fake_off.events
