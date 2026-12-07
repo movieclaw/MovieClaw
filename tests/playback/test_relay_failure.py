@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import socket
 import threading
 import time
@@ -40,7 +41,7 @@ def _free_port() -> int:
 class _Origin:
     """只回一种状态码的小服务；``body`` 照给，用来验证长度对不上时不会 500。"""
 
-    def __init__(self, status: int, body: bytes = b"") -> None:
+    def __init__(self, status: int, body: bytes = b"", *, body_delay: float = 0) -> None:
         self.hits: list[str | None] = []
         origin = self
 
@@ -53,7 +54,9 @@ class _Origin:
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Content-Type", "video/mp4")
+                self.send_header("Set-Cookie", "relay_session=upstream; Path=/")
                 self.end_headers()
+                time.sleep(body_delay)
                 with suppress(ConnectionError):
                     self.wfile.write(body)
 
@@ -88,7 +91,7 @@ def server() -> Iterator[str]:
 
     app = FastAPI(lifespan=lifespan)
 
-    @app.get("/relay")
+    @app.api_route("/relay", methods=["GET", "HEAD"])
     async def relay() -> RemoteRelayResponse:
         return RemoteRelayResponse(_TARGET["url"])
 
@@ -187,8 +190,9 @@ def test_115_concurrent_403_becomes_503():
             403, headers={"content-length": "19"}, request=httpx.Request("GET", host)
         )
         assert streaming._mapped_status(upstream) == 503
-    other = httpx.Response(403, request=httpx.Request("GET", "https://example.com/file/abc"))
-    assert streaming._mapped_status(other) == 403
+    for host in ("example.com", "not115.com", "115.com.example.com"):
+        other = httpx.Response(403, request=httpx.Request("GET", f"https://{host}/file/abc"))
+        assert streaming._mapped_status(other) == 403
     # 只有 403 才算「一时」：404 是明确没有这条文件，原样给播放器
     missing = httpx.Response(
         404, request=httpx.Request("GET", "https://cdnfhnfile.115cdn.net/file/x")
@@ -198,20 +202,26 @@ def test_115_concurrent_403_becomes_503():
 
 @pytest.mark.asyncio
 async def test_relay_client_is_shared_per_loop_and_closed_on_shutdown():
+    origin = _Origin(200)
     client = streaming.relay_client()
-    assert client is streaming.relay_client()
-    assert not client.is_closed
-    # 上游的 Set-Cookie 不进共享客户端（免得串到别的播放器的请求上）
-    assert len(client.cookies.jar) == 0
-    await streaming.aclose_relay_clients()
+    try:
+        assert client is streaming.relay_client()
+        assert not client.is_closed
+        response = await client.get(origin.base)
+        assert response.headers["set-cookie"] == "relay_session=upstream; Path=/"
+        assert len(client.cookies.jar) == 0
+    finally:
+        await streaming.aclose_relay_clients()
+        await asyncio.to_thread(origin.close)
     assert client.is_closed
 
 
 def test_relay_timeout_is_split_into_segments():
-    timeout = streaming.redirect_timeout()
+    from movieclaw_playback import credential_redirects
+
+    timeout = credential_redirects.redirect_timeout()
     assert timeout.connect == 10.0
     assert timeout.read == 15.0
-    from movieclaw_playback import credential_redirects
 
     assert credential_redirects._REDIRECT_TIMEOUT == 20.0
 
@@ -245,3 +255,107 @@ def test_asgi_level_503_shape():
     assert status == 503
     assert headers["retry-after"] == "2"
     assert int(headers["content-length"]) == len(body) > 0
+
+
+def test_head_115_403_returns_503_without_body_or_length(server, monkeypatch, caplog):
+    async def forbidden(_request):
+        return httpx.Response(403, content=b"denied")
+
+    monkeypatch.setattr(
+        streaming,
+        "_make_relay_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(forbidden)),
+    )
+    caplog.set_level(logging.INFO, logger=streaming.logger.name)
+    caplog.set_level(logging.INFO, logger="httpx")
+    _TARGET["url"] = (
+        "https://private-user:private-pass@cdn.115.com/video?sign=private-sign&k=abc&t=123"
+    )
+    response = httpx.head(f"{server}/relay", trust_env=False)
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "2"
+    assert "content-length" not in response.headers
+    assert response.content == b""
+    assert "cdn.115.com" in caplog.text
+    assert all(
+        secret not in caplog.text
+        for secret in ("private-user", "private-pass", "sign=", "k=abc", "t=123")
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disconnect_on_attempt", [0, 1, 2])
+async def test_disconnected_relay_does_not_open_or_send_again(monkeypatch, disconnect_on_attempt):
+    disconnected = asyncio.Event()
+    if disconnect_on_attempt == 0:
+        disconnected.set()
+    messages = []
+    calls = 0
+
+    async def fail(_client, _url, _headers, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == disconnect_on_attempt:
+            disconnected.set()
+            await asyncio.sleep(0)
+        raise httpx.ConnectError("upstream error")
+
+    async def receive():
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        messages.append(message)
+
+    monkeypatch.setattr(streaming, "open_followed_stream", fail)
+    try:
+        await RemoteRelayResponse("http://127.0.0.1/video")(
+            {"type": "http", "method": "GET"}, receive, send
+        )
+        assert calls == disconnect_on_attempt
+        assert messages == []
+    finally:
+        await streaming.aclose_relay_clients()
+
+
+@pytest.mark.asyncio
+async def test_redirect_probe_retries_on_new_pool_without_negative_cache(monkeypatch, caplog):
+    link = streaming.StrmLink("http://127.0.0.1/video?sign=private-sign")
+    target = "https://cdn.115.com/video?sign=new-sign"
+    clients = []
+
+    async def follow(client, _link, _agent):
+        clients.append(client)
+        if len(clients) <= 2:
+            raise httpx.ReadError(link.url)
+        return target
+
+    monkeypatch.setattr(streaming, "_follow_to_reachable", follow)
+    caplog.set_level(logging.INFO, logger=streaming.logger.name)
+    try:
+        assert await streaming.strm_redirect_target(link, None) is None
+        assert clients[0] is streaming.relay_client()
+        assert clients[1] is not clients[0] and clients[1].is_closed
+        assert await streaming.strm_redirect_target(link, None) == target
+        assert await streaming.strm_redirect_target(link, None) == target
+        assert clients == [clients[0], clients[1], clients[0]]
+        assert "ReadError" in caplog.text
+        assert "sign=" not in caplog.text
+    finally:
+        streaming._redirect_cache.pop((link.url, None), None)
+        await streaming.aclose_relay_clients()
+
+
+def test_body_can_arrive_after_opening_read_timeout(server, monkeypatch):
+    from movieclaw_playback import credential_redirects
+
+    monkeypatch.setattr(credential_redirects, "REDIRECT_READ_TIMEOUT", 0.2)
+    # 没有 Content-Range 的 206 无法续传，直接走 watch=False 的正文读取。
+    origin = _Origin(206, b"slow body", body_delay=0.4)
+    try:
+        response = _fetch(server, f"{origin.base}/video")
+        assert response.status_code == 206
+        assert response.content == b"slow body"
+        assert len(origin.hits) == 1
+    finally:
+        origin.close()

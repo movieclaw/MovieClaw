@@ -9,7 +9,9 @@ httpx 自己跟跳转只会剥掉 ``Authorization`` / ``Cookie``，认不出插�
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 
 import httpx
 
@@ -40,6 +42,38 @@ def redirect_timeout() -> httpx.Timeout:
         write=REDIRECT_CONNECT_TIMEOUT,
         pool=REDIRECT_CONNECT_TIMEOUT,
     )
+
+
+_opening_media = ContextVar("opening_media", default=False)
+
+
+class _MediaRequestLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if _opening_media.get() and isinstance(record.args, tuple):
+            record.args = tuple(
+                arg.host if isinstance(arg, httpx.URL) else arg for arg in record.args
+            )
+        return True
+
+
+# httpx logs requests itself. Limit URL redaction here to media opens, including every redirect hop.
+_httpx_log = logging.getLogger("httpx")
+_httpx_log.addFilter(_MediaRequestLogFilter())
+
+
+async def open_media_stream(
+    client: httpx.AsyncClient, url: httpx.URL, headers: Mapping[str, str]
+) -> httpx.Response:
+    timeout = redirect_timeout().as_dict()
+    request = client.build_request("GET", url, headers=headers, extensions={"timeout": timeout})
+    token = _opening_media.set(True)
+    try:
+        response = await client.send(request, stream=True, follow_redirects=False)
+    finally:
+        _opening_media.reset(token)
+    # httpcore uses the same timeout dict when it reads the response body.
+    timeout["read"] = client.timeout.read
+    return response
 
 
 def bind_ffmpeg_relay(resolve: Callable[[str, dict[str, str]], str]) -> None:
@@ -144,11 +178,7 @@ async def _open_followed_stream(
     current = httpx.URL(url)
     sent = dict(headers)
     for _ in range(MAX_HOPS):
-        response = await client.send(
-            client.build_request("GET", current, headers=sent),
-            stream=True,
-            follow_redirects=False,
-        )
+        response = await open_media_stream(client, current, sent)
         if not response.is_redirect:
             return response
         nxt = next_http_url(current, response.headers.get("location"))

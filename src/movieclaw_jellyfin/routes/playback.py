@@ -137,6 +137,7 @@ from movieclaw_playback.streaming import (
     is_strm,
     local_strm_container,
     register_device_stream,
+    relay_open_deadline,
     resolve_strm,
     strm_redirect_target,
     unregister_device_stream,
@@ -727,7 +728,10 @@ async def video_stream(
         if source is None:
             raise not_found()
         if isinstance(source, StrmLink):
-            target = await strm_redirect_target(source, request.headers.get("user-agent"))
+            deadline = relay_open_deadline()
+            target = await strm_redirect_target(
+                source, request.headers.get("user-agent"), deadline=deadline
+            )
             if target is None:
                 # 内网 / 回环 / 容器服务名、跟跳转也落不到外面的直链，或要带请求头的直链：
                 # 播放器自己取不了，服务端按 Range 原样转发
@@ -738,6 +742,7 @@ async def video_stream(
                     source.url,
                     range_header=request.headers.get("range"),
                     upstream_headers=source.headers,
+                    open_deadline=deadline,
                     session_stopped=session_stopped,
                     byte_sink=byte_sink,
                     on_close=on_close,
@@ -939,13 +944,17 @@ async def download_item(
         if source is None:
             raise not_found()
         if isinstance(source, StrmLink):
-            target = await strm_redirect_target(source, request.headers.get("user-agent"))
+            deadline = relay_open_deadline()
+            target = await strm_redirect_target(
+                source, request.headers.get("user-agent"), deadline=deadline
+            )
             if target is None:
                 # 播放器取不了的直链：与取流同样由服务端转发
                 return RemoteRelayResponse(
                     source.url,
                     range_header=request.headers.get("range"),
                     upstream_headers=source.headers,
+                    open_deadline=deadline,
                 )
             return RedirectResponse(target, status_code=302)
         # 指向挂载目录里的文件：插件给了网盘直链就 302 过去，否则按本地文件下载
