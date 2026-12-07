@@ -259,7 +259,8 @@
 | `cookie_115` | `SecretStr` | `""` | 115 网盘 Cookie（含 `UID`/`CID`/`SEID`/`KID`） |
 | `target_directory_id` | `str` | `""` | 番剧存放的 115 目录 CID（须属于某个剧集库） |
 | `library_id` | `int \| None` | `null` | 目标剧集库 ID（留空自动按目录匹配，仅多库冲突时需填） |
-| `mikan_domain` | `Literal["mikanani.me", "mikanime.tv"]` | `"mikanani.me"` | 蜜柑计划域名（国内访问受限时可切换备用域名） |
+| `mikan_domain` | `Literal["mikanime.tv", "mikanani.me"]` | `"mikanime.tv"` | 蜜柑计划域名（默认镜像开箱可用；主站不可达时自动回退镜像） |
+| `bgm_api_base` | `str` | `"https://api.bgm.tv"` | Bangumi API 地址（可填自建反代；留空跳过 Bangumi，超时 8s 快速降级走宿主 TMDB） |
 | `default_exclude` | `str`（多行） | `720p\nCHT\nBIG5\n繁日\n繁体\n合集` | 全局默认排除关键词，每行一个 |
 | `proxy` | `str` | `""` | 访问蜜柑/Bangumi 用的代理地址（留空走宿主默认网络出口） |
 

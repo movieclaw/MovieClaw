@@ -18,6 +18,9 @@ from .config import Settings
 from .delivery import deliver_episode
 from .engine import JOB_TYPE_DELIVER, poll_once
 from .mikan import (
+    RSS_CONNECT_TIMEOUT_SECONDS,
+    RSS_TIMEOUT_SECONDS,
+    extract_titles_from_rss,
     fetch_bangumi_subject,
     fetch_mikan_bangumi,
     fetch_rss,
@@ -50,12 +53,13 @@ DELIVERY_FAILED = plugin_event(
 )
 
 
-def _http_client(settings: Settings, *, timeout: float = 25.0) -> httpx.AsyncClient:
+def _http_client(settings: Settings, *, timeout: float = RSS_TIMEOUT_SECONDS) -> httpx.AsyncClient:
     proxy = (settings.proxy or "").strip()
+    httpx_timeout = httpx.Timeout(timeout, connect=min(timeout, RSS_CONNECT_TIMEOUT_SECONDS))
     if proxy:
-        return httpx.AsyncClient(proxy=proxy, timeout=timeout, follow_redirects=True, trust_env=False)
+        return httpx.AsyncClient(proxy=proxy, timeout=httpx_timeout, follow_redirects=True, trust_env=False)
     return httpx.AsyncClient(
-        transport=net.http_transport(PLUGIN_ID), timeout=timeout, follow_redirects=True, trust_env=False
+        transport=net.http_transport(PLUGIN_ID), timeout=httpx_timeout, follow_redirects=True, trust_env=False
     )
 
 
@@ -315,15 +319,31 @@ async def apply(ctx: Context) -> None:
             async with _http_client(settings) as client:
                 info = await fetch_mikan_bangumi(client, bangumi_id, settings.mikan_domain)
                 bgm_info = (
-                    await fetch_bangumi_subject(client, int(info["bgm_id"]))
+                    await fetch_bangumi_subject(
+                        client,
+                        int(info["bgm_id"]),
+                        api_base=settings.bgm_api_base,
+                    )
                     if info.get("bgm_id")
                     else None
                 )
+                rss_titles: list[str] = []
+                if bgm_info is None and info.get("all_rss_url"):
+                    try:
+                        rss_items, _, _, _ = await fetch_rss(client, info["all_rss_url"])
+                        rss_titles = extract_titles_from_rss(rss_items or [])
+                    except Exception:  # noqa: BLE001
+                        pass
         except httpx.HTTPError as exc:
             ctx.logger.warning("读取蜜柑番剧 %s 失败：%s", bangumi_id, exc)
             raise HTTPException(status_code=502, detail="读取蜜柑番剧详情失败") from None
 
-        tmdb = await resolve_tmdb_metadata(ops, mikan_title=info.get("title") or "", bgm_info=bgm_info)
+        tmdb = await resolve_tmdb_metadata(
+            ops,
+            mikan_title=info.get("title") or "",
+            bgm_info=bgm_info,
+            rss_titles=rss_titles,
+        )
         if not tmdb.get("poster_url") and info.get("poster_url"):
             tmdb["poster_url"] = info["poster_url"]
         return {
@@ -344,23 +364,29 @@ async def apply(ctx: Context) -> None:
         try:
             async with _http_client(settings) as client:
                 items, _, _, _ = await fetch_rss(client, rss_url)
-                if bid and not body.title.strip():
-                    try:
-                        mikan_info = await fetch_mikan_bangumi(client, bid, settings.mikan_domain)
-                        bgm_info = (
-                            await fetch_bangumi_subject(client, int(mikan_info["bgm_id"]))
-                            if mikan_info.get("bgm_id")
-                            else None
-                        )
+                if not body.title.strip():
+                    bgm_info = None
+                    if bid:
+                        try:
+                            mikan_info = await fetch_mikan_bangumi(client, bid, settings.mikan_domain)
+                            if mikan_info.get("bgm_id"):
+                                bgm_info = await fetch_bangumi_subject(
+                                    client,
+                                    int(mikan_info["bgm_id"]),
+                                    api_base=settings.bgm_api_base,
+                                )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    rss_titles = extract_titles_from_rss(items or [])
+                    if (mikan_info and mikan_info.get("title")) or bgm_info or rss_titles:
                         suggested = await resolve_tmdb_metadata(
                             ops,
-                            mikan_title=mikan_info.get("title") or "",
+                            mikan_title=(mikan_info or {}).get("title") or "",
                             bgm_info=bgm_info,
+                            rss_titles=rss_titles,
                         )
-                        if not suggested.get("poster_url") and mikan_info.get("poster_url"):
+                        if not suggested.get("poster_url") and (mikan_info or {}).get("poster_url"):
                             suggested["poster_url"] = mikan_info["poster_url"]
-                    except Exception:  # noqa: BLE001
-                        pass
         except httpx.HTTPError as exc:
             ctx.logger.warning("预览拉取 RSS 失败：%s", exc)
             raise HTTPException(status_code=502, detail="拉取 RSS 失败，请检查地址与网络") from None

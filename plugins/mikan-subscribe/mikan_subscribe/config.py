@@ -1,4 +1,4 @@
-"""蜜柑追番插件设置（严格克制为 7 项）。"""
+"""蜜柑追番插件设置（克制精简）。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, SecretStr
 
 DEFAULT_EXCLUDE_TEXT = "720p\nCHT\nBIG5\n繁日\n繁体\n合集"
+DEFAULT_BGM_API_BASE = "https://api.bgm.tv"
 
 
 def split_lines(value: str) -> list[str]:
@@ -15,7 +16,7 @@ def split_lines(value: str) -> list[str]:
 
 
 class Settings(BaseModel):
-    """插件配置表单（对应 design.md §4.5）。"""
+    """插件配置表单。"""
 
     enabled: bool = Field(
         default=True,
@@ -42,10 +43,16 @@ class Settings(BaseModel):
         description="留空自动按 115 目录匹配；仅当多个剧集库同时包含该目录时填写",
     )
 
-    mikan_domain: Literal["mikanani.me", "mikanime.tv"] = Field(
-        default="mikanani.me",
+    mikan_domain: Literal["mikanime.tv", "mikanani.me"] = Field(
+        default="mikanime.tv",
         title="蜜柑计划域名",
-        description="主站访问受限时可切换为备用域名 mikanime.tv",
+        description="默认使用镜像 mikanime.tv；选择主站 mikanani.me 不可达时也会自动回退到镜像",
+    )
+
+    bgm_api_base: str = Field(
+        default=DEFAULT_BGM_API_BASE,
+        title="Bangumi API 地址",
+        description="用于辅助反查日文原名，可填写自建反代地址；留空则跳过 Bangumi，直接用宿主 TMDB 匹配",
     )
 
     default_exclude: str = Field(

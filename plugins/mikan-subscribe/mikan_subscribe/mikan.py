@@ -1,17 +1,30 @@
-"""Mikan RSS / 搜番 / 番剧详情解析，以及 Bangumi.tv + 宿主 TMDB 元数据关联。"""
+"""Mikan RSS / 搜番 / 番剧详情解析，以及 Bangumi.tv（可降级）+ 宿主 TMDB 元数据关联。"""
 
 from __future__ import annotations
 
+import asyncio
 import html
+import logging
 import re
 import xml.etree.ElementTree as ET
-from urllib.parse import parse_qs, quote, urljoin, urlparse
+from urllib.parse import parse_qs, quote, urljoin, urlparse, urlunparse
 
 import httpx
 
 from .models import RssItem
 
+logger = logging.getLogger(__name__)
+
 MIKAN_NS = "{https://mikanani.me/0.1/}"
+MIKAN_PRIMARY_HOST = "mikanani.me"
+MIKAN_MIRROR_HOST = "mikanime.tv"
+
+RSS_TIMEOUT_SECONDS = 60.0
+RSS_CONNECT_TIMEOUT_SECONDS = 10.0
+RSS_RETRY_DELAY_SECONDS = 1.5
+BGM_TIMEOUT_SECONDS = 8.0
+BGM_CONNECT_TIMEOUT_SECONDS = 5.0
+
 BTIH_RE = re.compile(r"([0-9a-fA-F]{40})")
 BGM_SUBJECT_RE = re.compile(r"https?://(?:bgm\.tv|bangumi\.tv)/subject/(\d+)")
 POSTER_RE = re.compile(r"(/images/Bangumi/[^\"'()\s?]+)")
@@ -22,10 +35,29 @@ SEASON_CN_MAP = {
 
 USER_AGENT = "MovieClaw-MikanSubscribe/0.1 (+https://github.com/movieclaw)"
 
+# 从 RSS 条目标题抽番名用的正则：剥离字幕组、新番标签、集号及后续规格
+_RSS_LEADING_GROUP = re.compile(r"^\s*(?:【[^】]+】|\[[^\]]+\])\s*")
+_RSS_NEW_SEASON_TAG = re.compile(r"★[^★]{1,20}★")
+_RSS_TRAILING_SPEC = re.compile(
+    r"(?:\s[-－—]\s*\d{1,4}(?:v\d)?\b|\s*[\[\(【]\s*\d{1,4}(?:v\d)?(?:\s*[-~～]\s*\d{1,4})?\s*[\]\)】]"
+    r"|\s+S\d{1,2}E\d{1,4}\b|\s+第\s*\d{1,4}\s*[话話集]).*$",
+    re.I,
+)
+
 
 def base_url(domain: str) -> str:
-    clean = (domain or "mikanani.me").strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
+    clean = (domain or MIKAN_MIRROR_HOST).strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
     return f"https://{clean}"
+
+
+def fallback_mikan_url(url: str) -> str | None:
+    """当 URL 指向主站 ``mikanani.me`` 时，返回对应的 ``mikanime.tv`` 镜像 URL；否则返回 None。"""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if host != MIKAN_PRIMARY_HOST:
+        return None
+    netloc = parsed.netloc.replace(parsed.hostname or MIKAN_PRIMARY_HOST, MIKAN_MIRROR_HOST, 1)
+    return urlunparse(parsed._replace(netloc=netloc))
 
 
 def extract_btih(text: str) -> str:
@@ -56,7 +88,6 @@ def parse_rss_xml(xml_text: str) -> list[RssItem]:
                 size_bytes = int(raw_len)
         torrent_node = node.find(f"{MIKAN_NS}torrent")
         if torrent_node is None:
-            # 兼容不同域名命名空间变体（如 mikanime.tv）
             for child in node:
                 if child.tag.endswith("}torrent") or child.tag == "torrent":
                     torrent_node = child
@@ -125,16 +156,40 @@ def strip_season_suffix(title: str) -> str:
     return " ".join(cleaned.split()).strip()
 
 
+def extract_titles_from_rss(items: list[RssItem], *, max_samples: int = 5) -> list[str]:
+    """从蜜柑 RSS 条目标题中提取中日/英文候选番名，供 Bangumi 不可达时查宿主 TMDB 兜底。"""
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for item in items[:max_samples]:
+        text = _RSS_LEADING_GROUP.sub("", item.title or "", count=1)
+        text = _RSS_NEW_SEASON_TAG.sub(" ", text)
+        # 优先剥离集号及其后的规格块
+        trimmed = _RSS_TRAILING_SPEC.sub("", text).strip()
+        # 常见写法：[番名 / Romaji Name] 或直接裸文本
+        if trimmed.startswith(("[", "【")) and trimmed.endswith(("]", "】")):
+            trimmed = trimmed[1:-1].strip()
+        elif trimmed.startswith(("[", "【")):
+            bracket = re.match(r"[\[\【]([^\]\】]+)[\]\】]", trimmed)
+            if bracket:
+                trimmed = bracket.group(1).strip()
+        else:
+            trimmed = re.split(r"[\[\(【\{]", trimmed, maxsplit=1)[0].strip()
+
+        for part in re.split(r"\s*/\s*|\s*\|\s*", trimmed):
+            clean = strip_season_suffix(part).strip(" -_~")
+            key = clean.casefold()
+            if len(clean) >= 2 and not clean.isdigit() and key not in seen:
+                seen.add(key)
+                candidates.append(clean)
+    return candidates[:6]
+
+
 def parse_search_html(html_text: str, domain: str) -> list[dict]:
     """解析 Mikan ``/Home/Search?searchstr=...`` 页面中的番剧卡片列表。"""
     root_url = base_url(domain)
     results: list[dict] = []
     seen: set[str] = set()
-    # 每个番剧卡片包含 /Home/Bangumi/<id>、封面 data-src 和 an-text title
-    card_re = re.compile(
-        r"<li[^>]*>(.*?)</li>",
-        re.S | re.I,
-    )
+    card_re = re.compile(r"<li[^>]*>(.*?)</li>", re.S | re.I)
     for card_match in card_re.finditer(html_text or ""):
         block = card_match.group(1)
         id_match = re.search(r'href="/Home/Bangumi/(\d+)"', block)
@@ -213,6 +268,53 @@ def parse_bangumi_html(html_text: str, bangumi_id: str, domain: str) -> dict:
     }
 
 
+def _rss_timeout() -> httpx.Timeout:
+    return httpx.Timeout(RSS_TIMEOUT_SECONDS, connect=RSS_CONNECT_TIMEOUT_SECONDS)
+
+
+async def _get_with_mirror_fallback(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    headers: dict[str, str],
+    timeout: httpx.Timeout,
+    retry_same_once: bool = False,
+) -> tuple[httpx.Response, str]:
+    """发起 GET 请求：
+
+    - 若 URL 为主站 ``mikanani.me`` 且首次发生网络/超时/5xx 失败，自动回退到镜像 ``mikanime.tv`` 重试 1 次；
+    - 若本身已是镜像且 ``retry_same_once=True``，发生传输中断/超时/5xx 时同 URL 重试 1 次（不做无限重试）。
+    """
+    mirror = fallback_mikan_url(url)
+    attempt_urls = [url, mirror] if mirror else ([url, url] if retry_same_once else [url])
+    last_exc: Exception | None = None
+
+    for idx, target_url in enumerate(attempt_urls):
+        try:
+            resp = await client.get(target_url, headers=headers, follow_redirects=True, timeout=timeout)
+            if resp.status_code in (502, 503, 504) and idx + 1 < len(attempt_urls):
+                logger.warning("请求 %s 返回 HTTP %d，将重试/切换镜像", target_url, resp.status_code)
+                if RSS_RETRY_DELAY_SECONDS > 0:
+                    await asyncio.sleep(RSS_RETRY_DELAY_SECONDS)
+                continue
+            return resp, target_url
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if idx + 1 < len(attempt_urls):
+                next_url = attempt_urls[idx + 1]
+                if next_url != target_url:
+                    logger.warning("蜜柑主站 %s 不可达（%s），自动回退镜像 %s", target_url, type(exc).__name__, next_url)
+                else:
+                    logger.warning("拉取 %s 中断/超时（%s），准备重试 1 次", target_url, type(exc).__name__)
+                    if RSS_RETRY_DELAY_SECONDS > 0:
+                        await asyncio.sleep(RSS_RETRY_DELAY_SECONDS)
+                continue
+            raise
+
+    assert last_exc is not None
+    raise last_exc
+
+
 async def fetch_rss(
     client: httpx.AsyncClient,
     rss_url: str,
@@ -220,7 +322,7 @@ async def fetch_rss(
     etag: str = "",
     last_modified: str = "",
 ) -> tuple[list[RssItem] | None, str, str, bool]:
-    """拉取 RSS（支持 ETag / Last-Modified 条件请求）。
+    """拉取 RSS（60 秒读超时、10 秒连接超时、传输中断/超时重试 1 次、主站不可达自动回退镜像）。
 
     返回 ``(items_or_none_if_304, new_etag, new_last_modified, not_modified)``。
     """
@@ -229,7 +331,13 @@ async def fetch_rss(
         headers["If-None-Match"] = etag
     if last_modified:
         headers["If-Modified-Since"] = last_modified
-    response = await client.get(rss_url, headers=headers, follow_redirects=True)
+    response, _ = await _get_with_mirror_fallback(
+        client,
+        rss_url,
+        headers=headers,
+        timeout=_rss_timeout(),
+        retry_same_once=True,
+    )
     if response.status_code == 304:
         return None, etag, last_modified, True
     response.raise_for_status()
@@ -240,24 +348,56 @@ async def fetch_rss(
 
 async def search_mikan(client: httpx.AsyncClient, query: str, domain: str) -> list[dict]:
     url = f"{base_url(domain)}/Home/Search?searchstr={quote(query.strip())}"
-    resp = await client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+    resp, final_url = await _get_with_mirror_fallback(
+        client,
+        url,
+        headers={"User-Agent": USER_AGENT},
+        timeout=_rss_timeout(),
+        retry_same_once=False,
+    )
     resp.raise_for_status()
-    return parse_search_html(resp.text, domain)
+    effective_domain = urlparse(final_url).hostname or domain
+    return parse_search_html(resp.text, effective_domain)
 
 
 async def fetch_mikan_bangumi(client: httpx.AsyncClient, bangumi_id: str, domain: str) -> dict:
     url = f"{base_url(domain)}/Home/Bangumi/{bangumi_id}"
-    resp = await client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+    resp, final_url = await _get_with_mirror_fallback(
+        client,
+        url,
+        headers={"User-Agent": USER_AGENT},
+        timeout=_rss_timeout(),
+        retry_same_once=False,
+    )
     resp.raise_for_status()
-    return parse_bangumi_html(resp.text, bangumi_id, domain)
+    effective_domain = urlparse(final_url).hostname or domain
+    return parse_bangumi_html(resp.text, bangumi_id, effective_domain)
 
 
-async def fetch_bangumi_subject(client: httpx.AsyncClient, bgm_id: int) -> dict | None:
-    """查询 Bangumi.tv 公开 v0 API，获取日文原名、中文名、首播日期与封面。"""
-    url = f"https://api.bgm.tv/v0/subjects/{bgm_id}"
+async def fetch_bangumi_subject(
+    client: httpx.AsyncClient,
+    bgm_id: int,
+    *,
+    api_base: str = "https://api.bgm.tv",
+    timeout: float = BGM_TIMEOUT_SECONDS,
+) -> dict | None:
+    """查询 Bangumi.tv 公开 v0 API（短超时快速失败；``api_base`` 留空则直接跳过）。"""
+    clean_base = (api_base or "").strip().rstrip("/")
+    if not clean_base:
+        return None
+    if not clean_base.startswith(("http://", "https://")):
+        clean_base = f"https://{clean_base}"
+    url = f"{clean_base}/v0/subjects/{bgm_id}"
+    bgm_timeout = httpx.Timeout(timeout, connect=min(timeout, BGM_CONNECT_TIMEOUT_SECONDS))
     try:
-        resp = await client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+        resp = await client.get(
+            url,
+            headers={"User-Agent": USER_AGENT},
+            follow_redirects=True,
+            timeout=bgm_timeout,
+        )
         if resp.status_code >= 400:
+            logger.info("Bangumi API 返回 HTTP %d（subject=%d），降级走宿主 TMDB", resp.status_code, bgm_id)
             return None
         data = resp.json()
         if not isinstance(data, dict):
@@ -274,7 +414,8 @@ async def fetch_bangumi_subject(client: httpx.AsyncClient, bgm_id: int) -> dict 
             "total_episodes": int(data.get("total_episodes") or data.get("eps") or 0),
             "poster_url": str(images.get("large") or images.get("common") or "").strip(),
         }
-    except Exception:  # noqa: BLE001 -- 元数据辅助源失败不阻断订阅添加
+    except Exception as exc:  # noqa: BLE001 -- BGM 不可达/超时必须快速降级，不阻断订阅流程
+        logger.warning("Bangumi API 不可达（%s），降级走宿主 TMDB 匹配", type(exc).__name__)
         return None
 
 
@@ -283,8 +424,13 @@ async def resolve_tmdb_metadata(
     *,
     mikan_title: str,
     bgm_info: dict | None = None,
+    rss_titles: list[str] | None = None,
 ) -> dict:
-    """结合 Bangumi.tv 信息调用宿主 ``search.titles`` 与 ``discover.get-title-details`` 锁定 TMDB 剧集。"""
+    """结合 Bangumi.tv（可选）、蜜柑标题与 RSS 抽出的中日文名，调宿主 TMDB 接口锁定剧集。
+
+    即使 Bangumi 不可达或 TMDB 查无结果，也返回结构化兜底结果并置 ``needs_confirm=True``，
+    绝不将「元数据查不到」当成「番剧不存在」报错卡死订阅。
+    """
     queries: list[str] = []
     if bgm_info:
         if bgm_info.get("name_cn"):
@@ -293,14 +439,21 @@ async def resolve_tmdb_metadata(
             queries.append(strip_season_suffix(bgm_info["name"]))
     if mikan_title:
         queries.append(strip_season_suffix(mikan_title))
+    for rt in rss_titles or []:
+        if rt:
+            queries.append(strip_season_suffix(rt))
     queries = [q for q in dict.fromkeys(q.strip() for q in queries) if q]
 
     inferred_season = infer_season_from_title(
-        (bgm_info or {}).get("name_cn") or mikan_title or ""
+        (bgm_info or {}).get("name_cn") or mikan_title or (rss_titles[0] if rss_titles else "")
     )
-    fallback_title = strip_season_suffix((bgm_info or {}).get("name_cn") or mikan_title or "") or mikan_title
+    fallback_title = (
+        strip_season_suffix((bgm_info or {}).get("name_cn") or mikan_title or "")
+        or (queries[0] if queries else mikan_title)
+    )
     fallback_year = (bgm_info or {}).get("year")
     fallback_poster = (bgm_info or {}).get("poster_url") or ""
+    bgm_fallback = bgm_info is None
 
     best_match: dict | None = None
     for query in queries:
@@ -320,7 +473,6 @@ async def resolve_tmdb_metadata(
         ]
         if not tv_items:
             continue
-        # 优先按标题精确匹配或首播年份一致挑选
         for item in tv_items:
             cand_titles = {
                 strip_season_suffix(str(item.get("title") or "")).casefold(),
@@ -342,6 +494,8 @@ async def resolve_tmdb_metadata(
     if best_match is None:
         return {
             "matched": False,
+            "needs_confirm": True,
+            "bgm_fallback": bgm_fallback,
             "title": fallback_title,
             "year": fallback_year,
             "tmdb_id": None,
@@ -356,7 +510,6 @@ async def resolve_tmdb_metadata(
     year = best_match.get("release_year") or fallback_year
     poster_url = str(best_match.get("poster_url") or fallback_poster).strip()
 
-    # 若有 title_ref，调详情拿高清原图海报与更准确中文名
     if title_ref:
         try:
             details = await ops.call("discover.get-title-details", {"title_ref": title_ref})
@@ -379,6 +532,8 @@ async def resolve_tmdb_metadata(
 
     return {
         "matched": True,
+        "needs_confirm": False,
+        "bgm_fallback": bgm_fallback,
         "title": title,
         "year": year,
         "tmdb_id": tmdb_id,

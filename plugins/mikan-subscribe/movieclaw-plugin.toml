@@ -1,7 +1,7 @@
 [plugin]
 id = "mikan-subscribe"
 title = "蜜柑追番"
-version = "0.1.0"
+version = "0.1.1"
 entry = "mikan_subscribe"
 runtime = "process"
 sdk = "^1.0"
