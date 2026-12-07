@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>蜜柑追番</title>
+  <style>
+    :root {
+      --bg-card: rgba(255, 255, 255, 0.04);
+      --bg-card-hover: rgba(255, 255, 255, 0.07);
+      --bg-input: rgba(0, 0, 0, 0.22);
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px 40px;
+      background: transparent;
+      color: var(--mc-text, #f2f4f8);
+      font-family: var(--mc-font, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    .header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 18px;
+    }
+    .title-group h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .sub { color: var(--mc-text-muted, #9aa4b2); font-size: 13px; margin-top: 2px; }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .btn {
+      border: 1px solid var(--mc-line, rgba(255,255,255,0.14));
+      background: var(--bg-card);
+      color: inherit;
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      text-decoration: none;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { background: var(--bg-card-hover); }
+    .btn.primary {
+      background: var(--mc-accent, #f97316);
+      border-color: transparent;
+      color: #fff;
+      font-weight: 500;
+    }
+    .btn.primary:hover { filter: brightness(1.08); }
+    .btn.danger { color: var(--mc-danger, #f87171); border-color: rgba(248,113,113,0.35); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .banner {
+      padding: 12px 14px; border-radius: 10px; margin-bottom: 16px;
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      background: rgba(251, 191, 36, 0.1);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .tabs {
+      display: flex; gap: 6px; border-bottom: 1px solid var(--mc-line, rgba(255,255,255,0.12));
+      margin-bottom: 18px;
+    }
+    .tab {
+      background: none; border: none; color: var(--mc-text-muted, #9aa4b2);
+      padding: 10px 16px; cursor: pointer; font-size: 14px; font-weight: 500;
+      border-bottom: 2px solid transparent; margin-bottom: -1px;
+    }
+    .tab.active { color: var(--mc-text, #fff); border-bottom-color: var(--mc-accent, #f97316); }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--mc-line, rgba(255,255,255,0.1));
+      border-radius: var(--radius);
+      padding: 14px;
+      display: flex; gap: 12px;
+    }
+    .poster {
+      width: 68px; height: 96px; border-radius: 8px; object-fit: cover; flex-shrink: 0;
+      background: rgba(255,255,255,0.06);
+    }
+    .card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    .card-title { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta { color: var(--mc-text-muted, #9aa4b2); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px 10px; }
+    .card-ops { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 6px; }
+    .btn.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+      background: rgba(255,255,255,0.08);
+    }
+    .badge.ok { background: rgba(34,197,94,0.18); color: var(--mc-ok, #4ade80); }
+    .badge.info { background: rgba(59,130,246,0.18); color: #60a5fa; }
+    .badge.warn { background: rgba(251,191,36,0.18); color: var(--mc-warn, #fbbf24); }
+    .badge.danger { background: rgba(248,113,113,0.18); color: var(--mc-danger, #f87171); }
+    .badge.muted { color: var(--mc-text-muted, #9aa4b2); }
+    .section {
+      background: var(--bg-card); border: 1px solid var(--mc-line, rgba(255,255,255,0.1));
+      border-radius: var(--radius); padding: 16px; margin-bottom: 16px;
+    }
+    .section h2 { margin: 0 0 12px; font-size: 15px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+    .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 160px; }
+    .field.narrow { flex: 0 0 110px; min-width: 100px; }
+    .field label { font-size: 12px; color: var(--mc-text-muted, #9aa4b2); }
+    input, select {
+      background: var(--bg-input); color: inherit;
+      border: 1px solid var(--mc-line, rgba(255,255,255,0.15));
+      border-radius: 8px; padding: 8px 10px; font-size: 13px; width: 100%;
+    }
+    .search-results {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 10px; margin-top: 12px;
+    }
+    .search-item {
+      border: 1px solid var(--mc-line, rgba(255,255,255,0.12));
+      border-radius: 10px; padding: 8px; display: flex; gap: 10px; align-items: center;
+      cursor: pointer; background: rgba(255,255,255,0.02);
+    }
+    .search-item:hover { background: var(--bg-card-hover); }
+    .search-item img { width: 44px; height: 60px; border-radius: 6px; object-fit: cover; flex-shrink: 0; }
+    .subgroups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      text-align: left; padding: 8px 10px;
+      border-bottom: 1px solid var(--mc-line, rgba(255,255,255,0.08));
+      vertical-align: top;
+    }
+    th { color: var(--mc-text-muted, #9aa4b2); font-weight: 500; font-size: 12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+    .empty { text-align: center; color: var(--mc-text-muted, #9aa4b2); padding: 36px 16px; }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 10px;
+      background: #1f2937; color: #fff; border: 1px solid rgba(255,255,255,0.15);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35); display: none; z-index: 50; max-width: 420px;
+    }
+    dialog {
+      background: #161b22; color: var(--mc-text, #f2f4f8);
+      border: 1px solid var(--mc-line, rgba(255,255,255,0.18));
+      border-radius: 12px; padding: 18px; width: min(560px, 94vw);
+    }
+    dialog::backdrop { background: rgba(0,0,0,0.6); }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="title-group">
+      <h1>蜜柑追番</h1>
+      <div class="sub" id="statusLine">正在读取状态...</div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="pollBtn" onclick="pollAll()">立即检查更新</button>
+      <a class="btn" href="/tasks" target="_top">任务中心</a>
+      <a class="btn" href="/settings/plugins" target="_top">插件设置</a>
+    </div>
+  </div>
+
+  <div class="banner" id="configBanner" style="display:none;">
+    <span>尚未完成 115 Cookie 或目标目录 CID 配置，请先到插件设置填写后再开始追番。</span>
+    <a class="btn sm primary" href="/settings/plugins" target="_top">去配置</a>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="subs" onclick="switchTab('subs')">追番列表</button>
+    <button class="tab" data-tab="add" onclick="switchTab('add')">添加番剧</button>
+    <button class="tab" data-tab="history" onclick="switchTab('history')">入库记录</button>
+  </div>
+
+  <!-- Tab 1: 追番列表 -->
+  <div id="tab-subs" class="panel active">
+    <div id="subsGrid" class="grid"></div>
+    <div id="subsEmpty" class="empty" style="display:none;">还没有追番订阅，切换到「添加番剧」搜番或粘贴单番 RSS 即可开始。</div>
+  </div>
+
+  <!-- Tab 2: 添加番剧 -->
+  <div id="tab-add" class="panel">
+    <div class="section">
+      <h2>方式一：搜索蜜柑番剧（自动关联 Bangumi 与 TMDB）</h2>
+      <div class="row">
+        <div class="field">
+          <input id="searchInput" placeholder="输入番剧名，例如：葬送的芙莉莲" onkeydown="if(event.key==='Enter')searchMikan()" />
+        </div>
+        <button class="btn primary" id="searchBtn" onclick="searchMikan()">搜番</button>
+      </div>
+      <div id="searchResults" class="search-results"></div>
+      <div id="subgroupPicker" style="display:none; margin-top:14px;">
+        <div class="sub" id="pickedTitle"></div>
+        <div class="subgroups" id="subgroupList"></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>方式二 / 确认参数并预览改名</h2>
+      <div class="row" style="margin-bottom:10px;">
+        <div class="field">
+          <label>单番 RSS 地址（必填）</label>
+          <input id="fRssUrl" placeholder="https://mikanani.me/RSS/Bangumi?bangumiId=...&subgroupid=..." />
+        </div>
+        <button class="btn" id="previewBtn" onclick="previewRss()">读取并预览</button>
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <div class="field">
+          <label>规范番名（目录名）</label>
+          <input id="fTitle" placeholder="例如：葬送的芙莉莲" />
+        </div>
+        <div class="field narrow">
+          <label>首播年份</label>
+          <input id="fYear" type="number" placeholder="2023" />
+        </div>
+        <div class="field narrow">
+          <label>TMDB ID</label>
+          <input id="fTmdbId" type="number" placeholder="自动识别" />
+        </div>
+        <div class="field narrow">
+          <label>字幕组</label>
+          <input id="fSubgroup" placeholder="LoliHouse" />
+        </div>
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <div class="field narrow">
+          <label>目标季号</label>
+          <input id="fSeason" type="number" min="0" max="99" value="1" />
+        </div>
+        <div class="field narrow">
+          <label>起始集号</label>
+          <input id="fStartEp" type="number" min="1" value="1" />
+        </div>
+        <div class="field narrow">
+          <label>集号偏移</label>
+          <input id="fOffset" type="number" value="0" />
+        </div>
+        <div class="field">
+          <label>包含关键词（逗号分隔，可选）</label>
+          <input id="fInclude" placeholder="如：简日, 1080p" />
+        </div>
+        <div class="field">
+          <label>额外排除词（逗号分隔，可选）</label>
+          <input id="fExclude" placeholder="与全局排除叠加" />
+        </div>
+      </div>
+      <input type="hidden" id="fMikanBid" />
+      <input type="hidden" id="fSubgroupId" />
+      <input type="hidden" id="fBgmId" />
+      <input type="hidden" id="fPosterUrl" />
+      <div class="row" style="justify-content:flex-end; margin-top:12px;">
+        <button class="btn" onclick="previewRss()">刷新预览</button>
+        <button class="btn primary" id="saveSubBtn" onclick="createSubscription()">确认添加订阅</button>
+      </div>
+
+      <div id="previewBox" style="display:none; margin-top:16px;">
+        <div class="sub" id="previewSummary" style="margin-bottom:8px;"></div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>状态</th>
+                <th>RSS 原始标题</th>
+                <th>解析 / 最终入库路径</th>
+                <th>体积</th>
+              </tr>
+            </thead>
+            <tbody id="previewBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 3: 入库记录 -->
+  <div id="tab-history" class="panel">
+    <div class="section">
+      <div class="row" style="margin-bottom:12px;">
+        <div class="field narrow" style="flex:0 0 180px;">
+          <label>按番剧筛选</label>
+          <select id="hSubFilter" onchange="loadHistory()">
+            <option value="">全部番剧</option>
+          </select>
+        </div>
+        <div class="field narrow" style="flex:0 0 140px;">
+          <label>状态</label>
+          <select id="hStatusFilter" onchange="loadHistory()">
+            <option value="all">全部状态</option>
+            <option value="delivered">已入库</option>
+            <option value="queued">投递中</option>
+            <option value="retry_pending">待重试</option>
+            <option value="failed">失败</option>
+          </select>
+        </div>
+        <button class="btn" onclick="loadHistory()">刷新</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>番剧 / 集数</th>
+              <th>状态</th>
+              <th>落地文件名 / 说明</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+      <div id="historyEmpty" class="empty" style="display:none;">暂无处理记录</div>
+    </div>
+  </div>
+</div>
+
+<!-- 编辑订阅弹窗 -->
+<dialog id="editDialog">
+  <h2 style="margin:0 0 12px; font-size:16px;">编辑追番规则</h2>
+  <input type="hidden" id="eId" />
+  <div class="row" style="margin-bottom:10px;">
+    <div class="field"><label>番名</label><input id="eTitle" /></div>
+    <div class="field narrow"><label>年份</label><input id="eYear" type="number" /></div>
+    <div class="field narrow"><label>TMDB ID</label><input id="eTmdbId" type="number" /></div>
+  </div>
+  <div class="row" style="margin-bottom:10px;">
+    <div class="field narrow"><label>季号</label><input id="eSeason" type="number" min="0" max="99" /></div>
+    <div class="field narrow"><label>起始集</label><input id="eStartEp" type="number" min="1" /></div>
+    <div class="field narrow"><label>集号偏移</label><input id="eOffset" type="number" /></div>
+  </div>
+  <div class="row" style="margin-bottom:10px;">
+    <div class="field"><label>包含关键词（逗号分隔）</label><input id="eInclude" /></div>
+    <div class="field"><label>排除关键词（逗号分隔）</label><input id="eExclude" /></div>
+  </div>
+  <div class="row" style="margin-bottom:14px;">
+    <div class="field"><label>RSS 地址</label><input id="eRssUrl" /></div>
+  </div>
+  <div class="row" style="justify-content:flex-end;">
+    <button class="btn" onclick="document.getElementById('editDialog').close()">取消</button>
+    <button class="btn primary" onclick="submitEdit()">保存</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script src="logic.js"></script>
+<script>
+const API = "/api/v1/plugins/mikan-subscribe";
+let subsCache = [];
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3500);
+}
+
+async function req(path, opts = {}) {
+  const res = await fetch(`${API}${path}`, {
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+    ...opts,
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  if (!res.ok) {
+    if (res.status === 403) throw new Error("需要管理员权限才能操作此页面");
+    throw new Error((json && (json.detail || json.message)) || `请求失败（HTTP ${res.status}）`);
+  }
+  return json && json.data !== undefined ? json.data : json;
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${name}`));
+  if (name === "history") loadHistory();
+}
+
+async function loadStatus() {
+  try {
+    const st = await req("/status");
+    document.getElementById("configBanner").style.display = st.configured ? "none" : "flex";
+    const last = st.last_run;
+    const lastTxt = last
+      ? `上次检查：${formatTime(last.finished_at)}（新投递 ${last.queued || 0}，跳过 ${last.skipped || 0}）`
+      : "尚未执行过轮询";
+    document.getElementById("statusLine").textContent =
+      `追踪中 ${st.active_count} / 共 ${st.subscription_count} 部 · ${st.mikan_domain} · ${lastTxt}`;
+  } catch (e) {
+    document.getElementById("statusLine").textContent = e.message;
+  }
+}
+
+async function loadSubscriptions() {
+  try {
+    const data = await req("/subscriptions");
+    subsCache = data.items || [];
+    const grid = document.getElementById("subsGrid");
+    const empty = document.getElementById("subsEmpty");
+    const sel = document.getElementById("hSubFilter");
+    const prevSel = sel.value;
+    sel.innerHTML = `<option value="">全部番剧</option>` + subsCache.map((s) => `<option value="${esc(s.id)}">${esc(s.title)} (S${String(s.season).padStart(2,"0")})</option>`).join("");
+    sel.value = prevSel;
+
+    if (!subsCache.length) {
+      grid.innerHTML = "";
+      empty.style.display = "block";
+      return;
+    }
+    empty.style.display = "none";
+    grid.innerHTML = subsCache.map((s) => {
+      const badge = s.completed
+        ? `<span class="badge muted">已完结</span>`
+        : s.enabled
+          ? `<span class="badge ok">追更中</span>`
+          : `<span class="badge warn">已暂停</span>`;
+      const epInfo = s.delivered_count > 0 ? `已入库 ${s.delivered_count} 集（最新 E${String(s.max_episode).padStart(2,"0")}）` : "暂无已入库集数";
+      const offsetTxt = s.episode_offset ? `偏移 ${s.episode_offset > 0 ? "+" : ""}${s.episode_offset}` : "";
+      const poster = s.poster_url ? `<img class="poster" src="${esc(s.poster_url)}" alt="" />` : `<div class="poster"></div>`;
+      return `
+        <div class="card">
+          ${poster}
+          <div class="card-body">
+            <div class="card-title" title="${esc(s.title)}">${esc(s.title)} ${s.year ? `(${s.year})` : ""}</div>
+            <div class="meta">
+              ${badge}
+              <span>Season ${String(s.season).padStart(2,"0")}</span>
+              ${s.subgroup_name ? `<span>${esc(s.subgroup_name)}</span>` : ""}
+              ${s.tmdb_id ? `<span>TMDB #${s.tmdb_id}</span>` : ""}
+              ${offsetTxt ? `<span>${offsetTxt}</span>` : ""}
+            </div>
+            <div class="meta">${epInfo}</div>
+            <div class="card-ops">
+              <button class="btn sm" onclick="pollOne('${esc(s.id)}')">检查更新</button>
+              <button class="btn sm" onclick="openEdit('${esc(s.id)}')">编辑</button>
+              <button class="btn sm" onclick="toggleSub('${esc(s.id)}', ${!s.enabled})">${s.enabled ? "暂停" : "恢复"}</button>
+              <button class="btn sm danger" onclick="removeSub('${esc(s.id)}', '${esc(s.title)}')">删除</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function pollAll() {
+  const btn = document.getElementById("pollBtn");
+  btn.disabled = true;
+  try {
+    const stat = await req("/poll", { method: "POST" });
+    toast(`检查完成：扫描 ${stat.checked} 部，新投递 ${stat.queued} 集`);
+    await Promise.all([loadStatus(), loadSubscriptions()]);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function pollOne(id) {
+  try {
+    const stat = await req(`/poll?sub_id=${encodeURIComponent(id)}`, { method: "POST" });
+    toast(`检查完成：新投递 ${stat.queued} 集，跳过 ${stat.skipped} 条`);
+    await Promise.all([loadStatus(), loadSubscriptions()]);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function toggleSub(id, enabled) {
+  try {
+    await req(`/subscriptions/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ enabled }) });
+    await Promise.all([loadStatus(), loadSubscriptions()]);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function removeSub(id, title) {
+  if (!confirm(`确定删除《${title}》的追番订阅？（不会删除 115 已落库文件）`)) return;
+  try {
+    await req(`/subscriptions/${encodeURIComponent(id)}`, { method: "DELETE" });
+    toast(`已删除《${title}》`);
+    await Promise.all([loadStatus(), loadSubscriptions()]);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function openEdit(id) {
+  const s = subsCache.find((x) => x.id === id);
+  if (!s) return;
+  document.getElementById("eId").value = s.id;
+  document.getElementById("eTitle").value = s.title || "";
+  document.getElementById("eYear").value = s.year || "";
+  document.getElementById("eTmdbId").value = s.tmdb_id || "";
+  document.getElementById("eSeason").value = s.season ?? 1;
+  document.getElementById("eStartEp").value = s.start_episode ?? 1;
+  document.getElementById("eOffset").value = s.episode_offset ?? 0;
+  document.getElementById("eInclude").value = (s.include_keywords || []).join(", ");
+  document.getElementById("eExclude").value = (s.exclude_keywords || []).join(", ");
+  document.getElementById("eRssUrl").value = s.rss_url || "";
+  document.getElementById("editDialog").showModal();
+}
+
+async function submitEdit() {
+  const id = document.getElementById("eId").value;
+  const payload = {
+    title: document.getElementById("eTitle").value.trim(),
+    year: document.getElementById("eYear").value ? Number(document.getElementById("eYear").value) : null,
+    tmdb_id: document.getElementById("eTmdbId").value ? Number(document.getElementById("eTmdbId").value) : null,
+    season: Number(document.getElementById("eSeason").value || 1),
+    start_episode: Number(document.getElementById("eStartEp").value || 1),
+    episode_offset: Number(document.getElementById("eOffset").value || 0),
+    include_keywords: parseKeywords(document.getElementById("eInclude").value),
+    exclude_keywords: parseKeywords(document.getElementById("eExclude").value),
+    rss_url: document.getElementById("eRssUrl").value.trim(),
+  };
+  try {
+    await req(`/subscriptions/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(payload) });
+    document.getElementById("editDialog").close();
+    toast("订阅已更新");
+    await loadSubscriptions();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function searchMikan() {
+  const q = document.getElementById("searchInput").value.trim();
+  if (!q) return;
+  const btn = document.getElementById("searchBtn");
+  btn.disabled = true;
+  try {
+    const data = await req(`/mikan/search?q=${encodeURIComponent(q)}`);
+    const box = document.getElementById("searchResults");
+    const items = data.items || [];
+    if (!items.length) {
+      box.innerHTML = `<div class="sub">未搜到匹配番剧，也可以直接粘贴单番 RSS。</div>`;
+      return;
+    }
+    box.innerHTML = items.map((it) => `
+      <div class="search-item" onclick="pickBangumi('${esc(it.mikan_bangumi_id)}')">
+        <img src="${esc(it.poster_url || "")}" alt="" />
+        <div style="min-width:0;">
+          <div style="font-weight:500; font-size:13px;">${esc(it.title)}</div>
+          <div class="sub">Mikan #${esc(it.mikan_bangumi_id)}</div>
+        </div>
+      </div>
+    `).join("");
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function pickBangumi(bid) {
+  toast("正在读取字幕组与 TMDB 元数据...");
+  try {
+    const data = await req(`/mikan/bangumi/${encodeURIComponent(bid)}`);
+    const m = data.mikan || {};
+    const sug = data.suggested || {};
+    document.getElementById("fMikanBid").value = m.mikan_bangumi_id || bid;
+    document.getElementById("fBgmId").value = m.bgm_id || "";
+    document.getElementById("fTitle").value = sug.title || m.title || "";
+    document.getElementById("fYear").value = sug.year || "";
+    document.getElementById("fTmdbId").value = sug.tmdb_id || "";
+    document.getElementById("fSeason").value = sug.season || 1;
+    document.getElementById("fPosterUrl").value = sug.poster_url || m.poster_url || "";
+
+    document.getElementById("pickedTitle").textContent =
+      `已选：《${m.title}》${sug.tmdb_id ? ` → TMDB #${sug.tmdb_id}（${sug.title} ${sug.year || ""}）` : "（未自动匹配 TMDB，可手动补充）"} — 请选择字幕组：`;
+    const list = document.getElementById("subgroupList");
+    const sgs = m.subgroups || [];
+    list.innerHTML = sgs.map((sg) =>
+      `<button class="btn sm" onclick="selectSubgroup('${esc(sg.subgroup_id)}','${esc(sg.name)}','${esc(sg.rss_url)}')">${esc(sg.name)}</button>`
+    ).join("") + `<button class="btn sm" onclick="selectSubgroup('','全部字幕组','${esc(m.all_rss_url)}')">全部字幕组</button>`;
+    document.getElementById("subgroupPicker").style.display = "block";
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function selectSubgroup(sgId, sgName, rssUrl) {
+  document.getElementById("fSubgroupId").value = sgId;
+  document.getElementById("fSubgroup").value = sgName;
+  document.getElementById("fRssUrl").value = rssUrl;
+  previewRss();
+}
+
+async function previewRss() {
+  const rssUrl = document.getElementById("fRssUrl").value.trim();
+  if (!rssUrl) { toast("请先选择字幕组或填写 RSS 地址"); return; }
+  const btn = document.getElementById("previewBtn");
+  btn.disabled = true;
+  try {
+    const data = await req("/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        rss_url: rssUrl,
+        title: document.getElementById("fTitle").value.trim(),
+        year: document.getElementById("fYear").value ? Number(document.getElementById("fYear").value) : null,
+        season: Number(document.getElementById("fSeason").value || 1),
+        start_episode: Number(document.getElementById("fStartEp").value || 1),
+        episode_offset: Number(document.getElementById("fOffset").value || 0),
+        include_keywords: parseKeywords(document.getElementById("fInclude").value),
+        exclude_keywords: parseKeywords(document.getElementById("fExclude").value),
+        exclude_batch: true,
+      }),
+    });
+    if (data.suggested && !document.getElementById("fTitle").value.trim()) {
+      document.getElementById("fTitle").value = data.suggested.title || "";
+      document.getElementById("fYear").value = data.suggested.year || "";
+      document.getElementById("fTmdbId").value = data.suggested.tmdb_id || "";
+      document.getElementById("fSeason").value = data.suggested.season || 1;
+      document.getElementById("fPosterUrl").value = data.suggested.poster_url || "";
+    }
+    if (data.mikan_bangumi_id && !document.getElementById("fMikanBid").value) {
+      document.getElementById("fMikanBid").value = data.mikan_bangumi_id;
+    }
+    if (data.subgroup_id && !document.getElementById("fSubgroupId").value) {
+      document.getElementById("fSubgroupId").value = data.subgroup_id;
+    }
+    if (data.subgroup_name && !document.getElementById("fSubgroup").value) {
+      document.getElementById("fSubgroup").value = data.subgroup_name;
+    }
+    if (data.bgm_id && !document.getElementById("fBgmId").value) {
+      document.getElementById("fBgmId").value = data.bgm_id;
+    }
+
+    const items = data.items || [];
+    const okCount = items.filter((x) => x.status === "ok").length;
+    document.getElementById("previewSummary").textContent =
+      `RSS 共 ${data.total} 条（展示前 ${items.length} 条），命中可投递 ${okCount} 条`;
+    document.getElementById("previewBody").innerHTML = items.map((r) => {
+      const badge = r.status === "ok"
+        ? `<span class="badge ok">命中${r.revision > 1 ? ` v${r.revision}` : ""}</span>`
+        : `<span class="badge muted">跳过</span>`;
+      const dest = r.status === "ok"
+        ? `<span class="mono">${esc(r.target_path)}</span>`
+        : `<span class="sub">${esc(r.reason)}</span>`;
+      return `<tr><td>${badge}</td><td>${esc(r.raw_title)}</td><td>${dest}</td><td>${formatSize(r.size_bytes)}</td></tr>`;
+    }).join("");
+    document.getElementById("previewBox").style.display = "block";
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function createSubscription() {
+  const rssUrl = document.getElementById("fRssUrl").value.trim();
+  const title = document.getElementById("fTitle").value.trim();
+  if (!rssUrl || !title) {
+    toast("请填写 RSS 地址和规范番名");
+    return;
+  }
+  const btn = document.getElementById("saveSubBtn");
+  btn.disabled = true;
+  try {
+    await req("/subscriptions", {
+      method: "POST",
+      body: JSON.stringify({
+        rss_url: rssUrl,
+        title,
+        year: document.getElementById("fYear").value ? Number(document.getElementById("fYear").value) : null,
+        tmdb_id: document.getElementById("fTmdbId").value ? Number(document.getElementById("fTmdbId").value) : null,
+        bgm_id: document.getElementById("fBgmId").value ? Number(document.getElementById("fBgmId").value) : null,
+        mikan_bangumi_id: document.getElementById("fMikanBid").value.trim(),
+        subgroup_id: document.getElementById("fSubgroupId").value.trim(),
+        subgroup_name: document.getElementById("fSubgroup").value.trim(),
+        poster_url: document.getElementById("fPosterUrl").value.trim(),
+        season: Number(document.getElementById("fSeason").value || 1),
+        start_episode: Number(document.getElementById("fStartEp").value || 1),
+        episode_offset: Number(document.getElementById("fOffset").value || 0),
+        include_keywords: parseKeywords(document.getElementById("fInclude").value),
+        exclude_keywords: parseKeywords(document.getElementById("fExclude").value),
+        exclude_batch: true,
+      }),
+    });
+    toast(`已添加《${title}》订阅`);
+    await Promise.all([loadStatus(), loadSubscriptions()]);
+    switchTab("subs");
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadHistory() {
+  const subId = document.getElementById("hSubFilter").value;
+  const status = document.getElementById("hStatusFilter").value;
+  const qs = new URLSearchParams();
+  if (subId) qs.set("sub_id", subId);
+  if (status && status !== "all") qs.set("status", status);
+  try {
+    const data = await req(`/history?${qs.toString()}`);
+    const items = data.items || [];
+    const tbody = document.getElementById("historyBody");
+    const empty = document.getElementById("historyEmpty");
+    if (!items.length) {
+      tbody.innerHTML = "";
+      empty.style.display = "block";
+      return;
+    }
+    empty.style.display = "none";
+    tbody.innerHTML = items.map((it) => {
+      const m = statusMeta(it.status);
+      const detail = it.file_name
+        ? `<div class="mono">${esc(it.file_name)}</div>`
+        : `<div class="sub">${esc(it.reason || it.raw_title || "")}</div>`;
+      return `
+        <tr>
+          <td>${formatTime(it.at)}</td>
+          <td><div>${esc(it.title || it.sub_id)}</div><div class="sub">${formatSeasonEp(it.season, it.episode)}${it.revision > 1 ? ` v${it.revision}` : ""}${it.subgroup ? ` · ${esc(it.subgroup)}` : ""}</div></td>
+          <td><span class="badge ${m.cls}">${m.label}</span></td>
+          <td>${detail}</td>
+        </tr>
+      `;
+    }).join("");
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+Promise.all([loadStatus(), loadSubscriptions()]);
+</script>
+</body>
+</html>

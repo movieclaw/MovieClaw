@@ -1,0 +1,54 @@
+[plugin]
+id = "mikan-subscribe"
+title = "蜜柑追番"
+version = "0.1.0"
+entry = "mikan_subscribe"
+runtime = "process"
+sdk = "^1.0"
+description = "订阅蜜柑计划（Mikan）番剧 RSS，自动离线至 115 网盘、按季集规范命名并触发媒体库入库。"
+
+[requires]
+"host-ops" = "^1.0"
+"plugin-data" = "^1.0"
+"plugin-routes" = "^1.0"
+"plugin-events" = "^1.0"
+"scheduled-tasks" = "^1.1"
+"plugin-jobs" = "^1.0"
+"job-handlers" = "^1.3"
+
+[permissions]
+operations = [
+  "library.list",
+  "library.items.list",
+  "library.items.get",
+  "library.scan.start",
+  "search.titles",
+  "discover.get-title-details",
+]
+network = true
+
+[[events]]
+name = "mikan-subscribe.episode-landed"
+title = "番剧新集已入库"
+
+[[events]]
+name = "mikan-subscribe.delivery-failed"
+title = "番剧投递失败"
+
+[[notifications]]
+event = "mikan-subscribe.episode-landed"
+title = "《{title}》第 {episode} 集已入库"
+body = "S{season_pad}E{episode_pad}（{subgroup}）已落库并触发扫描"
+audience = "admins"
+level = "passive"
+default = true
+open = "plugin"
+
+[[notifications]]
+event = "mikan-subscribe.delivery-failed"
+title = "《{title}》投递失败"
+body = "{reason}"
+audience = "admins"
+level = "active"
+default = true
+open = "plugin"

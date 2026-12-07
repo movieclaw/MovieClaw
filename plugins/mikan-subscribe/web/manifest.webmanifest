@@ -1,0 +1,12 @@
+{
+  "name": "蜜柑追番",
+  "short_name": "蜜柑追番",
+  "start_url": ".",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "type": "image/svg+xml",
+      "purpose": "monochrome"
+    }
+  ]
+}
