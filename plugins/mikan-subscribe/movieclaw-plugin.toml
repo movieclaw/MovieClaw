@@ -1,7 +1,7 @@
 [plugin]
 id = "mikan-subscribe"
 title = "蜜柑追番"
-version = "0.1.5"
+version = "0.1.6"
 entry = "mikan_subscribe"
 runtime = "process"
 sdk = "^1.0"
@@ -12,6 +12,7 @@ description = "订阅蜜柑计划（Mikan）番剧 RSS，发现新集后经插�
 "plugin-data" = "^1.0"
 "plugin-routes" = "^1.0"
 "plugin-events" = "^1.0"
+"kernel/durable-events" = "^1.0"
 "scheduled-tasks" = "^1.1"
 "plugin-jobs" = "^1.0"
 "job-handlers" = "^1.3"

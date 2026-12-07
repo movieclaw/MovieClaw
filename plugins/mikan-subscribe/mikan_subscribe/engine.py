@@ -15,7 +15,7 @@ import httpx
 from .config import Settings
 from .delivery import MAX_CROSS_ROUND_RETRIES
 from .mikan import TmdbSeasonMap, fetch_rss, fetch_tmdb_season_map
-from .models import DeliverRequestedEvent, RssItem, Subscription
+from .models import DeliverRequestedEvent, DeliveryFinishedEvent, RssItem, Subscription
 from .parser import check_keywords, parse_episode, pick_best_revisions
 from .storage import MikanStore
 
@@ -30,41 +30,42 @@ def _extract_subgroup_tag(title: str) -> str:
     return match.group(1).strip().casefold() if match else ""
 
 
-def resolve_season_episode(
+def resolve_season_episode_detail(
     sub: Subscription,
     raw_episode: int,
     *,
     tmdb_seasons: TmdbSeasonMap | None = None,
-) -> tuple[int, int] | None:
-    """将蜜柑解析出的集号换算为 ``(season, episode)``，无法确定时返回 ``None``（不猜 season=1）。
-
-    优先级：
-    1. 订阅级手动偏移（``episode_offset != 0``）：须同时指定 ``season``，返回 ``(season, raw + offset)``。
-    2. 订阅级固定季号（``season is not None`` 且 ``episode_offset == 0``）：
-       - 特别篇（``season == 0``）直接返回 ``(0, raw)``；
-       - 若有 TMDB 季集数据且前面各正季有集数：当 ``raw > prev_total`` 自动减去前季累计集数（如 38 - 28 → S02E10）；
-         若 TMDB 根本没有该季信息且 ``raw <= prev_total``（如 TMDB 209867 仅有 S1=38 无 S2，却把 38 硬塞进 S2），
-         返回 ``None``（``season_unresolved``）避免产生错误集号；
-       - 无 TMDB 季集数据时尊重手动固定季号，返回 ``(season, raw)``。
-    3. 自动换算（``season is None`` 且 ``episode_offset == 0``）：
-       - 必须有 ``tmdb_id`` 且 ``tmdb_seasons`` 含正季集数；
-       - 末季集数为 0 时，若有 ``total_episodes`` 则按 ``total_episodes - 前面各季集数`` 推算；
-       - 按各正季集数累加定位 ``(season, raw - acc)``；查不到或超出已知范围均返回 ``None``。
-    """
+    strict_season_check: bool = True,
+) -> tuple[tuple[int, int] | None, str]:
+    """将蜜柑解析出的集号换算为 ``((season, episode), reason)``，无法确定时返回 ``(None, 原因说明)``。"""
     if raw_episode <= 0:
-        return None
+        return None, "season_unresolved"
+
+    # 严格季号存在性校验：TMDB / 宿主元数据明确只有 N 季而订阅指定了不存在的 M 季时拒绝
+    if (
+        strict_season_check
+        and sub.season is not None
+        and sub.season >= 1
+        and tmdb_seasons is not None
+    ):
+        known = tmdb_seasons.known_season_count
+        if known is not None and sub.season > known:
+            return (
+                None,
+                f"TMDB 显示只有 {known} 季，season={sub.season} 不可用，请用绝对集号或等元数据补齐",
+            )
 
     # 1a) 手动偏移覆盖
     if sub.episode_offset != 0:
         if sub.season is None:
-            return None
+            return None, "season_unresolved"
         mapped = raw_episode + sub.episode_offset
-        return (sub.season, mapped) if mapped >= 1 else None
+        return ((sub.season, mapped), "") if mapped >= 1 else (None, "season_unresolved")
 
     # 1b) 手动固定季号覆盖（offset == 0）
     if sub.season is not None:
         if sub.season == 0:
-            return (0, raw_episode)
+            return (0, raw_episode), ""
         if tmdb_seasons is not None and tmdb_seasons.seasons and sub.season >= 2:
             regular = {s: c for s, c in tmdb_seasons.seasons.items() if s >= 1}
             prior_seasons = list(range(1, sub.season))
@@ -78,22 +79,25 @@ def resolve_season_episode(
                         this_count = inferred
                 if raw_episode > prev_total:
                     mapped = raw_episode - prev_total
-                    if this_count == 0 or mapped <= this_count:
-                        return (sub.season, mapped)
-                    return (sub.season, mapped)
+                    return (sub.season, mapped), ""
                 if sub.season in regular and this_count > 0:
-                    return (sub.season, raw_episode)
-                # TMDB 中不存在该季（例如 TMDB 209867 把 S1+S2 全放进 S1=38），
-                # 此时绝对集号 <= prev_total 不能直接塞进 S2，须由用户显式填 episode_offset。
-                return None
-        return (sub.season, raw_episode)
+                    return (sub.season, raw_episode), ""
+                return None, "season_unresolved"
+        return (sub.season, raw_episode), ""
 
     # 2) 纯自动换算（season is None）
-    if sub.tmdb_id is None or tmdb_seasons is None or not tmdb_seasons.seasons:
-        return None
+    if sub.tmdb_id is None or tmdb_seasons is None:
+        return None, "season_unresolved"
+
+    if not tmdb_seasons.seasons:
+        # 宿主 extent_label 明确只有 1 季（如「1 季」/「1 Season」）时，直接按 S01E{raw} 映射
+        if tmdb_seasons.season_count == 1:
+            return (1, raw_episode), ""
+        return None, "season_unresolved"
+
     regular_list = sorted((s, c) for s, c in tmdb_seasons.seasons.items() if s >= 1)
     if not regular_list:
-        return None
+        return None, "season_unresolved"
     # 末季集数缺失（0）时尝试用 total_episodes - 前面各季集数 推算
     last_s, last_c = regular_list[-1]
     if last_c == 0 and tmdb_seasons.total_episodes:
@@ -106,11 +110,28 @@ def resolve_season_episode(
     acc = 0
     for s, c in regular_list:
         if c <= 0:
-            return None
+            return None, "season_unresolved"
         if acc < raw_episode <= acc + c:
-            return (s, raw_episode - acc)
+            return (s, raw_episode - acc), ""
         acc += c
-    return None
+    return None, "season_unresolved"
+
+
+def resolve_season_episode(
+    sub: Subscription,
+    raw_episode: int,
+    *,
+    tmdb_seasons: TmdbSeasonMap | None = None,
+    strict_season_check: bool = True,
+) -> tuple[int, int] | None:
+    """将蜜柑解析出的集号换算为 ``(season, episode)``，无法确定时返回 ``None``（不猜 season=1）。"""
+    resolved, _ = resolve_season_episode_detail(
+        sub,
+        raw_episode,
+        tmdb_seasons=tmdb_seasons,
+        strict_season_check=strict_season_check,
+    )
+    return resolved
 
 
 def evaluate_rss_items(
@@ -124,16 +145,10 @@ def evaluate_rss_items(
     same_episode_policy: str = "first_only",
     tmdb_seasons: TmdbSeasonMap | None = None,
     season_episodes_by_season: dict[int, dict[str, dict]] | None = None,
+    strict_season_check: bool = True,
+    max_event_retries: int | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """纯函数评估 RSS 条目：返回 ``(to_deliver_list, skipped_list)``。
-
-    处理规则：
-    1. BTIH 已成功 / 已永久失败 / 仍在重试冷却期 → 跳过；
-    2. 合集过滤、全局+单番排除词、包含词过滤；
-    3. 集号解析 + 季集换算（手动覆盖优先，其次 TMDB 累加换算；换算不出记 ``season_unresolved`` 跳过）；
-    4. 同批次多版本收敛（``first_only`` 按 ``(season, episode)`` 保留最高版；``allow_alternatives`` 按字幕组保留）；
-    5. 与已落库集数水位比对，支持 ``same_episode_policy``。
-    """
+    """纯函数评估 RSS 条目：返回 ``(to_deliver_list, skipped_list)``。"""
     current_ts = int(time.time()) if now is None else now
     merged_exclude = list(dict.fromkeys([*global_exclude, *sub.exclude_keywords]))
 
@@ -144,12 +159,15 @@ def evaluate_rss_items(
         seen = seen_btihs.get(item.btih)
         if seen is not None:
             st = seen.get("status")
-            if st in ("delivered", "queued", "failed"):
+            if st in ("delivered", "queued", "pending", "failed", "give_up"):
                 continue
             if st == "retry_pending":
                 attempts = int(seen.get("attempts") or 0)
                 next_retry_at = int(seen.get("next_retry_at") or 0)
-                if attempts > MAX_CROSS_ROUND_RETRIES:
+                if max_event_retries is not None and seen.get("via") == "pan-deliver":
+                    if attempts >= max_event_retries:
+                        continue
+                elif attempts > MAX_CROSS_ROUND_RETRIES:
                     continue
                 if current_ts < next_retry_at:
                     continue
@@ -175,13 +193,18 @@ def evaluate_rss_items(
             skipped.append({"item": item, "reason": "非正片/特别篇跳过"})
             continue
 
-        resolved = resolve_season_episode(sub, parsed.raw_episode, tmdb_seasons=tmdb_seasons)
+        resolved, detail_reason = resolve_season_episode_detail(
+            sub,
+            parsed.raw_episode,
+            tmdb_seasons=tmdb_seasons,
+            strict_season_check=strict_season_check,
+        )
         if resolved is None:
             skipped.append(
                 {
                     "item": item,
                     "code": "season_unresolved",
-                    "reason": "season_unresolved",
+                    "reason": detail_reason or "season_unresolved",
                     "raw_episode": parsed.raw_episode,
                 }
             )
@@ -229,10 +252,19 @@ def evaluate_rss_items(
             eps_for_season = {}
         existing = eps_for_season.get(ep_key)
         replace_existing = False
-        if existing and existing.get("status") == "delivered":
+        if existing and existing.get("status") in ("delivered", "pending"):
             if same_episode_policy == "allow_alternatives":
-                # 不同字幕组/不同 BTIH 的替代版本放行（同 BTIH 已在上面 seen_btihs 拦截）
                 pass
+            elif existing.get("status") == "pending":
+                skipped.append(
+                    {
+                        "item": item,
+                        "reason": f"S{target_season:02d}E{target_ep:02d} 正在等待投递回执（pending），跳过重复投递",
+                        "season": target_season,
+                        "episode": target_ep,
+                    }
+                )
+                continue
             else:
                 old_rev = int(existing.get("revision") or 1)
                 existing_tag = str(
@@ -382,8 +414,9 @@ async def poll_once(
             await mikan_store.set_feed_cache(sub.id, etag=new_etag, last_modified=new_lm)
 
         tmdb_seasons: TmdbSeasonMap | None = None
-        need_tmdb_lookup = sub.tmdb_id is not None and sub.episode_offset == 0 and (
-            sub.season is None or sub.season >= 2
+        need_tmdb_lookup = sub.tmdb_id is not None and (
+            sub.season is None
+            or (sub.season >= 2 and (sub.episode_offset == 0 or settings.strict_season_check))
         )
         if need_tmdb_lookup and sub.tmdb_id is not None:
             if sub.tmdb_id not in tmdb_cache:
@@ -412,6 +445,8 @@ async def poll_once(
             same_episode_policy=settings.same_episode_policy,
             tmdb_seasons=tmdb_seasons,
             season_episodes_by_season=all_season_eps,
+            strict_season_check=settings.strict_season_check,
+            max_event_retries=settings.max_event_retries,
         )
         skipped_count += len(skipped)
 
@@ -420,10 +455,12 @@ async def poll_once(
             if skip_entry.get("code") == "season_unresolved":
                 s_item: RssItem = skip_entry["item"]
                 raw_ep = skip_entry.get("raw_episode")
+                skip_reason = str(skip_entry.get("reason") or "season_unresolved")
                 log.warning(
-                    "《%s》第 %s 集无法确定季集归属（season_unresolved），已跳过：%s（请检查 TMDB 季集数据或手动配置 season / episode_offset）",
+                    "《%s》第 %s 集无法投递（season_unresolved）：%s [%s]",
                     sub.title,
                     raw_ep,
+                    skip_reason,
                     s_item.title,
                 )
                 await mikan_store.record_history(
@@ -438,7 +475,7 @@ async def poll_once(
                         "raw_title": s_item.title,
                         "btih": s_item.btih,
                         "status": "season_unresolved",
-                        "reason": "season_unresolved",
+                        "reason": skip_reason,
                         "at": now,
                     },
                 )
@@ -460,6 +497,7 @@ async def poll_once(
                     continue
                 queued += 1
                 prev = seen_btihs.get(btih) or {}
+                attempts = int(prev.get("attempts") or 0) + 1
                 subgroup_tag = _extract_subgroup_tag(task["raw_title"])
                 await mikan_store.mark_episode(
                     sub,
@@ -471,9 +509,10 @@ async def poll_once(
                         "btih": btih,
                         "raw_title": task["raw_title"],
                         "subgroup_tag": subgroup_tag,
-                        "status": "delivered",
+                        "status": "pending",
+                        "attempts": attempts,
                         "via": "pan-deliver",
-                        "delivered_at": now,
+                        "queued_at": now,
                     },
                     season=target_season,
                 )
@@ -485,8 +524,10 @@ async def poll_once(
                         "season": target_season,
                         "episode": ep,
                         "revision": task["revision"],
-                        "status": "queued",
-                        "attempts": int(prev.get("attempts") or 0),
+                        "raw_title": task["raw_title"],
+                        "subgroup_tag": subgroup_tag,
+                        "status": "pending",
+                        "attempts": attempts,
                         "via": "pan-deliver",
                         "updated_at": now,
                     },
@@ -502,7 +543,8 @@ async def poll_once(
                         "subgroup": sub.subgroup_name,
                         "raw_title": task["raw_title"],
                         "btih": btih,
-                        "status": "queued",
+                        "status": "pending",
+                        "attempts": attempts,
                         "via": "pan-deliver",
                         "at": now,
                     },
@@ -562,3 +604,232 @@ async def poll_once(
     }
     await mikan_store.set_last_run(stat)
     return stat
+
+
+async def handle_delivery_finished(
+    mikan_store: MikanStore,
+    settings: Settings,
+    evt: DeliveryFinishedEvent,
+    log: logging.Logger,
+) -> dict:
+    """处理 ``pan-deliver.delivery-finished`` 终态回执：成功转 delivered，失败/取消回滚水位并在超限时标记 give_up。"""
+    now = int(time.time())
+    btih = (evt.btih or "").strip().lower()
+    subs = await mikan_store.list_subscriptions()
+    matched_count = 0
+    actions: list[str] = []
+
+    for sub in subs:
+        seen_btihs = await mikan_store.get_seen_btihs(sub.id)
+        seen_entry = seen_btihs.get(btih) if btih else None
+        if seen_entry is None:
+            if btih or sub.title.strip().casefold() != (evt.title or "").strip().casefold():
+                continue
+            if evt.season is None or evt.episode is None:
+                continue
+            eps_for_s = await mikan_store.get_season_episodes(sub.id, evt.season)
+            ep_row = eps_for_s.get(f"{evt.episode:02d}")
+            if not ep_row or ep_row.get("status") != "pending":
+                continue
+            seen_entry = ep_row
+            btih = str(ep_row.get("btih") or "").lower()
+
+        matched_count += 1
+        target_season = (
+            int(seen_entry["season"])
+            if seen_entry.get("season") is not None
+            else (evt.season if evt.season is not None else (sub.season if sub.season is not None else 1))
+        )
+        target_ep = (
+            int(seen_entry["episode"])
+            if seen_entry.get("episode") is not None
+            else evt.episode
+        )
+        revision = int(seen_entry.get("revision") or 1)
+        raw_title = str(seen_entry.get("raw_title") or evt.title)
+        subgroup_tag = str(seen_entry.get("subgroup_tag") or _extract_subgroup_tag(raw_title))
+        attempts = max(1, int(seen_entry.get("attempts") or 1))
+
+        if evt.status == "succeeded":
+            if target_ep is not None:
+                await mikan_store.mark_episode(
+                    sub,
+                    target_ep,
+                    {
+                        "season": target_season,
+                        "episode": target_ep,
+                        "revision": revision,
+                        "btih": btih,
+                        "raw_title": raw_title,
+                        "subgroup_tag": subgroup_tag,
+                        "status": "delivered",
+                        "job_id": evt.job_id,
+                        "via": "pan-deliver",
+                        "delivered_at": now,
+                    },
+                    season=target_season,
+                )
+            if btih:
+                await mikan_store.update_seen_btih(
+                    sub.id,
+                    btih,
+                    {
+                        **seen_entry,
+                        "btih": btih,
+                        "season": target_season,
+                        "episode": target_ep,
+                        "status": "delivered",
+                        "job_id": evt.job_id,
+                        "via": "pan-deliver",
+                        "updated_at": now,
+                    },
+                )
+            if target_ep is not None:
+                await mikan_store.record_history(
+                    sub.id,
+                    f"s{target_season:02d}e{target_ep:02d}:{(btih or evt.job_id)[:8]}",
+                    {
+                        "title": sub.title,
+                        "season": target_season,
+                        "episode": target_ep,
+                        "revision": revision,
+                        "subgroup": sub.subgroup_name,
+                        "raw_title": raw_title,
+                        "btih": btih,
+                        "status": "delivered",
+                        "job_id": evt.job_id,
+                        "via": "pan-deliver",
+                        "at": now,
+                    },
+                )
+            actions.append("delivered")
+            continue
+
+        # failed / cancelled
+        if attempts >= settings.max_event_retries:
+            log.warning(
+                "《%s》S%02dE%s（%s）连续 %d 次投递%s，达到最大重试次数（%d），标记 give_up：%s",
+                sub.title,
+                target_season,
+                f"{target_ep:02d}" if target_ep is not None else "??",
+                btih[:8],
+                attempts,
+                evt.status,
+                settings.max_event_retries,
+                evt.error,
+            )
+            if target_ep is not None:
+                await mikan_store.mark_episode(
+                    sub,
+                    target_ep,
+                    {
+                        "season": target_season,
+                        "episode": target_ep,
+                        "revision": revision,
+                        "btih": btih,
+                        "raw_title": raw_title,
+                        "subgroup_tag": subgroup_tag,
+                        "status": "give_up",
+                        "attempts": attempts,
+                        "job_id": evt.job_id,
+                        "error": evt.error,
+                        "via": "pan-deliver",
+                        "updated_at": now,
+                    },
+                    season=target_season,
+                )
+            if btih:
+                await mikan_store.update_seen_btih(
+                    sub.id,
+                    btih,
+                    {
+                        **seen_entry,
+                        "btih": btih,
+                        "season": target_season,
+                        "episode": target_ep,
+                        "status": "give_up",
+                        "attempts": attempts,
+                        "job_id": evt.job_id,
+                        "error": evt.error,
+                        "via": "pan-deliver",
+                        "updated_at": now,
+                    },
+                )
+            if target_ep is not None:
+                await mikan_store.record_history(
+                    sub.id,
+                    f"s{target_season:02d}e{target_ep:02d}:{(btih or evt.job_id)[:8]}",
+                    {
+                        "title": sub.title,
+                        "season": target_season,
+                        "episode": target_ep,
+                        "revision": revision,
+                        "subgroup": sub.subgroup_name,
+                        "raw_title": raw_title,
+                        "btih": btih,
+                        "status": "give_up",
+                        "attempts": attempts,
+                        "job_id": evt.job_id,
+                        "error": evt.error,
+                        "via": "pan-deliver",
+                        "at": now,
+                    },
+                )
+            actions.append("give_up")
+        else:
+            log.warning(
+                "《%s》S%02dE%s（%s）投递%s（第 %d/%d 次），回滚水位等待下轮重投：%s",
+                sub.title,
+                target_season,
+                f"{target_ep:02d}" if target_ep is not None else "??",
+                btih[:8],
+                evt.status,
+                attempts,
+                settings.max_event_retries,
+                evt.error,
+            )
+            if target_ep is not None:
+                await mikan_store.clear_episode(
+                    sub, target_ep, season=target_season, expected_btih=btih or None
+                )
+            if btih:
+                await mikan_store.update_seen_btih(
+                    sub.id,
+                    btih,
+                    {
+                        **seen_entry,
+                        "btih": btih,
+                        "season": target_season,
+                        "episode": target_ep,
+                        "status": "retry_pending",
+                        "attempts": attempts,
+                        "next_retry_at": 0,
+                        "job_id": evt.job_id,
+                        "error": evt.error,
+                        "via": "pan-deliver",
+                        "updated_at": now,
+                    },
+                )
+            if target_ep is not None:
+                await mikan_store.record_history(
+                    sub.id,
+                    f"s{target_season:02d}e{target_ep:02d}:{(btih or evt.job_id)[:8]}",
+                    {
+                        "title": sub.title,
+                        "season": target_season,
+                        "episode": target_ep,
+                        "revision": revision,
+                        "subgroup": sub.subgroup_name,
+                        "raw_title": raw_title,
+                        "btih": btih,
+                        "status": "retry_pending",
+                        "attempts": attempts,
+                        "job_id": evt.job_id,
+                        "error": evt.error,
+                        "via": "pan-deliver",
+                        "at": now,
+                    },
+                )
+            actions.append("rolled_back")
+
+    return {"matched": matched_count, "actions": actions}

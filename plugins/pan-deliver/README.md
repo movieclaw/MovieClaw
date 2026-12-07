@@ -1,4 +1,4 @@
-# 网盘投递（pan-deliver）0.1.21
+# 网盘投递（pan-deliver）0.1.22
 
 只面向 MovieClaw 的电影（`movie`）和电视剧（`tv`）库。接受管理员 HTTP 投递或跨插件持久事件提供的磁力／ED2K 链接与元数据，投递前可检查目标库是否已有该集，在 115 中完成单集规范重命名、同名剧集目录合并追加与 `Season XX/` 分季整形、写入侧车，再请求宿主定向扫描目标媒体库。
 
@@ -44,7 +44,7 @@
 - `link`、`title`、`directory_name` 必填。磁力须带 BTIH，ED2K 使用 `ed2k://|file|文件名|大小|32 位十六进制 MD4|/`。`directory_name` 是目标单级子目录名：目标不存在时整体 atomically 移入；已存在同名目录时自动进入合并追加模式（保留已有 `tvshow.nfo` / `poster.jpg`，同名文件按 SHA1 或大小幂等跳过，内容不同时报 `FILE_CONFLICT` 拒绝）；目标为同名普通文件时仍报 `DIRECTORY_CONFLICT`。
 - `season` 可选（0–99），用于剧集按 `Season XX/` 子目录落点（种子已含季目录时不套娃）；`episode` 可选（≥1）与 `revision` 可选（≥1），用于入库前查重与单集按 `{剧名} - SxxEyy.扩展名` 重命名（多版本自动追加 ` - v2` 等后缀）；`media_type="movie"` 或命中电影库时拒绝指定 `season` / `episode`。
 - `library_id` 可选（正整数），按次覆盖插件默认 `library_id`（适合日番／国漫分库场景）；扫库时自动构造 `{"library_id": ..., "body": {"cloud_paths": [...]}}` 定向扫描目标剧集目录，路径不可用返回 400 时降级全库扫描（`INVALID_ARGUMENTS` 不静默降级）。
-- 跨插件事件通道：依赖 `kernel/durable-events`，持久订阅 `subscribe_events` 中的事件（默认 `mikan-subscribe.deliver-requested`），载荷与 `DeliveryNote` 字段一致，与 HTTP 入口共用同一入队与按 `info_hash` 去重逻辑。
+- 跨插件事件通道：依赖 `kernel/durable-events` 与 `plugin-events`，持久订阅 `subscribe_events` 中的事件（默认 `mikan-subscribe.deliver-requested`），载荷与 `DeliveryNote` 字段一致，与 HTTP 入口共用同一入队与按 `info_hash` 去重逻辑；并在投递 Job 进入终态（`succeeded` / `failed` / `cancelled`，不含中间 `JobRetry`）时发布 `pan-deliver.delivery-finished` 回执事件（含 `job_id` / `btih` / `status` / `title` / `season` / `episode` / `error`），供上游发现插件确认水位或失败回滚重投。
 - `media_type` 默认 `auto`，也可在单条投递单指定 `movie` 或 `tv`。季目录和分集文件名都参与判断，`Extras`、`Sample` 等辅助目录跳过。自动模式发现正片同时包含电影和剧集时要求拆单。目标库的刮削类型决定侧车格式。手填覆盖库时，文件结构和库类型不一致只记日志；投递单显式指定的电影或剧集类型与库类型冲突时会报错。
 - `year` 可选。自由元数据 `meta` 支持 `plot`、`original_title`、`premiered`、`runtime`（分钟）、`genres`、`tags`、`actors`、`studios`、`directors`。列表字段为字符串数组。可用正整数 `tmdb_id` 代替整个 `meta`，写入供宿主刮削的最小 NFO。两者均省略时写标题与已提供的年份。
 - `poster_url` 可选，支持 HTTP(S) 图片。可直接提供 TMDB 海报 URL。插件验证图片并保留原始构图和尺寸，短边至少 120 px。下载或上传失败会阻止成品发布。新投递单请移除旧 `poster_layout` 字段。

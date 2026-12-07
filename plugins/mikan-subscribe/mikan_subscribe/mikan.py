@@ -573,26 +573,53 @@ async def resolve_tmdb_metadata(
     }
 
 
+_EXTENT_ORDINAL_ZH_RE = re.compile(r"第\s*\d+\s*季")
+_EXTENT_ZH_RE = re.compile(r"(?<!\d)(\d{1,3})\s*季")
+_EXTENT_EN_RE = re.compile(r"\b(\d{1,3})\s*seasons?\b", re.I)
+
+
+def parse_extent_season_count(label: str | None) -> int | None:
+    """从宿主 ``discover.get-title-details`` 的 ``extent_label`` 解析总季数（如 ``1 季`` / ``2 Seasons``）。"""
+    text = str(label or "").strip()
+    if not text or _EXTENT_ORDINAL_ZH_RE.search(text):
+        return None
+    for pat in (_EXTENT_ZH_RE, _EXTENT_EN_RE):
+        m = pat.search(text)
+        if m:
+            val = int(m.group(1))
+            return val if val >= 1 else None
+    return None
+
+
 @dataclass(frozen=True)
 class TmdbSeasonMap:
     """TMDB 剧集的正季集数结构（仅含 season_number >= 1）。"""
 
     seasons: dict[int, int]
     total_episodes: int | None = None
+    season_count: int | None = None
     source: str = ""
+
+    @property
+    def known_season_count(self) -> int | None:
+        regular_nums = [s for s in self.seasons if s >= 1]
+        if regular_nums and self.season_count is not None:
+            return max(max(regular_nums), self.season_count)
+        if regular_nums:
+            return max(regular_nums)
+        return self.season_count
 
 
 def parse_tmdb_seasons_from_details(details: Any) -> TmdbSeasonMap | None:
-    """从 discover.get-title-details 或 TMDB 详情字典中提取各正季集数与总集数。"""
+    """从 discover.get-title-details 或 TMDB 详情字典中提取各正季集数、总集数与 extent_label 季数。"""
     if not isinstance(details, dict):
         return None
-    containers = [
-        details,
-        details.get("metadata") if isinstance(details.get("metadata"), dict) else {},
-        details.get("title") if isinstance(details.get("title"), dict) else {},
-    ]
+    title_box = details.get("title") if isinstance(details.get("title"), dict) else {}
+    meta_box = details.get("metadata") if isinstance(details.get("metadata"), dict) else {}
+    containers = [details, meta_box, title_box]
     raw_seasons = None
     total_eps: int | None = None
+    extent_count: int | None = None
     for box in containers:
         if raw_seasons is None and isinstance(box.get("seasons"), list):
             raw_seasons = box["seasons"]
@@ -600,20 +627,33 @@ def parse_tmdb_seasons_from_details(details: Any) -> TmdbSeasonMap | None:
             raw_total = box.get("number_of_episodes") or box.get("total_episodes")
             if isinstance(raw_total, int) and raw_total > 0:
                 total_eps = raw_total
-    if not isinstance(raw_seasons, list):
-        return None
+        if extent_count is None and box.get("extent_label"):
+            extent_count = parse_extent_season_count(str(box.get("extent_label")))
     seasons: dict[int, int] = {}
-    for entry in raw_seasons:
-        if not isinstance(entry, dict):
-            continue
-        sn = entry.get("season_number")
-        if not isinstance(sn, int) or sn < 1:
-            continue
-        ec = entry.get("episode_count")
-        seasons[sn] = int(ec) if isinstance(ec, int) and ec >= 0 else 0
-    if not seasons:
-        return None
-    return TmdbSeasonMap(seasons=seasons, total_episodes=total_eps, source="discover")
+    if isinstance(raw_seasons, list):
+        for entry in raw_seasons:
+            if not isinstance(entry, dict):
+                continue
+            sn = entry.get("season_number")
+            if not isinstance(sn, int) or sn < 1:
+                continue
+            ec = entry.get("episode_count")
+            seasons[sn] = int(ec) if isinstance(ec, int) and ec >= 0 else 0
+    if seasons:
+        return TmdbSeasonMap(
+            seasons=seasons,
+            total_episodes=total_eps,
+            season_count=extent_count if extent_count is not None else max(seasons),
+            source="discover",
+        )
+    if extent_count is not None:
+        return TmdbSeasonMap(
+            seasons={},
+            total_episodes=total_eps,
+            season_count=extent_count,
+            source="discover_extent",
+        )
+    return None
 
 
 async def fetch_tmdb_season_map(
@@ -622,16 +662,17 @@ async def fetch_tmdb_season_map(
     *,
     preferred_library_ids: list[int] | None = None,
 ) -> TmdbSeasonMap | None:
-    """通过宿主只读接口获取 TMDB 剧集的分季集数结构（discover 优先，库元数据兜底）。"""
+    """通过宿主只读接口获取 TMDB 剧集的分季集数结构（discover 优先，库元数据补全，新番用 extent_label 兜底）。"""
     if ops is None or not tmdb_id:
         return None
 
-    # 1) 优先查 discover.get-title-details（若宿主版本返回结构化 seasons）
+    # 1) 先查 discover.get-title-details（含结构化 seasons 或 extent_label 季数）
+    discover_map: TmdbSeasonMap | None = None
     try:
         details = await ops.call("discover.get-title-details", {"title_ref": f"tmdb:tv:{tmdb_id}"})
-        parsed = parse_tmdb_seasons_from_details(details)
-        if parsed is not None:
-            return parsed
+        discover_map = parse_tmdb_seasons_from_details(details)
+        if discover_map is not None and discover_map.seasons:
+            return discover_map
     except Exception:  # noqa: BLE001
         logger.debug("discover.get-title-details 未返回季集结构（tmdb_id=%s）", tmdb_id, exc_info=True)
 
@@ -639,9 +680,9 @@ async def fetch_tmdb_season_map(
     try:
         libs = await ops.call("library.list", {"scope": "all"})
     except Exception:  # noqa: BLE001
-        return None
+        return discover_map
     if not isinstance(libs, list):
-        return None
+        return discover_map
 
     preferred = list(dict.fromkeys(lid for lid in (preferred_library_ids or ()) if lid))
     tv_lib_ids = [
@@ -698,7 +739,18 @@ async def fetch_tmdb_season_map(
             else:
                 counts[sn] = 0
         total_raw = detail.get("number_of_episodes") or detail.get("episode_count")
-        total_eps = int(total_raw) if isinstance(total_raw, int) and total_raw > 0 else None
+        total_eps = int(total_raw) if isinstance(total_raw, int) and total_raw > 0 else (
+            discover_map.total_episodes if discover_map else None
+        )
         if counts:
-            return TmdbSeasonMap(seasons=counts, total_episodes=total_eps, source="library")
-    return None
+            merged_count = max(
+                max(counts),
+                discover_map.season_count if discover_map and discover_map.season_count else 0,
+            )
+            return TmdbSeasonMap(
+                seasons=counts,
+                total_episodes=total_eps,
+                season_count=merged_count,
+                source="library",
+            )
+    return discover_map

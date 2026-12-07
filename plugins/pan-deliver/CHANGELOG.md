@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.1.22
+
+- 新增投递终态回执事件 `pan-deliver.delivery-finished`（依赖 `plugin-events`）：当投递 Job 进入终态（`succeeded` / `failed` / `cancelled`，中间 `JobRetry` 不触发）时发布载荷 `{job_id, btih, status, title, season, episode, error}`，供 `mikan-subscribe 0.1.6` 等上游插件确认已入库水位或在失败/取消时回滚重投。
+
 ## 0.1.21
 
 - `_resolve_target_season_episode` 不再在缺少 `season` 时猜测 `season=1`，与 `mikan-subscribe 0.1.5` 跨季自动换算契约对齐（未明确季号时不误查 S01）。

@@ -829,16 +829,36 @@ async def test_event_handoff_mode_emits_pan_deliver_compatible_payload_without_c
         assert validated.library_id == evt.library_id
         assert validated.target_directory_id == evt.target_directory_id
 
-    # event 模式下必须记录 mark_episode，delivered_count 与 season_episodes 立即增长
+    # 0.1.6：publish 时先记 pending，收到 pan-deliver.delivery-finished(succeeded) 回执后才转 delivered 并增加 delivered_count
+    from mikan_subscribe.engine import handle_delivery_finished
+    from mikan_subscribe.models import DeliveryFinishedEvent
+
     jp_eps = await mikan_store.get_season_episodes(jp_sub.id, 1)
-    assert jp_eps["01"]["status"] == "delivered"
+    assert jp_eps["01"]["status"] == "pending"
     summaries = {s.id: s for s in await mikan_store.list_summaries()}
-    assert summaries[jp_sub.id].delivered_count == 1
-    assert summaries[jp_sub.id].max_episode == 1
-    assert summaries[cn_sub.id].delivered_count == 1
-    assert summaries[cn_sub.id].max_episode == 3
+    assert summaries[jp_sub.id].delivered_count == 0
     assert jp_evt.episode == 1 and jp_evt.revision == 1
     assert cn_evt.episode == 3 and cn_evt.revision == 1
+
+    await handle_delivery_finished(
+        mikan_store,
+        settings,
+        DeliveryFinishedEvent(job_id="j-jp", btih=jp_hash, status="succeeded", title=jp_sub.title, season=1, episode=1),
+        logging.getLogger("test-receipt"),
+    )
+    await handle_delivery_finished(
+        mikan_store,
+        settings,
+        DeliveryFinishedEvent(job_id="j-cn", btih=cn_hash, status="succeeded", title=cn_sub.title, season=2, episode=3),
+        logging.getLogger("test-receipt"),
+    )
+    jp_eps_after = await mikan_store.get_season_episodes(jp_sub.id, 1)
+    assert jp_eps_after["01"]["status"] == "delivered"
+    summaries_after = {s.id: s for s in await mikan_store.list_summaries()}
+    assert summaries_after[jp_sub.id].delivered_count == 1
+    assert summaries_after[jp_sub.id].max_episode == 1
+    assert summaries_after[cn_sub.id].delivered_count == 1
+    assert summaries_after[cn_sub.id].max_episode == 3
 
 
 @pytest.mark.asyncio
@@ -884,7 +904,10 @@ async def test_event_mode_marks_episode_and_enforces_same_episode_policy():
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda req: httpx.Response(200, text=feed_xml["body"]))
     ) as rss_client:
-        # 第 1 轮：三组同时发 E28 → first_only 只投 1 次，且 mark_episode 生效
+        # 第 1 轮：三组同时发 E28 → first_only 只投 1 次，publish 时先记 pending，收到 succeeded 回执后转 delivered
+        from mikan_subscribe.engine import handle_delivery_finished
+        from mikan_subscribe.models import DeliveryFinishedEvent
+
         stat1 = await poll_once(
             mikan_store, settings_first, jobs, rss_client, logging.getLogger("test-policy"),
             jitter_fn=lambda: 0, emit_deliver_request=capture,
@@ -895,8 +918,16 @@ async def test_event_mode_marks_episode_and_enforces_same_episode_policy():
         assert h_a1 in emitted[0].link
 
         eps = await mikan_store.get_season_episodes(sub.id, 1)
-        assert eps["28"]["status"] == "delivered"
+        assert eps["28"]["status"] == "pending"
         assert eps["28"]["btih"] == h_a1
+        await handle_delivery_finished(
+            mikan_store,
+            settings_first,
+            DeliveryFinishedEvent(job_id="j-a1", btih=h_a1, status="succeeded", title=sub.title, season=1, episode=28),
+            logging.getLogger("test-policy"),
+        )
+        eps = await mikan_store.get_season_episodes(sub.id, 1)
+        assert eps["28"]["status"] == "delivered"
         summaries = {s.id: s for s in await mikan_store.list_summaries()}
         assert summaries[sub.id].delivered_count == 1
         assert summaries[sub.id].max_episode == 28
@@ -985,9 +1016,10 @@ async def test_frieren_3821_cross_season_absolute_episode_mapping(caplog):
     # 3b) 手动固定 season=2 但未给 offset → TMDB 无 S2 信息，记 season_unresolved（拒绝把 38 硬塞进 S02）
     sub_s2_no_offset = sub_auto.model_copy(update={"season": 2, "episode_offset": 0})
     assert resolve_season_episode(sub_s2_no_offset, 38, tmdb_seasons=tmdb_real_209867) is None
-    # 3c) 订阅级手动覆盖 season=2 + episode_offset=-28 → 优先级最高 → S02E10
+    # 3c) 订阅级手动覆盖 season=2 + episode_offset=-28：strict_season_check=True（默认）拒绝不存在的 S2；关闭后放行 → S02E10
     sub_manual_override = sub_auto.model_copy(update={"season": 2, "episode_offset": -28})
-    assert resolve_season_episode(sub_manual_override, 38, tmdb_seasons=tmdb_real_209867) == (2, 10)
+    assert resolve_season_episode(sub_manual_override, 38, tmdb_seasons=tmdb_real_209867, strict_season_check=True) is None
+    assert resolve_season_episode(sub_manual_override, 38, tmdb_seasons=tmdb_real_209867, strict_season_check=False) == (2, 10)
 
     # 4) 无 tmdb_id 且无手动覆盖 → season_unresolved（绝不猜 season=1）
     sub_no_tmdb = Subscription(
@@ -1044,7 +1076,7 @@ async def test_frieren_3821_cross_season_absolute_episode_mapping(caplog):
 
     mock_ops = MockSeasonOps()
     fetched_map = await fetch_tmdb_season_map(mock_ops, 209867, preferred_library_ids=[6])
-    assert fetched_map == TmdbSeasonMap(seasons={1: 28, 2: 0}, total_episodes=38, source="library")
+    assert fetched_map == TmdbSeasonMap(seasons={1: 28, 2: 0}, total_episodes=38, season_count=2, source="library")
 
     emitted: list[DeliverRequestedEvent] = []
 
@@ -1072,10 +1104,261 @@ async def test_frieren_3821_cross_season_absolute_episode_mapping(caplog):
     assert emitted[0].episode == 10
     assert emitted[0].library_id == 6
 
-    # 3821 的 S02E10 正确记入 Season 02 水位
+    # 3821 的 S02E10 正确记入 Season 02 水位（publish 时先记 pending，回执成功转 delivered）
     s2_eps = await mikan_store.get_season_episodes(sub_auto.id, 2)
-    assert s2_eps["10"]["status"] == "delivered"
+    assert s2_eps["10"]["status"] == "pending"
     # 未知新番没有瞎投 season=1，而是记为 season_unresolved 并写告警日志
     assert "season_unresolved" in caplog.text
     unk_items, _ = await mikan_store.query_history(sub_id=sub_no_tmdb.id)
     assert any(h.get("status") == "season_unresolved" for h in unk_items)
+
+
+@pytest.mark.parametrize(("label", "expected"), [
+    ("1 季", 1),
+    ("1季", 1),
+    ("共 2 季", 2),
+    ("3 季 · 36 集", 3),
+    ("1 Season", 1),
+    ("2 Seasons", 2),
+    ("1 season", 1),
+    ("", None),
+    (None, None),
+    ("12 集", None),
+    ("未知", None),
+    ("0 季", None),
+    ("第 2 季", None),
+])
+def test_parse_extent_season_count(label, expected):
+    from mikan_subscribe.mikan import parse_extent_season_count
+
+    assert parse_extent_season_count(label) == expected
+
+
+@pytest.mark.asyncio
+async def test_new_anime_first_poll_uses_extent_label_and_avoids_deadlock(caplog):
+    """新番尚未入库：extent_label='1 季' 首轮直接投 S01E38；extent_label='2 季' 且无各季集数时仍跳过不猜。"""
+    from mikan_subscribe.models import DeliverRequestedEvent
+
+    raw_store = FakePluginStore()
+    mikan_store = MikanStore(raw_store)
+    jobs = FakeJobsService()
+
+    sub_one = Subscription(
+        id="sub_new_1s",
+        category="jp",
+        mikan_bangumi_id="3821",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=3821",
+        title="葬送的芙莉莲",
+        year=2023,
+        tmdb_id=209867,
+    )
+    sub_two = Subscription(
+        id="sub_new_2s",
+        category="jp",
+        mikan_bangumi_id="4000",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=4000",
+        title="多季未入库新番",
+        year=2024,
+        tmdb_id=999002,
+    )
+    await mikan_store.save_subscription(sub_one)
+    await mikan_store.save_subscription(sub_two)
+
+    h1 = "1" * 40
+    h2 = "2" * 40
+
+    def rss_handler(req: httpx.Request) -> httpx.Response:
+        if "3821" in str(req.url):
+            return httpx.Response(200, text=_rss_xml([("[UHA-Wing] 葬送的芙莉莲 - 38 [1080p]", h1)]))
+        return httpx.Response(200, text=_rss_xml([("[SubA] 多季未入库新番 - 15 [1080p]", h2)]))
+
+    class EmptyLibraryOps:
+        async def call(self, op_id: str, params: dict):
+            if op_id == "discover.get-title-details":
+                if params["title_ref"] == "tmdb:tv:209867":
+                    return {"title": {"extent_label": "1 季"}, "metadata": {}}
+                return {"title": {"extent_label": "2 Seasons"}, "metadata": {}}
+            if op_id == "library.list":
+                return [{"id": 6, "kind": "tv", "name": "日番剧集"}]
+            if op_id == "library.items.list":
+                return []  # 新番尚未入库！
+            return {}
+
+    emitted: list[DeliverRequestedEvent] = []
+
+    async def capture(evt: DeliverRequestedEvent) -> None:
+        emitted.append(evt)
+
+    settings = Settings(target_dir_cid_jp="1001", target_library_id_jp=6)
+    with caplog.at_level("WARNING"):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(rss_handler)) as rss_client:
+            stat = await poll_once(
+                mikan_store, settings, jobs, rss_client, logging.getLogger("test-new-anime"),
+                jitter_fn=lambda: 0, emit_deliver_request=capture, ops=EmptyLibraryOps(),
+            )
+    assert stat["queued"] == 1
+    assert len(emitted) == 1
+    assert emitted[0].title == "葬送的芙莉莲"
+    assert emitted[0].season == 1 and emitted[0].episode == 38
+    two_hist, _ = await mikan_store.query_history(sub_id=sub_two.id)
+    assert any(h.get("status") == "season_unresolved" for h in two_hist)
+
+
+@pytest.mark.asyncio
+async def test_strict_season_check_rejects_nonexistent_season_and_can_be_disabled(caplog):
+    """strict_season_check=True（默认）拒绝手动填不存在的 season=2 并输出明确告警；关闭则尊重手填。"""
+    from mikan_subscribe.models import DeliverRequestedEvent
+
+    raw_store = FakePluginStore()
+    mikan_store = MikanStore(raw_store)
+    jobs = FakeJobsService()
+
+    sub = Subscription(
+        id="sub_strict_s2",
+        category="jp",
+        mikan_bangumi_id="3821",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=3821",
+        title="葬送的芙莉莲",
+        year=2023,
+        tmdb_id=209867,
+        season=2,
+        episode_offset=-28,
+    )
+    await mikan_store.save_subscription(sub)
+
+    h38 = "7" * 40
+    xml = _rss_xml([("[UHA-Wing] 葬送的芙莉莲 - 38 [1080p]", h38)])
+
+    class OneSeasonDiscoverOps:
+        async def call(self, op_id: str, params: dict):
+            if op_id == "discover.get-title-details":
+                return {"title": {"extent_label": "1 季"}, "metadata": {}}
+            if op_id == "library.list":
+                return [{"id": 6, "kind": "tv", "name": "日番剧集"}]
+            if op_id == "library.items.list":
+                return []
+            return {}
+
+    emitted: list[DeliverRequestedEvent] = []
+
+    async def capture(evt: DeliverRequestedEvent) -> None:
+        emitted.append(evt)
+
+    # 1) 默认 strict_season_check=True：拒绝 season=2，写明确提示日志，不投递
+    settings_strict = Settings(target_dir_cid_jp="1001", target_library_id_jp=6)
+    assert settings_strict.strict_season_check is True
+    with caplog.at_level("WARNING"):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, text=xml))) as rss_client:
+            stat1 = await poll_once(
+                mikan_store, settings_strict, jobs, rss_client, logging.getLogger("test-strict"),
+                jitter_fn=lambda: 0, emit_deliver_request=capture, ops=OneSeasonDiscoverOps(),
+            )
+    assert stat1["queued"] == 0
+    assert emitted == []
+    assert "TMDB 显示只有 1 季，season=2 不可用，请用绝对集号或等元数据补齐" in caplog.text
+    hist, _ = await mikan_store.query_history(sub_id=sub.id)
+    assert any(h.get("status") == "season_unresolved" for h in hist)
+
+    # 2) 关闭 strict_season_check=False：尊重用户手填 season=2, episode_offset=-28 → S02E10
+    settings_relaxed = Settings(target_dir_cid_jp="1001", target_library_id_jp=6, strict_season_check=False)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, text=xml))) as rss_client:
+        stat2 = await poll_once(
+            mikan_store, settings_relaxed, jobs, rss_client, logging.getLogger("test-strict"),
+            jitter_fn=lambda: 0, emit_deliver_request=capture, ops=OneSeasonDiscoverOps(),
+        )
+    assert stat2["queued"] == 1
+    assert len(emitted) == 1
+    assert emitted[0].season == 2 and emitted[0].episode == 10
+
+
+@pytest.mark.asyncio
+async def test_delivery_finished_receipt_confirm_rollback_and_retry_limit(caplog):
+    """事件回执闭环：publish 记 pending；succeeded 转 delivered；failed/cancelled 回滚重投；超过 max_event_retries 标 give_up。"""
+    from mikan_subscribe.engine import handle_delivery_finished
+    from mikan_subscribe.models import DeliverRequestedEvent, DeliveryFinishedEvent
+
+    raw_store = FakePluginStore()
+    mikan_store = MikanStore(raw_store)
+    jobs = FakeJobsService()
+
+    sub = Subscription(
+        id="sub_receipt",
+        category="jp",
+        rss_url="https://mikanime.tv/RSS/Bangumi?bangumiId=4126",
+        title="葬送的芙莉莲",
+        year=2023,
+        tmdb_id=209867,
+        season=1,
+    )
+    await mikan_store.save_subscription(sub)
+
+    h_bad = "a" * 40
+    h_ok = "b" * 40
+    feed_xml = {"body": _rss_xml([("[SubA] 葬送的芙莉莲 - 01 [1080p]", h_bad)])}
+    emitted: list[DeliverRequestedEvent] = []
+
+    async def capture(evt: DeliverRequestedEvent) -> None:
+        emitted.append(evt)
+
+    settings = Settings(target_dir_cid_jp="1001", target_library_id_jp=6, max_event_retries=3)
+    log = logging.getLogger("test-receipt-loop")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=feed_xml["body"]))
+    ) as rss_client:
+        # 第 1 次尝试：publish 记 pending，delivered_count 仍为 0；pending 期间再 poll 不重复投
+        assert (await poll_once(mikan_store, settings, jobs, rss_client, log, jitter_fn=lambda: 0, emit_deliver_request=capture))["queued"] == 1
+        assert (await mikan_store.get_season_episodes(sub.id, 1))["01"]["status"] == "pending"
+        assert (await mikan_store.list_summaries())[0].delivered_count == 0
+        assert (await poll_once(mikan_store, settings, jobs, rss_client, log, jitter_fn=lambda: 0, emit_deliver_request=capture))["queued"] == 0
+
+        # 回执 1（failed）：回滚水位，下轮可重投
+        r1 = await handle_delivery_finished(
+            mikan_store, settings,
+            DeliveryFinishedEvent(job_id="j1", btih=h_bad, status="failed", title=sub.title, season=1, episode=1, error="OFFLINE_FAILED"),
+            log,
+        )
+        assert r1 == {"matched": 1, "actions": ["rolled_back"]}
+        assert "01" not in await mikan_store.get_season_episodes(sub.id, 1)
+
+        # 第 2 次尝试 + 回执 2（cancelled）：再回滚
+        assert (await poll_once(mikan_store, settings, jobs, rss_client, log, jitter_fn=lambda: 0, emit_deliver_request=capture))["queued"] == 1
+        r2 = await handle_delivery_finished(
+            mikan_store, settings,
+            DeliveryFinishedEvent(job_id="j2", btih=h_bad, status="cancelled", title=sub.title, season=1, episode=1, error="cancelled"),
+            log,
+        )
+        assert r2 == {"matched": 1, "actions": ["rolled_back"]}
+
+        # 第 3 次尝试 + 回执 3（failed）：达到 max_event_retries=3，标 give_up 不再重试
+        assert (await poll_once(mikan_store, settings, jobs, rss_client, log, jitter_fn=lambda: 0, emit_deliver_request=capture))["queued"] == 1
+        with caplog.at_level("WARNING"):
+            r3 = await handle_delivery_finished(
+                mikan_store, settings,
+                DeliveryFinishedEvent(job_id="j3", btih=h_bad, status="failed", title=sub.title, season=1, episode=1, error="OFFLINE_FAILED"),
+                log,
+            )
+        assert r3 == {"matched": 1, "actions": ["give_up"]}
+        assert "give_up" in caplog.text
+        assert (await mikan_store.get_season_episodes(sub.id, 1))["01"]["status"] == "give_up"
+
+        # 第 4 轮：已 give_up 的 BTIH 永久跳过（防死循环）
+        assert (await poll_once(mikan_store, settings, jobs, rss_client, log, jitter_fn=lambda: 0, emit_deliver_request=capture))["queued"] == 0
+
+        # 正常第 2 集：publish 记 pending → succeeded 回执转 delivered，delivered_count 涨到 1
+        feed_xml["body"] = _rss_xml([
+            ("[SubA] 葬送的芙莉莲 - 01 [1080p]", h_bad),
+            ("[SubA] 葬送的芙莉莲 - 02 [1080p]", h_ok),
+        ])
+        assert (await poll_once(mikan_store, settings, jobs, rss_client, log, jitter_fn=lambda: 0, emit_deliver_request=capture))["queued"] == 1
+        assert (await mikan_store.list_summaries())[0].delivered_count == 0
+        r_ok = await handle_delivery_finished(
+            mikan_store, settings,
+            DeliveryFinishedEvent(job_id="j4", btih=h_ok, status="succeeded", title=sub.title, season=1, episode=2),
+            log,
+        )
+        assert r_ok == {"matched": 1, "actions": ["delivered"]}
+        assert (await mikan_store.get_season_episodes(sub.id, 1))["02"]["status"] == "delivered"
+        summary = (await mikan_store.list_summaries())[0]
+        assert summary.delivered_count == 1
+        assert summary.max_episode == 2

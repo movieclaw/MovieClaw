@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.1.6
+
+- 修复新番未入库时自动换算死锁：解析 `discover.get-title-details` 的 `extent_label`（支持中文 `1 季` 与英文 `1 Season`）；当季数 = 1 时按宿主口径直接映射 `S01E{raw}`，季数 > 1 但无各季集数时保持 `season_unresolved` 不猜。
+- 新增设置项 `strict_season_check`（默认 `true`）：TMDB / `extent_label` 明确显示只有 N 季而订阅手动指定不存在的 M 季时拒绝投递并记录 `season_unresolved` 与明确告警日志，避免库侧折叠成重复集。
+- 新增跨插件回执闭环（依赖 `kernel/durable-events`，持久订阅 `pan-deliver.delivery-finished`）：publish 时仅将集数记为 `pending`，收到 `succeeded` 回执才转 `delivered` 并增加 `delivered_count`；收到 `failed` / `cancelled` 自动回滚水位让下轮重投，超过 `max_event_retries`（默认 3 次）标记 `give_up` 停止重试。
+
 ## 0.1.5
 
 - 新增跨季绝对集号自动换算：按 TMDB 季集结构累加映射 `{season, episode}`（末季集数缺失时按 `total_episodes - 前面各季集数` 推算），新增只读权限 `library.items.list-episodes` 从宿主媒体库 TMDB 季集缓存兜底读取。

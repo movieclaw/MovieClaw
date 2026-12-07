@@ -134,3 +134,17 @@ class DeliveryEventPayload(DeliveryNote):
     """跨插件事件载荷：与 DeliveryNote 字段一致，按内核要求冻结不可变。"""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
+
+
+class DeliveryFinishedEvent(BaseModel):
+    """投递 Job 进入终态时发出的回执事件（冻结，跨进程序列化）。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    job_id: str
+    btih: str = ""
+    status: Literal["succeeded", "failed", "cancelled"]
+    title: str
+    season: int | None = None
+    episode: int | None = None
+    error: str = ""

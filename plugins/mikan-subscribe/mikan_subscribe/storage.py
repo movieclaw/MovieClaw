@@ -472,6 +472,58 @@ class MikanStore:
             )
             await self._upsert_summary(summary)
 
+    async def clear_episode(
+        self,
+        sub: Subscription,
+        episode: int,
+        *,
+        season: int | None = None,
+        expected_btih: str | None = None,
+    ) -> bool:
+        """回滚指定集的水位记录（若传入 expected_btih，仅在匹配时清除，避免误伤其他成功的版本）。"""
+        async with self._lock:
+            target_season = season if season is not None else (sub.season if sub.season is not None else 1)
+            eps = await self.get_season_episodes(sub.id, target_season)
+            ep_key = f"{episode:02d}"
+            cur = eps.get(ep_key)
+            if cur is None:
+                return False
+            if expected_btih:
+                cur_btih = str(cur.get("btih") or "").lower()
+                if cur_btih and cur_btih != expected_btih.lower():
+                    return False
+            eps.pop(ep_key, None)
+            await self._store.set(season_eps_key(target_season), eps, scope=sub_scope(sub.id))
+            if sub.season is not None:
+                delivered = [
+                    int(k) for k, v in eps.items() if str(k).isdigit() and v.get("status") == "delivered"
+                ]
+            else:
+                all_eps = await self.get_all_season_episodes(sub.id, hint_season=target_season)
+                all_eps[target_season] = eps
+                delivered = [
+                    int(k)
+                    for season_map in all_eps.values()
+                    for k, v in season_map.items()
+                    if str(k).isdigit() and v.get("status") == "delivered"
+                ]
+            summary = SubscriptionSummary(
+                id=sub.id,
+                category=sub.category,
+                title=sub.title,
+                year=sub.year,
+                season=sub.season,
+                subgroup_name=sub.subgroup_name,
+                poster_url=sub.poster_url,
+                enabled=sub.enabled,
+                completed=sub.completed,
+                max_episode=max(delivered) if delivered else 0,
+                delivered_count=len(delivered),
+                updated_at=int(time.time()),
+            )
+            await self._upsert_summary(summary)
+            return True
+
     # ---- BTIH 去重与重试状态 ----------------------------------------------
 
     async def get_seen_btihs(self, sub_id: str) -> dict[str, dict]:

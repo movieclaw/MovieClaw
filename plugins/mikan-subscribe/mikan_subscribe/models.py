@@ -155,6 +155,20 @@ class DeliverRequestedEvent(BaseModel):
     library_id: int | None = None
 
 
+class DeliveryFinishedEvent(BaseModel):
+    """跨插件回执事件：接收 pan-deliver.delivery-finished 终态通知（冻结）。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    job_id: str
+    btih: str = ""
+    status: Literal["succeeded", "failed", "cancelled"]
+    title: str
+    season: int | None = None
+    episode: int | None = None
+    error: str = ""
+
+
 class EpisodeLandedEvent(BaseModel):
     """插件事件：单集入库完成（冻结，跨进程序列化）。"""
 
@@ -203,7 +217,16 @@ class ParsedEpisode:
     is_batch: bool = False
 
 
-HistoryStatus = Literal["delivered", "skipped", "failed", "retry_pending", "queued", "season_unresolved"]
+HistoryStatus = Literal[
+    "delivered",
+    "pending",
+    "skipped",
+    "failed",
+    "retry_pending",
+    "queued",
+    "season_unresolved",
+    "give_up",
+]
 
 
 def sanitize_segment(name: str) -> str:

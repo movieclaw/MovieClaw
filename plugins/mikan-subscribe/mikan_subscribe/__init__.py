@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 
 from movieclaw_api.plugins.keys import PLUGIN_DATA, PLUGIN_ROUTES
+from movieclaw_kernel import DURABLE_EVENTS
 from movieclaw_scheduler import SCHEDULED_TASKS, TaskDefinition, TriggerType
 from movieclaw_sdk import Context, net, plugin
 from movieclaw_sdk.events import PLUGIN_EVENTS, plugin_event
@@ -17,7 +18,12 @@ from movieclaw_sdk.ops import HOST_OPS
 from .config import Settings
 from .credentials import MISSING_MESSAGE, CredentialResolver
 from .delivery import deliver_episode
-from .engine import JOB_TYPE_DELIVER, poll_once, resolve_season_episode
+from .engine import (
+    JOB_TYPE_DELIVER,
+    handle_delivery_finished,
+    poll_once,
+    resolve_season_episode_detail,
+)
 from .mikan import (
     RSS_CONNECT_TIMEOUT_SECONDS,
     RSS_TIMEOUT_SECONDS,
@@ -33,6 +39,7 @@ from .mikan import (
 from .models import (
     DeliverRequestedEvent,
     DeliveryFailedEvent,
+    DeliveryFinishedEvent,
     EpisodeLandedEvent,
     PreviewRssRequest,
     Subscription,
@@ -48,6 +55,11 @@ DELIVER_REQUESTED = plugin_event(
     f"{PLUGIN_ID}.deliver-requested",
     DeliverRequestedEvent,
     title="请求网盘投递",
+)
+PAN_DELIVER_FINISHED = plugin_event(
+    "pan-deliver.delivery-finished",
+    DeliveryFinishedEvent,
+    title="网盘投递终态回执",
 )
 EPISODE_LANDED = plugin_event(
     f"{PLUGIN_ID}.episode-landed",
@@ -85,7 +97,7 @@ def _make_sub_id(rss_url: str, bangumi_id: str, subgroup_id: str) -> str:
 @plugin(
     PLUGIN_ID,
     title="蜜柑追番",
-    inject=(PLUGIN_DATA, HOST_OPS, PLUGIN_EVENTS, PLUGIN_ROUTES, PLUGIN_JOBS),
+    inject=(PLUGIN_DATA, HOST_OPS, PLUGIN_EVENTS, PLUGIN_ROUTES, PLUGIN_JOBS, DURABLE_EVENTS),
     permissions=(
         "library.list",
         "library.items.list",
@@ -137,6 +149,16 @@ async def apply(ctx: Context) -> None:
         if events is None:
             raise RuntimeError("插件事件总线未就绪，无法发送投递事件")
         await events.publish(DELIVER_REQUESTED, evt)
+
+    async def _on_pan_deliver_finished(evt: DeliveryFinishedEvent) -> None:
+        await handle_delivery_finished(mikan_store, settings, evt, ctx.logger)
+
+    ctx.on(
+        PAN_DELIVER_FINISHED,
+        _on_pan_deliver_finished,
+        id="pan-deliver-receipt",
+        durable=True,
+    )
 
     async def _emit_landed(evt: EpisodeLandedEvent) -> None:
         if events is None:
@@ -473,7 +495,7 @@ async def apply(ctx: Context) -> None:
         )
         preview_tmdb_seasons = (
             await fetch_tmdb_season_map(ops, int(preview_tmdb_id))
-            if preview_tmdb_id and body.episode_offset == 0
+            if preview_tmdb_id and (body.episode_offset == 0 or settings.strict_season_check)
             else None
         )
         merged_exclude = list(dict.fromkeys([*settings.exclude_keywords(), *body.exclude_keywords]))
@@ -503,12 +525,15 @@ async def apply(ctx: Context) -> None:
                 status = "skipped"
                 reason = "非正片/特别篇"
             else:
-                resolved = resolve_season_episode(
-                    dummy_sub, parsed.raw_episode, tmdb_seasons=preview_tmdb_seasons
+                resolved, detail_reason = resolve_season_episode_detail(
+                    dummy_sub,
+                    parsed.raw_episode,
+                    tmdb_seasons=preview_tmdb_seasons,
+                    strict_season_check=settings.strict_season_check,
                 )
                 if resolved is None:
                     status = "skipped"
-                    reason = "season_unresolved"
+                    reason = detail_reason or "season_unresolved"
                 else:
                     target_season, target_ep = resolved
                     if target_ep < body.start_episode or target_ep <= 0:

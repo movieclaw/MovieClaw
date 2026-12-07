@@ -42,6 +42,23 @@ class Settings(BaseModel):
         ),
     )
 
+    strict_season_check: bool = Field(
+        default=True,
+        title="严格校验目标季号存在性",
+        description=(
+            "开启（默认）：当 TMDB / 宿主元数据明确显示剧集只有 N 季、而订阅手动指定 season=M（M > N）时拒绝投递并记为 season_unresolved，避免库侧折叠重复；"
+            "关闭：按用户手动指定的 season 与 episode_offset 照常投递。"
+        ),
+    )
+
+    max_event_retries: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+        title="事件投递最大重试次数",
+        description="事件模式下 pan-deliver 回执失败或取消时，最多允许回滚重投的次数；达到上限后标记 give_up 停止重试。",
+    )
+
     cookie_115: SecretStr = Field(
         default=SecretStr(""),
         title="115 Cookie（兼容保留）",

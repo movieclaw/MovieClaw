@@ -23,7 +23,8 @@ from movieclaw_db.models.job import Job as JobRow, JobEvent, JobResource
 from movieclaw_kernel import Registry
 from sqlalchemy import select
 from sqlmodel import SQLModel
-from movieclaw_sdk.jobs import JOB_HANDLERS, PLUGIN_JOBS, JobFailed, JobRetry
+from movieclaw_sdk.events import PLUGIN_EVENTS
+from movieclaw_sdk.jobs import JOB_HANDLERS, PLUGIN_JOBS, JobCancelled, JobFailed, JobRetry
 from movieclaw_sdk.ops import HOST_OPS, OpsError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -240,7 +241,7 @@ async def setup(
     from movieclaw_mcp.dispatch import build_request
 
     manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
-    assert manifest.plugin.version == "0.1.21"
+    assert manifest.plugin.version == "0.1.22"
     installed = packages.Installed(
         id=manifest.plugin.id, version=manifest.plugin.version, title=manifest.plugin.title,
         entry=manifest.plugin.entry, runtime=manifest.plugin.runtime,
@@ -334,13 +335,23 @@ async def setup(
     ops = Ops()
     handlers = {}
     event_listeners = {}
+    published_events = []
 
     async def ops_client(ctx):
         return ops
 
+    class FakePluginEvents:
+        async def register(self, ctx, *events):
+            class Pub:
+                async def publish(self, event, payload):
+                    published_events.append((event.name, payload))
+
+            return Pub()
+
     services = {
         PLUGIN_ROUTES: routes, PLUGIN_JOBS: PluginJobsService(Registry(JOB_HANDLERS)),
         HOST_OPS: SimpleNamespace(client=ops_client),
+        PLUGIN_EVENTS: FakePluginEvents(),
     }
 
     def contribute(registry, name, handler):
@@ -366,6 +377,7 @@ async def setup(
     )
     await entry.apply(ctx)
     ops.event_listeners = event_listeners
+    ops.published_events = published_events
     app.include_router(plugin_routes.host_router, prefix="/api/v1")
     client = async_client(transport=httpx.ASGITransport(app), base_url="http://test")
     return client, handlers["pan-deliver:deliver"], ops
@@ -1088,10 +1100,14 @@ async def test_real_durable_events_outbox_delivers_from_mikan_event_to_pan_deliv
     # 校验两个插件清单均符合宿主 Manifest 契约与事件声明规则
     pan_manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
     mikan_manifest = packages.Manifest.model_validate(tomllib.loads((mikan_root / "movieclaw-plugin.toml").read_text()))
-    assert pan_manifest.plugin.version == "0.1.21"
+    assert pan_manifest.plugin.version == "0.1.22"
     assert "kernel/durable-events" in pan_manifest.requires
+    assert "plugin-events" in pan_manifest.requires
+    pan_events, _, _ = pan_manifest.declarations()
+    assert "pan-deliver.delivery-finished" in pan_events
     assert {"library.items.list", "library.items.get"} <= set(pan_manifest.permissions.operations)
-    assert mikan_manifest.plugin.version == "0.1.5"
+    assert mikan_manifest.plugin.version == "0.1.6"
+    assert "kernel/durable-events" in mikan_manifest.requires
     assert "library.items.list-episodes" in mikan_manifest.permissions.operations
     mikan_events, _, _ = mikan_manifest.declarations()
     assert "mikan-subscribe.deliver-requested" in mikan_events
@@ -1418,3 +1434,69 @@ async def test_episode_without_season_does_not_guess_season_1_in_library_check(m
     res = await handle(Job(), await queued_input(db))
     assert res.get("already_in_library") is not True
     assert "submit" in fake.events
+
+
+async def test_delivery_finished_event_emitted_on_terminal_states_and_not_retry(monkeypatch, db):
+    """pan-deliver.delivery-finished 只在终态（succeeded/failed/cancelled）发布，中间 JobRetry 不发布，且载荷与蜜柑模型对齐。"""
+    import sys
+
+    mikan_root = ROOT.parent / "mikan-subscribe"
+    if str(mikan_root) not in sys.path:
+        sys.path.insert(0, str(mikan_root))
+    from mikan_subscribe.models import DeliveryFinishedEvent as MikanReceiptModel
+
+    # 1) JobRetry 不发回执，重试成功后发 succeeded
+    fake = Fake115()
+    fake.libraries = [library(6, "tv", "10", display_path="/影视/番剧/日番")]
+    fake.landing = {"20": [fake.file("601", "ep01.mkv", size=9000)]}
+    client, handle, ops = await setup(monkeypatch, fake, override=6)
+    ops.expected_sidecar = "tvshow.nfo"
+    ops.busy = True
+    note = {
+        "link": MAGNET, "title": "葬送的芙莉莲", "media_type": "tv",
+        "directory_name": "葬送的芙莉莲 (2023)", "season": 1, "episode": 38, "library_id": 6,
+    }
+    async with client:
+        assert (await client.post(URL, json=note)).status_code == 202
+    job = Job()
+    data = await queued_input(db)
+    with pytest.raises(JobRetry):
+        await handle(job, data)
+    assert ops.published_events == []  # 非终态不发回执
+
+    ops.busy = False
+    await handle(job, data)
+    assert len(ops.published_events) == 1
+    ev_name, payload = ops.published_events[0]
+    assert ev_name == "pan-deliver.delivery-finished"
+    assert payload.status == "succeeded"
+    assert payload.job_id == "job-1"
+    assert payload.btih == BTIH.lower()
+    assert payload.season == 1 and payload.episode == 38
+    assert payload.error == ""
+    # 跨插件契约：蜜柑订阅侧模型可直接校验
+    MikanReceiptModel.model_validate(payload.model_dump(mode="json"))
+
+    # 2) failed 终态发 failed 回执
+    fake_fail = Fake115()
+    fake_fail.offline_error = True
+    fake_fail.libraries = [library(6, "tv", "10")]
+    _, handle_fail, ops_fail = await setup(monkeypatch, fake_fail, override=6)
+    with pytest.raises(JobFailed):
+        await handle_fail(Job(), data)
+    assert len(ops_fail.published_events) == 1
+    assert ops_fail.published_events[0][1].status == "failed"
+    assert "OFFLINE_FAILED" in ops_fail.published_events[0][1].error
+
+    # 3) cancelled 终态发 cancelled 回执
+    class CancelJob(Job):
+        async def raise_if_cancelled(self):
+            raise JobCancelled("user cancelled")
+
+    fake_cancel = Fake115()
+    fake_cancel.libraries = [library(6, "tv", "10")]
+    _, handle_cancel, ops_cancel = await setup(monkeypatch, fake_cancel, override=6)
+    with pytest.raises(JobCancelled):
+        await handle_cancel(CancelJob(), data)
+    assert len(ops_cancel.published_events) == 1
+    assert ops_cancel.published_events[0][1].status == "cancelled"
