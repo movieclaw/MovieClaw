@@ -220,6 +220,7 @@ from movieclaw_playback.streaming import (
     local_strm_container,
     parse_strm,
     register_device_stream,
+    relay_open_deadline,
     strm_redirect_target,
     unregister_device_stream,
 )
@@ -2319,11 +2320,14 @@ async def stream_library_file(
                 message_key="errors.playback.strmUnavailable", params={"reason": str(exc)}
             ) from exc
         if isinstance(source, StrmLink):
-            target = await strm_redirect_target(source, request.headers.get("user-agent"))
+            deadline = relay_open_deadline()
+            target = await strm_redirect_target(
+                source, request.headers.get("user-agent"), deadline=deadline
+            )
             if target is None:
                 # 内网 / 回环 / 容器服务名、跟跳转也落不到外面的直链，或要带请求头的直链：
                 # 播放器自己取不了，服务端按 Range 原样转发
-                return _metered_relay_response(request, grant, file, source)
+                return _metered_relay_response(request, grant, file, source, open_deadline=deadline)
             return RedirectResponse(target, status_code=302)
         # 指向挂载目录里的文件：插件给了网盘直链就 302 过去，否则往下与本地文件同样直出
         if target := await mounted_redirect(file.id, source, request.headers.get("user-agent")):
@@ -2422,7 +2426,14 @@ async def _cloud_stream_response(request: Request, grant, file: LibraryFile) -> 
     return _metered_relay_response(request, grant, file, target.relay)
 
 
-def _metered_relay_response(request: Request, grant, file: LibraryFile, link: StrmLink) -> Response:
+def _metered_relay_response(
+    request: Request,
+    grant,
+    file: LibraryFile,
+    link: StrmLink,
+    *,
+    open_deadline: float | None = None,
+) -> Response:
     """转发网盘直链（``strm_needs_relay``），与磁盘直出同一套设备流与活动页登记。"""
     probe = qoe.serve_probe(grant.attempt_id)
     stream = _register_play_stream(request, grant, file, name=PathLib(file.file_path).name)
@@ -2435,6 +2446,7 @@ def _metered_relay_response(request: Request, grant, file: LibraryFile, link: St
         byte_sink=byte_sink,
         on_close=on_close,
         probe=probe,
+        open_deadline=open_deadline,
     )
 
 

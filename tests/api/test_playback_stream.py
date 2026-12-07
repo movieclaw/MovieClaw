@@ -2313,6 +2313,41 @@ def test_lan_strm_is_relayed_with_range(client, tmp_path, lan_drive):
     assert client.get(start_session(client, gone)["stream_url"]).status_code == 404
 
 
+def test_lan_strm_probe_and_relay_share_open_deadline(client, tmp_path, monkeypatch):
+    import httpx
+
+    from movieclaw_playback import streaming
+
+    requests = []
+
+    async def slow_origin(request):
+        requests.append(request.headers.get("range"))
+        if len(requests) == 1:
+            await asyncio.sleep(0.1)
+            return httpx.Response(200)
+        if len(requests) == 2:
+            await asyncio.sleep(0.06)
+            raise httpx.ConnectError("connection reset")
+        await asyncio.sleep(0.25)
+        return httpx.Response(200, content=b"late media")
+
+    monkeypatch.setattr(streaming, "REDIRECT_CHAIN_TIMEOUT", 0.3)
+    monkeypatch.setattr(
+        streaming,
+        "_make_relay_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(slow_origin)),
+    )
+    file_id = seed(
+        client, tmp_path, container="mp4", strm=True, strm_url="http://127.0.0.1/slow.mp4"
+    )
+    response = client.get(
+        start_session(client, file_id)["stream_url"], headers={"Range": "bytes=100-199"}
+    )
+    assert requests == ["bytes=0-0", "bytes=100-199", "bytes=100-199"]
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "2"
+
+
 def test_strm_request_headers_are_forwarded_by_the_relay(client, tmp_path, lan_drive):
     """strm 里写了 User-Agent：一律服务端转发，上游收到的是 strm 指定的头。"""
     lan = f"{lan_drive.url}/d/a.mp4|User-Agent=115Browser%2F27"
