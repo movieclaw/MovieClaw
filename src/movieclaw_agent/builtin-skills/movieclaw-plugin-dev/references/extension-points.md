@@ -94,6 +94,7 @@ tests 守着：契约有增删时本文必须同步）。都是实验级；清�
 | 契约 | 作用 | 导入 | 示例 |
 |---|---|---|---|
 | `host-ops` | 以插件身份调用系统操作（与 mclaw 同一份目录，`subscriptions.create` ↔ `mclaw subscriptions create`），只能调批准过的 | `from movieclaw_sdk.ops import HOST_OPS` | `watchlist_feed.py`、`delete_cascade.py` |
+| `drive-path-cache` | 网盘插件按账号缓存完整目录链，通过 `get`、`put` 和 `invalidate` 批量读取、写入和使变更目录及其后代失效 | `from movieclaw_sdk.drives import DRIVE_PATH_CACHE` | 插件仓库 movieclaw-plugins 的 `plugins/cloud-115/` |
 | `plugin-data` | 插件自己的键值状态；可挂在实体上（`entity_scope("subscription", id)`）；`secret=True` 加密 | `from movieclaw_api.plugins.keys import PLUGIN_DATA` | `keyword_rules.py` |
 | `plugin-files` | 读写用户批准的目录；插件私有目录总能用；路由里交出文件 | `… import PLUGIN_FILES` | `cloud_strm.py` |
 | `plugin-routes` | 开接口：`/api/v1/plugins/<id>/…`，管理员 / 成员 / 签名公开三区，可签发不过期链接。**接口会自动成为 mclaw 命令**，AI 助手也能调 | `… import PLUGIN_ROUTES` | `cloud_strm.py`、`templates/starter/` |
