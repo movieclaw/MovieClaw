@@ -85,6 +85,7 @@ from movieclaw_playback.streaming import (
     container_mime_type,
     is_strm,
     parse_strm,
+    relay_open_deadline,
     strm_redirect_target,
 )
 
@@ -598,7 +599,10 @@ async def transcode_source(
                 message_key="errors.workers.strmUnavailable", params={"error": exc}
             ) from exc
         if isinstance(source, StrmLink):
-            target = await strm_redirect_target(source, request.headers.get("user-agent"))
+            deadline = relay_open_deadline()
+            target = await strm_redirect_target(
+                source, request.headers.get("user-agent"), deadline=deadline
+            )
             if target is None:
                 # 回环 / 容器服务名的直链 Worker 连不上（它在另一台机器上），要带请求头的直链
                 # Worker 也不知道该带什么：NAS 原样转发
@@ -606,6 +610,7 @@ async def transcode_source(
                     source.url,
                     range_header=request.headers.get("range"),
                     upstream_headers=source.headers,
+                    open_deadline=deadline,
                 )
             return RedirectResponse(target, status_code=302)
         # 指向 NAS 挂载目录里的文件：插件给了网盘直链，Worker 也直接从网盘取

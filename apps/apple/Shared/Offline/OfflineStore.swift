@@ -48,6 +48,14 @@ final class OfflineStore {
     /// 正在下载的单元的实时速度（字节 / 秒，平滑过）：只在内存里
     private(set) var speeds: [Int: Double] = [:]
     @ObservationIgnored private var speedSamples: [Int: (at: Date, bytes: Int64)] = [:]
+    /// 每个单元最后一次接受的进度采样时刻：拦截挂起前排队、回前台才跑到的过期 Task，防止回退进度
+    @ObservationIgnored private var progressAt: [Int: Date] = [:]
+    /// 速度采样的最早允许时刻：退后台置为 `.distantFuture` 暂停采样；回前台留一小段静默期，
+    /// 挡住挂起前残留回调与 `nsurlsessiond` 唤醒瞬间补发的旧 XPC 进度，避免用积攒的字节差除以 1 秒算出几百 MB/s
+    @ObservationIgnored private var speedSampleFloor: Date = .distantPast
+
+    static let foregroundSpeedSettleInterval: TimeInterval = 0.5
+    static let maxSpeedSampleGap: TimeInterval = 10
 
     @ObservationIgnored private var adoptingKey: String?
 
@@ -111,6 +119,7 @@ final class OfflineStore {
             items = [:]
             units = [:]
             progress = [:]
+            clearAllSpeeds()
             refreshDerived()
             serverSupported = false
             loaded = true
@@ -126,6 +135,7 @@ final class OfflineStore {
         items = [:]
         units = [:]
         progress = [:]
+        clearAllSpeeds()
         loaded = false
         refreshDerived()
         let key = owner.key
@@ -171,6 +181,7 @@ final class OfflineStore {
         items = [:]
         units = [:]
         progress = [:]
+        clearAllSpeeds()
         loaded = false
         serverSupported = false
         refreshDerived()
@@ -335,9 +346,25 @@ final class OfflineStore {
         }
     }
 
+    /// 退到后台：清空旧速度样本并暂停采样（后台下载由 `nsurlsessiond` 推进，界面不可见）
+    func noteBackground() {
+        speedSamples.removeAll()
+        if !speeds.isEmpty { speeds.removeAll() }
+        speedSampleFloor = .distantFuture
+    }
+
+    /// 回到前台：清空基线并留出短暂静默期，等后台残留回调过完再重新起算实时速度
+    func noteForeground(at now: Date = Date()) {
+        speedSamples.removeAll()
+        if speedSampleFloor == .distantFuture, !speeds.isEmpty { speeds.removeAll() }
+        speedSampleFloor = now.addingTimeInterval(Self.foregroundSpeedSettleInterval)
+    }
+
     /// 只改内存里的进度读数（下载进度每秒一次，不值得每次写盘）
-    func updateReceived(fileId: Int, received: Int64, expected: Int64?) {
+    func updateReceived(fileId: Int, received: Int64, expected: Int64?, at now: Date = Date()) {
         guard var unit = units[fileId], unit.state == .downloading || unit.state == .queued else { return }
+        if let lastAt = progressAt[fileId], now < lastAt { return }
+        progressAt[fileId] = now
         unit.receivedBytes = received
         if let expected, expected > 0, unit.profile == "original" || unit.expectedBytes == 0 { unit.expectedBytes = expected }
         let started = unit.state == .queued
@@ -345,26 +372,40 @@ final class OfflineStore {
         units[fileId] = unit
         // 开始下了：排到下载中的最前（一个任务只变一次，不是每秒）
         if started { refreshDerived() }
-        sampleSpeed(fileId, received)
+        sampleSpeed(fileId, received, at: now)
     }
 
     /// 速度 = 两次进度读数之间的字节差 / 时间差，再做指数平滑（读数约每秒一次，原始值跳得厉害）
-    private func sampleSpeed(_ fileId: Int, _ received: Int64) {
-        let now = Date()
+    private func sampleSpeed(_ fileId: Int, _ received: Int64, at now: Date) {
+        guard now >= speedSampleFloor else { return }
         guard let last = speedSamples[fileId] else {
             speedSamples[fileId] = (now, received)
             return
         }
         let elapsed = now.timeIntervalSince(last.at)
         guard elapsed >= 0.5 else { return }
-        let instant = max(0, Double(received - last.bytes) / elapsed)
+        // 长时间无回调（挂起 / 断网恢复）或任务从头重下（字节回退）：重设基线，不拿旧样本硬算瞬时速率
+        guard elapsed <= Self.maxSpeedSampleGap, received >= last.bytes else {
+            speedSamples[fileId] = (now, received)
+            if received < last.bytes, speeds[fileId] != nil { speeds.removeValue(forKey: fileId) }
+            return
+        }
+        let instant = Double(received - last.bytes) / elapsed
         speeds[fileId] = speeds[fileId].map { $0 * 0.6 + instant * 0.4 } ?? instant
         speedSamples[fileId] = (now, received)
     }
 
     private func clearSpeed(_ fileId: Int) {
         speedSamples.removeValue(forKey: fileId)
+        progressAt.removeValue(forKey: fileId)
         if speeds[fileId] != nil { speeds.removeValue(forKey: fileId) }
+    }
+
+    private func clearAllSpeeds() {
+        speedSamples.removeAll()
+        progressAt.removeAll()
+        if !speeds.isEmpty { speeds.removeAll() }
+        speedSampleFloor = .distantPast
     }
 
     func upsertSummary(_ summary: OfflineItemSummary) {

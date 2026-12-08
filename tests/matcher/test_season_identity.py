@@ -364,3 +364,47 @@ def test_multi_season_pack_without_episode_markers_stays_a_pack() -> None:
     )
     assert match is not None
     assert match.pack_seasons == frozenset({1, 2, 3})
+
+
+def test_season_block_rejects_out_of_range_episode_instead_of_overflowing() -> None:
+    """issue #1394：站点 S03E03（附带绝对号 43）撞上陈旧的 1 集块 S03→S01E04 时必须拒绝。"""
+    media = MediaIdentity(
+        kind="tv",
+        year=2011,
+        aliases=("The Legend of LUOXIAOHEI", "罗小黑战记"),
+        season_numbers=(1, 2),
+        season_blocks=((3, 1, 4, 4),),
+    )
+    match = match_identity(
+        _candidate(
+            "The Legend of LUOXIAOHEI 2011 S03E03 4K Bilibili WEB-DL",
+            seasons=[3],
+            episodes=[3, 43],
+        ),
+        media,
+    )
+    assert match is not None
+    assert match.unit_rejection == "episode_out_of_range"
+    assert match.episodes == frozenset()
+
+
+def test_season_block_dedupes_relative_and_absolute_episode_without_double_shift() -> None:
+    """issue #1394：标题 S03E03 + 副标题 E43 落到块 S03→S01E41-46 时应归一到同一个 S01E43。"""
+    media = MediaIdentity(
+        kind="tv",
+        year=2011,
+        aliases=("The Legend of LUOXIAOHEI", "罗小黑战记"),
+        season_numbers=(1, 2),
+        season_blocks=((3, 1, 41, 46),),
+    )
+    match = match_identity(
+        _candidate(
+            "The Legend of LUOXIAOHEI 2011 S03E03 4K Bilibili WEB-DL",
+            seasons=[3],
+            episodes=[3, 43],
+        ),
+        media,
+    )
+    assert match is not None
+    assert match.unit_rejection is None
+    assert match.episodes == frozenset({(1, 43)})

@@ -80,7 +80,7 @@ from movieclaw_api.settings.schemas import (
 )
 from movieclaw_db.models import utcnow
 from movieclaw_db.models.scheduled_task import TriggerType
-from movieclaw_net import egress_transport, resolve_proxy_url
+from movieclaw_net import build_sync_http_transport, egress_transport, resolve_proxy_url
 from movieclaw_scheduler import register_task
 
 logger = logging.getLogger("movieclaw_api.app_update")
@@ -1166,10 +1166,11 @@ def _download_and_apply(
         total = sum(int(manifest["files"][n].get("size") or 0) for n in _ARTIFACT_NAMES)
         done = 0
         with httpx.Client(
-            # 出口层的 transport 只有 async 版，同步下载客户端按同一服务
-            # 标签解析代理地址；trust_env=False 与出口层语义对齐——是否
-            # 走代理只由「设置 → 网络与代理」决定，不再隐式吃环境变量
-            proxy=resolve_proxy_url("github"),
+            # 出口层的 EgressTransport 只有 async 版，同步下载客户端走同源
+            # 构造器复用 SOCKS5 握手超时保护；trust_env=False 与出口层语义对齐
+            transport=build_sync_http_transport(
+                proxy=resolve_proxy_url("github"), trust_env=False
+            ),
             trust_env=False,
             timeout=_HTTP_TIMEOUT,
             follow_redirects=True,
@@ -1381,10 +1382,11 @@ def _download_and_apply_model(release: dict, manifest: dict) -> None:
         total = sum(int(manifest["files"][n].get("size") or 0) for n in _MODEL_FILES)
         done = 0
         with httpx.Client(
-            # 出口层的 transport 只有 async 版，同步下载客户端按同一服务
-            # 标签解析代理地址；trust_env=False 与出口层语义对齐——是否
-            # 走代理只由「设置 → 网络与代理」决定，不再隐式吃环境变量
-            proxy=resolve_proxy_url("github"),
+            # 出口层的 EgressTransport 只有 async 版，同步下载客户端走同源
+            # 构造器复用 SOCKS5 握手超时保护；trust_env=False 与出口层语义对齐
+            transport=build_sync_http_transport(
+                proxy=resolve_proxy_url("github"), trust_env=False
+            ),
             trust_env=False,
             timeout=_HTTP_TIMEOUT,
             follow_redirects=True,

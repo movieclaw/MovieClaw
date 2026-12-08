@@ -9,15 +9,71 @@ httpx 自己跟跳转只会剥掉 ``Authorization`` / ``Cookie``，认不出插�
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 
 import httpx
 
 MAX_HOPS = 20
-_REDIRECT_TIMEOUT = 5.0
+
+# 打开上游的三段预算。原来只有一个 5 秒的总预算：容器 DNS 慢时解析要 4~8 秒、115 生成
+# 直链本身冷启动约 4.4 秒，几条 Range 请求一起到就把 5 秒吃光，播放器拖一次进度条就是
+# 一个裸 502。拆成三段各管一段，任何一个大数字都不会把别的问题一起藏起来：
+#   - 建连（含 TCP + TLS）；
+#   - 读到首字节：每一跳等响应头也在这一段里；
+#   - 整条跳转链：多跳加起来的总时限，由 ``open_followed_stream`` 的 asyncio 时限兜底。
+REDIRECT_CONNECT_TIMEOUT = 10.0
+REDIRECT_READ_TIMEOUT = 15.0
+#: 整链预算：多跳加起来的总时限，由 ``open_followed_stream`` 的 asyncio 时限兜底
+REDIRECT_CHAIN_TIMEOUT = 20.0
+#: 旧名字：仓库里按「整次打开最多花多久」引用它的地方不用改
+_REDIRECT_TIMEOUT = REDIRECT_CHAIN_TIMEOUT
 _ffmpeg_relay: Callable[[str, dict[str, str]], str] | None = None
 _EXACT_TOKEN_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
 _API_KEY_HEADERS = frozenset({"x-api-key", "api-key"})
+
+
+def redirect_timeout() -> httpx.Timeout:
+    """按段计时的打开预算；整链预算另由 ``open_followed_stream`` 的时限管。"""
+    return httpx.Timeout(
+        connect=REDIRECT_CONNECT_TIMEOUT,
+        read=REDIRECT_READ_TIMEOUT,
+        write=REDIRECT_CONNECT_TIMEOUT,
+        pool=REDIRECT_CONNECT_TIMEOUT,
+    )
+
+
+_opening_media = ContextVar("opening_media", default=False)
+
+
+class _MediaRequestLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if _opening_media.get() and isinstance(record.args, tuple):
+            record.args = tuple(
+                arg.host if isinstance(arg, httpx.URL) else arg for arg in record.args
+            )
+        return True
+
+
+# httpx logs requests itself. Limit URL redaction here to media opens, including every redirect hop.
+_httpx_log = logging.getLogger("httpx")
+_httpx_log.addFilter(_MediaRequestLogFilter())
+
+
+async def open_media_stream(
+    client: httpx.AsyncClient, url: httpx.URL, headers: Mapping[str, str]
+) -> httpx.Response:
+    timeout = redirect_timeout().as_dict()
+    request = client.build_request("GET", url, headers=headers, extensions={"timeout": timeout})
+    token = _opening_media.set(True)
+    try:
+        response = await client.send(request, stream=True, follow_redirects=False)
+    finally:
+        _opening_media.reset(token)
+    # httpcore uses the same timeout dict when it reads the response body.
+    timeout["read"] = client.timeout.read
+    return response
 
 
 def bind_ffmpeg_relay(resolve: Callable[[str, dict[str, str]], str]) -> None:
@@ -79,11 +135,13 @@ def resolve_ffmpeg_input(url: str, headers: Mapping[str, str]) -> tuple[str, dic
     return _ffmpeg_relay(url, sent), {}
 
 
-def final_status(url: str, headers: Mapping[str, str], *, timeout: float = 5.0) -> int | None:
+def final_status(
+    url: str, headers: Mapping[str, str], *, timeout: float = REDIRECT_CHAIN_TIMEOUT
+) -> int | None:
     """（阻塞，须在线程中调用）整条跳转链共享超时预算。"""
 
     async def check() -> int:
-        async with httpx.AsyncClient(follow_redirects=False, timeout=timeout) as client:
+        async with httpx.AsyncClient(follow_redirects=False, timeout=redirect_timeout()) as client:
             response = await open_followed_stream(client, url, headers, timeout=timeout)
             try:
                 return response.status_code
@@ -101,7 +159,7 @@ async def open_followed_stream(
     url: str,
     headers: Mapping[str, str],
     *,
-    timeout: float = _REDIRECT_TIMEOUT,
+    timeout: float = REDIRECT_CHAIN_TIMEOUT,
 ) -> httpx.Response:
     """GET 并自己跟跳转，返回最终那一跳的流。调用方负责关闭。
 
@@ -120,11 +178,7 @@ async def _open_followed_stream(
     current = httpx.URL(url)
     sent = dict(headers)
     for _ in range(MAX_HOPS):
-        response = await client.send(
-            client.build_request("GET", current, headers=sent),
-            stream=True,
-            follow_redirects=False,
-        )
+        response = await open_media_stream(client, current, sent)
         if not response.is_redirect:
             return response
         nxt = next_http_url(current, response.headers.get("location"))

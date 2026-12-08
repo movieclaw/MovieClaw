@@ -133,6 +133,9 @@ class SessionRepository @Inject constructor(
             }
             server.apiBase?.let { apiFactory.registerApiBase(server.origin, it) }
             vault.activate(server.origin, account.username, token)
+            // 先按本机持久化地址簿挂好预选入口（纯本地 DataStore，不发网络请求），
+            // 让首屏与 revalidate 的第一批请求直接走可用入口（例如蜂窝冷启动直连外网）。
+            addressBook.get().prepareForColdStart(server.origin)
             _ui.value = SessionUi(
                 phase = SessionPhase.READY,
                 origin = server.origin,
@@ -142,9 +145,10 @@ class SessionRepository @Inject constructor(
             server.origin
         }
         restored?.let {
-            revalidate(it)
-            // 内外双地址自动选连：冷启动恢复会话后选一次入口（§4.5 事件驱动，之后靠网络回调）
+            // 先启动选路竞速（核实预选或探测未预选的 http 外网），再做后台会话校验，
+            // 避免 revalidate 在不可达的内网登录地址上先卡满超时才开始选路。
             addressBook.get().selectAndApply(it)
+            revalidate(it)
         }
     }
 
@@ -269,6 +273,7 @@ class SessionRepository @Inject constructor(
         vault.deactivateActive()
         // 账号切换/退出：路由可信地址不能跨账号沿用（否则新账号的令牌会发到上一个账号验证过的入口）
         io.movieclaw.android.core.network.ServerTrust.clear()
+        runCatching { addressBook.get().clear() }
         cacheCleaner.clear()
         _ui.value = SessionUi(phase = SessionPhase.NEEDS_LOGIN)
     }
@@ -276,6 +281,7 @@ class SessionRepository @Inject constructor(
     /** 切换账号:令牌不在(被移除/失效)就标记失效并回落登录 */
     suspend fun switchAccount(origin: String, username: String) {
         val selected = sessionMutex.withLock {
+            val previousOrigin = _ui.value.origin
             val token = vault.token(origin, username)
             if (token == null) {
                 vault.clearActive()
@@ -287,16 +293,24 @@ class SessionRepository @Inject constructor(
                 )
                 return@withLock false
             }
+            if (previousOrigin != null && previousOrigin != origin) {
+                io.movieclaw.android.core.network.ServerTrust.clear()
+                runCatching { addressBook.get().clear() }
+            }
             _servers.value.firstOrNull { it.origin == origin }?.apiBase?.let { apiFactory.registerApiBase(origin, it) }
             vault.activate(origin, username, token)
             markActive(origin, username)
+            runCatching { addressBook.get().prepareForColdStart(origin) }
             val snapshot = _servers.value
                 .firstOrNull { it.origin == origin }?.accounts
                 ?.firstOrNull { it.username == username }?.session
             _ui.value = SessionUi(phase = SessionPhase.READY, origin = origin, session = snapshot, cached = true)
             true
         }
-        if (selected) revalidate(origin)
+        if (selected) {
+            runCatching { addressBook.get().selectAndApply(origin) }
+            revalidate(origin)
+        }
     }
 
     /** 登出本设备:尽力撤销服务端凭证,清除本地令牌 */
@@ -313,6 +327,7 @@ class SessionRepository @Inject constructor(
         }
         vault.deactivateActive()
         io.movieclaw.android.core.network.ServerTrust.clear()
+        runCatching { addressBook.get().clear() }
         cacheCleaner.clear()
         _ui.value = SessionUi(phase = SessionPhase.NEEDS_LOGIN, presetUsername = preset)
     }
@@ -345,10 +360,11 @@ class SessionRepository @Inject constructor(
             val apiBase = finalUrl.toString().removeSuffix("/health").trimEnd('/')
             val isDefaultPort = (finalUrl.scheme == "http" && finalUrl.port == 80) ||
                 (finalUrl.scheme == "https" && finalUrl.port == 443)
+            val host = if (':' in finalUrl.host) "[${finalUrl.host}]" else finalUrl.host
             val origin = if (isDefaultPort) {
-                "${finalUrl.scheme}://${finalUrl.host}"
+                "${finalUrl.scheme}://$host"
             } else {
-                "${finalUrl.scheme}://${finalUrl.host}:${finalUrl.port}"
+                "${finalUrl.scheme}://$host:${finalUrl.port}"
             }
             apiFactory.registerApiBase(origin, apiBase)
             ServerAddress.Normalized(

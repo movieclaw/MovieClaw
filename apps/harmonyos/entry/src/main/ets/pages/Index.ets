@@ -1,7 +1,10 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { Theme } from '../theme/AppTheme';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
 import { AppModel, AppPhase, SavedAccount } from '../common/AppModel';
+import { PrivacyConsent } from '../common/PrivacyConsent';
+import { PrivacyGateView } from './PrivacyGateView';
 import { WelcomePage } from './WelcomePage';
 import { MainTabsPage } from './MainTabsPage';
 
@@ -26,8 +29,30 @@ struct Index {
    * `phase` 已经是 `ready` 了，界面还停在启动转圈上。
    */
   @Local private model: AppModel = AppModel.shared;
+  /**
+   * 合规（应用市场整改·问题 1）：首次启动先征得《隐私政策》同意。
+   * `consentPending` 是加载期（偏好异步打开，几毫秒）——期间出启动字标，
+   * 避免已同意的老用户闪现同意页；`privacyConsented` 为最终结论。
+   */
+  @Local private consentPending: boolean = true;
+  @Local private privacyConsented: boolean = false;
 
   aboutToAppear(): void {
+    this.boot();
+  }
+
+  /** 启动序列：隐私同意状态 → （已同意才）会话恢复；未同意停在同意页 */
+  private async boot(): Promise<void> {
+    await PrivacyConsent.load();
+    this.consentPending = false;
+    this.privacyConsented = PrivacyConsent.granted;
+    if (!this.privacyConsented) {
+      return;
+    }
+    this.restoreModel();
+  }
+
+  private restoreModel(): void {
     // 冷启动：读回本机的服务器与账号快照，再决定落到哪个 phase
     this.model.restore().catch((error: Error): void => {
       hilog.error(0x0000, 'Boot', 'restore 抛异常: %{public}s', `${error}`);
@@ -36,43 +61,73 @@ struct Index {
     });
   }
 
+  /** 同意页点「同意并继续」：记录后继续正常启动（偏好写失败不拦用户，下次启动再征询） */
+  private onPrivacyAgreed(): void {
+    PrivacyConsent.grant().then((): void => {
+      this.privacyConsented = true;
+      this.restoreModel();
+    }).catch((error: BusinessError): void => {
+      hilog.warn(0x0000, 'Boot', '记录隐私同意失败: %{public}s', `${error}`);
+      this.privacyConsented = true;
+      this.restoreModel();
+    });
+  }
+
   build() {
     Stack() {
-      if (this.model.phase === AppPhase.launching) {
-        // 静态字标，刻意不放 LoadingProgress（无限转圈）：上架自检的「启动加载完成快」用
-        // 光流法看截图，画面在动＝「占位符还没加载完」。冷启动这一屏通常几百毫秒就切走，
-        // 放静态字标既不误导检测，也不让用户盯空屏。
-        Row({ space: 1 }) {
-          Text('Movie')
-            .fontFamily('serif')
-            .fontSize(34)
-            .fontWeight(FontWeight.Lighter)
-            .fontColor(Theme.textMuted)
-          Text('Claw')
-            .fontFamily('serif')
-            .fontSize(34)
-            .fontWeight(FontWeight.Lighter)
-            .fontStyle(FontStyle.Italic)
-            .fontColor(Theme.textMuted)
+      if (this.privacyConsented) {
+        if (this.model.phase === AppPhase.launching) {
+          this.LaunchSplash()
+        } else if (this.model.phase === AppPhase.unreachable) {
+          this.UnreachableCard()
+        } else if (this.model.phase === AppPhase.chooseAccount) {
+          this.AccountPicker()
+        } else if (this.model.phase === AppPhase.ready) {
+          MainTabsPage()
+        } else {
+          // needsServer / needsSetup / needsLogin 都进欢迎页
+          WelcomePage({
+            openFormFirst: this.model.phase === AppPhase.needsLogin,
+            prefillServer: this.serverLabel(),
+            prefillUsername: this.model.expiredUsername ?? ''
+          })
         }
-      } else if (this.model.phase === AppPhase.unreachable) {
-        this.UnreachableCard()
-      } else if (this.model.phase === AppPhase.chooseAccount) {
-        this.AccountPicker()
-      } else if (this.model.phase === AppPhase.ready) {
-        MainTabsPage()
+      } else if (this.consentPending) {
+        // 同意状态加载中：出启动字标，不闪同意页
+        this.LaunchSplash()
       } else {
-        // needsServer / needsSetup / needsLogin 都进欢迎页
-        WelcomePage({
-          openFormFirst: this.model.phase === AppPhase.needsLogin,
-          prefillServer: this.serverLabel(),
-          prefillUsername: this.model.expiredUsername ?? ''
+        // 合规（问题 1）：未同意《隐私政策》前不出现任何业务界面
+        PrivacyGateView({
+          onAgree: () => {
+            this.onPrivacyAgreed();
+          }
         })
       }
     }
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.bg)
+  }
+
+  /** 启动字标（launching 期与同意状态加载期共用） */
+  @Builder
+  LaunchSplash() {
+    // 静态字标，刻意不放 LoadingProgress（无限转圈）：上架自检的「启动加载完成快」用
+    // 光流法看截图，画面在动＝「占位符还没加载完」。冷启动这一屏通常几百毫秒就切走，
+    // 放静态字标既不误导检测，也不让用户盯空屏。
+    Row({ space: 1 }) {
+      Text('Movie')
+        .fontFamily('serif')
+        .fontSize(34)
+        .fontWeight(FontWeight.Lighter)
+        .fontColor(Theme.textMuted)
+      Text('Claw')
+        .fontFamily('serif')
+        .fontSize(34)
+        .fontWeight(FontWeight.Lighter)
+        .fontStyle(FontStyle.Italic)
+        .fontColor(Theme.textMuted)
+    }
   }
 
   /** 服务器连不上：令牌还在，恢复后点重试就能进（对应 iOS 的 unreachable 卡片） */

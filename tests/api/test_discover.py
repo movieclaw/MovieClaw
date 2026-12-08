@@ -466,3 +466,75 @@ def test_discovery_ui_manifest_references_domain_collections(
         "supports_full_listing": False,
     }
     assert sections[1]["supports_full_listing"] is True
+
+
+def test_douban_title_details_e2e_omits_placeholder_roles(
+    client: TestClient, monkeypatch
+) -> None:
+    """端到端回归 #1384：真实 DoubanClient + 路由序列化输出，职业占位角色返回 null。"""
+    import httpx
+
+    from movieclaw_api.services import media_discover
+    from movieclaw_media.douban import DoubanClient, DoubanDiscoverService
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/movie/2133422"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "2133422",
+                    "type": "movie",
+                    "title": "乘客",
+                    "original_title": "Passengers",
+                    "year": "2008",
+                    "rating": {"value": 6.8},
+                    "cover_url": "https://img3.doubanio.com/passengers.jpg",
+                    "directors": [{"name": "罗德里戈·加西亚"}],
+                    "actors": [{"name": "安妮·海瑟薇"}],
+                },
+            )
+        if request.url.path.endswith("/movie/2133422/celebrities"):
+            return httpx.Response(
+                200,
+                json={
+                    "directors": [
+                        {"name": "罗德里戈·加西亚", "character": "导演"},
+                    ],
+                    "actors": [
+                        {"name": "安妮·海瑟薇", "character": "演员"},
+                        {
+                            "name": "帕特里克·威尔森",
+                            "category": "演员",
+                            "character": "演员 Actor",
+                        },
+                        {
+                            "name": "克里·杜瓦尔",
+                            "category": "演员",
+                            "character": "演员 Actress",
+                        },
+                        {
+                            "name": "大卫·摩斯",
+                            "category": "演员",
+                            "character": "饰 阿金 Arkin",
+                        },
+                    ],
+                },
+            )
+        raise AssertionError(f"unexpected path: {request.url.path}")
+
+    douban_service = DoubanDiscoverService(
+        DoubanClient(transport=httpx.MockTransport(handler))
+    )
+    monkeypatch.setattr(media_discover, "get_douban_media_service", lambda: douban_service)
+
+    resp = client.get("/api/v1/discover/titles/douban:2133422")
+
+    assert resp.status_code == 200, resp.text
+    metadata = resp.json()["data"]["metadata"]
+    assert metadata["director_credits"][0]["role"] is None
+    assert [(member["name"], member["role"]) for member in metadata["cast"]] == [
+        ("安妮·海瑟薇", None),
+        ("帕特里克·威尔森", None),
+        ("克里·杜瓦尔", None),
+        ("大卫·摩斯", "阿金"),
+    ]

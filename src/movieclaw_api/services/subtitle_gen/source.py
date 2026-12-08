@@ -274,6 +274,190 @@ class Assessment:
 _MIN_EVENTS = 50
 _MIN_COVERAGE = 0.5
 
+# 容器头空壳文本轨判定阈值（#1359 / #1365）：必须多信号互证，绝不凭单一“条数阈值”
+# 误杀短强制字幕或无统计标签的正常轨。
+_PLACEHOLDER_MAX_FRAMES = 5
+_PLACEHOLDER_TINY_BYTES = 16
+_PLACEHOLDER_SMALL_BYTES = 32
+_PLACEHOLDER_MAX_DURATION_S = 10.0
+_PLACEHOLDER_MIN_RUNTIME_S = 180
+_PLACEHOLDER_MAX_COVERAGE = 0.05
+
+
+@dataclass(frozen=True)
+class EmbeddedTrackStats:
+    """容器头里读取的内封文本字幕轨统计标签（不解码正片）。"""
+
+    frames: int | None = None
+    num_bytes: int | None = None
+    duration_seconds: float | None = None
+    forced: bool = False
+    #: True 表示帧数来自容器级 nb_frames（如 MP4 mov_text 含清屏空包，不直接等同对白条数）
+    frames_from_container: bool = False
+
+
+def _non_negative_int(value: object) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(str(value).strip())
+    except ValueError:
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def parse_duration_tag(raw: object) -> float | None:
+    """解析容器 DURATION 标签（如 '00:00:00.333000000'）或秒数字符串。"""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw) if raw >= 0 else None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        value = float(text)
+        return value if value >= 0 else None
+    except ValueError:
+        pass
+    parts = text.split(":")
+    if len(parts) != 3:
+        return None
+    try:
+        hours = int(parts[0])
+        minutes = int(parts[1])
+        seconds = float(parts[2])
+    except ValueError:
+        return None
+    if hours < 0 or minutes < 0 or seconds < 0:
+        return None
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def _find_stat_tag(tags: dict, prefix: str) -> object | None:
+    """匹配精确统计标签或 mkvmerge 带语种后缀的标签（如 NUMBER_OF_FRAMES-eng）。"""
+    target = prefix.lower()
+    suffixed = None
+    for key, value in tags.items():
+        lowered = str(key).lower()
+        if lowered == target:
+            return value
+        if suffixed is None and lowered.startswith(target + "-"):
+            suffixed = value
+    return suffixed
+
+
+def parse_embedded_track_stats(stream: dict) -> EmbeddedTrackStats:
+    """从 ffprobe 字幕流 JSON 提取只读统计标签。"""
+    codec = str(stream.get("codec_name") or stream.get("codec") or "").lower()
+    tags = stream.get("tags") or {}
+    disposition = stream.get("disposition") or {}
+    forced = bool(disposition.get("forced") or stream.get("forced"))
+
+    tag_frames = _non_negative_int(_find_stat_tag(tags, "NUMBER_OF_FRAMES"))
+    tag_bytes = _non_negative_int(_find_stat_tag(tags, "NUMBER_OF_BYTES"))
+    tag_duration = parse_duration_tag(_find_stat_tag(tags, "DURATION"))
+
+    if tag_frames is not None:
+        frames = tag_frames
+        frames_from_container = False
+    else:
+        container_frames = _non_negative_int(stream.get("nb_frames"))
+        frames = container_frames
+        frames_from_container = container_frames is not None
+
+    if tag_duration is not None:
+        duration_seconds = tag_duration
+    elif codec == "mov_text":
+        # MKV 的 stream.duration 是正片容器时长，不能当字幕时长；只有 MP4 mov_text 的
+        # stream.duration 反映字幕轨自身跨度。
+        duration_seconds = parse_duration_tag(stream.get("duration"))
+    else:
+        duration_seconds = None
+
+    return EmbeddedTrackStats(
+        frames=frames,
+        num_bytes=tag_bytes,
+        duration_seconds=duration_seconds,
+        forced=forced,
+        frames_from_container=frames_from_container,
+    )
+
+
+def assess_embedded_placeholder(
+    stats: EmbeddedTrackStats,
+    runtime_seconds: int | None,
+) -> Assessment | None:
+    """按多信号容器头统计识别空占位内封轨；无法确证时一律返回 None（宁放过不误杀）。
+
+    保护边界：
+    - forced 强制轨永不判定为空壳；
+    - 缺少帧数/字节统计标签（或仅有单一帧数无字节/时长佐证）的轨视为未知；
+    - 仅当（零帧零字节）或（极少帧数 + 极小字节载荷 / 长片极短时长覆盖）同时成立时才拦截。
+    """
+    if stats.forced:
+        return None
+    if stats.frames is None and stats.num_bytes is None:
+        return None
+    if (
+        (stats.frames == 0 and (stats.num_bytes is None or stats.num_bytes == 0))
+        or (stats.num_bytes == 0 and (stats.frames is None or stats.frames == 0))
+    ) and (stats.duration_seconds is None or stats.duration_seconds <= 0.0):
+        return _assessment(0, 0.0, False, "library.subtitleSource.empty")
+
+    if stats.frames is None or stats.frames <= 0 or stats.frames > _PLACEHOLDER_MAX_FRAMES:
+        return None
+
+    coverage = (
+        min(1.0, stats.duration_seconds / runtime_seconds)
+        if stats.duration_seconds is not None and runtime_seconds and runtime_seconds > 0
+        else 1.0
+    )
+    tiny_single_payload = (
+        not stats.frames_from_container
+        and stats.frames == 1
+        and stats.num_bytes is not None
+        and stats.num_bytes <= _PLACEHOLDER_TINY_BYTES
+    )
+    small_payload_video = (
+        not stats.frames_from_container
+        and stats.num_bytes is not None
+        and stats.num_bytes <= _PLACEHOLDER_SMALL_BYTES
+        and (runtime_seconds is None or runtime_seconds >= 60)
+    )
+    if tiny_single_payload or small_payload_video:
+        return _assessment(
+            stats.frames,
+            coverage,
+            False,
+            "library.subtitleSource.tooFew",
+            count=stats.frames,
+        )
+
+    if (
+        stats.duration_seconds is not None
+        and stats.duration_seconds <= _PLACEHOLDER_MAX_DURATION_S
+        and runtime_seconds is not None
+        and runtime_seconds >= _PLACEHOLDER_MIN_RUNTIME_S
+        and coverage < _PLACEHOLDER_MAX_COVERAGE
+    ):
+        if stats.frames_from_container:
+            return _assessment(
+                stats.frames,
+                coverage,
+                False,
+                "library.subtitleSource.lowCoverage",
+                coverage=coverage,
+            )
+        return _assessment(
+            stats.frames,
+            coverage,
+            False,
+            "library.subtitleSource.tooFew",
+            count=stats.frames,
+        )
+    return None
+
 
 def assess_events(
     events: list[tuple[int, int, str]],

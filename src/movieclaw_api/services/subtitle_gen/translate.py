@@ -27,7 +27,11 @@ from weakref import WeakKeyDictionary
 
 from movieclaw_api.i18n.stored import stored_fields
 from movieclaw_api.services.subtitle_gen.extract import SubEvent, cache_dir
-from movieclaw_api.services.subtitle_gen.validate import looks_translated, reading_speed_limit
+from movieclaw_api.services.subtitle_gen.validate import (
+    check_block_alignment,
+    looks_translated,
+    reading_speed_limit,
+)
 
 logger = logging.getLogger("movieclaw_api.subtitle_gen")
 
@@ -95,6 +99,314 @@ _LANG_NAMES = {
     # i18n-ignore: model prompt body and internal retry diagnostics
     "tha": "泰语",
 }
+
+_EXACT_SOURCE_LANGUAGES: dict[str, str] = {
+    "chs": "chs",
+    "zh-cn": "chs",
+    "zh-sg": "chs",
+    "zh-chs": "chs",
+    "zh-hans": "chs",
+    "zh-hans-cn": "chs",
+    "zh-hans-sg": "chs",
+    "zh-hans-hk": "chs",
+    "zh-hans-mo": "chs",
+    "zh-hans-tw": "chs",
+    "cht": "cht",
+    "zh-tw": "cht",
+    "zh-hk": "cht",
+    "zh-mo": "cht",
+    "zh-cht": "cht",
+    "zh-hant": "cht",
+    "zh-hant-tw": "cht",
+    "zh-hant-hk": "cht",
+    "zh-hant-mo": "cht",
+    "zh-hant-cn": "cht",
+    "zh-hant-sg": "cht",
+    "en": "eng",
+    "eng": "eng",
+    "english": "eng",
+    "en-us": "eng",
+    "en-gb": "eng",
+    "en-au": "eng",
+    "en-ca": "eng",
+    "en-nz": "eng",
+    "en-ie": "eng",
+    "en-za": "eng",
+    "en-in": "eng",
+    "en-sg": "eng",
+    "en-hk": "eng",
+    "en-ph": "eng",
+    "en-001": "eng",
+    "en-150": "eng",
+    "ja": "jpn",
+    "jp": "jpn",
+    "jpn": "jpn",
+    "japanese": "jpn",
+    "ja-jp": "jpn",
+    "ko": "kor",
+    "kor": "kor",
+    "korean": "kor",
+    "ko-kr": "kor",
+    "fr": "fre",
+    "fre": "fre",
+    "fra": "fre",
+    "french": "fre",
+    "fr-fr": "fre",
+    "fr-ca": "fre",
+    "fr-be": "fre",
+    "fr-ch": "fre",
+    "fr-lu": "fre",
+    "de": "ger",
+    "ger": "ger",
+    "deu": "ger",
+    "german": "ger",
+    "de-de": "ger",
+    "de-at": "ger",
+    "de-ch": "ger",
+    "de-lu": "ger",
+    "es": "spa",
+    "spa": "spa",
+    "spanish": "spa",
+    "es-es": "spa",
+    "es-419": "spa",
+    "es-mx": "spa",
+    "es-ar": "spa",
+    "es-us": "spa",
+    "es-co": "spa",
+    "es-cl": "spa",
+    "es-pe": "spa",
+    "it": "ita",
+    "ita": "ita",
+    "italian": "ita",
+    "it-it": "ita",
+    "it-ch": "ita",
+    "pt": "por",
+    "por": "por",
+    "portuguese": "por",
+    "pt-pt": "por",
+    "pt-br": "por",
+    "ru": "rus",
+    "rus": "rus",
+    "russian": "rus",
+    "ru-ru": "rus",
+    "th": "tha",
+    "tha": "tha",
+    "thai": "tha",
+    "th-th": "tha",
+    # i18n-ignore: subtitle language tags parsed from track metadata
+    "简中": "chs", "简体": "chs", "簡中": "chs", "簡體": "chs",
+    # i18n-ignore: subtitle language tags parsed from track metadata
+    "繁中": "cht", "繁体": "cht", "繁體": "cht",
+}
+_LATIN_LANGUAGES = frozenset({"eng", "fre", "ger", "spa", "ita", "por"})
+_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+_KANA_RE = re.compile(r"[\u3040-\u30ff]")
+_HANGUL_RE = re.compile(r"[\uac00-\ud7af]")
+_CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
+_THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
+_LATIN_LETTER_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}")
+_SOURCE_LAYOUT_WS_RE = re.compile(r"[ \t\r\n\f\v\u2028\u2029]+")
+_CHECKPOINT_VERSION_LEGACY = 1
+_CHECKPOINT_VERSION_PRESERVED = 2
+
+
+def normalize_monolingual_language(raw: str | None) -> str | None:
+    """把明确的单语语言标签或合法地区/脚本变体归一化为输出语言码。
+
+    仅接受白名单内的合法单语标签与 BCP-47 地区/脚本变体，避免无约束前缀误吞
+    ``en-fr``、``en-chs``、``zh-hans-eng`` 等双语对或 ``en-route``、``pt-1`` 等普通词；
+    歧义 chi、未知与不支持语种返回 None。
+    """
+    if not raw:
+        return None
+    token = raw.strip().lower().replace("_", "-")
+    return _EXACT_SOURCE_LANGUAGES.get(token)
+
+
+def _sample_events_preserving_adjacency(
+    events: list[SubEvent], *, limit: int = 200, windows: int = 5
+) -> list[SubEvent]:
+    """均匀取若干连续窗口，既控成本又避免偶数步长漏掉奇偶交错的双语分条。"""
+    n = len(events)
+    if n <= limit:
+        return events
+    win_size = max(1, limit // windows)
+    out: list[SubEvent] = []
+    seen_end = 0
+    for w in range(windows):
+        start = int(w * (n - win_size) / max(1, windows - 1))
+        start = max(start, seen_end)
+        end = min(n, start + win_size)
+        if start < end:
+            out.extend(events[start:end])
+            seen_end = end
+    return out
+
+
+def _classify_cue_script(
+    text: str, source_language: str
+) -> Literal["none", "expected", "foreign", "bilingual"]:
+    """按书写体系把单条字幕分为：无判定文字 / 符合源语种 / 明显异语种 / 单条跨文字双语。"""
+    han = len(_HAN_RE.findall(text))
+    kana = len(_KANA_RE.findall(text))
+    hangul = len(_HANGUL_RE.findall(text))
+    cyrillic = len(_CYRILLIC_RE.findall(text))
+    thai = len(_THAI_RE.findall(text))
+    latin_letters = len(_LATIN_LETTER_RE.findall(text))
+    non_latin = han + kana + hangul + cyrillic + thai
+    if non_latin == 0 and latin_letters < 2:
+        return "none"
+
+    latin_words = _LATIN_WORD_RE.findall(text)
+    latin_word_chars = sum(len(word) for word in latin_words)
+    has_latin_phrase = len(latin_words) >= 2 and latin_word_chars >= 6
+
+    if source_language in _LATIN_LANGUAGES:
+        has_other = max(han, kana, hangul, cyrillic, thai) >= 2
+        if latin_letters >= 4 and has_other:
+            return "bilingual"
+        if has_other or (non_latin >= 1 and latin_letters == 0):
+            return "foreign"
+        return "expected" if latin_letters >= 2 else "none"
+    if source_language in {"chs", "cht"}:
+        other_non_latin = max(kana, hangul, cyrillic, thai)
+        if han >= 2 and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if (han == 0 and latin_letters >= 4) or (other_non_latin >= 2 and han < 2):
+            return "foreign"
+        return "expected" if han >= 1 else "none"
+    if source_language == "jpn":
+        other_non_latin = max(hangul, cyrillic, thai)
+        if (kana >= 2 or han >= 2) and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if (kana == 0 and han == 0 and latin_letters >= 4) or (
+            other_non_latin >= 2 and kana == 0 and han < 2
+        ):
+            return "foreign"
+        return "expected" if (kana >= 1 or han >= 1) else "none"
+    if source_language == "kor":
+        other_non_latin = max(han, kana, cyrillic, thai)
+        if hangul >= 2 and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if hangul == 0 and (latin_letters >= 4 or other_non_latin >= 2):
+            return "foreign"
+        return "expected" if hangul >= 1 else "none"
+    if source_language == "rus":
+        other_non_latin = max(han, kana, hangul, thai)
+        if cyrillic >= 2 and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if cyrillic == 0 and (latin_letters >= 4 or other_non_latin >= 2):
+            return "foreign"
+        return "expected" if cyrillic >= 2 else "none"
+    if source_language == "tha":
+        other_non_latin = max(han, kana, hangul, cyrillic)
+        if thai >= 2 and (has_latin_phrase or other_non_latin >= 2):
+            return "bilingual"
+        if thai == 0 and (latin_letters >= 4 or other_non_latin >= 2):
+            return "foreign"
+        return "expected" if thai >= 2 else "none"
+    return "none"
+
+
+def events_look_bilingual(events: list[SubEvent], source_language: str) -> bool:
+    """抽样检测源事件是否存在明确语种矛盾或双语形态（单条混写 / 标错语种 / 同轴分条交错）。"""
+    if not events:
+        return False
+    sample = _sample_events_preserving_adjacency(events)
+    roles = [_classify_cue_script(text, source_language) for _, _, text in sample]
+    bilingual_hits = sum(role == "bilingual" for role in roles)
+    foreign_hits = sum(role == "foreign" for role in roles)
+    expected_hits = sum(role == "expected" for role in roles)
+    textual = bilingual_hits + foreign_hits + expected_hits
+    if textual == 0:
+        return False
+    # 1) 单条跨文字混写（如 "你好世界 Hello world."）
+    if textual == 1 and bilingual_hits == 1:
+        return True
+    if bilingual_hits >= 2 and bilingual_hits / textual >= 0.25:
+        return True
+    # 2) 标签与正文明显矛盾（如 eng 配纯中文、chs 配纯英文）或整轨大量异语种分条
+    if textual == 1 and foreign_hits == 1:
+        return True
+    if foreign_hits >= 2 and foreign_hits / textual >= 0.25:
+        return True
+    if textual >= 4 and expected_hits / textual < 0.35:
+        return True
+    # 3) 同时间轴/重叠时间轴分条交错双语（覆盖短样本如 2 条同轴中英对）
+    interleaved_pairs = 0
+    idx = 0
+    while idx + 1 < len(sample):
+        if {roles[idx], roles[idx + 1]} == {"expected", "foreign"}:
+            s1, e1, _ = sample[idx]
+            s2, e2, _ = sample[idx + 1]
+            if abs(s1 - s2) <= 200 or min(e1, e2) > max(s1, s2):
+                interleaved_pairs += 1
+                idx += 2
+                continue
+        idx += 1
+    if interleaved_pairs >= 1 and (interleaved_pairs * 2) / textual >= 0.25:
+        return True
+    # 4) 纯中文轨误标为 jpn（长样本全汉字零假名）
+    if source_language == "jpn" and textual >= 10:
+        kana_cues = sum(bool(_KANA_RE.search(text)) for _, _, text in sample)
+        han_cues = sum(bool(_HAN_RE.search(text)) for _, _, text in sample)
+        if kana_cues == 0 and han_cues / textual >= 0.5:
+            return True
+    return False
+
+
+def resolve_preserved_source_line(
+    target_language: str,
+    secondary_language: str | None,
+    source_language: str | None,
+    *,
+    events: list[SubEvent] | None = None,
+) -> Literal[0, 1] | None:
+    """确定双语输出时是否应由代码确定性保留源行及其行位（0=第一行，1=第二行）。
+
+    仅在实际单语源可靠匹配任一输出语言时返回 0/1；第三语、未知、歧义 chi 或
+    既有双语源一律返回 None（保留旧的双行模型输出行为）。
+    """
+    if secondary_language is None or target_language == secondary_language:
+        return None
+    canonical = normalize_monolingual_language(source_language)
+    if canonical is None or canonical not in (target_language, secondary_language):
+        return None
+    if events is not None and events_look_bilingual(events, canonical):
+        return None
+    return 0 if canonical == target_language else 1
+
+
+def _normalize_source_cue(text: str) -> str:
+    """源行仅归一化排版空白（折行/制表/首尾空白），不改词序、大小写或标点。"""
+    return _SOURCE_LAYOUT_WS_RE.sub(" ", text).strip()
+
+
+def _context_translation(
+    text: str, preserved_source_line: Literal[0, 1] | None
+) -> str | None:
+    """提取喂给下一块滚动上下文的译文文本；保留源行模式下只传模型译出的单行。"""
+    if preserved_source_line is None:
+        return text
+    lines = text.splitlines()
+    if len(lines) != 2:
+        return None
+    return lines[1 - preserved_source_line]
+
+
+def _build_rolling_context(
+    previous_source: list[str],
+    previous_translated: list[str],
+    preserved_source_line: Literal[0, 1] | None,
+) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for src, dst in zip(previous_source, previous_translated, strict=False):
+        translated_dst = _context_translation(dst, preserved_source_line)
+        if translated_dst is None:
+            return []
+        pairs.append((src, translated_dst))
+    return pairs
 
 
 @dataclass(frozen=True)
@@ -357,6 +669,14 @@ class ChatOutputTruncated(ValueError):
     """
 
 
+class BlockAlignmentError(ValueError):
+    """块内译文顺序错位或段尾漏句（条数/序号表面一致但逐 cue 对应被破坏）。
+
+    继承 ValueError 兼容既有校验失败路径；单独成类是因为大块重排时直接对半拆块
+    能显著降低跨条顺延压力，且总调用次数受 ``_SPLIT_MAX_DEPTH`` 封顶不放大计费。
+    """
+
+
 def _film_intro(ctx: FilmContext) -> str:
     parts = [f"《{ctx.title}》"]
     if ctx.year:
@@ -401,9 +721,17 @@ def system_prompt(
     glossary: dict[str, str],
     target_language: str,
     secondary_language: str | None = None,
+    *,
+    preserved_source_line: Literal[0, 1] | None = None,
 ) -> str:
     """§3.4 的七条铁律（Netflix 简中 TTSG 与 FAR 模型调研蒸馏）。"""
-    lang = _output_description(target_language, secondary_language)
+    translate_language = (
+        (secondary_language if preserved_source_line == 0 else target_language)
+        if secondary_language is not None and preserved_source_line is not None
+        else target_language
+    )
+    prompt_secondary = None if preserved_source_line is not None else secondary_language
+    lang = _output_description(translate_language, prompt_secondary)
     lines = [
         # i18n-ignore: model prompt body and internal retry diagnostics
         f"你是资深影视字幕翻译，正在为影片翻译{lang}字幕。影片：{_film_intro(ctx)}",
@@ -416,18 +744,28 @@ def system_prompt(
         # i18n-ignore: model prompt body and internal retry diagnostics
         "2. 口语自然：译文必须“说得出口”，禁书面翻译腔；称谓全片一致",
         # i18n-ignore: model prompt body and internal retry diagnostics
-        "3. 浓缩优先：在不丢核心语义的前提下删冗余语气词、化长句为短句；绝不截断句意",
+        "3. 浓缩优先：在不丢核心语义的前提下删冗余语气词、在单条内部化长句为短句；"
+        "绝不截断句意，也不要把一条拆到相邻条",
         # i18n-ignore: model prompt body and internal retry diagnostics
         "4. 排版：遵守下方对应语言的行长和标点规则；禁斜体标记",
         # i18n-ignore: model prompt body and internal retry diagnostics
         "5. 文化专有项：给观众可直接理解的对应说法，禁加括号注释或译者注",
         # i18n-ignore: model prompt body and internal retry diagnostics
-        "6. 结构：逐条对应翻译，禁合并、拆分、增删条目；[音效] 类标记按原格式保留并翻译内容",
+        "6. 结构：逐条对应翻译，禁合并、拆分、增删条目；每条序号 i 只能翻译该条 s 的内容，"
+        "严禁跨序号挪动、顺延或挤掉段尾条目；[音效] 类标记按原格式保留并翻译内容",
     ]
     if secondary_language is None:
         # i18n-ignore: model prompt body and internal retry diagnostics
         lines.append("7. 单语格式：每个 t 只输出目标语言译文，不附带原文或其他语言")
         lines.append(_formatting_rule(target_language, "8. "))
+    elif preserved_source_line is not None:
+        translate_name = _LANG_NAMES.get(translate_language, translate_language)
+        lines.append(
+            # i18n-ignore: model prompt body and internal retry diagnostics
+            f"7. 单行译文格式：每个 t 只输出一行{translate_name}译文，不要换行，"
+            "不附带原文或其他语言"
+        )
+        lines.append(_formatting_rule(translate_language, "8. "))
     else:
         primary = _LANG_NAMES.get(target_language, target_language)
         secondary = _LANG_NAMES.get(secondary_language, secondary_language)
@@ -444,7 +782,8 @@ def system_prompt(
         lines.append(
             # i18n-ignore: model prompt body and internal retry diagnostics
             "原文说明：原文是语音识别结果，不是人工字幕，可能有同音错字和断句偏差；"
-            "先结合上下文理解，明显的识别错误按语境纠正后再翻译，不要照错字直译"
+            "先结合上下文理解，明显的识别错误按语境纠正后再翻译，不要照错字直译；"
+            "即使原文断在句子中间，也必须严格保留原条目边界逐条翻译，不得跨条重排断句"
         )
     if glossary:
         pairs = "；".join(f"{k}→{v}" for k, v in list(glossary.items())[:40])
@@ -498,13 +837,20 @@ async def build_glossary(
     target_language: str,
     secondary_language: str | None = None,
     *,
+    preserved_source_line: Literal[0, 1] | None = None,
     throttle: ProviderThrottle | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> dict[str, str]:
     """第一遍：抽样建术语表（非限流失败不阻断任务——空表照样翻，§3.1）。"""
     step = max(1, len(events) // 300)
     sample = "\n".join(t for _, _, t in events[::step][:300])
-    lang = _output_description(target_language, secondary_language)
+    if secondary_language is not None and preserved_source_line is not None:
+        translate_language = secondary_language if preserved_source_line == 0 else target_language
+        lang = _output_description(translate_language, None)
+        model_bilingual = False
+    else:
+        lang = _output_description(target_language, secondary_language)
+        model_bilingual = secondary_language is not None
     active_throttle = throttle or ProviderThrottle()
     # i18n-ignore: model prompt body and internal retry diagnostics
     system = f"你是影视字幕翻译助理。影片：{_film_intro(ctx)}"
@@ -519,7 +865,7 @@ async def build_glossary(
                 ChatCall(
                     purpose="glossary",
                     event_count=min(300, len(events)),
-                    bilingual=secondary_language is not None,
+                    bilingual=model_bilingual,
                     attempt=attempt + 1,
                 ),
             )
@@ -561,11 +907,19 @@ async def build_glossary(
 
 
 class Checkpoint:
-    """逐块追加的译文暂存。指纹 = 源文本 + 目标语言，源变了暂存作废。"""
+    """逐块追加的译文暂存。指纹 = 源文本 + 目标语言（及双语保源模式），变化即作废。"""
 
-    def __init__(self, file_id: int, target_language: str, fingerprint: str) -> None:
+    def __init__(
+        self,
+        file_id: int,
+        target_language: str,
+        fingerprint: str,
+        *,
+        version: int = _CHECKPOINT_VERSION_LEGACY,
+    ) -> None:
         self.path = cache_dir() / f"{file_id}.{target_language}.checkpoint.json"
         self.fingerprint = fingerprint
+        self.version = version
         self.blocks: dict[int, list[str]] = {}
         # 失败后保留原文的块必须单独记账：blocks 里存的是原文占位，不记账就
         # 会在续传时被当成正常译文跳过——既永远得不到重译，反复续传还能把整片
@@ -579,8 +933,10 @@ class Checkpoint:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
+        if data.get("version", _CHECKPOINT_VERSION_LEGACY) != self.version:
+            return  # 断点版本不匹配：例如旧版模型写双行的断点不能续进保源模式
         if data.get("fingerprint") != self.fingerprint:
-            return  # 源字幕/目标语言变了：旧暂存不可续
+            return  # 源字幕/目标语言/保源行位变了：旧暂存不可续
         self.blocks = {int(k): v for k, v in data.get("blocks", {}).items()}
         self.failed_blocks = {
             int(k) for k in data.get("failed_blocks", []) if int(k) in self.blocks
@@ -598,15 +954,15 @@ class Checkpoint:
         断点，已经付过的钱全部作废。与 write_srt、内封抽取同一套写法。
         """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(
-            {
-                "fingerprint": self.fingerprint,
-                "glossary": self.glossary,
-                "blocks": {str(k): v for k, v in self.blocks.items()},
-                "failed_blocks": sorted(self.failed_blocks),
-            },
-            ensure_ascii=False,
-        )
+        body: dict[str, object] = {
+            "fingerprint": self.fingerprint,
+            "glossary": self.glossary,
+            "blocks": {str(k): v for k, v in self.blocks.items()},
+            "failed_blocks": sorted(self.failed_blocks),
+        }
+        if self.version != _CHECKPOINT_VERSION_LEGACY:
+            body["version"] = self.version
+        payload = json.dumps(body, ensure_ascii=False)
         tmp = self.path.with_suffix(self.path.suffix + ".part")
         tmp.write_text(payload, encoding="utf-8")
         _fsync(tmp)
@@ -620,12 +976,26 @@ class Checkpoint:
 
 
 def source_fingerprint(
-    events: list[SubEvent], target_language: str, secondary_language: str | None = None
+    events: list[SubEvent],
+    target_language: str,
+    secondary_language: str | None = None,
+    *,
+    source_language: str | None = None,
+    preserved_source_line: Literal[0, 1] | None = None,
 ) -> str:
     output_key = (
         target_language if secondary_language is None else f"{target_language}-{secondary_language}"
     )
-    payload = output_key + "\x00" + "\x1f".join(t for _, _, t in events)
+    if preserved_source_line is None and source_language is not None:
+        preserved_source_line = resolve_preserved_source_line(
+            target_language, secondary_language, source_language, events=events
+        )
+    prefix = (
+        f"{output_key}\x00v{_CHECKPOINT_VERSION_PRESERVED}:preserve={preserved_source_line}"
+        if secondary_language is not None and preserved_source_line is not None
+        else output_key
+    )
+    payload = prefix + "\x00" + "\x1f".join(t for _, _, t in events)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
@@ -666,6 +1036,8 @@ async def _translate_block(
     target_language: str,
     secondary_language: str | None = None,
     *,
+    preserved_source_line: Literal[0, 1] | None = None,
+    glossary: dict[str, str] | None = None,
     context: list[tuple[str, str]],
     previous_source: list[str],
 ) -> tuple[int, list[str], bool, int, bool]:
@@ -687,6 +1059,8 @@ async def _translate_block(
         block_index,
         target_language,
         secondary_language,
+        preserved_source_line=preserved_source_line,
+        glossary=glossary,
         context=context,
         previous_source=previous_source,
         splits_left=_SPLIT_MAX_DEPTH,
@@ -694,9 +1068,14 @@ async def _translate_block(
     if result is not None:
         return block_index, result, False, validation_retries, False
     # 输出结构连续失败时保留原文；失败率熔断由中央协调器统一判断。
+    fallback = (
+        [_normalize_source_cue(text) for _, text in block]
+        if preserved_source_line is not None
+        else [text for _, text in block]
+    )
     return (
         block_index,
-        [text for _, text in block],
+        fallback,
         True,
         validation_retries,
         output_truncated,
@@ -711,6 +1090,8 @@ async def _translate_span(
     target_language: str,
     secondary_language: str | None,
     *,
+    preserved_source_line: Literal[0, 1] | None = None,
+    glossary: dict[str, str] | None = None,
     context: list[tuple[str, str]],
     previous_source: list[str],
     splits_left: int,
@@ -727,12 +1108,19 @@ async def _translate_span(
                     purpose="translate",
                     block_index=block_index + 1,
                     event_count=len(span),
-                    bilingual=secondary_language is not None,
+                    bilingual=secondary_language is not None and preserved_source_line is None,
                     attempt=attempt + 1,
                 ),
             )
             return (
-                _validate_block(raw, span, target_language, secondary_language),
+                _validate_block(
+                    raw,
+                    span,
+                    target_language,
+                    secondary_language,
+                    preserved_source_line=preserved_source_line,
+                    glossary=glossary,
+                ),
                 validation_retries,
             )
         except ChatOutputTruncated as exc:
@@ -754,11 +1142,41 @@ async def _translate_span(
                 block_index,
                 target_language,
                 secondary_language,
+                preserved_source_line=preserved_source_line,
+                glossary=glossary,
                 context=context,
                 previous_source=previous_source,
                 splits_left=splits_left - 1,
             )
             return sub, validation_retries + sub_retries
+        except BlockAlignmentError as exc:
+            validation_retries += 1
+            logger.warning(
+                "字幕翻译第 %d 块检测到块内错位/漏句（%d 条，第 %d 次尝试）：%s",
+                block_index + 1,
+                len(span),
+                attempt + 1,
+                exc,
+            )
+            if splits_left > 0 and len(span) >= _SPLIT_MIN_EVENTS:
+                sub, sub_retries = await _translate_halves(
+                    chat,
+                    system,
+                    span,
+                    block_index,
+                    target_language,
+                    secondary_language,
+                    preserved_source_line=preserved_source_line,
+                    glossary=glossary,
+                    context=context,
+                    previous_source=previous_source,
+                    splits_left=splits_left - 1,
+                    # i18n-ignore: model prompt body and internal retry diagnostics
+                    reason="块内译文顺序错位或段尾漏句",
+                )
+                return sub, validation_retries + sub_retries
+            if splits_left <= 0:
+                return None, validation_retries
         except (ValueError, json.JSONDecodeError) as exc:
             validation_retries += 1
             logger.warning(
@@ -778,18 +1196,23 @@ async def _translate_halves(
     target_language: str,
     secondary_language: str | None,
     *,
+    preserved_source_line: Literal[0, 1] | None = None,
+    glossary: dict[str, str] | None = None,
     context: list[tuple[str, str]],
     previous_source: list[str],
     splits_left: int,
+    # i18n-ignore: model prompt body and internal retry diagnostics
+    reason: str = "模型一次写不完这么多译文",
 ) -> tuple[list[str] | None, int]:
     """把一段对半拆开分别翻译；任一半失败则整段失败（由调用方保留原文）。"""
     mid = len(span) // 2
     head_span, tail_span = span[:mid], span[mid:]
     logger.warning(
-        "字幕翻译第 %d 块拆成 %d + %d 条重译（模型一次写不完这么多译文）",
+        "字幕翻译第 %d 块拆成 %d + %d 条重译（%s）",
         block_index + 1,
         len(head_span),
         len(tail_span),
+        reason,
     )
     head, retries = await _translate_span(
         chat,
@@ -798,6 +1221,8 @@ async def _translate_halves(
         block_index,
         target_language,
         secondary_language,
+        preserved_source_line=preserved_source_line,
+        glossary=glossary,
         context=context,
         previous_source=previous_source,
         splits_left=splits_left,
@@ -805,7 +1230,9 @@ async def _translate_halves(
     # 后半段用前半段的原文/译文接上下文，拆块不至于断了称谓和语气的连贯
     tail_source = [text for _, text in head_span[-_CONTEXT_LINES:]]
     tail_context = (
-        list(zip(tail_source, head[-_CONTEXT_LINES:], strict=False)) if head is not None else []
+        _build_rolling_context(tail_source, head[-_CONTEXT_LINES:], preserved_source_line)
+        if head is not None
+        else []
     )
     tail, tail_retries = await _translate_span(
         chat,
@@ -814,6 +1241,8 @@ async def _translate_halves(
         block_index,
         target_language,
         secondary_language,
+        preserved_source_line=preserved_source_line,
+        glossary=glossary,
         context=tail_context,
         previous_source=tail_source,
         splits_left=splits_left,
@@ -829,8 +1258,14 @@ def _validate_block(
     block: list[tuple[int, str]],
     target_language: str,
     secondary_language: str | None = None,
+    *,
+    preserved_source_line: Literal[0, 1] | None = None,
+    glossary: dict[str, str] | None = None,
 ) -> list[str]:
-    """结构校验（§3.2/§3.5）：条数、序号、漏翻。不符抛 ValueError 触发重试。"""
+    """结构校验（§3.2/§3.5）：条数、序号、漏翻、逐 cue 对应与段尾覆盖。
+
+    不符抛 ValueError（错位/漏句抛 BlockAlignmentError）触发重试或拆块。
+    """
     parsed = _parse_json_block(raw)
     if not isinstance(parsed, list) or len(parsed) != len(block):
         # i18n-ignore: model prompt body and internal retry diagnostics
@@ -849,18 +1284,44 @@ def _validate_block(
             # 重试；放任 TypeError 逃出去会让一次畸形响应直接打死整个任务。
             # i18n-ignore: model prompt body and internal retry diagnostics
             raise ValueError(f"序号 {item['i']!r} 不是整数") from exc
+        if index in by_index:
+            # i18n-ignore: model prompt body and internal retry diagnostics
+            raise ValueError(f"序号 {index} 重复")
+        if item["t"] is None:
+            # i18n-ignore: model prompt body and internal retry diagnostics
+            raise ValueError(f"序号 {index} 的译文为空")
         by_index[index] = str(item["t"]).strip()
     out: list[str] = []
     untranslated = 0
+    translate_language = (
+        (secondary_language if preserved_source_line == 0 else target_language)
+        if secondary_language is not None and preserved_source_line is not None
+        else target_language
+    )
     for i, src in block:
         if i not in by_index:
             # i18n-ignore: model prompt body and internal retry diagnostics
             raise ValueError(f"缺少序号 {i} 的译文")
-        text = by_index[i] or src
         if secondary_language is None:
+            text = by_index[i] or src
             if not looks_translated(text, target_language):
                 untranslated += 1
+        elif preserved_source_line is not None:
+            lines = [line.strip() for line in by_index[i].splitlines() if line.strip()]
+            if len(lines) != 1:
+                # i18n-ignore: model prompt body and internal retry diagnostics
+                raise ValueError(f"序号 {i} 的译文应为单行")
+            translated_line = lines[0]
+            if not looks_translated(translated_line, translate_language):
+                untranslated += 1
+            source_line = _normalize_source_cue(src)
+            text = (
+                f"{source_line}\n{translated_line}"
+                if preserved_source_line == 0
+                else f"{translated_line}\n{source_line}"
+            )
         else:
+            text = by_index[i] or src
             lines = [line.strip() for line in text.splitlines() if line.strip()]
             if len(lines) != 2:
                 # i18n-ignore: model prompt body and internal retry diagnostics
@@ -874,6 +1335,18 @@ def _validate_block(
     if untranslated > len(block) // 2:
         # i18n-ignore: model prompt body and internal retry diagnostics
         raise ValueError(f"{untranslated}/{len(block)} 条疑似未翻译（仍是源语言）")
+    alignment = check_block_alignment(
+        [src for _, src in block],
+        out,
+        target_language=target_language,
+        secondary_language=secondary_language,
+        preserved_source_line=preserved_source_line,
+        glossary=glossary,
+        cue_indices=[i for i, _ in block],
+    )
+    if not alignment.ok:
+        # i18n-ignore: model prompt body and internal retry diagnostics
+        raise BlockAlignmentError(alignment.reason or "块内译文与源条目错位")
     return out
 
 
@@ -885,6 +1358,7 @@ async def translate_events(
     *,
     file_id: int,
     secondary_language: str | None = None,
+    source_language: str | None = None,
     progress: Callable[[TranslationProgress], None] | None = None,
     phase: Callable[[str, dict], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
@@ -897,10 +1371,27 @@ async def translate_events(
     output_key = (
         target_language if secondary_language is None else f"{target_language}-{secondary_language}"
     )
+    preserved_source_line = resolve_preserved_source_line(
+        target_language,
+        secondary_language,
+        source_language,
+        events=events,
+    )
+    checkpoint_version = (
+        _CHECKPOINT_VERSION_PRESERVED
+        if preserved_source_line is not None
+        else _CHECKPOINT_VERSION_LEGACY
+    )
     checkpoint = Checkpoint(
         file_id,
         output_key,
-        source_fingerprint(events, target_language, secondary_language),
+        source_fingerprint(
+            events,
+            target_language,
+            secondary_language,
+            preserved_source_line=preserved_source_line,
+        ),
+        version=checkpoint_version,
     )
     checkpoint.load()
 
@@ -996,6 +1487,7 @@ async def translate_events(
                 ctx,
                 target_language,
                 secondary_language,
+                preserved_source_line=preserved_source_line,
                 throttle=active_throttle,
                 cancelled=cancelled,
             ),
@@ -1025,7 +1517,13 @@ async def translate_events(
         checkpoint.glossary = glossary
         checkpoint.save()
     stats.glossary = glossary
-    system = system_prompt(ctx, glossary, target_language, secondary_language)
+    system = system_prompt(
+        ctx,
+        glossary,
+        target_language,
+        secondary_language,
+        preserved_source_line=preserved_source_line,
+    )
     _emit_running_phase()
 
     remaining = deque(bi for bi in range(stats.total_blocks) if bi not in translated)
@@ -1046,13 +1544,11 @@ async def translate_events(
                 [text for _, text in blocks[bi - 1][-_CONTEXT_LINES:]] if bi > 0 else []
             )
             context: list[tuple[str, str]] = []
-            if bi > 0 and (bi - 1) in translated:
-                context = list(
-                    zip(
-                        previous_source,
-                        translated[bi - 1][-_CONTEXT_LINES:],
-                        strict=False,
-                    )
+            if bi > 0 and (bi - 1) in translated and (bi - 1) not in checkpoint.failed_blocks:
+                context = _build_rolling_context(
+                    previous_source,
+                    translated[bi - 1][-_CONTEXT_LINES:],
+                    preserved_source_line,
                 )
             task = asyncio.create_task(
                 _translate_block(
@@ -1062,6 +1558,8 @@ async def translate_events(
                     bi,
                     target_language,
                     secondary_language,
+                    preserved_source_line=preserved_source_line,
+                    glossary=glossary,
                     context=context,
                     previous_source=previous_source,
                 ),

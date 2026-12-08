@@ -20,7 +20,7 @@ import httpx
 from movieclaw_api.exceptions import BadRequestException, NotFoundException
 from movieclaw_api.schemas.app_update import ClientReleaseView
 from movieclaw_api.services import app_update
-from movieclaw_net import egress_transport, resolve_proxy_url
+from movieclaw_net import egress_transport
 
 logger = logging.getLogger("movieclaw_api.client_update")
 
@@ -150,7 +150,7 @@ async def open_apk(product: str) -> tuple[ClientReleaseView, AsyncIterator[bytes
     """代取最新 APK：先连上并确认 200，再把字节流交给路由（连不上时能报清楚的错）。"""
     view, url = await _latest_with_apk(product)
     client = httpx.AsyncClient(
-        proxy=resolve_proxy_url("github"),
+        transport=egress_transport("github", use_breaker=False),
         trust_env=False,
         timeout=httpx.Timeout(60.0, connect=15.0),
         follow_redirects=True,

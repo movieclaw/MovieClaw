@@ -51,6 +51,8 @@ from movieclaw_matcher import (
     RuleSetSpec,
     RuleVerdict,
     TorrentCandidate,
+    compare_ladder,
+    ladder_vector,
     match_identity,
     quality_label,
 )
@@ -247,10 +249,15 @@ async def grab_manual(
             },
         )
     upgrade_labels: tuple[str, str] | None = None
+    upgrade_relation: str | None = None
+    strictly_upgraded: list[WantedItem] = []
     if upgrade_covered:
+        upgrade_relation, strictly_upgraded, label_baseline = _classify_manual_upgrade(
+            parsed_attrs, upgrade_covered, spec
+        )
         upgrade_labels = (
             quality_label(
-                QualitySnapshot.model_validate(upgrade_covered[0].quality or {}), spec
+                QualitySnapshot.model_validate(label_baseline.quality or {}), spec
             ),
             quality_label(parsed_attrs, spec),
         )
@@ -267,6 +274,8 @@ async def grab_manual(
         source="手动选种",
         upgrade_rows=upgrade_covered,
         upgrade_labels=upgrade_labels,
+        upgrade_relation=upgrade_relation,
+        upgraded_rows=strictly_upgraded if upgrade_relation == "partial" else None,
         manual=True,
         match=match,
         actor_member_id=actor_member_id,
@@ -274,6 +283,66 @@ async def grab_manual(
     if not done:
         raise ConflictException(message_key="errors.subscription.alreadySubmitted")
     return covered + upgrade_covered
+
+
+def _compare_manual_candidate(
+    parsed_attrs: TorrentAttrs, wanted: WantedItem, spec: object
+) -> int | None:
+    """按订阅生效的品质比较口径，判断手动选种候选相对于该单元当前基线的关系。
+
+    返回：``1`` 严格更高，``0`` 同档，``-1`` 低于当前，``None`` 不可比/无法证明更高。
+    """
+    from movieclaw_matcher.smart import SmartPolicy, is_upgrade, quality_vector
+
+    snapshot = QualitySnapshot.model_validate(wanted.quality or {})
+    if isinstance(spec, SmartPolicy):
+        if is_upgrade(parsed_attrs, snapshot, spec):
+            return 1
+        new, old = quality_vector(parsed_attrs), quality_vector(snapshot)
+        if any(v is None for v in (*new, *old)):
+            return None
+        if new == old:
+            return 0
+        if all(a <= b for a, b in zip(new, old, strict=True)):
+            return -1
+        return None
+    if isinstance(spec, RuleSetSpec):
+        return compare_ladder(ladder_vector(parsed_attrs, spec), ladder_vector(snapshot, spec))
+    return None
+
+
+def _classify_manual_upgrade(
+    parsed_attrs: TorrentAttrs,
+    upgrade_covered: list[WantedItem],
+    spec: object,
+) -> tuple[str | None, list[WantedItem], WantedItem]:
+    """把手动选种覆盖的已入库单元按「是否严格高于当前」分类。
+
+    返回 ``(relation, strictly_upgraded, label_baseline)``：
+    - ``relation is None``：覆盖的所有单元均严格高于当前，可按正常洗版动态播报；
+    - ``relation == "partial"``：仅部分单元高于当前，其余同档/更低/不可比；
+    - ``relation in {"same", "lower", "notHigher", "unknown"}``：没有任何单元
+      可证明高于当前，不得误报「发现更高版本」。
+    """
+    comparisons = [
+        (wanted, _compare_manual_candidate(parsed_attrs, wanted, spec))
+        for wanted in upgrade_covered
+    ]
+    strictly_upgraded = [wanted for wanted, rel in comparisons if rel == 1]
+    if len(strictly_upgraded) == len(upgrade_covered):
+        return None, strictly_upgraded, strictly_upgraded[0]
+    if strictly_upgraded:
+        return "partial", strictly_upgraded, strictly_upgraded[0]
+    rels = {rel for _, rel in comparisons}
+    if rels == {0}:
+        relation = "same"
+    elif rels == {-1}:
+        relation = "lower"
+    elif rels <= {0, -1}:
+        relation = "notHigher"
+    else:
+        relation = "unknown"
+    return relation, [], upgrade_covered[0]
 
 
 def _match_text(match) -> dict:  # noqa: ANN001 -- IdentityMatch

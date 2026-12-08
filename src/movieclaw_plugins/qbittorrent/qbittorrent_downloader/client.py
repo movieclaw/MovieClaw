@@ -494,22 +494,33 @@ class QBittorrentDownloader(BaseDownloader):
         await asyncio.to_thread(self._set_file_selection_sync, info_hash, selected_indices)
 
     def _set_file_selection_sync(self, info_hash: str, selected_indices: list[int]) -> None:
-        """把选中集合之外的文件置 priority=0（不下载）。
+        """双向同步文件选中集合：集合内 priority=0 置 1（恢复），集合外非 0 置 0（跳过）。
 
-        前置条件是任务刚以暂停态添加、全部文件默认已选中，因此只写"取消
-        选中"的一侧；priority≥1 的文件保持原样，不产生多余调用。文件索引
-        即 torrents_files 的返回顺序（qB 的 index 字段与位置一致，显式读
-        字段做双保险）。
+        兼顾首次投递（默认全选，只下发取消选中）与整包扩选（把先前跳过的新增集数重新置 1），
+        已符合期望状态的文件不产生多余调用。文件索引即 torrents_files 的返回顺序（qB 的 index
+        字段与位置一致，显式读字段做双保险）。
         """
         client = self._client()
         keep = set(selected_indices)
+        wanted: list[int] = []
+        unwanted: list[int] = []
         with _translate_errors(self.config.url):
             files = client.torrents_files(torrent_hash=info_hash)
-            unwanted = [
-                index
-                for position, f in enumerate(files)
-                if (index := int(getattr(f, "index", position))) not in keep
-            ]
+            for position, f in enumerate(files):
+                index = int(getattr(f, "index", position))
+                raw_priority = getattr(f, "priority", 1)
+                priority = 1 if raw_priority is None else int(raw_priority)
+                if index in keep:
+                    if priority == 0:
+                        wanted.append(index)
+                elif priority != 0:
+                    unwanted.append(index)
+            if wanted:
+                client.torrents_file_priority(
+                    torrent_hash=info_hash.lower(),
+                    file_ids=wanted,
+                    priority=1,
+                )
             if unwanted:
                 client.torrents_file_priority(
                     torrent_hash=info_hash.lower(),
@@ -517,9 +528,10 @@ class QBittorrentDownloader(BaseDownloader):
                     priority=0,
                 )
         logger.info(
-            "已设置 qBittorrent 文件选中集合: hash=%s 保留 %d 个、跳过 %d 个文件",
+            "已设置 qBittorrent 文件选中集合: hash=%s 目标保留 %d 个（新启用 %d 个、新跳过 %d 个）",
             info_hash,
             len(keep),
+            len(wanted),
             len(unwanted),
         )
 

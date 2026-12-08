@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from movieclaw_api.services.library.units import DeliveryUnitHint
 from movieclaw_db.models import LibraryFile, MediaItem
 from movieclaw_matcher import QualitySnapshot, RuleSetSpec
 from movieclaw_matcher.seasons import SeasonMapping, mapping_from_json
@@ -93,6 +94,16 @@ class EntryDelivery(Protocol):
         """该文件投递时冻结的季集映射；无投递快照时返回当前映射。"""
         ...
 
+    def delivery_unit_hint(
+        self,
+        path: str | None,
+        *,
+        batch_video_count: int,
+        partial_batch: bool = False,
+    ) -> DeliveryUnitHint | None:
+        """该文件唯一对应的订阅投递目标单元线索；无订阅上下文或无法唯一对应时为 None。"""
+        ...
+
     async def file_recorded(
         self,
         session: AsyncSession,
@@ -134,6 +145,15 @@ class NoDelivery:
         self, path: str | None, current: list | dict | None
     ) -> SeasonMapping:
         return mapping_from_json(current)
+
+    def delivery_unit_hint(
+        self,
+        path: str | None,
+        *,
+        batch_video_count: int,
+        partial_batch: bool = False,
+    ) -> DeliveryUnitHint | None:
+        return None
 
     async def file_recorded(
         self,
@@ -282,6 +302,7 @@ class AcquisitionBridge(Protocol):
         item_title: str,
         strategy: str,
         file_writers: Callable[[], Awaitable[dict[str, frozenset[str]]]],
+        media_item_id: int | None = None,
     ) -> EntryDelivery:
         """条目的来历。``file_writers`` 按需取「条目内相对路径 → 写入它的任务标识」作逐文件证据。"""
         ...
@@ -398,6 +419,7 @@ class NullBridge:
         item_title: str,
         strategy: str,
         file_writers: Callable[[], Awaitable[dict[str, frozenset[str]]]],
+        media_item_id: int | None = None,
     ) -> EntryDelivery:
         return NoDelivery()
 

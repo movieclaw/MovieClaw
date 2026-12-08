@@ -256,7 +256,7 @@ class LoginThrottle:
         self._failures += 1
         if self._failures >= self.THRESHOLD:
             delay = min(
-                self.BASE_DELAY_SECONDS * 2 ** (self._failures - self.THRESHOLD),
+                self.BASE_DELAY_SECONDS * (2 ** min(max(0, self._failures - self.THRESHOLD), 20)),
                 self.MAX_DELAY_SECONDS,
             )
             self._locked_until = time.monotonic() + delay

@@ -76,7 +76,9 @@ logger = logging.getLogger("movieclaw_enrich")
 #      zh-Hans 双向校准保留，待 torrent-ner-v3 shadow 期后另行审计
 # v17: 新增流媒体平台维度（vocab.PLATFORM + extract_platforms）——平台与压制组
 #      正交，仅在带 WEB 来源标记的资源上识别，短别名还需紧邻来源标记
-ENRICH_VERSION = 17
+# v18: 修复繁体/混合片名被模型零间隙切裂到 TITLE_ZH/TITLE_EN 两侧的问题
+#      （inference._normalize_spans 在结构精修前合并确凿的零间隙碎裂片名段）
+ENRICH_VERSION = 18
 
 # 站点标记最多留多少条（M-Team 一个种子实际 3~5 个）
 _MAX_SITE_LABELS = 16

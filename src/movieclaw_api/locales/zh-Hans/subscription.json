@@ -256,6 +256,7 @@
   },
   "matching": {
     "idConflict": "站点信息与本条目不符（{conflict}）；若确认是站点标错，可在搜索页手动选种投递",
+    "importedUnitConflict": "同一资源已作为 {imported} 入库，与当前目标集号冲突，已跳过",
     "absurdSize": "{reason}；若确认这就是你要的资源，可在搜索页手动选种投递",
     "recheckFailed": "投递前复核后无法确认「{title}」属于本条目，已跳过",
     "identityRejected": "{title}：{reason}",

@@ -88,6 +88,7 @@ from movieclaw_api.services.library.layout import (
     SCAN_VIDEO_EXTS,
     STRM_EXT,
     VIDEO_EXTS,
+    anime_episode,
     entry_dirs,
     explicit_episode,
     explicit_unit,
@@ -1681,6 +1682,13 @@ async def _scan(
                 and existing.media_item_id is not None
                 and existing.unidentified_code is None
             ):
+                # 待回收行（含本轮刚被洗版确认移入回收站、主名已被新版占回的旧行）
+                # 绝不能再落进下方 mtime/规格/外挂字幕/NFO 刷新，否则会把占回主名的新版
+                # 文件规格覆写到回收站旧行上
+                if existing.state != FileState.IN_PLACE or existing.file_path != path_str:
+                    summary.skipped_known += 1
+                    await advance(done)
+                    continue
                 # 身份对账：识别器升级后（版本戳落后）重走识别链复核——
                 # 人工认领的身份永不复核；结论不一致只写建议不改身份。
                 # 本地来源的库没有识别链可复核
@@ -5105,7 +5113,11 @@ def _stem_episode(stem: str) -> int | None:
     所以结论在进程内始终有效。
     """
     attrs = enrich(stem)
-    return attrs.episodes[0] if attrs.episodes else trailing_index_episode(stem)
+    return (
+        attrs.episodes[0]
+        if attrs.episodes
+        else (anime_episode(stem) or trailing_index_episode(stem))
+    )
 
 
 def _unit_for(

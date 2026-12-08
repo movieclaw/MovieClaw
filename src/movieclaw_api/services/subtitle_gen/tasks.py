@@ -28,7 +28,10 @@ from movieclaw_api.i18n import t
 from movieclaw_api.i18n.stored import reference, stored_fields
 from movieclaw_api.schemas.base import utc_isoformat
 from movieclaw_api.services import jobs, media_extract
-from movieclaw_api.services.library.subtitles import discover_external_subtitles
+from movieclaw_api.services.library.subtitles import (
+    discover_external_subtitles,
+    match_subtitle_filename,
+)
 from movieclaw_api.services.subtitle_gen import (
     asr,
     extract,
@@ -614,6 +617,45 @@ def _select_reference(
     return selectable[0] if selectable else None
 
 
+def _auto_text_candidates(ranked: list[source.RankedCandidate]) -> list[source.RankedCandidate]:
+    """未指定来源时按英语优先 + 既有质量排序列出全部可选文本轨（不含 PGS 与音轨）。"""
+    text = [
+        item
+        for item in ranked
+        if item.excluded is None and not item.on_request and item.candidate.kind != "audio"
+    ]
+    english = [item for item in text if item.candidate.language == "eng"]
+    others = [item for item in text if item.candidate.language != "eng"]
+    return [*english, *others]
+
+
+def _usable_audio_fallback(
+    row: LibraryFile,
+    ranked: list[source.RankedCandidate],
+    original_language: str | None,
+) -> tuple[source.RankedCandidate | None, list[source.RankedCandidate]]:
+    """所有文本候选均不合格时，仅以 ``on_request`` 暴露可用音轨供用户手动选择（绝不自动切换）。"""
+    existing = next((c for c in ranked if c.candidate.kind == "audio"), None)
+    if existing is not None:
+        return (existing if existing.excluded is None else None), ranked
+    audio = source.audio_candidate(row, original_language=original_language, recognized=False)
+    if audio is None or audio.excluded is not None:
+        return None, ranked
+    audio.on_request = True
+    return audio, [*ranked, audio]
+
+
+def _choose_audio_suggestion(audio: source.RankedCandidate) -> dict:
+    spoken = audio.candidate.spoken_language
+    return stored_fields(
+        "library.subtitlePreflight.chooseAudio",
+        index=int(audio.candidate.key) + 1,
+        hasLanguage="yes" if spoken else "no",
+        language=reference("library.asrLanguages." + spoken) if spoken else "",
+        source=candidate_key(audio),
+    )
+
+
 async def _pgs_plan(
     row: LibraryFile,
     ranked: list[source.RankedCandidate],
@@ -772,6 +814,8 @@ def _preview_blocker(
     target_language: str = "chs",
     secondary_language: str | None = None,
     detail: dict | str | None = None,
+    *,
+    fallback_audio: source.RankedCandidate | None = None,
 ) -> PreviewBlocker:
     output = _output_message(target_language, secondary_language)
     add_sidecar = stored_fields("library.subtitlePreflight.addSidecar")
@@ -841,13 +885,16 @@ def _preview_blocker(
             output=output,
         )
     if any(c.excluded is None for c in ranked):
+        suggestions = [stored_fields("library.subtitlePreflight.chooseComplete"), rescan]
+        if fallback_audio is not None and fallback_audio.excluded is None:
+            suggestions.insert(0, _choose_audio_suggestion(fallback_audio))
         return _blocker(
             "unusable_text",
             "library.subtitlePreflight.unusableTitle"
             if detail
             else "library.subtitlePreflight.incompleteTitle",
             None if detail else "library.subtitlePreflight.unusable",
-            [stored_fields("library.subtitlePreflight.chooseComplete"), rescan],
+            suggestions,
             detail=detail,
         )
     graphic_count = sum(c.exclusion_code == "graphic" for c in ranked)
@@ -890,10 +937,20 @@ async def preview(
     )
     ranked = _with_audio_fallback(row, ranked, source_candidate_key, original_language)
     selected = _select_reference(ranked, source_candidate_key)
-    selected_candidates = [selected] if selected is not None else []
+    audio = selected is not None and selected.candidate.kind == "audio"
+    auto_text = (
+        source_candidate_key is None
+        and selected is not None
+        and selected.excluded is None
+        and not audio
+    )
+    selected_candidates = (
+        _auto_text_candidates(ranked)
+        if auto_text
+        else ([selected] if selected is not None else [])
+    )
     warnings: list[str] = []
     warning_messages: list[dict] = []
-    audio = selected is not None and selected.candidate.kind == "audio"
     translation_needed = _needs_translation(selected, target_language, secondary_language)
     output_filename = (
         _sidecar_path(row, target_language, secondary_language).name
@@ -978,16 +1035,43 @@ async def preview(
     else:
         try:
             chosen, events = await _pick_loadable(
-                row, selected_candidates, warnings, wait=False, warning_messages=warning_messages
+                row,
+                selected_candidates,
+                warnings,
+                wait=False,
+                warning_messages=warning_messages,
+                check_embedded_placeholder=True,
             )
-        except extract.SourceExtractionPending:
-            # 还没读过不等于「做不了」：照常选中它，blocker 留空；读取与完整度检查
+        except extract.SourceExtractionPending as exc:
+            # 还没读过不等于「做不了」：照常选中当前待读候选，blocker 留空；读取与完整度检查
             # 都在任务里做，不合格会在调用模型之前停下。
-            chosen, events = selected, []
-            notice_message = await _reading_message(
-                row, size_bytes=fingerprint["size_bytes"] if fingerprint else None
+            pending_candidate = next(
+                (item for item in selected_candidates if candidate_key(item) == exc.candidate_key),
+                selected,
             )
-            reference_notice = notice_message["message"]
+            if (
+                pending_candidate is not None
+                and pending_candidate.candidate.kind == "embedded"
+                and fingerprint is None
+            ):
+                try:
+                    fingerprint = await _source_fingerprint(row, candidate_key(pending_candidate))
+                except BadRequestException as unreadable_exc:
+                    if unreadable_exc.message_key != "errors.subtitles.referenceUnreadable":
+                        raise
+                    source_unreadable = stored_fields(
+                        unreadable_exc.message_key, **unreadable_exc.params
+                    )
+                    warnings.append(source_unreadable["message"])
+                    warning_messages.append(source_unreadable)
+            if source_unreadable is not None:
+                chosen, events = None, []
+            else:
+                chosen, events = pending_candidate, []
+                notice_message = await _reading_message(
+                    row, size_bytes=fingerprint["size_bytes"] if fingerprint else None
+                )
+                reference_notice = notice_message["message"]
 
     pgs_conversion = (
         await _pgs_plan(
@@ -1000,12 +1084,22 @@ async def preview(
         if chosen is None and source_unreadable is None
         else None
     )
+    fallback_audio: source.RankedCandidate | None = None
+    if (
+        chosen is None
+        and source_unreadable is None
+        and pgs_conversion is None
+        and source_candidate_key is None
+        and any(c.excluded is None and not c.on_request for c in ranked)
+    ):
+        fallback_audio, ranked = _usable_audio_fallback(row, ranked, original_language)
     est = 0
     if events and translation_needed:
         est = _estimate_tokens(sum(len(t) for _, _, t in events), secondary_language)
     elif reference_notice is not None and row.duration_seconds and translation_needed:
         chars = row.duration_seconds / 60 * _EVENTS_PER_MINUTE * _CHARS_PER_EVENT
         est = _estimate_tokens(chars, secondary_language)
+    effective_key = candidate_key(chosen) if chosen is not None else selected_key
     return Preview(
         candidates=ranked,
         chosen=chosen,
@@ -1033,13 +1127,14 @@ async def preview(
                 pgs_conversion,
                 target_language,
                 secondary_language,
-                detail=warning_messages[-1] if warning_messages else None,
+                detail=warning_messages[0] if warning_messages else None,
+                fallback_audio=fallback_audio,
             )
             if chosen is None
             else None
         ),
         output_filename=output_filename,
-        selected_source_key=selected_key,
+        selected_source_key=effective_key,
         reference_notice=reference_notice,
     )
 
@@ -1120,21 +1215,71 @@ async def _pick_loadable(
     *,
     wait: bool = True,
     warning_messages: list[dict] | None = None,
+    check_embedded_placeholder: bool = False,
 ) -> tuple[source.RankedCandidate | None, list[extract.SubEvent]]:
     """按排序逐个加载候选，返回第一个完整度合格的（§2：加载后评估）。
 
-    ``wait=False``（预检）只用现成产物；内封轨还没读过时抛
-    ``SourceExtractionPending``，且不在这里吞掉——它不是「这条候选不能用」，
-    而是「这条候选还没读出来」，必须原样上抛给预检。
+    ``wait=False``（预检）只用现成产物；内封轨还没读过时先按容器头只读统计标签
+    检查是否确为空壳占位轨（#1359 / #1365），确为空壳则记下原因继续试下一条，
+    否则原样上抛 ``SourceExtractionPending`` 给预检。
     """
+    embedded_stats: dict[int, source.EmbeddedTrackStats] | None = None
+
+    async def _header_placeholder(candidate: source.SourceCandidate) -> source.Assessment | None:
+        nonlocal embedded_stats
+        if not check_embedded_placeholder or candidate.kind != "embedded":
+            return None
+        try:
+            index = int(candidate.key)
+        except ValueError:
+            return None
+        if embedded_stats is None:
+            embedded_stats = await asyncio.to_thread(extract.probe_embedded_subtitle_stats, row)
+        stats = embedded_stats.get(index)
+        if stats is None:
+            return None
+        return source.assess_embedded_placeholder(stats, row.duration_seconds)
+
+    def _record_incomplete(cand: source.RankedCandidate, assessment: source.Assessment) -> None:
+        cand.reasons.append(assessment.reason)
+        cand.reason_messages.append(
+            assessment.reason_message or {"message_key": None, "message": assessment.reason}
+        )
+        warning = stored_fields(
+            "library.subtitlePreflight.incompleteCandidate",
+            candidate=_cand_message(cand.candidate),
+            reason=assessment.reason_message or assessment.reason,
+        )
+        warnings.append(warning["message"])
+        if warning_messages is not None:
+            warning_messages.append(warning)
+
     for cand in ranked:
         if cand.excluded:
             continue
+        if (
+            wait
+            and check_embedded_placeholder
+            and cand.candidate.kind == "embedded"
+            and await asyncio.to_thread(extract.needs_extraction, row, cand.candidate)
+        ):
+            placeholder = await _header_placeholder(cand.candidate)
+            if placeholder is not None:
+                _record_incomplete(cand, placeholder)
+                continue
         try:
             events = await extract.load_candidate_events(
                 row, cand.candidate, wait=wait, schedule=False
             )
+        except extract.SourceExtractionPending:
+            placeholder = await _header_placeholder(cand.candidate)
+            if placeholder is not None:
+                _record_incomplete(cand, placeholder)
+                continue
+            raise
         except extract.SourceLoadError as exc:
+            cand.reasons.append(str(exc))
+            cand.reason_messages.append(exc.reference or {"message_key": None, "message": str(exc)})
             warnings.append(str(exc))
             if warning_messages is not None:
                 warning_messages.append(exc.reference or {"message_key": None, "message": str(exc)})
@@ -1144,20 +1289,13 @@ async def _pick_loadable(
         assessment = source.assess_events(
             events, row.duration_seconds, provenance=cand.candidate.provenance
         )
-        cand.reasons.append(assessment.reason)
-        cand.reason_messages.append(
-            assessment.reason_message or {"message_key": None, "message": assessment.reason}
-        )
         if assessment.ok:
+            cand.reasons.append(assessment.reason)
+            cand.reason_messages.append(
+                assessment.reason_message or {"message_key": None, "message": assessment.reason}
+            )
             return cand, events
-        warning = stored_fields(
-            "library.subtitlePreflight.incompleteCandidate",
-            candidate=_cand_message(cand.candidate),
-            reason=assessment.reason_message or assessment.reason,
-        )
-        warnings.append(warning["message"])
-        if warning_messages is not None:
-            warning_messages.append(warning)
+        _record_incomplete(cand, assessment)
     return None, []
 
 
@@ -1889,6 +2027,259 @@ async def _follow_read_progress(
         await asyncio.sleep(_READ_PROGRESS_INTERVAL)
 
 
+_BILINGUAL_MARKERS = (
+    # i18n-ignore: bilingual markers parsed from track titles and filenames
+    "bilingual", "双语", "雙語", "中英", "英中", "中日", "日中", "中韩", "韩中", "中韓", "韓中",
+    # i18n-ignore: bilingual markers parsed from track titles and filenames
+    "简英", "簡英", "繁英", "简繁", "簡繁", "英简", "英繁", "英簡",
+)
+_AMBIGUOUS_CHINESE_TAGS = frozenset({"chi", "zho", "zh", "chinese", "cmn"})
+_CANTONESE_TAGS = frozenset({"yue", "cn"})
+_SHORT_ISO_TAGS = frozenset(
+    {"en", "ja", "jp", "ko", "fr", "de", "es", "it", "pt", "ru", "th", "zh", "cn"}
+)
+_PHRASE_LANGUAGE_HINTS: tuple[tuple[str, tuple[str, str | None]], ...] = (
+    ("simplified chinese", ("chi", "chs")),
+    ("traditional chinese", ("chi", "cht")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("简体中文", ("chi", "chs")), ("简中", ("chi", "chs")), ("简体", ("chi", "chs")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("簡體中文", ("chi", "chs")), ("簡中", ("chi", "chs")), ("簡體", ("chi", "chs")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("繁体中文", ("chi", "cht")), ("繁體中文", ("chi", "cht")), ("繁中", ("chi", "cht")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("繁体", ("chi", "cht")), ("繁體", ("chi", "cht")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("中文", ("chi", None)), ("中字", ("chi", None)),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("国语", ("chi", None)), ("國語", ("chi", None)),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("粤语", ("yue", None)), ("粵語", ("yue", None)),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("英语", ("eng", "eng")), ("英語", ("eng", "eng")), ("英文", ("eng", "eng")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("日语", ("jpn", "jpn")), ("日語", ("jpn", "jpn")), ("日本語", ("jpn", "jpn")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("韩语", ("kor", "kor")), ("韓語", ("kor", "kor")), ("한국어", ("kor", "kor")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("法语", ("fre", "fre")), ("法語", ("fre", "fre")), ("français", ("fre", "fre")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("德语", ("ger", "ger")), ("德語", ("ger", "ger")), ("deutsch", ("ger", "ger")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("西班牙语", ("spa", "spa")), ("西班牙語", ("spa", "spa")), ("español", ("spa", "spa")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("意大利语", ("ita", "ita")), ("義大利語", ("ita", "ita")), ("italiano", ("ita", "ita")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("葡萄牙语", ("por", "por")), ("葡萄牙語", ("por", "por")), ("português", ("por", "por")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("俄语", ("rus", "rus")), ("俄語", ("rus", "rus")), ("русский", ("rus", "rus")),
+    # i18n-ignore: language hints parsed from track titles and filenames
+    ("泰语", ("tha", "tha")), ("泰語", ("tha", "tha")),
+)
+_METADATA_SEP_RE = _re.compile(r"[.\s&+/_,()\[\]{}|:;]+")
+_PAIRED_SEP_RE = _re.compile(r"[&+/]")
+
+
+def _classify_language_token(
+    token: str, *, allow_short_iso: bool
+) -> tuple[str, str | None] | None:
+    lowered = token.strip().lower().replace("_", "-")
+    if not lowered:
+        return None
+    if lowered.startswith("ai-") and len(lowered) > 3:
+        lowered = lowered[3:]
+    if not allow_short_iso and lowered in _SHORT_ISO_TAGS:
+        return None
+    exact = translate.normalize_monolingual_language(lowered)
+    if exact is not None:
+        family = "chi" if exact in {"chs", "cht"} else exact
+        return family, exact
+    if lowered in _AMBIGUOUS_CHINESE_TAGS:
+        return "chi", None
+    if lowered in _CANTONESE_TAGS:
+        return "yue", None
+    return None
+
+
+def _scan_hyphenated_token(
+    raw_token: str, *, allow_short_iso: bool
+) -> set[tuple[str, str | None]]:
+    """解析带连字符片段：区分合法 BCP-47 变体、双语语言对（如 en-fr / zh-hans-eng）与普通词。"""
+    direct = _classify_language_token(raw_token, allow_short_iso=allow_short_iso)
+    if direct is not None:
+        return {direct}
+    if "-" not in raw_token or raw_token == "pgs-ocr":
+        return set()
+    parts = [part for part in raw_token.split("-") if part]
+    if len(parts) < 2:
+        return set()
+    # 贪心切分：优先匹配 3/2 段合法单语标签（如 zh-hans-cn / zh-hans / en-us），再匹配单段
+    segments: list[tuple[str, tuple[str, str | None] | None]] = []
+    idx = 0
+    while idx < len(parts):
+        matched_span = 1
+        matched_hit: tuple[str, str | None] | None = None
+        for span in (3, 2, 1):
+            if idx + span > len(parts):
+                continue
+            cand = "-".join(parts[idx : idx + span])
+            hit = _classify_language_token(cand, allow_short_iso=True)
+            if hit is not None:
+                matched_span = span
+                matched_hit = hit
+                break
+        segments.append(("-".join(parts[idx : idx + matched_span]), matched_hit))
+        idx += matched_span
+    # 全部段均为语种标签（如 en-fr / fr-en / en-chs / zh-hans-eng）时按多语线索返回；
+    # 混有普通词（如 en-route / it-support / pt-1）时忽略 2 字母短码，仅认明确多语组合。
+    if len(segments) >= 2 and all(hit is not None for _, hit in segments):
+        return {hit for _, hit in segments if hit is not None}
+    strict_hits = {
+        hit
+        for seg, _ in segments
+        if (hit := _classify_language_token(seg, allow_short_iso=False)) is not None
+    }
+    if len({family for family, _ in strict_hits}) >= 2 or len(
+        {exact for _, exact in strict_hits if exact is not None}
+    ) >= 2:
+        return strict_hits
+    return set()
+
+
+def _scan_language_hints(
+    text: str | None, *, allow_short_iso: bool
+) -> tuple[bool, set[tuple[str, str | None]]]:
+    """解析标题/文件名扩展段里的语种线索，返回 (是否含显式双语标记, {(语族, 精确语码)})。"""
+    if not text:
+        return False, set()
+    lowered = text.strip().casefold()
+    if any(marker in lowered for marker in _BILINGUAL_MARKERS):
+        return True, set()
+    hints: set[tuple[str, str | None]] = set()
+    for phrase, hint in _PHRASE_LANGUAGE_HINTS:
+        if phrase in lowered:
+            hints.add(hint)
+    # 像 "zh&en" / "en/zh" 这类由显式双语连接符拼出的短码对，即便在标题中也按双语识别
+    for chunk in _re.split(r"[\s.()\[\]{}|:,;]+", lowered):
+        if _PAIRED_SEP_RE.search(chunk):
+            parts = [p for p in _PAIRED_SEP_RE.split(chunk) if p]
+            paired = [
+                hit
+                for part in parts
+                if (hit := _classify_language_token(part, allow_short_iso=True)) is not None
+            ]
+            if len(paired) >= 2:
+                hints.update(paired)
+    for raw_token in _METADATA_SEP_RE.split(lowered):
+        if not raw_token:
+            continue
+        hints.update(_scan_hyphenated_token(raw_token, allow_short_iso=allow_short_iso))
+    return False, hints
+
+
+def _resolve_hints_single_language(
+    explicit_bilingual: bool, hints: set[tuple[str, str | None]]
+) -> tuple[bool, str | None]:
+    """把语种线索汇总为 (是否明确双语/冲突, 唯一精确语码)。"""
+    if explicit_bilingual:
+        return True, None
+    families = {family for family, _ in hints}
+    if len(families) > 1:
+        return True, None
+    exacts = {exact for _, exact in hints if exact is not None}
+    if len(exacts) > 1:
+        return True, None
+    return False, next(iter(exacts), None)
+
+
+def _text_source_language(
+    row: LibraryFile, candidate: source.SourceCandidate
+) -> str | None:
+    """保守解析内封/外挂文本字幕的单语语种；歧义 chi、未知、冲突或双语返回 None。"""
+    if candidate.provenance == "ai_bilingual":
+        return None
+    if candidate.kind == "embedded":
+        raw_language: str | None = candidate.language
+        title: str | None = None
+        try:
+            stream = (row.subtitle_streams or [])[int(candidate.key)]
+            raw_language = stream.get("language")
+            title = stream.get("title")
+        except (IndexError, TypeError, ValueError):
+            pass
+        bilingual, title_hints = _scan_language_hints(title, allow_short_iso=False)
+        raw_hint = _classify_language_token(str(raw_language or ""), allow_short_iso=True)
+        if raw_hint is None:
+            return None
+        combined = {raw_hint, *title_hints}
+        conflict_or_bilingual, exact = _resolve_hints_single_language(bilingual, combined)
+        return None if conflict_or_bilingual else exact
+
+    if candidate.kind == "external":
+        entry = next(
+            (e for e in row.external_subtitles or [] if e.get("filename") == candidate.key),
+            None,
+        )
+        title = entry.get("title") if entry else None
+        extra = match_subtitle_filename(Path(row.file_path).stem, candidate.key)
+        bilingual_title, title_hints = _scan_language_hints(title, allow_short_iso=False)
+        bilingual_extra, extra_hints = _scan_language_hints(extra, allow_short_iso=True)
+        raw_lang = entry.get("language") if entry else candidate.language
+        lang_hint = _classify_language_token(str(raw_lang or ""), allow_short_iso=True)
+        combined = set(title_hints) | set(extra_hints)
+        if lang_hint is not None:
+            combined.add(lang_hint)
+        elif not combined:
+            return None
+        conflict_or_bilingual, exact = _resolve_hints_single_language(
+            bilingual_title or bilingual_extra, combined
+        )
+        if conflict_or_bilingual:
+            return None
+        if exact is None:
+            return None
+        # 外挂台账缺少语言且文件名/标题无任何明确语种时返回 None；上方 combined 非空已兜底
+        return exact
+    return None
+
+
+def _pgs_source_language(
+    row: LibraryFile,
+    plan: PgsConversionPlan,
+    *,
+    requested_ocr_language: str | None,
+) -> str | None:
+    """保守解析 PGS OCR 实际使用的单语源语言。"""
+    pgs_candidate = plan.candidate.candidate
+    raw_language = ""
+    title = ""
+    try:
+        stream = (row.subtitle_streams or [])[int(pgs_candidate.key)]
+        raw_language = str(stream.get("language") or "").strip()
+        title = str(stream.get("title") or "").strip()
+    except (IndexError, TypeError, ValueError):
+        raw_language = str(pgs_candidate.language or "").strip()
+    bilingual, title_hints = _scan_language_hints(title, allow_short_iso=False)
+    is_bilingual, _ = _resolve_hints_single_language(bilingual, title_hints)
+    if is_bilingual:
+        return None
+    code = plan.language.code
+    if code not in OUTPUT_LANGUAGES:
+        return None
+    if requested_ocr_language is not None:
+        return code
+    # 未经用户显式确认时，缓存命中可能绕过元数据/标题冲突、歧义 chi 或缺标签回退；
+    # 仅在轨道自身元数据与标题无冲突且唯一确定指向 code 时启用保源。
+    raw_hint = _classify_language_token(raw_language, allow_short_iso=True)
+    combined = set(title_hints)
+    if raw_hint is not None:
+        combined.add(raw_hint)
+    conflict_or_bilingual, exact = _resolve_hints_single_language(bilingual, combined)
+    if conflict_or_bilingual or exact != code:
+        return None
+    return code
+
+
 async def _run(
     file_id: int,
     target_language: str,
@@ -1933,13 +2324,24 @@ async def _run(
                 session, model_ref=model_ref, job_id=job_id, usage=state.llm_usage
             )
     state.source_candidate_key = candidate_key(selected) if selected is not None else None
-    selected_candidates = [selected] if selected is not None else []
+    auto_text = (
+        source_candidate_key is None
+        and selected is not None
+        and selected.excluded is None
+        and not audio
+    )
+    selected_candidates = (
+        _auto_text_candidates(ranked)
+        if auto_text
+        else ([selected] if selected is not None else [])
+    )
     warnings: list[str] = []
     warning_messages: list[dict] = []
     state.phase = "preparing"
     state.set_message("library.subtitleJob.selecting")
     source_desc: str | None = None
     source_message = None
+    source_language: str | None = None
     if audio:
         if selected.excluded:
             return GenResult(
@@ -1952,7 +2354,7 @@ async def _run(
         transcribed = await _transcribe(state, row, selected, spoken, asr_stale)
         if isinstance(transcribed, GenResult):
             return transcribed
-        chosen, events, spoken, sidecar, asr_report = transcribed
+        chosen, events, spoken, sidecar, asr_report, source_language = transcribed
         source_message = stored_fields(
             "library.subtitleJob.asrSource", source=_cand_message(chosen.candidate)
         )
@@ -1978,23 +2380,36 @@ async def _run(
                 )
         ctx = dataclasses.replace(ctx, asr_source=True)
     else:
-        needs_reading = (
-            selected is not None
-            and not selected.excluded
-            and await asyncio.to_thread(extract.needs_extraction, row, selected.candidate)
-        )
+        needs_reading = False
+        for cand in selected_candidates:
+            if not cand.excluded and await asyncio.to_thread(
+                extract.needs_extraction, row, cand.candidate
+            ):
+                needs_reading = True
+                break
         if needs_reading:
             chosen, events = await _reading(
                 state,
                 row,
                 _pick_loadable(
-                    row, selected_candidates, warnings, warning_messages=warning_messages
+                    row,
+                    selected_candidates,
+                    warnings,
+                    warning_messages=warning_messages,
+                    check_embedded_placeholder=auto_text,
                 ),
             )
         else:
             chosen, events = await _pick_loadable(
-                row, selected_candidates, warnings, warning_messages=warning_messages
+                row,
+                selected_candidates,
+                warnings,
+                warning_messages=warning_messages,
+                check_embedded_placeholder=auto_text,
             )
+        if chosen is not None:
+            state.source_candidate_key = candidate_key(chosen)
+            source_language = _text_source_language(row, chosen.candidate)
         if chosen is not None and chosen.candidate.provenance == "asr":
             # 拿识别外挂当参考：原文同样是语音识别结果，翻译时提示模型留意识别错误
             ctx = dataclasses.replace(ctx, asr_source=True)
@@ -2067,6 +2482,9 @@ async def _run(
             )
         await _refresh_subtitle_inventory(db, file_id)
         chosen = plan.candidate
+        source_language = _pgs_source_language(
+            row, plan, requested_ocr_language=pgs_ocr_language
+        )
         chosen.reasons.append(
             # i18n-ignore: model prompt, task log detail or internal retry signal
             f"PGS 以 {plan.language.label or '已确认语言'}"
@@ -2181,6 +2599,13 @@ async def _run(
         state.active_blocks = ()
         state.oldest_active_seconds = 0
 
+    preserved_source_line = translate.resolve_preserved_source_line(
+        target_language,
+        secondary_language,
+        source_language,
+        events=events,
+    )
+
     async with translate.provider_translation_slot(
         provider_key, on_wait=_waiting_provider
     ) as throttle:
@@ -2191,6 +2616,7 @@ async def _run(
             target_language,
             file_id=file_id,
             secondary_language=secondary_language,
+            source_language=source_language,
             progress=_progress,
             phase=_phase,
             cancelled=cancelled,
@@ -2205,6 +2631,7 @@ async def _run(
             stats.glossary,
             target_language=target_language,
             secondary_language=secondary_language,
+            preserved_source_line=preserved_source_line,
         )
         # 超读速二次压缩（§3.3"浓缩优先"的闭环）：只回炉超标子集（通常 <10%），
         # 压缩失败保留原译文——这是增益项，绝不因它废任务
@@ -2262,7 +2689,12 @@ async def _run(
     translate.Checkpoint(
         file_id,
         subtitle_output_key(target_language, secondary_language),
-        translate.source_fingerprint(events, target_language, secondary_language),
+        translate.source_fingerprint(
+            events,
+            target_language,
+            secondary_language,
+            preserved_source_line=preserved_source_line,
+        ),
     ).discard()
 
     # 台账即时刷新（不等 watchdog）：任务结束播放器立刻可选
@@ -2315,19 +2747,21 @@ async def _transcribe(
         str | None,
         Path,
         validate.QualityReport,
+        str | None,
     ]
     | GenResult
 ):
     """读取音轨 → 本地识别 → 断句 → 落识别外挂（docs/design/subtitle-asr.md §4）。
 
-    返回（选中的候选、翻译用的字幕条、台词语言、识别外挂路径、机检报告）；失败返回
-    ``GenResult``。可靠性（§4.5）：识别外挂已经落盘、比视频新且完整就直接复用；音轨
+    返回（选中的候选、翻译用的字幕条、台词语言、识别外挂路径、机检报告、可靠单语源语种）；
+    失败返回 ``GenResult``。可靠性（§4.5）：识别外挂已经落盘、比视频新且完整就直接复用；音轨
     WAV 与识别断点都留在缓存里，重启、崩溃或断电后从断点接着识别。``stale`` 是用户
     要求重新识别前已有的旧结果，不复用。
     """
     index = int(selected.candidate.key)
     video = Path(row.file_path)
     state.uses_asr = True
+    input_spoken = spoken
     known = asr.LANGUAGE_TOKENS.get(spoken or "")
     reused = await asyncio.to_thread(
         _reusable_asr, row, known, (stale or {}).get("sidecars")
@@ -2335,12 +2769,18 @@ async def _transcribe(
     if reused is not None:
         sidecar, events, token = reused
         spoken = spoken or _TOKEN_SPOKEN.get(token)
+        if token in {"eng", "jpn", "kor"}:
+            asr_source_language: str | None = token
+        elif token == "chi" and input_spoken == "zh":
+            asr_source_language = "chs"
+        else:
+            asr_source_language = None
         logger.info("复用已有的识别结果：%s", sidecar)
         _, report = validate.finalize_events(events, target_language=token)
         selected.candidate = dataclasses.replace(
             selected.candidate, language=token, spoken_language=spoken
         )
-        return selected, events, spoken, sidecar, report
+        return selected, events, spoken, sidecar, report, asr_source_language
 
     checkpoint = await asyncio.to_thread(
         lambda: asr.Checkpoint.load(
@@ -2445,7 +2885,7 @@ async def _transcribe(
         len(events),
         transcript.speech_seconds,
     )
-    return selected, events, spoken, sidecar, report
+    return selected, events, spoken, sidecar, report, _SAME_OUTPUT.get(spoken or "")
 
 
 async def _refresh_subtitle_inventory(db, file_id: int) -> None:  # noqa: ANN001

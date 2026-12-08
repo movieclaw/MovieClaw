@@ -2,6 +2,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import OSLog
 
 /// 打包一个单元视频之外的东西（docs/design/offline-download.md §5.4「准备中」）：
 /// 展示数据（详情、库、这一季的分集）、播放数据（片段、章节、轨道）、字幕、字体、图片。
@@ -14,6 +15,9 @@ struct OfflinePackager {
 
     /// 字幕抽取（内封轨要服务端通读整个容器）、字体抽取可能很慢
     private static let slowTimeout: TimeInterval = 600
+    /// 离线图片单张超时与连续传输失败上限（图片缺了不影响视频下载，避免切网/不可达时串行卡死准备阶段）
+    private static let imageTimeout: TimeInterval = 15
+    private static let maxConsecutiveImageNetworkErrors = 2
 
     func run() async throws {
         let itemId = manifest.mediaItemId
@@ -104,13 +108,31 @@ struct OfflinePackager {
         let dir = OfflineDisk.imagesDir(ownerKey, itemId)
         let indexFile = dir.appending(path: "index.json")
         var index = await Task.detached { OfflineDisk.read([String: String].self, from: indexFile) ?? [:] }.value
+        var consecutiveNetworkErrors = 0
         for (raw, width) in wanted {
+            if Task.isCancelled { break }
             guard let url = api.server.imageURL(raw, width: width), let key = OfflineImages.key(for: url),
                   index[key] == nil else { continue }
-            var request = URLRequest(url: url, timeoutInterval: 30)
+            var request = URLRequest(url: ServerRoutes.shared.rewrite(url), timeoutInterval: Self.imageTimeout)
             request = api.authorized(request)
-            guard let (data, response) = try? await api.session.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { continue }
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await api.session.data(for: request)
+            } catch let error as URLError {
+                if error.code == .cancelled { break }
+                consecutiveNetworkErrors += 1
+                if consecutiveNetworkErrors >= Self.maxConsecutiveImageNetworkErrors { break }
+                continue
+            } catch is CancellationError {
+                break
+            } catch {
+                consecutiveNetworkErrors += 1
+                if consecutiveNetworkErrors >= Self.maxConsecutiveImageNetworkErrors { break }
+                continue
+            }
+            consecutiveNetworkErrors = 0
+            guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { continue }
             let ext = (response.mimeType?.contains("png") ?? false) ? "png" : (response.mimeType?.contains("webp") ?? false) ? "webp" : "jpg"
             let name = OfflineImages.fileName(for: key, ext: ext)
             let target = dir.appending(path: name)
@@ -134,18 +156,13 @@ struct OfflinePackager {
             throw APIError.decoding(String(localized: .offlineErrorInvalidPath(path)))
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)
-        request = api.authorized(request)
-        let (data, response): (Data, URLResponse)
+        request.httpMethod = "GET"
         do {
-            (data, response) = try await api.session.data(for: request)
-        } catch let error as URLError {
-            throw APIError.network(APIClient.networkMessage(error))
-        }
-        guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            // 统一走 `api.perform`：当前路由断连/超时时复用双地址故障转移并同步回报连通性（#1358）
+            return try await api.perform(request)
+        } catch let APIError.http(status, _, _, _) {
             throw APIError.http(status: status, message: String(localized: .offlineErrorAttachmentHttp(String(status))), code: nil)
         }
-        return data
     }
 
     private func write(_ data: Data, to url: URL) async throws {
@@ -256,8 +273,26 @@ struct OfflinePackager {
         api: APIClient,
         expectedStamp: SyncStamp? = nil
     ) async throws -> Bool {
-        guard let serverFile = manifest.item.files.first(where: { $0.id == unit.fileId }) else { return false }
-        return try await syncSubtitles(
+        try await syncSubtitlesOutcome(
+            ownerKey: ownerKey,
+            unit: unit,
+            manifest: manifest,
+            api: api,
+            expectedStamp: expectedStamp
+        ).changed
+    }
+
+    nonisolated static func syncSubtitlesOutcome(
+        ownerKey: String,
+        unit: OfflineUnit,
+        manifest: API.OfflineManifestView,
+        api: APIClient,
+        expectedStamp: SyncStamp? = nil
+    ) async throws -> OfflineSubtitleSync.Outcome {
+        guard let serverFile = manifest.item.files.first(where: { $0.id == unit.fileId }) else {
+            return .skipped(.missingServerFile)
+        }
+        return try await syncSubtitlesOutcome(
             ownerKey: ownerKey,
             unit: unit,
             manifestFileId: manifest.fileId,
@@ -287,23 +322,66 @@ struct OfflinePackager {
         expectedStamp: SyncStamp? = nil,
         fetch: @Sendable (String, TimeInterval) async throws -> Data
     ) async throws -> Bool {
-        guard unit.playable, manifestFileId == unit.fileId else { return false }
+        try await syncSubtitlesOutcome(
+            ownerKey: ownerKey,
+            unit: unit,
+            manifestFileId: manifestFileId,
+            unavailableReason: unavailableReason,
+            manifestAudioTracks: manifestAudioTracks,
+            manifestDefaultAudio: manifestDefaultAudio,
+            manifestSubtitles: manifestSubtitles,
+            fontsUrl: fontsUrl,
+            serverFile: serverFile,
+            expectedStamp: expectedStamp,
+            fetch: fetch
+        ).changed
+    }
+
+    nonisolated static func syncSubtitlesOutcome(
+        ownerKey: String,
+        unit: OfflineUnit,
+        manifestFileId: Int,
+        unavailableReason: String? = nil,
+        manifestAudioTracks: [API.AudioTrackView] = [],
+        manifestDefaultAudio: String? = nil,
+        manifestSubtitles: [API.OfflineSubtitleView],
+        fontsUrl: String?,
+        serverFile: API.LibraryFileView? = nil,
+        expectedStamp: SyncStamp? = nil,
+        fetch: @Sendable (String, TimeInterval) async throws -> Data
+    ) async throws -> OfflineSubtitleSync.Outcome {
+        guard unit.playable else { return .skipped(.notPlayable) }
+        guard manifestFileId == unit.fileId else { return .skipped(.fileIdMismatch) }
         let unitDir = OfflineDisk.unitDir(ownerKey, unit.mediaItemId, unit.fileId)
         let playbackFile = OfflineDisk.playbackFile(ownerKey, unit.mediaItemId, unit.fileId)
         let subsDir = unitDir.appending(path: "subs", directoryHint: .isDirectory)
         let fontsDir = unitDir.appending(path: "fonts", directoryHint: .isDirectory)
 
-        let state: (stamp: SyncStamp, spec: OfflinePlaybackSpec, subFiles: Set<String>, fontFiles: Set<String>)? = try await OfflineDisk.perform {
-            guard let current = readSyncStampLocked(ownerKey: ownerKey, unit: unit) else { return nil }
-            if let expectedStamp, current.stamp != expectedStamp { return nil }
+        enum PrePlanDiskState: Sendable {
+            case unitUnavailable
+            case stampMismatch
+            case ready(stamp: SyncStamp, spec: OfflinePlaybackSpec, subFiles: Set<String>, fontFiles: Set<String>)
+        }
+
+        let diskState: PrePlanDiskState = try await OfflineDisk.perform {
+            guard let current = readSyncStampLocked(ownerKey: ownerKey, unit: unit) else { return .unitUnavailable }
+            if let expectedStamp, current.stamp != expectedStamp { return .stampMismatch }
             let subFiles = Set(OfflineDisk.children(subsDir).map(\.lastPathComponent))
             let fontFiles = Set(OfflineDisk.children(fontsDir).map(\.lastPathComponent))
-            return (current.stamp, current.spec, subFiles, fontFiles)
+            return .ready(stamp: current.stamp, spec: current.spec, subFiles: subFiles, fontFiles: fontFiles)
         }
-        guard let state else { return false }
+        let state: (stamp: SyncStamp, spec: OfflinePlaybackSpec, subFiles: Set<String>, fontFiles: Set<String>)
+        switch diskState {
+        case .unitUnavailable:
+            return .skipped(.unitUnavailable)
+        case .stampMismatch:
+            return .skipped(.stampMismatchBeforePlan)
+        case let .ready(stamp, spec, subFiles, fontFiles):
+            state = (stamp, spec, subFiles, fontFiles)
+        }
 
         // 服务端无法构建 PlaybackPlan 时仍可能返回 HTTP 200 空清单：此时直接中止，绝不清掉已有字幕
-        if OfflineSubtitleSync.isDegradedManifest(
+        if let degraded = OfflineSubtitleSync.degradedManifestReason(
             unavailableReason: unavailableReason,
             audioTracks: manifestAudioTracks,
             defaultAudio: manifestDefaultAudio,
@@ -311,7 +389,7 @@ struct OfflinePackager {
             serverFile: serverFile,
             existingSpec: state.spec
         ) {
-            return false
+            return .skipped(.degradedManifest(degraded))
         }
 
         let plan = OfflineSubtitleSync.plan(
@@ -327,7 +405,7 @@ struct OfflinePackager {
         let shouldCheckFonts = hasASS && fontsUrl != nil && (state.spec.fonts.isEmpty || downloadingASS)
 
         guard !plan.downloads.isEmpty || plan.subtitles != state.spec.subtitles || !plan.obsoleteFiles.isEmpty || shouldCheckFonts else {
-            return false
+            return .skipped(.upToDate)
         }
 
         // 先把所有新字幕与缺失字体完整拉进内存；任一步失败都不触碰磁盘
@@ -363,7 +441,7 @@ struct OfflinePackager {
 
         return try await OfflineDisk.perform {
             guard let live = readSyncStampLocked(ownerKey: ownerKey, unit: unit),
-                  live.stamp == initialStamp else { return false }
+                  live.stamp == initialStamp else { return .skipped(.stampMismatchBeforeCommit) }
             var liveSpec = live.spec
 
             var writtenNewFiles: [URL] = []
@@ -400,18 +478,95 @@ struct OfflinePackager {
             }
 
             let referenced = Set(liveSpec.subtitles.map(\.fileName))
+            var removedCount = 0
             for obsolete in obsoleteFiles where !referenced.contains(obsolete) {
                 OfflineDisk.remove(subsDir.appending(path: obsolete))
+                removedCount += 1
             }
-            return true
+            return .updated(downloads: subsToWrite.count, removed: removedCount, fonts: fontsToWrite.count)
         }
     }
+}
+
+/// 通知：本机副本的外挂字幕补齐已完成落盘（#1358）。
+/// `userInfo` 含 `ownerKey`（String）、`mediaItemId`（Int）、`fileId`（Int）、`outcome`（String）。
+nonisolated extension Notification.Name {
+    static let offlineSubtitlesDidSync = Notification.Name("MovieClaw.offlineSubtitlesDidSync")
 }
 
 /// 已下载本机副本的在线字幕补齐调度（按账号+文件实例去重，同一时刻只跑一次）。
 @MainActor
 final class OfflineSubtitleSync {
     static let shared = OfflineSubtitleSync()
+
+    nonisolated enum DegradedReason: String, Sendable, Equatable {
+        case unavailableReason = "unavailable_reason"
+        case emptyPlan = "empty_plan"
+        case missingAudioTracks = "missing_audio_tracks"
+        case serverFileNotInPlace = "server_file_not_in_place"
+        case serverAudioMissingInManifest = "server_audio_missing_in_manifest"
+        case externalSubtitlesMissingInManifest = "external_subtitles_missing_in_manifest"
+    }
+
+    nonisolated enum SkipReason: Sendable, Equatable {
+        case notPlayable
+        case fileIdMismatch
+        case missingServerFile
+        case unitUnavailable
+        case stampMismatchBeforePlan
+        case degradedManifest(DegradedReason)
+        case upToDate
+        case stampMismatchBeforeCommit
+
+        var diagnosticLabel: String {
+            switch self {
+            case .notPlayable: "not_playable"
+            case .fileIdMismatch: "file_id_mismatch"
+            case .missingServerFile: "missing_server_file"
+            case .unitUnavailable: "unit_unavailable"
+            case .stampMismatchBeforePlan: "stamp_mismatch_before_plan"
+            case let .degradedManifest(reason): "degraded_manifest(\(reason.rawValue))"
+            case .upToDate: "up_to_date"
+            case .stampMismatchBeforeCommit: "stamp_mismatch_before_commit"
+            }
+        }
+    }
+
+    nonisolated enum Outcome: Sendable, Equatable {
+        case updated(downloads: Int, removed: Int, fonts: Int)
+        case skipped(SkipReason)
+        case failed(stage: String, detail: String)
+
+        var changed: Bool {
+            if case .updated = self { return true }
+            return false
+        }
+
+        var diagnosticSummary: String {
+            switch self {
+            case let .updated(downloads, removed, fonts):
+                "updated(downloads=\(downloads),removed=\(removed),fonts=\(fonts))"
+            case let .skipped(reason):
+                "skipped=\(reason.diagnosticLabel)"
+            case let .failed(stage, detail):
+                "failed(\(stage))=\(detail)"
+            }
+        }
+    }
+
+    nonisolated enum WaitResult: Sendable, Equatable {
+        case completed(Outcome)
+        case timedOut
+        case notPlayable
+
+        var diagnosticSummary: String {
+            switch self {
+            case let .completed(outcome): outcome.diagnosticSummary
+            case .timedOut: "timed_out"
+            case .notPlayable: "skipped=not_playable"
+            }
+        }
+    }
 
     nonisolated struct Plan: Sendable, Equatable {
         nonisolated struct Download: Sendable, Equatable {
@@ -426,9 +581,17 @@ final class OfflineSubtitleSync {
 
     nonisolated static let supportedExternalFormats: Set<String> = ["srt", "subrip", "vtt", "webvtt", "ass", "ssa"]
 
-    private var inFlight: [String: Task<Void, Never>] = [:]
+    private static let logger = Logger(subsystem: "io.movieclaw.app", category: "offline.subtitles")
+
+    private var inFlight: [String: Task<Outcome, Never>] = [:]
+    /// 每个 `(ownerKey|fileId)` 的落盘序号：供 `PlaybackController.startLocal` 消除读盘与发通知之间的极窄竞态窗口。
+    private var commitEpochs: [String: Int] = [:]
 
     private init() {}
+
+    func commitEpoch(ownerKey: String, fileId: Int) -> Int {
+        commitEpochs["\(ownerKey)|\(fileId)", default: 0]
+    }
 
     /// 详情页服务端文件里的外挂文字字幕 `sourceRef` 集合（跳过图形字幕 `.sup`/`.sub`/`.idx`）。
     nonisolated static func externalSubtitleRefs(in file: API.LibraryFileView) -> Set<String> {
@@ -447,8 +610,34 @@ final class OfflineSubtitleSync {
         return localExternal != externalSubtitleRefs(in: serverFile)
     }
 
-    /// 判定 `/offline/manifest` 是否为降级 HTTP 200 空清单（如文件缺失、需转码同意、被策略拒绝、原盘等）。
-    /// 此类响应缺少完整播放计划，绝对不能拿空 `subtitles` 去清理本机已有字幕。
+    /// 判定 `/offline/manifest` 是否为降级 HTTP 200 空清单（如文件缺失、需转码同意、被策略拒绝、原盘等），
+    /// 并返回具体降级原因（`nil` 表示正常清单）。此类响应缺少完整播放计划，绝对不能拿空 `subtitles` 去清理本机已有字幕。
+    nonisolated static func degradedManifestReason(
+        unavailableReason: String?,
+        audioTracks: [API.AudioTrackView],
+        defaultAudio: String?,
+        manifestSubtitles: [API.OfflineSubtitleView],
+        serverFile: API.LibraryFileView?,
+        existingSpec: OfflinePlaybackSpec
+    ) -> DegradedReason? {
+        if let reason = unavailableReason, !reason.isEmpty { return .unavailableReason }
+        if audioTracks.isEmpty && defaultAudio == nil && manifestSubtitles.isEmpty { return .emptyPlan }
+        if (!existingSpec.audioTracks.isEmpty || existingSpec.defaultAudio != nil)
+            && audioTracks.isEmpty && defaultAudio == nil {
+            return .missingAudioTracks
+        }
+        if let serverFile {
+            if serverFile.missing || serverFile.state != "in_place" { return .serverFileNotInPlace }
+            if !(serverFile.audioStreams ?? []).isEmpty && audioTracks.isEmpty && defaultAudio == nil {
+                return .serverAudioMissingInManifest
+            }
+            if !externalSubtitleRefs(in: serverFile).isEmpty && manifestSubtitles.allSatisfy(\.embedded) {
+                return .externalSubtitlesMissingInManifest
+            }
+        }
+        return nil
+    }
+
     nonisolated static func isDegradedManifest(
         unavailableReason: String?,
         audioTracks: [API.AudioTrackView],
@@ -457,18 +646,14 @@ final class OfflineSubtitleSync {
         serverFile: API.LibraryFileView?,
         existingSpec: OfflinePlaybackSpec
     ) -> Bool {
-        if let reason = unavailableReason, !reason.isEmpty { return true }
-        if audioTracks.isEmpty && defaultAudio == nil && manifestSubtitles.isEmpty { return true }
-        if (!existingSpec.audioTracks.isEmpty || existingSpec.defaultAudio != nil)
-            && audioTracks.isEmpty && defaultAudio == nil {
-            return true
-        }
-        if let serverFile {
-            if serverFile.missing || serverFile.state != "in_place" { return true }
-            if !(serverFile.audioStreams ?? []).isEmpty && audioTracks.isEmpty && defaultAudio == nil { return true }
-            if !externalSubtitleRefs(in: serverFile).isEmpty && manifestSubtitles.allSatisfy(\.embedded) { return true }
-        }
-        return false
+        degradedManifestReason(
+            unavailableReason: unavailableReason,
+            audioTracks: audioTracks,
+            defaultAudio: defaultAudio,
+            manifestSubtitles: manifestSubtitles,
+            serverFile: serverFile,
+            existingSpec: existingSpec
+        ) != nil
     }
 
     /// 新增外挂字幕的稳定落盘文件名：与初始打包的 `0-chi.srt` 不冲突，同一 `trackRef` 幂等。
@@ -551,67 +736,71 @@ final class OfflineSubtitleSync {
     /// 注意：不能用 `withTaskGroup` 包 `await task.value`，因为 `await task.value` 不响应子任务取消，
     /// `withTaskGroup` 会一直阻塞到慢网任务结束。
     nonisolated static func awaitBounded(_ task: Task<Void, Never>, timeout: TimeInterval) async {
-        guard timeout > 0 else { return }
-        final class WaitState: @unchecked Sendable {
-            private let lock = NSLock()
-            private var continuation: CheckedContinuation<Void, Never>?
-            private var finished = false
-            private var timer: Task<Void, Never>?
-            private var observer: Task<Void, Never>?
+        _ = await awaitBoundedValue(task, timeout: timeout)
+    }
 
-            func install(
-                continuation: CheckedContinuation<Void, Never>,
-                task: Task<Void, Never>,
-                timeout: TimeInterval
-            ) {
-                lock.lock()
-                if finished {
-                    lock.unlock()
-                    continuation.resume()
-                    return
-                }
-                self.continuation = continuation
-                timer = Task {
-                    try? await Task.sleep(for: .seconds(timeout))
-                    self.finish()
-                }
-                observer = Task {
-                    _ = await task.value
-                    self.finish()
-                }
-                lock.unlock()
-            }
+    private nonisolated final class BoundedWaitState<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T?, Never>?
+        private var finished = false
+        private var timer: Task<Void, Never>?
+        private var observer: Task<Void, Never>?
 
-            func finish() {
-                let cont: CheckedContinuation<Void, Never>?
-                let t: Task<Void, Never>?
-                let o: Task<Void, Never>?
-                lock.lock()
-                if finished {
-                    cont = nil; t = nil; o = nil
-                } else {
-                    finished = true
-                    cont = continuation
-                    continuation = nil
-                    t = timer
-                    timer = nil
-                    o = observer
-                    observer = nil
-                }
+        func install(
+            continuation: CheckedContinuation<T?, Never>,
+            task: Task<T, Never>,
+            timeout: TimeInterval
+        ) {
+            lock.lock()
+            if finished {
                 lock.unlock()
-                t?.cancel()
-                o?.cancel()
-                cont?.resume()
+                continuation.resume(returning: nil)
+                return
             }
+            self.continuation = continuation
+            timer = Task {
+                try? await Task.sleep(for: .seconds(timeout))
+                self.finish(with: nil)
+            }
+            observer = Task {
+                let value = await task.value
+                self.finish(with: value)
+            }
+            lock.unlock()
         }
 
-        let state = WaitState()
-        await withTaskCancellationHandler {
+        func finish(with value: T?) {
+            let cont: CheckedContinuation<T?, Never>?
+            let t: Task<Void, Never>?
+            let o: Task<Void, Never>?
+            lock.lock()
+            if finished {
+                cont = nil; t = nil; o = nil
+            } else {
+                finished = true
+                cont = continuation
+                continuation = nil
+                t = timer
+                timer = nil
+                o = observer
+                observer = nil
+            }
+            lock.unlock()
+            t?.cancel()
+            o?.cancel()
+            cont?.resume(returning: value)
+        }
+    }
+
+    nonisolated static func awaitBoundedValue<T: Sendable>(_ task: Task<T, Never>, timeout: TimeInterval) async -> T? {
+        guard timeout > 0 else { return nil }
+        let state = BoundedWaitState<T>()
+        return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 state.install(continuation: continuation, task: task, timeout: timeout)
             }
         } onCancel: {
-            state.finish()
+            state.finish(with: nil)
         }
     }
 
@@ -620,22 +809,32 @@ final class OfflineSubtitleSync {
         _ = startTask(unit: unit, ownerKey: ownerKey, api: api)
     }
 
-    /// 触发字幕补齐并最多等待 `timeout` 秒；超时或调用方取消时立即结束等待、不取消后台同步，失败静默保留原字幕。
-    func syncWaiting(unit: OfflineUnit, ownerKey: String, api: APIClient, timeout: Double = 2) async {
-        guard let task = startTask(unit: unit, ownerKey: ownerKey, api: api) else { return }
-        await Self.awaitBounded(task, timeout: timeout)
+    /// 触发字幕补齐并最多等待 `timeout` 秒；超时或调用方取消时立即结束等待、不取消后台同步，返回结构化结果供诊断记录。
+    @discardableResult
+    func syncWaiting(unit: OfflineUnit, ownerKey: String, api: APIClient, timeout: Double = 2) async -> WaitResult {
+        guard let task = startTask(unit: unit, ownerKey: ownerKey, api: api) else { return .notPlayable }
+        guard let outcome = await Self.awaitBoundedValue(task, timeout: timeout) else { return .timedOut }
+        return .completed(outcome)
     }
 
-    private func startTask(unit: OfflineUnit, ownerKey: String, api: APIClient) -> Task<Void, Never>? {
+    private func startTask(unit: OfflineUnit, ownerKey: String, api: APIClient) -> Task<Outcome, Never>? {
         guard unit.playable else { return nil }
         let key = "\(ownerKey)|\(unit.fileId)|\(unit.profile)|\(unit.createdAt.timeIntervalSince1970)|\(unit.completedAt?.timeIntervalSince1970 ?? -1)"
         if let existing = inFlight[key] { return existing }
-        let task = Task<Void, Never> {
+        let task = Task<Outcome, Never> {
             defer { self.inFlight.removeValue(forKey: key) }
+            var stage = "stamp"
+            let outcome: Outcome
             do {
-                guard let expectedStamp = try await OfflinePackager.readSyncStamp(ownerKey: ownerKey, unit: unit) else { return }
+                guard let expectedStamp = try await OfflinePackager.readSyncStamp(ownerKey: ownerKey, unit: unit) else {
+                    outcome = .skipped(.unitUnavailable)
+                    self.recordOutcome(outcome, ownerKey: ownerKey, unit: unit)
+                    return outcome
+                }
+                stage = "manifest"
                 let manifest = try await api.offlineManifest(fileId: unit.fileId)
-                try await OfflinePackager.syncSubtitles(
+                stage = "sync"
+                outcome = try await OfflinePackager.syncSubtitlesOutcome(
                     ownerKey: ownerKey,
                     unit: unit,
                     manifest: manifest,
@@ -643,11 +842,61 @@ final class OfflineSubtitleSync {
                     expectedStamp: expectedStamp
                 )
             } catch {
-                // 失败保留本机原有字幕与 playback.json，不阻断播放或浏览
+                // 失败保留本机原有字幕与 playback.json，不阻断播放或浏览，但必须记录原因供排查（#1358）
+                outcome = .failed(stage: stage, detail: Self.diagnosticError(error))
             }
+            self.recordOutcome(outcome, ownerKey: ownerKey, unit: unit)
+            return outcome
         }
         inFlight[key] = task
         return task
+    }
+
+    private func recordOutcome(_ outcome: Outcome, ownerKey: String, unit: OfflineUnit) {
+        let summary = outcome.diagnosticSummary
+        let fileId = unit.fileId
+        let profile = unit.profile
+        switch outcome {
+        case .updated:
+            Self.logger.info("offline_sub_sync file=\(fileId, privacy: .public) profile=\(profile, privacy: .public) \(summary, privacy: .public)")
+            commitEpochs["\(ownerKey)|\(fileId)", default: 0] += 1
+            NotificationCenter.default.post(
+                name: .offlineSubtitlesDidSync,
+                object: nil,
+                userInfo: [
+                    "ownerKey": ownerKey,
+                    "mediaItemId": unit.mediaItemId,
+                    "fileId": fileId,
+                    "outcome": summary,
+                ]
+            )
+        case .skipped:
+            Self.logger.notice("offline_sub_sync file=\(fileId, privacy: .public) profile=\(profile, privacy: .public) \(summary, privacy: .public)")
+        case .failed:
+            Self.logger.warning("offline_sub_sync file=\(fileId, privacy: .public) profile=\(profile, privacy: .public) \(summary, privacy: .public)")
+        }
+        #if DEBUG
+        FileHandle.standardError.write(Data("[OfflineSubSync] file=\(fileId) profile=\(profile) \(summary)\n".utf8)) // i18n-ignore: developer diagnostics
+        #endif
+    }
+
+    private nonisolated static func diagnosticError(_ error: Error) -> String {
+        switch error {
+        case let APIError.http(status, _, code, _):
+            code.map { "http(\(status),\($0))" } ?? "http(\(status))"
+        case APIError.timeout:
+            "timeout"
+        case let APIError.network(message):
+            "network(\(message))"
+        case let APIError.decoding(message):
+            "decoding(\(message))"
+        case let urlError as URLError:
+            "url(\(urlError.code.rawValue))"
+        case is CancellationError:
+            "cancelled"
+        default:
+            String(describing: type(of: error)) + ":" + error.localizedDescription
+        }
     }
 }
 #endif

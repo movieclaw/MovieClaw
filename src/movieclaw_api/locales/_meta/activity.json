@@ -335,6 +335,12 @@
   "subscription.upgradeGrabbed": {
     "sourceHash": "e44e831f93eb1212e618b833565519e266ca598f7e753530e64ed05357017f41"
   },
+  "subscription.manualVersionGrabbed": {
+    "sourceHash": "437415c7b95d0c7e2501942647e719257c97c329523381d968110a5abeaba6f6"
+  },
+  "subscription.manualPartialUpgradeGrabbed": {
+    "sourceHash": "06ff60286b8c927ec5e56e475449e50b89e1ce94e5291bec2a11e4d08a09574f"
+  },
   "subscription.upgradeLabel": {
     "sourceHash": "fad6531905a27b8c178b202408243265075a3f68b3c1598fcfdeda227bbe5216"
   },

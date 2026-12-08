@@ -2017,16 +2017,101 @@ def test_disc_pgs_subtitle_is_extracted_from_the_main_playlist(client, tmp_path,
     monkeypatch.setattr(media_extract.shutil, "which", lambda _n: "/fake/ffmpeg")
     monkeypatch.setattr(media_extract.asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.setattr(media_extract, "cache_dir", lambda: tmp_path / "subs-cache")
+    # 盘目录的解析不受单文件轮询等待窗口限制，即使新版网页带上 poll。
+    monkeypatch.setattr(routes_playback, "_PGS_POLL_WAIT_SECONDS", 0)
     token = client.portal.call(
         partial(issue_stream_token, member_id=0, file_id=file_id, session_id=None)
     )
 
-    resp = client.get(f"{_PB}/files/{file_id}/subtitles?track=embedded:0&token={token}")
+    resp = client.get(f"{_PB}/files/{file_id}/subtitles?track=embedded:0&token={token}&poll=true")
 
     assert resp.status_code == 200, resp.text
     assert resp.headers["content-type"].startswith("application/octet-stream")
     assert resp.content == raw
     assert f"file '{disc}/STREAM/00001.m2ts'" in inputs[0]
+
+
+def test_pgs_polling_reuses_cold_extraction_across_track_switch(client, tmp_path, monkeypatch):
+    file_id = seed(client, tmp_path, container="m2ts")
+    tracks = [b"PG" + bytes([i, 255]) for i in range(2)]
+    monkeypatch.setattr(routes_playback, "_PGS_POLL_WAIT_SECONDS", 0.15)
+    monkeypatch.setattr(media_extract.shutil, "which", lambda _name: "/fake/ffmpeg")
+    monkeypatch.setattr(media_extract, "cache_dir", lambda: tmp_path / "subs-cache")
+    commands = []
+
+    async def set_tracks():
+        async with get_database().session() as session:
+            file = await session.get(LibraryFile, file_id)
+            file.subtitle_streams = [{"codec": "hdmv_pgs_subtitle"} for _ in tracks]
+            await session.commit()
+        return asyncio.Event()
+
+    release = client.portal.call(set_tracks)
+
+    class SlowFFmpeg:
+        returncode = 0
+
+        async def communicate(self):
+            await release.wait()
+            for path, raw in zip(commands[0], tracks, strict=True):
+                path.write_bytes(raw)
+            return b"", b""
+
+    async def start_ffmpeg(*argv, **_kwargs):
+        commands.append([Path(arg) for arg in argv if arg.endswith(".sup")])
+        return SlowFFmpeg()
+
+    monkeypatch.setattr(media_extract.asyncio, "create_subprocess_exec", start_ffmpeg)
+    token = client.portal.call(
+        partial(issue_stream_token, member_id=0, file_id=file_id, session_id=None)
+    )
+    url = f"{_PB}/files/{file_id}/subtitles"
+    params = {"token": token, "poll": "true"}
+    try:
+        for index in (0, 1):
+            response = client.get(url, params={**params, "track": f"embedded:{index}"})
+            assert response.status_code == 202
+            assert response.headers["cache-control"] == "no-store"
+            assert response.content == b""
+        assert len(commands) == 1
+    finally:
+        client.portal.call(release.set)
+
+    # 完成后可以一次取到刚换上的轨，也可以按原协议读取缓存。
+    monkeypatch.setattr(routes_playback, "_PGS_POLL_WAIT_SECONDS", 2)
+    for index in (1, 0):
+        params = {"token": token, "track": f"embedded:{index}"}
+        if index == 1:
+            params["poll"] = "true"
+        response = client.get(url, params=params)
+        assert response.status_code == 200
+        assert response.content == tracks[index]
+    assert len(commands) == 1
+
+
+def test_pgs_polling_keeps_remote_source_on_the_blocking_path(client, tmp_path, monkeypatch):
+    file_id = seed(client, tmp_path, strm=True)
+    monkeypatch.setattr(routes_playback, "_PGS_POLL_WAIT_SECONDS", 0)
+
+    async def set_tracks():
+        async with get_database().session() as session:
+            file = await session.get(LibraryFile, file_id)
+            file.subtitle_streams = [{"codec": "hdmv_pgs_subtitle"}]
+            await session.commit()
+
+    async def failed_extract(_file, _index):
+        await asyncio.sleep(0)
+        return None
+
+    client.portal.call(set_tracks)
+    monkeypatch.setattr(routes_playback, "extract_embedded_subtitle_async", failed_extract)
+    token = client.portal.call(
+        partial(issue_stream_token, member_id=0, file_id=file_id, session_id=None)
+    )
+    response = client.get(
+        f"{_PB}/files/{file_id}/subtitles?track=embedded:0&token={token}&poll=true"
+    )
+    assert response.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -2226,6 +2311,41 @@ def test_lan_strm_is_relayed_with_range(client, tmp_path, lan_drive):
 
     gone = seed(client, tmp_path, container="mp4", strm=True, strm_url=f"{lan_drive.url}/missing")
     assert client.get(start_session(client, gone)["stream_url"]).status_code == 404
+
+
+def test_lan_strm_probe_and_relay_share_open_deadline(client, tmp_path, monkeypatch):
+    import httpx
+
+    from movieclaw_playback import streaming
+
+    requests = []
+
+    async def slow_origin(request):
+        requests.append(request.headers.get("range"))
+        if len(requests) == 1:
+            await asyncio.sleep(0.1)
+            return httpx.Response(200)
+        if len(requests) == 2:
+            await asyncio.sleep(0.06)
+            raise httpx.ConnectError("connection reset")
+        await asyncio.sleep(0.25)
+        return httpx.Response(200, content=b"late media")
+
+    monkeypatch.setattr(streaming, "REDIRECT_CHAIN_TIMEOUT", 0.3)
+    monkeypatch.setattr(
+        streaming,
+        "_make_relay_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(slow_origin)),
+    )
+    file_id = seed(
+        client, tmp_path, container="mp4", strm=True, strm_url="http://127.0.0.1/slow.mp4"
+    )
+    response = client.get(
+        start_session(client, file_id)["stream_url"], headers={"Range": "bytes=100-199"}
+    )
+    assert requests == ["bytes=0-0", "bytes=100-199", "bytes=100-199"]
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "2"
 
 
 def test_strm_request_headers_are_forwarded_by_the_relay(client, tmp_path, lan_drive):

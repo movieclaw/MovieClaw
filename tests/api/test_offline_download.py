@@ -398,6 +398,52 @@ def test_original_content_supports_range_resume(client: TestClient, tmp_path: Pa
     assert stale.status_code == 200 and stale.content == expected
 
 
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize("upstream_status", [None, 403, 503])
+def test_original_relay_failure_uses_502(client, tmp_path, monkeypatch, cloud, upstream_status):
+    import httpx
+
+    from movieclaw_api.services.drives import sources
+    from movieclaw_playback import streaming
+
+    _lib, _item, file_id = seed(client, tmp_path, real=False)
+    path = tmp_path / "offline.strm"
+    url = "https://cdn.115.com/movie.mp4?sign=test"
+    path.write_text(url, encoding="utf-8")
+
+    async def update_file():
+        async with get_database().session() as session:
+            file = await session.get(LibraryFile, file_id)
+            file.file_path = str(path)
+            file.local_bytes = not cloud
+            await session.commit()
+
+    async def cloud_target(*_args, **_kwargs):
+        return sources.CloudStream(direct_url=None, relay=streaming.StrmLink(url))
+
+    requests = []
+
+    async def upstream(request):
+        requests.append(str(request.url))
+        if upstream_status is None:
+            raise httpx.ConnectError("connection refused")
+        return httpx.Response(upstream_status, headers={"Retry-After": "2"})
+
+    client.portal.call(update_file)
+    monkeypatch.setattr(sources, "stream_target", cloud_target)
+    monkeypatch.setattr(
+        streaming,
+        "_make_relay_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+    )
+    response = client.get(f"{_API}/offline/files/{file_id}/content")
+    assert response.status_code == 502
+    assert response.json()["code"] == "UPSTREAM_UNAVAILABLE"
+    assert "retry-after" not in response.headers
+    assert "x-export-wait" not in response.headers
+    assert requests == [url] * (2 if upstream_status is None else 1)
+
+
 def test_manifest_hides_files_outside_member_libraries(client: TestClient, tmp_path: Path) -> None:
     library_id, _item, file_id = seed(client, tmp_path, real=False)
     other_library, _other_item, _other_file = seed(client, tmp_path, real=False)

@@ -1067,3 +1067,118 @@ def test_worker_script_runs_isolated_from_the_app() -> None:
     source_text = asr._WORKER.read_text(encoding="utf-8")
     assert "movieclaw" not in source_text.split('"""', 2)[2]
     assert sys.executable  # 主进程就用当前解释器起子进程
+
+
+async def test_bilingual_asr_new_and_reused_preserves_exact_source_cues_in_srt(
+    monkeypatch, tmp_path: Path, available
+) -> None:
+    """#1362：ASR 新建与复用场景生成双语 SRT 时，英文原行与识别源 cue 逐词标点一致。"""
+    long_words = [
+        "You", "put", "them", "one", "on", "top", "of", "the", "other,",
+        "and", "you", "get", "a", "tower,", "right?",
+    ]
+    expected_long = " ".join(long_words)
+    transcript = asr.Transcript(
+        segments=[
+            _english(122_000, long_words, step=220),
+            *[_english(200_000 + i * 100_000, ["Line", f"{i},", "verbatim!"]) for i in range(59)],
+        ],
+        language="en",
+        speech_seconds=180.0,
+    )
+    monkeypatch.setattr(sys.modules[__name__], "_transcript", lambda: transcript)
+
+    row = _row(audio=[_ENGLISH_51])
+    calls = _wire_job(monkeypatch, tmp_path, row, "en")
+
+    # 1) ASR 新建 + 正序 chs+eng
+    res_new = await tasks._run(
+        42, "chs", tasks.GenState(), secondary_language="eng", cancelled=lambda: False
+    )
+    assert res_new.ok, res_new.message
+    assert calls["transcribe"] == 1
+    assert any("单行译文格式" in s and "语音识别结果" in s for s in calls["systems"])
+    assert not any("每个 t 必须恰好两行" in s for s in calls["systems"])
+    assert not list((tmp_path / "cache").glob("*.checkpoint.json"))
+
+    asr_srt = tmp_path / "Movie.asr.eng.srt"
+    bilingual_srt = tmp_path / "Movie.ai-bilingual-chs-eng.chi.srt"
+    assert asr_srt.is_file() and bilingual_srt.is_file()
+    parsed_asr = extract.parse_events(asr_srt.read_text(encoding="utf-8"), asr_srt.name)
+    parsed_bi = extract.parse_events(
+        bilingual_srt.read_text(encoding="utf-8"), bilingual_srt.name, preserve_linebreaks=True
+    )
+    assert len(parsed_bi) == len(parsed_asr)
+    assert parsed_bi[0][:2] == parsed_asr[0][:2]
+    assert parsed_bi[0][2] == f"译0\n{expected_long}"
+    assert parsed_asr[0][2] == expected_long
+
+    # 2) ASR 复用 + 反序 eng+chs（不重新识别，仍走确定性保源）
+    calls["systems"].clear()
+    res_reuse = await tasks._run(
+        42, "eng", tasks.GenState(), secondary_language="chs", cancelled=lambda: False
+    )
+    assert res_reuse.ok, res_reuse.message
+    assert calls["transcribe"] == 1  # 复用已有 Movie.asr.eng.srt，未再次识别
+    assert any("单行译文格式" in s for s in calls["systems"])
+    parsed_rev = extract.parse_events(
+        (tmp_path / "Movie.ai-bilingual-eng-chs.eng.srt").read_text(encoding="utf-8"),
+        "Movie.ai-bilingual-eng-chs.eng.srt",
+        preserve_linebreaks=True,
+    )
+    assert parsed_rev[0][:2] == parsed_asr[0][:2]
+    assert parsed_rev[0][2] == f"{expected_long}\n译0"
+
+
+async def test_bilingual_asr_ambiguous_reused_chi_and_cantonese_keep_legacy_mode(
+    monkeypatch, tmp_path: Path, available
+) -> None:
+    """未知音轨复用 .asr.chi.srt 或粤语音轨都不得误判为 chs，必须保留旧双行模型行为。"""
+    # 1) 音轨语言未知，磁盘上有旧的 Movie.asr.chi.srt（可能来自粤语或繁简不定）
+    row_unknown = _row(audio=[{"codec": "aac", "channels": 2}])
+    calls_u = _wire_job(monkeypatch, tmp_path, row_unknown, None)
+    _complete_sidecar(tmp_path / "Movie.asr.chi.srt", Path(row_unknown.file_path), text="你好世界")
+
+    async def dual_chat(_session, **_kwargs):  # noqa: ANN001, ANN003
+        async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+            calls_u.setdefault("systems", []).append(system)
+            if call.purpose == "glossary":
+                return "[]"
+            block = json.loads(user.split("翻译下列对白：\n", 1)[1])
+            return json.dumps(
+                [{"i": e["i"], "t": f"简中{e['i']}\nEnglish {e['i']}"} for e in block],
+                ensure_ascii=False,
+            )
+
+        return chat
+
+    monkeypatch.setattr(tasks, "_build_chat", dual_chat)
+    res_u = await tasks._run(
+        42, "chs", tasks.GenState(), secondary_language="eng", cancelled=lambda: False
+    )
+    assert res_u.ok, res_u.message
+    assert calls_u["transcribe"] == 0
+    assert any("每个 t 必须恰好两行" in s for s in calls_u["systems"])
+
+    # 2) 粤语音轨新建识别：spoken == "yue" 不匹配 chs，走旧双行行为
+    yue_dir = tmp_path / "yue"
+    yue_dir.mkdir(exist_ok=True)
+    row_yue = _row(audio=[{"codec": "aac", "language": "yue", "channels": 2}])
+    calls_y = _wire_job(monkeypatch, yue_dir, row_yue, "cn")
+    yue_transcript = asr.Transcript(
+        segments=[
+            asr.Segment(i * 100_000 + 1000, i * 100_000 + 3000, f"佢今日唔返工{i}", ())
+            for i in range(60)
+        ],
+        language="yue",
+        speech_seconds=120.0,
+    )
+    monkeypatch.setattr(sys.modules[__name__], "_transcript", lambda: yue_transcript)
+    monkeypatch.setattr(tasks, "_build_chat", dual_chat)
+    calls_u["systems"].clear()
+    res_y = await tasks._run(
+        42, "chs", tasks.GenState(), secondary_language="eng", cancelled=lambda: False
+    )
+    assert res_y.ok, res_y.message
+    assert calls_y["transcribe"] == 1
+    assert any("每个 t 必须恰好两行" in s for s in calls_u["systems"])

@@ -246,6 +246,8 @@ final class PlaybackController {
     private var viewing: OfflineViewingRecorder?
     /// 冷启动直达播放时本机目录可能还没读完：第一次起播先等它（只等一次）
     private var awaitedOfflineStore = false
+    /// 后台字幕补齐完成落盘通知：补齐晚于 2 秒时刷新当前播放会话的字幕菜单（#1358）
+    private var offlineSubtitlesObserver: NSObjectProtocol?
     #endif
 
     /// 正在放 iPhone 上的副本
@@ -343,6 +345,18 @@ final class PlaybackController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyPausedPrefetchPolicy() }
         }
+        #if os(iOS)
+        offlineSubtitlesObserver = NotificationCenter.default.addObserver(
+            forName: .offlineSubtitlesDidSync, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let ownerKey = note.userInfo?["ownerKey"] as? String,
+                  let mediaItemId = note.userInfo?["mediaItemId"] as? Int,
+                  let fileId = note.userInfo?["fileId"] as? Int else { return }
+            MainActor.assumeIsolated {
+                self?.handleOfflineSubtitlesSynced(ownerKey: ownerKey, mediaItemId: mediaItemId, fileId: fileId)
+            }
+        }
+        #endif
         observeAudioSessionForRecord()
         startTickLoop()
         startupDiag("start 完成") // i18n-ignore: developer diagnostics
@@ -387,6 +401,10 @@ final class PlaybackController {
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
         if let networkCostObserver { NotificationCenter.default.removeObserver(networkCostObserver) }
         networkCostObserver = nil
+        #if os(iOS)
+        if let offlineSubtitlesObserver { NotificationCenter.default.removeObserver(offlineSubtitlesObserver) }
+        offlineSubtitlesObserver = nil
+        #endif
         audioSessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
         audioSessionObservers = []
         terminationObserver = nil
@@ -939,6 +957,8 @@ final class PlaybackController {
         async let syncedSubtitles: Void = syncLocalSubtitles(for: local)
         async let freshResume: API.PlaybackStateView? = startMs == nil ? serverResume(for: local) : nil
         let (_, fresh) = await (syncedSubtitles, freshResume)
+        let ownerKey = store.key
+        let epochBeforeRead = ownerKey.map { OfflineSubtitleSync.shared.commitEpoch(ownerKey: $0, fileId: local.fileId) } ?? 0
         let spec = await store.spec(local)
         guard myAttempt == attempt, !closed, let dir = store.unitDir(local) else { return }
         let subtitles = spec?.subtitles ?? []
@@ -976,13 +996,65 @@ final class PlaybackController {
         localUnit = local
         record?.event("local", String(localized: .playerOfflinePlayingProfile(local.profileLabel)))
         await handleSession(session, useNative: true, requestedStartMs: startMs, localFile: file)
+        if myAttempt == attempt, !closed, localUnit?.fileId == local.fileId, let ownerKey,
+           OfflineSubtitleSync.shared.commitEpoch(ownerKey: ownerKey, fileId: local.fileId) != epochBeforeRead {
+            await refreshLocalSubtitles(for: local, attempt: myAttempt)
+        }
     }
 
     /// 在线起播本机副本前补齐后来生成的外挂字幕（最多等 2 秒；超时不取消、留后台收尾，失败保留原字幕）
     private func syncLocalSubtitles(for local: OfflineUnit) async {
         let reachability = ServerReachability.shared
-        guard !reachability.isOffline, reachability.status != .unreachable, let ownerKey = OfflineStore.shared.key else { return }
-        await OfflineSubtitleSync.shared.syncWaiting(unit: local, ownerKey: ownerKey, api: scope.api, timeout: 2)
+        if reachability.isOffline {
+            record?.event("offline_sub_sync", "file=\(local.fileId) skipped=offline") // i18n-ignore: developer diagnostics
+            return
+        }
+        if reachability.status == .unreachable {
+            record?.event("offline_sub_sync", "file=\(local.fileId) skipped=unreachable") // i18n-ignore: developer diagnostics
+            return
+        }
+        guard let ownerKey = OfflineStore.shared.key else {
+            record?.event("offline_sub_sync", "file=\(local.fileId) skipped=missing_owner") // i18n-ignore: developer diagnostics
+            return
+        }
+        let result = await OfflineSubtitleSync.shared.syncWaiting(unit: local, ownerKey: ownerKey, api: scope.api, timeout: 2)
+        record?.event("offline_sub_sync", "file=\(local.fileId) \(result.diagnosticSummary)") // i18n-ignore: developer diagnostics
+    }
+
+    /// 后台补齐晚于 2 秒落盘后，刷新当前正在播放的本机副本字幕菜单（保留内封轨与既有默认选轨契约，#1358）
+    private func handleOfflineSubtitlesSynced(ownerKey: String, mediaItemId: Int, fileId: Int) {
+        guard !closed,
+              let local = localUnit,
+              local.mediaItemId == mediaItemId,
+              local.fileId == fileId,
+              OfflineStore.shared.key == ownerKey else { return }
+        let myAttempt = attempt
+        Task { [weak self] in
+            await self?.refreshLocalSubtitles(for: local, attempt: myAttempt)
+        }
+    }
+
+    private func refreshLocalSubtitles(for local: OfflineUnit, attempt myAttempt: Int) async {
+        let store = OfflineStore.shared
+        let spec = await store.spec(local)
+        guard myAttempt == attempt, !closed,
+              localUnit?.fileId == local.fileId,
+              let spec,
+              let dir = store.unitDir(local) else { return }
+        let plans = spec.subtitles.map {
+            API.SubtitlePlanView(
+                trackRef: $0.ref, kind: $0.kind, language: $0.language,
+                isDefault: $0.isDefault, isAi: $0.isAi, title: $0.title, isForced: $0.isForced
+            )
+        }
+        let urls = spec.subtitles.map { dir.appending(path: "subs/\($0.fileName)").absoluteString }
+        guard subtitles.replaceExternalSubtitles(plans, urls: urls) else { return }
+        if let selected = selectedSubtitle, !subtitles.options.contains(where: { $0.ref == selected }) {
+            selectedSubtitle = nil
+            applySubtitleToEngine()
+        }
+        let externalCount = spec.subtitles.filter { !$0.sourceRef.hasPrefix("embedded:") }.count
+        record?.event("offline_sub_sync", "file=\(local.fileId) menu_refreshed external=\(externalCount)") // i18n-ignore: developer diagnostics
     }
 
     /// 在线时问一下服务器的续播点（最多等 2 秒，问不到就用本机的）
@@ -1956,6 +2028,15 @@ final class PlaybackController {
         selectedSubtitle = ref
         let target = ref.flatMap { ref in subtitles.options.first { $0.ref == ref } }
         if engine?.kind == .native, playsOriginalFile {
+            #if os(iOS)
+            // 本机副本起播后才补齐进来的 ASS 外挂字幕未在引擎装载前登记，叠加层不解析 ASS：
+            // 仅在用户主动选中它时原地从当前位置重开引擎，让 NativeEngine 连同字体一起原生渲染（#1358）
+            if localUnit != nil, let target, target.kind == "ass", let engine, !engine.rendersSubtitle(target) {
+                wantsPlay = !engine.isPaused
+                request(startMs: positionMs, phase: .sessionStarting)
+                return
+            }
+            #endif
             // 自研引擎直出原文件：字幕交给引擎画（在 applySubtitleToEngine 里分流）
             applySubtitleToEngine()
             if burnedSubtitle != nil {
@@ -1999,6 +2080,7 @@ final class PlaybackController {
         guard !engineRendersSubtitles, burnedSubtitle == nil, !((engine as? AVPlayerEngine)?.systemSubtitlesActive ?? false),
               let ref = selectedSubtitle,
               let option = subtitles.options.first(where: { $0.ref == ref }), option.kind != "pgs" else { return nil }
+        if let localURL = URL(string: option.path), localURL.isFileURL { return localURL }
         return scope.streamURL(option.path + "&format=vtt" + clipWindowQuery(for: option))
     }
 

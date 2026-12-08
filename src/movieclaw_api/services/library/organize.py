@@ -98,6 +98,13 @@ _ENTRY_ASSET_NAMES = frozenset(
     {"poster.jpg", "fanart.jpg", "clearlogo.png", "movie.nfo", "tvshow.nfo"}
 )
 _SEASON_POSTER_RE = re.compile(r"^season(?:\d{2}|-specials)-poster\.jpg$")
+# 入库/整理退让名使用的版本标签形态（与 ingest._resolve_transfer_target /
+# organize._version_labels / duplicates._VERSION_SUFFIX 同源）
+_FALLBACK_LABEL_RE = re.compile(
+    r"^(?:\d{3,4}p|V\d+|(?:UHD\s+)?Blu-?ray|WEB-?DL|WEBRip|HDTV|Remux|Disc|DVDRip|DVD)"
+    r"(?:\s+(?:(?:UHD\s+)?Blu-?ray|WEB-?DL|WEBRip|HDTV|Remux|Disc|DVDRip|DVD))?$",
+    re.IGNORECASE,
+)
 
 
 def _is_entry_asset(name: str) -> bool:
@@ -936,3 +943,198 @@ def _prune_emptied_dirs(dirty_parents: set[Path], roots: list[str]) -> int:
             removed += 1
             current = current.parent
     return removed
+
+
+def _is_version_fallback_label(label: str, row: LibraryFile) -> bool:
+    """后缀是否是入库/整理生成的多版本退让标签（如 ``2160p`` / ``WEB-DL`` / ``V2``）。"""
+    if not label:
+        return False
+    if _FALLBACK_LABEL_RE.fullmatch(label):
+        return True
+    known = {
+        sanitize_folder_name(" ".join(p for p in parts if p)).casefold()
+        for parts in (
+            (row.resolution,),
+            (row.media_source,),
+            (row.release_group,),
+            (row.resolution, row.media_source),
+            (row.resolution, row.media_source, row.release_group),
+        )
+        if any(parts)
+    }
+    return label.casefold() in known
+
+
+def _reclaim_files_on_disk(src: Path, dst: Path) -> tuple[bool, int]:
+    """（线程池内运行）把退让名主文件与附属文件原子改回基础主名。
+
+    返回 ``(主文件是否改名成功, 跟随改名的附属文件数)``。防覆盖改名失败时
+    原样不动并返回 ``(False, 0)``，绝不覆盖已有文件或中断洗版确认。
+    """
+    if not src.is_file() or dst.exists():
+        return False, 0
+    sidecars = find_sidecars(src)
+    try:
+        rename_no_replace(src, dst)
+    except (FileExistsError, OSError):
+        logger.warning("退让名改回主名失败（保留原路径）：%s → %s", src, dst, exc_info=True)
+        return False, 0
+    sidecars_moved = 0
+    for sidecar_src, tail in sidecars:
+        sidecar_dst = dst.parent / (dst.stem + tail)
+        try:
+            rename_no_replace(sidecar_src, sidecar_dst)
+            sidecars_moved += 1
+        except (FileExistsError, OSError):
+            logger.warning(
+                "附属文件跟随改回主名失败（跳过，不影响主文件）：%s → %s",
+                sidecar_src,
+                sidecar_dst,
+            )
+    return True, sidecars_moved
+
+
+async def reclaim_canonical_name(
+    session,
+    row: LibraryFile,
+    *,
+    item: MediaItem | None = None,
+    vacated_paths: set[str] | None = None,
+) -> str | None:
+    """旧版本移出后，若留下的唯一在位版本停在多版本退让名且基础主名已空出，
+    将其连同附属文件（NFO/缩略图/字幕/trickplay 等）安全改回基础主名。
+
+    只处理同目录内符合当前命名模板退让形态的文件（``<主名> - <版本标签>.ext``），
+    绝不跨目录搬运，也不触碰自定义/未整理的自由命名文件。返回新路径；未改名返回 None。
+    """
+    from movieclaw_api.services.library.scan import is_scanning
+    from movieclaw_api.services.library.transfer import is_transferring
+
+    if row.id is None or row.state != FileState.IN_PLACE or not row.local_bytes:
+        return None
+    if is_organizing(row.library_id) or is_transferring(row.library_id):
+        return None
+    library = await session.get(Library, row.library_id)
+    if library is None or not profile_of(library).naming:
+        return None
+    if item is None and row.media_item_id is not None:
+        item = await session.get(MediaItem, row.media_item_id)
+    if item is None or item.id is None or item.source != MediaSource.TMDB:
+        return None
+    kind = MediaKind(library.kind)
+    if kind not in (MediaKind.MOVIE, MediaKind.TV):
+        return None
+    if kind is MediaKind.TV and row.episode_number == 0:
+        return None
+
+    roots = [r.rstrip("/") for r in library.root_paths]
+    root = _root_of(roots, row.file_path)
+    if root is None:
+        return None
+    src = Path(row.file_path)
+    if not src.suffix:
+        return None
+
+    unit_names = await load_unit_names(session, {item.id}) if kind is MediaKind.TV else ({}, {})
+    season_names, episode_names = unit_names
+    entry_dir = entry_dir_name_of(item, library=library)
+    ext = src.suffix.lower()
+    attrs = file_attrs(
+        resolution=row.resolution,
+        media_source=row.media_source,
+        release_group=row.release_group,
+        video_codec=row.video_codec,
+        hdr=row.hdr,
+        bit_depth=row.bit_depth,
+        audio_streams=row.audio_streams,
+        site_id=row.site_id,
+        release_name=row.release_name or src.stem,
+    )
+    if kind is MediaKind.MOVIE:
+        canonical_stem = movie_file_name(item, library=library, **attrs)
+        dst = Path(root) / entry_dir / f"{canonical_stem}{ext}"
+    else:
+        season = row.season_number
+        season_name = season_names.get((item.id, season))
+        canonical_stem = episode_file_name(
+            item,
+            season,
+            row.episode_number,
+            library=library,
+            season_name=season_name,
+            episode_title=episode_names.get((item.id, season, row.episode_number)),
+            **attrs,
+        )
+        dst = (
+            Path(root)
+            / entry_dir
+            / season_dir_name(season, item, library=library, season_name=season_name)
+            / f"{canonical_stem}{ext}"
+        )
+
+    if src.parent != dst.parent or src.stem == canonical_stem:
+        return None
+    prefix = f"{canonical_stem} - "
+    if not src.stem.startswith(prefix):
+        return None
+    suffix_label = src.stem[len(prefix) :]
+    if not _is_version_fallback_label(suffix_label, row):
+        return None
+    target_path = str(dst)
+    # 扫描进行中触发时，只认本轮刚腾空的路径（它已在 scan 的 seen_paths 里，
+    # 不会在扫描收尾被误标 missing）
+    if is_scanning(row.library_id) and (not vacated_paths or target_path not in vacated_paths):
+        return None
+
+    # 同库同单元还有别的在位版本 → 仍处于多版本状态，保留退让名
+    sibling = (
+        await session.execute(
+            select(LibraryFile.id)
+            .where(
+                LibraryFile.library_id == row.library_id,
+                LibraryFile.media_item_id == row.media_item_id,
+                LibraryFile.season_number == row.season_number,
+                LibraryFile.episode_number == row.episode_number,
+                LibraryFile.id != row.id,
+                LibraryFile.in_place(),
+            )
+            .limit(1)
+        )
+    ).first()
+    if sibling is not None:
+        return None
+
+    # 目标路径在台账里已被占用（如 missing / 原地待回收行）→ 不触发唯一键冲突
+    occupied = (
+        await session.execute(
+            select(LibraryFile.id)
+            .where(
+                LibraryFile.file_path == target_path,
+                LibraryFile.id != row.id,
+            )
+            .limit(1)
+        )
+    ).first()
+    if occupied is not None:
+        return None
+
+    moved, sidecars_moved = await asyncio.to_thread(_reclaim_files_on_disk, src, dst)
+    if not moved:
+        return None
+
+    if row.release_name is None:
+        row.release_name = src.stem
+    row.file_path = target_path
+    row.container = dst.suffix.lstrip(".").lower() or None
+    if sidecars_moved or row.external_subtitles:
+        from movieclaw_api.services.library.subtitles import discover_external_subtitles_async
+
+        row.external_subtitles = await discover_external_subtitles_async(dst)
+    row.updated_at = utcnow()
+    logger.info(
+        "洗版后最佳版本已改回主名：%s → %s（附属文件 %d）",
+        src.name,
+        dst.name,
+        sidecars_moved,
+    )
+    return target_path

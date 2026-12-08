@@ -561,3 +561,77 @@ class TestPlatform:
         """
         assert self._hit("Show.S01.1080p.NF.AMZN.WEB-DL-GROUP") == ["amazon"]
         assert self._hit("Mad.Max.NF.WEB-DL-GROUP") == ["netflix"]
+
+
+class TestFracturedTitleSpanMerge:
+    """issue #1327：繁体/混合片名被模型零间隙切裂到 TITLE_ZH/TITLE_EN 两侧时合并。"""
+
+    def test_merges_zero_gap_cjk_cross_axis_splits(self) -> None:
+        from movieclaw_enrich.inference import _normalize_spans
+
+        # 「魔都精兵的奴隸」被切成 TITLE_ZH「魔都」+ TITLE_EN「精兵的奴隸」
+        t1 = "[ANi] 魔都精兵的奴隸 - 02 [1080P]"
+        merged1 = _normalize_spans(
+            [(0, "TITLE_ZH", 6, 8, 0.70), (0, "TITLE_EN", 8, 13, 0.89)],
+            (t1, ""),
+        )
+        assert len(merged1) == 1
+        assert merged1[0][:4] == (0, "TITLE_ZH", 6, 13)
+        assert t1[merged1[0][2] : merged1[0][3]] == "魔都精兵的奴隸"
+        assert merged1[0][4] == pytest.approx(0.70)
+
+        # 「DDDD 惡魔的破壞」被切成 TITLE_EN「DDDD 惡魔」+ TITLE_ZH「的破」+ TITLE_EN「壞」
+        t2 = "[ANi] DDDD 惡魔的破壞 - 02 [1080P]"
+        merged2 = _normalize_spans(
+            [
+                (0, "TITLE_EN", 6, 13, 0.86),
+                (0, "TITLE_ZH", 13, 15, 0.64),
+                (0, "TITLE_EN", 15, 16, 0.70),
+            ],
+            (t2, ""),
+        )
+        assert len(merged2) == 1
+        assert merged2[0][:4] == (0, "TITLE_ZH", 6, 16)
+        assert t2[merged2[0][2] : merged2[0][3]] == "DDDD 惡魔的破壞"
+        assert merged2[0][4] == pytest.approx(0.64)
+
+    def test_merges_zero_gap_punct_glued_mixed_title(self) -> None:
+        from movieclaw_enrich.inference import _normalize_spans
+
+        t = "[ANi] Re：從零開始的異世界生活 第三季 - 02 [1080P]"
+        # 冒号在前段或后段都要合回完整片名
+        for spans in (
+            [(0, "TITLE_EN", 6, 9, 0.61), (0, "TITLE_ZH", 9, 19, 0.98)],
+            [(0, "TITLE_EN", 6, 8, 0.61), (0, "TITLE_ZH", 8, 19, 0.98)],
+        ):
+            merged = _normalize_spans(spans, (t, ""))
+            assert len(merged) == 1
+            assert merged[0][:4] == (0, "TITLE_ZH", 6, 19)
+            assert t[merged[0][2] : merged[0][3]] == "Re：從零開始的異世界生活"
+
+    def test_does_not_merge_distinct_bilingual_or_separated_titles(self) -> None:
+        from movieclaw_enrich.inference import _normalize_spans
+
+        # 无空格贴写的纯中+纯英双语别名不得误拼
+        glued = "流浪地球The Wandering Earth 2019"
+        merged_glued = _normalize_spans(
+            [(0, "TITLE_ZH", 0, 4, 0.9), (0, "TITLE_EN", 4, 23, 0.9)],
+            (glued, ""),
+        )
+        assert len(merged_glued) == 2
+
+        # 空格隔开的正常双语标题不得合并
+        spaced = "魔都精兵的奴隸 Chained Soldier 2024"
+        merged_spaced = _normalize_spans(
+            [(0, "TITLE_ZH", 0, 7, 0.9), (0, "TITLE_EN", 8, 23, 0.9)],
+            (spaced, ""),
+        )
+        assert len(merged_spaced) == 2
+
+        # 含分隔符边界的同轴 span 不得合并
+        sep = "风筝/暗算"
+        merged_sep = _normalize_spans(
+            [(0, "TITLE_ZH", 0, 3, 0.9), (0, "TITLE_ZH", 3, 5, 0.9)],
+            (sep, ""),
+        )
+        assert len(merged_sep) == 2

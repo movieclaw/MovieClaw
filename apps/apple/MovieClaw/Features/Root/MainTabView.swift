@@ -322,9 +322,13 @@ struct MainTabView: View {
         .onChange(of: scenePhase) { _, phase in
             // 墙位置的「久别回归」判定全站共用一个时刻（各面墙出现时比较，见 LibraryWallRecall）
             LibraryWallRecall.noteScenePhase(phase)
-            if phase == .background { ServerReachability.shared.noteBackground() }
+            if phase == .background {
+                ServerReachability.shared.noteBackground()
+                OfflineStore.shared.noteBackground()
+            }
             if phase == .active {
                 ServerReachability.shared.noteForeground()
+                OfflineStore.shared.noteForeground()
                 OfflineDownloader.shared.reconcile(reason: "foreground")
                 if let key = OfflineStore.shared.key { OfflineViewingUploader.shared.flush(api: api, ownerKey: key) }
             }

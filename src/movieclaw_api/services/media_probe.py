@@ -507,7 +507,7 @@ def probe_retry_paths() -> set[str]:
 
 def _retry_due(state: tuple[int, float], now: float) -> bool:
     failures, last = state
-    delay = min(_RETRY_BASE_SECONDS * (2 ** (failures - 1)), _RETRY_MAX_SECONDS)
+    delay = min(_RETRY_BASE_SECONDS * (2 ** min(max(0, failures - 1), 20)), _RETRY_MAX_SECONDS)
     return now - last >= delay
 
 

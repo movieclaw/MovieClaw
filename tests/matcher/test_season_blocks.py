@@ -395,3 +395,41 @@ def test_absolute_episode_snapshot_wins_over_refreshed_ranges() -> None:
 
     mapping = mapping_for_task({SNAPSHOT_KEY: frozen}, current)
     assert normalize_unit(mapping, 1, 6).unit == (3, 6)
+
+
+# ---------------------------------------------------------------------------
+# issue #1394：多次停播 + 真有后续季；SeasonBlock 越界与绝对集号
+# ---------------------------------------------------------------------------
+
+
+def test_multiple_hiatuses_with_real_season_two_drop_all_shifted_blocks() -> None:
+    """issue #1394（《罗小黑战记》）：S01 多次停播且真有 S02，不得把 E04 编成站点 S03。
+
+    S01 的第 2 块（E03）撞上真实存在的 TMDB 第 2 季后，后续块按顺序递增推出来的
+    站点季号（S03→E04、S04→E05…）已与 TMDB 季表错位，不能继续落库。
+    """
+    episodes = [
+        (1, 1, date(2011, 3, 17)),
+        (1, 2, date(2011, 6, 1)),
+        (1, 3, date(2011, 9, 23)),  # 断档 >= 90 天 → 站点季 2（撞上真 S02）
+        (1, 4, date(2012, 1, 17)),  # 断档 >= 90 天 → 站点季 3（旧实现会落库为 S03→S01E04）
+        (1, 5, date(2012, 5, 18)),  # 断档 >= 90 天 → 站点季 4
+        *_weekly(1, 41, 6, date(2026, 10, 30)),
+        *_weekly(2, 1, 6, date(2026, 10, 30)),
+    ]
+    mapping = derive_season_mapping(episodes, today=date(2026, 12, 5), seasons=[0, 1, 2])
+    assert mapping.needs_mapping == ()
+    assert mapping_to_json(mapping) == []
+
+
+def test_season_block_enforces_bounds_and_avoids_double_shifting_absolute_episode() -> None:
+    """issue #1394：SeasonBlock 既识别块内绝对集号，也拒绝越界集号。"""
+    stale = SeasonMapping(blocks=(SeasonBlock(site_season=3, season=1, start=4, end=4),))
+    assert normalize_unit(stale, 3, 1).unit == (1, 4)
+    assert normalize_unit(stale, 3, 3).reason == EPISODE_OUT_OF_RANGE
+    assert normalize_unit(stale, 3, 43).reason == EPISODE_OUT_OF_RANGE
+
+    valid = SeasonMapping(blocks=(SeasonBlock(site_season=3, season=1, start=41, end=46),))
+    assert normalize_unit(valid, 3, 3).unit == (1, 43)  # 季内相对集号平移
+    assert normalize_unit(valid, 3, 43).unit == (1, 43)  # 已是块内绝对集号，不二次叠加偏移
+    assert normalize_unit(valid, 3, 47).reason == EPISODE_OUT_OF_RANGE

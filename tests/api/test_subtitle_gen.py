@@ -2119,6 +2119,317 @@ async def test_preview_blocks_unreadable_embedded_track_consistently_with_submit
     assert pgs_err.value.message_key == "errors.subtitles.referenceUnreadable"
 
 
+def test_assess_embedded_placeholder_respects_forced_tagless_and_multi_signal_bounds() -> None:
+    """#1359/#1365：容器头空壳判定须多信号互证，绝不误杀短强制轨或无统计标签的正常轨。"""
+    # 1) #1365 真实空壳样本（ATVP WEB-DL：1 帧 / 3 字节 / 0.333s）
+    atvp_shell = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "language": "eng",
+                "NUMBER_OF_FRAMES": "1",
+                "NUMBER_OF_BYTES": "3",
+                "DURATION": "00:00:00.333000000",
+            },
+        }
+    )
+    shell_res = source.assess_embedded_placeholder(atvp_shell, 2700)
+    assert shell_res is not None and not shell_res.ok
+    assert shell_res.reason_message["message_key"] == "library.subtitleSource.tooFew"
+
+    # 带语种后缀的 mkvmerge 标签（NUMBER_OF_FRAMES-eng / NUMBER_OF_BYTES-eng / DURATION-eng）
+    suffixed_shell = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "NUMBER_OF_FRAMES-eng": "1",
+                "NUMBER_OF_BYTES-eng": "3",
+                "DURATION-eng": "00:00:00.333000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(suffixed_shell, 2700) is not None
+
+    # 2) MP4 mov_text 空壳（nb_frames=3 含清屏空包，且在正片中时长覆盖极短）
+    mp4_shell = source.parse_embedded_track_stats(
+        {
+            "codec_name": "mov_text",
+            "nb_frames": "3",
+            "duration": "8.126000",
+            "disposition": {"forced": 0},
+            "tags": {"language": "eng"},
+        }
+    )
+    mp4_res = source.assess_embedded_placeholder(mp4_shell, 2700)
+    assert mp4_res is not None and not mp4_res.ok
+    assert mp4_res.reason_message["message_key"] == "library.subtitleSource.lowCoverage"
+
+    # 3) 明确 0 帧 0 字节空轨
+    zero_shell = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {"NUMBER_OF_FRAMES": "0", "NUMBER_OF_BYTES": "0"},
+        }
+    )
+    zero_res = source.assess_embedded_placeholder(zero_shell, 2700)
+    assert zero_res is not None
+    assert zero_res.reason_message["message_key"] == "library.subtitleSource.empty"
+
+    # 4) 边界保护：短强制字幕绝不误杀
+    forced_short = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 1},
+            "tags": {
+                "NUMBER_OF_FRAMES": "1",
+                "NUMBER_OF_BYTES": "3",
+                "DURATION": "00:00:00.333000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(forced_short, 2700) is None
+
+    # 5) 边界保护：无统计标签的正常轨（含仅带 DURATION 的 ffmpeg MKV）绝不误杀
+    tagless = source.parse_embedded_track_stats(
+        {"codec_name": "subrip", "disposition": {"forced": 0}, "tags": {"language": "eng"}}
+    )
+    assert source.assess_embedded_placeholder(tagless, 2700) is None
+    duration_only = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {"language": "eng", "DURATION": "00:00:08.126000000"},
+        }
+    )
+    assert source.assess_embedded_placeholder(duration_only, 2700) is None
+
+    # 6) 边界保护：不能仅凭单一“条数阈值”误杀
+    #    （仅有 NUMBER_OF_FRAMES=3 无字节/时长佐证，或跨越全片的稀疏轨）
+    frames_only = source.parse_embedded_track_stats(
+        {"codec_name": "subrip", "disposition": {"forced": 0}, "tags": {"NUMBER_OF_FRAMES": "3"}}
+    )
+    assert source.assess_embedded_placeholder(frames_only, 2700) is None
+    sparse_full_span = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "NUMBER_OF_FRAMES": "4",
+                "NUMBER_OF_BYTES": "180",
+                "DURATION": "00:40:00.000000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(sparse_full_span, 2700) is None
+
+    # 7) 边界保护：短视频正常轨（20 秒视频 3 条对白）与正常剧集轨（650 条）绝不误杀
+    short_clip = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "NUMBER_OF_FRAMES": "3",
+                "NUMBER_OF_BYTES": "90",
+                "DURATION": "00:00:18.000000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(short_clip, 20) is None
+    normal_ep = source.parse_embedded_track_stats(
+        {
+            "codec_name": "subrip",
+            "disposition": {"forced": 0},
+            "tags": {
+                "NUMBER_OF_FRAMES": "650",
+                "NUMBER_OF_BYTES": "25000",
+                "DURATION": "00:45:00.000000000",
+            },
+        }
+    )
+    assert source.assess_embedded_placeholder(normal_ep, 2700) is None
+
+
+async def test_preview_and_prepare_skip_placeholder_embedded_tracks_to_readable_external(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1359：未指定来源时自动跳过空占位内封轨、选上可读外挂轨，且预检与提交一致；显式指定空轨保留真实错误。"""
+    from movieclaw_api.services import llm_config, media_extract
+    from movieclaw_api.services.subtitle_gen import asr
+
+    video = tmp_path / "Slow.Horses.S06E01.mkv"
+    video.write_bytes(b"fake")
+    sidecar = tmp_path / "Slow.Horses.S06E01.asr.eng.srt"
+    sidecar.write_text(
+        "\n".join(
+            f"{i + 1}\n00:{(i * 40) // 60:02d}:{(i * 40) % 60:02d},000 --> "
+            f"00:{(i * 40 + 2) // 60:02d}:{(i * 40 + 2) % 60:02d},000\nDialogue line {i + 1}.\n"
+            for i in range(60)
+        ),
+        encoding="utf-8",
+    )
+    row = LibraryFile(
+        id=1359,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=2700,
+        subtitle_streams=[
+            {"codec": "subrip", "language": "eng"},
+            {"codec": "subrip", "language": "eng"},
+        ],
+        audio_streams=[{"codec": "eac3", "language": "eng", "channels": 2}],
+        external_subtitles=[
+            {"filename": sidecar.name, "format": "srt", "language": "eng", "title": "asr"}
+        ],
+        source="scanned",
+    )
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(media_extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(asr, "capability", lambda: asr.Capability(True, None, tmp_path, True))
+    placeholder = "1\n00:00:07,793 --> 00:00:08,126\n\u200b\n"
+    for idx in (0, 1):
+        spec = media_extract._extraction_spec(row, idx)
+        assert spec is not None
+        spec.out_path.parent.mkdir(parents=True, exist_ok=True)
+        spec.out_path.write_text(placeholder, encoding="utf-8")
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    async def fake_router(_session):  # noqa: ANN001
+        return object()
+
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+    monkeypatch.setattr(llm_config, "acquire_llm_router", fake_router)
+
+    # 1) 自动选源：跳过 embedded:0 与 embedded:1 空占位，自动选中可读外挂轨
+    pv = await tasks.preview(None, 1359, "chs", secondary_language="eng")  # type: ignore[arg-type]
+    assert pv.blocker is None
+    assert pv.chosen is not None
+    assert tasks.candidate_key(pv.chosen) == f"external:{sidecar.name}"
+    assert pv.selected_source_key == f"external:{sidecar.name}"
+    assert pv.event_count == 60
+    by_key = {tasks.candidate_key(c): c for c in pv.candidates}
+    assert any("对白仅 1 条" in r for r in by_key["embedded:0"].reasons)
+    assert any("对白仅 1 条" in r for r in by_key["embedded:1"].reasons)
+
+    # 预检与提交一致：_prepare_generation 绑定到同一个可读外挂
+    prep_pv, initial = await tasks._prepare_generation(
+        None, 1359, "chs", secondary_language="eng"  # type: ignore[arg-type]
+    )
+    assert prep_pv.selected_source_key == f"external:{sidecar.name}"
+    assert initial.source_candidate_key == f"external:{sidecar.name}"
+
+    # 2) 显式指定空轨 embedded:0：绝不静默切换外挂，预检与提交均保留真实残缺错误
+    explicit_pv = await tasks.preview(
+        None,  # type: ignore[arg-type]
+        1359,
+        "chs",
+        secondary_language="eng",
+        source_candidate_key="embedded:0",
+    )
+    assert explicit_pv.chosen is None
+    assert explicit_pv.selected_source_key == "embedded:0"
+    assert explicit_pv.blocker is not None
+    assert explicit_pv.blocker.code == "unusable_text"
+    assert explicit_pv.blocker.message_key == "library.subtitlePreflight.incompleteCandidate"
+    assert "内封轨 0" in explicit_pv.blocker.message
+
+    with pytest.raises(BadRequestException) as explicit_err:
+        await tasks._prepare_generation(
+            None,  # type: ignore[arg-type]
+            1359,
+            "chs",
+            secondary_language="eng",
+            source_candidate_key="embedded:0",
+        )
+    assert explicit_err.value.message_key == "library.subtitlePreflight.incompleteCandidate"
+    assert "内封轨 0" in explicit_err.value.message
+
+
+async def test_preview_without_readable_text_suggests_available_audio_without_auto_asr(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1359：无可读文本轨时仍不自动切音轨 ASR，但在候选与阻塞建议中明确指向可用音轨。"""
+    from movieclaw_api.api.routes.subtitle_gen import _preview_view
+    from movieclaw_api.i18n import use_locale
+    from movieclaw_api.services import media_extract
+    from movieclaw_api.services.subtitle_gen import asr
+
+    video = tmp_path / "Slow.Horses.S06E01.mkv"
+    video.write_bytes(b"fake")
+    row = LibraryFile(
+        id=1360,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=2700,
+        subtitle_streams=[
+            {"codec": "subrip", "language": "eng"},
+            {"codec": "subrip", "language": "eng"},
+        ],
+        audio_streams=[{"codec": "eac3", "language": "eng", "channels": 6}],
+        external_subtitles=[],
+        source="scanned",
+    )
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(media_extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(asr, "capability", lambda: asr.Capability(True, None, tmp_path, True))
+    placeholder = "1\n00:00:07,793 --> 00:00:08,126\n\u200b\n"
+    for idx in (0, 1):
+        spec = media_extract._extraction_spec(row, idx)
+        assert spec is not None
+        spec.out_path.parent.mkdir(parents=True, exist_ok=True)
+        spec.out_path.write_text(placeholder, encoding="utf-8")
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+
+    pv = await tasks.preview(None, 1360, "chs")  # type: ignore[arg-type]
+    # 边界约束：不自动静默回退到音轨 ASR
+    assert pv.chosen is None
+    assert pv.selected_source_key == "embedded:0"
+    assert pv.blocker is not None and pv.blocker.code == "unusable_text"
+    # 候选列表暴露可手动选择的 audio:0，两条空轨均标明原因
+    by_key = {tasks.candidate_key(c): c for c in pv.candidates}
+    assert "audio:0" in by_key
+    assert by_key["audio:0"].on_request is True
+    assert tasks.candidate_selectable(by_key["audio:0"]) is True
+    assert any("对白仅 1 条" in r for r in by_key["embedded:0"].reasons)
+    assert any("对白仅 1 条" in r for r in by_key["embedded:1"].reasons)
+    # 阻塞建议清晰指向可用音轨（中英文均正确渲染）
+    assert any("audio:0" in s and "音轨" in s for s in pv.blocker.suggestions)
+    with use_locale("en"):
+        en_view = _preview_view(pv)
+    assert en_view.blocker is not None
+    assert any("audio:0" in s and "audio track 1" in s.lower() for s in en_view.blocker.suggestions)
+
+    # 未指定来源提交仍被阻断，绝不自动启动 ASR
+    with pytest.raises(BadRequestException) as submit_err:
+        await tasks._prepare_generation(None, 1360, "chs")  # type: ignore[arg-type]
+    assert submit_err.value.message_key == "library.subtitlePreflight.incompleteCandidate"
+
+    # 当本地 ASR 不可用时，不得误导性地建议切换音轨
+    monkeypatch.setattr(asr, "capability", lambda: asr.Capability(False, "model", tmp_path, True))
+    pv_no_asr = await tasks.preview(None, 1360, "chs")  # type: ignore[arg-type]
+    assert pv_no_asr.blocker is not None and pv_no_asr.blocker.code == "unusable_text"
+    assert all(c.candidate.kind != "audio" for c in pv_no_asr.candidates)
+    assert all("audio:0" not in s for s in pv_no_asr.blocker.suggestions)
+
+
 async def test_reading_phase_reports_queue_and_position(monkeypatch) -> None:
     """读取几分钟的大文件，任务要说清楚在排队还是读到了哪，而不是一直转圈。"""
     from movieclaw_api.services import media_extract
@@ -2475,3 +2786,1421 @@ async def test_compress_overruns_refine_pass() -> None:
     assert out[0] == (0, 1000, "压缩后的短句")
     assert out[1][2].startswith("这条也超标")  # 原译文保留
     assert out[2] == events[2]
+
+
+# ---------------------------------------------------------------------------
+# #1362：双语字幕单语源确定性保留（正反行序 / 标点绕过 / 乱序 / 滚动上下文 / 回退 / 断点）
+# ---------------------------------------------------------------------------
+
+
+async def test_bilingual_preserves_monolingual_source_line_forward_and_reverse_order(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1362：实际单语源匹配任一输出语言时，仅让模型翻另一行，原文行确定性拼回并绕过终检改写。"""
+    monkeypatch.chdir(tmp_path)
+    long_eng = (
+        "  You put them one on top of the other,\n"
+        "and you get a tower — isn't that right?! １９８４  "
+    )
+    expected_eng = (
+        "You put them one on top of the other, "
+        "and you get a tower — isn't that right?! １９８４"
+    )
+    long_chs = "真的吗？！你把它们叠在一起，就能搭成一座塔。１９８４年。"
+
+    # 1) 正序 chs + eng（英文单语源 → 第一行译中文，第二行照录英文）
+    fwd_prompts: list[str] = []
+    fwd_glossary_prompts: list[str] = []
+
+    async def chat_fwd(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            assert call.bilingual is False
+            fwd_glossary_prompts.append(user)
+            return '{"items": []}'
+        assert call.bilingual is False
+        fwd_prompts.append(system)
+        block = _prompt_block(user)
+        return json.dumps(
+            [{"i": e["i"], "t": "叠在一起就是座塔，对吗？"} for e in block], ensure_ascii=False
+        )
+
+    out_fwd, stats_fwd = await translate.translate_events(
+        chat_fwd,
+        [(122_000, 124_000, long_eng)],
+        CTX,
+        "chs",
+        file_id=13621,
+        secondary_language="eng",
+        source_language="eng",
+    )
+    assert stats_fwd.failed_blocks == 0
+    assert "单行译文格式" in fwd_prompts[0] and "每个 t 必须恰好两行" not in fwd_prompts[0]
+    assert "统一简体中文译名" in fwd_glossary_prompts[0]
+    final_fwd, report_fwd = validate.finalize_events(
+        out_fwd,
+        stats_fwd.glossary,
+        target_language="chs",
+        secondary_language="eng",
+        preserved_source_line=1,
+    )
+    assert final_fwd[0][:2] == (122_000, 124_000)
+    assert final_fwd[0][2] == f"叠在一起就是座塔 对吗？\n{expected_eng}"
+    assert report_fwd.cps_overrun == 0
+    assert report_fwd.secondary_cps_overrun == 1  # 长英文源超读速归入 secondary，不归译文
+
+    # 2) 反序 eng + chs（英文单语源 → 第一行照录英文，第二行译中文）
+    rev_prompts: list[str] = []
+
+    async def chat_rev(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": []}'
+        rev_prompts.append(system)
+        block = _prompt_block(user)
+        return json.dumps(
+            [{"i": e["i"], "t": "叠在一起就是座塔，对吗？"} for e in block], ensure_ascii=False
+        )
+
+    out_rev, stats_rev = await translate.translate_events(
+        chat_rev,
+        [(122_000, 123_000, long_eng)],
+        CTX,
+        "eng",
+        file_id=13622,
+        secondary_language="chs",
+        source_language="eng",
+    )
+    assert stats_rev.failed_blocks == 0
+    assert "单行译文格式" in rev_prompts[0] and "简体中文" in rev_prompts[0]
+    final_rev, report_rev = validate.finalize_events(
+        out_rev,
+        stats_rev.glossary,
+        target_language="eng",
+        secondary_language="chs",
+        preserved_source_line=0,
+    )
+    assert final_rev[0][2] == f"{expected_eng}\n叠在一起就是座塔 对吗？"
+    # 读速统计维持既有口径（第一行归 cps_overrun，第二行归 secondary_cps_overrun），不扩展产品行为
+    assert report_rev.cps_overrun == 1
+    assert report_rev.secondary_cps_overrun == 1
+    assert validate.overrun_indices(final_rev, target_language="eng", secondary_language="chs") == [
+        0
+    ]
+
+    # 3) 中文单语源（chs + eng）→ 第一行中文源绕过终检标点与全角数字改写，第二行英文正常清理
+    async def chat_chs_src(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": []}'
+        block = _prompt_block(user)
+        return json.dumps(
+            [{"i": e["i"], "t": "Really? Stack them up in １９８４."} for e in block],
+            ensure_ascii=False,
+        )
+
+    out_chs, _ = await translate.translate_events(
+        chat_chs_src,
+        [(10_000, 15_000, long_chs)],
+        CTX,
+        "chs",
+        file_id=13623,
+        secondary_language="eng",
+        source_language="chs",
+    )
+    final_chs, _ = validate.finalize_events(
+        out_chs,
+        target_language="chs",
+        secondary_language="eng",
+        preserved_source_line=0,
+    )
+    assert final_chs[0][2] == f"{long_chs}\nReally? Stack them up in 1984."
+
+
+async def test_bilingual_preserved_source_out_of_order_multiline_reject_context_and_split(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """乱序 JSON 响应、模型误返双行/空值重试、块间与拆块滚动上下文只传单行译文。"""
+    monkeypatch.chdir(tmp_path)
+    events = [
+        (i * 3000, i * 3000 + 2500, f"Original English line #{i}, with punctuation!")
+        for i in range(60)
+    ]  # 2 块（50 + 10）
+    seen_users: list[str] = []
+    block0_attempts = {"n": 0}
+    block1_split = {"hit": False}
+
+    async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": []}'
+        seen_users.append(user)
+        block = _prompt_block(user)
+        if block[0]["i"] == 0:
+            block0_attempts["n"] += 1
+            if block0_attempts["n"] == 1:
+                # 首次模拟模型误输出两行（含缩短后的英文）→ 必须校验失败触发重试
+                return json.dumps(
+                    [{"i": e["i"], "t": f"译文{e['i']}\nShortened {e['i']}"} for e in block],
+                    ensure_ascii=False,
+                )
+            if block0_attempts["n"] == 2:
+                # 第二次返回空值 null → 同样必须拒绝重试
+                return json.dumps(
+                    [{"i": e["i"], "t": None if e["i"] == 0 else f"译文{e['i']}"} for e in block],
+                    ensure_ascii=False,
+                )
+            # 第三次以乱序返回单行译文 → 必须按序号精确拼回对应原文
+            return json.dumps(
+                [{"i": e["i"], "t": f"译文{e['i']}"} for e in reversed(block)],
+                ensure_ascii=False,
+            )
+        if len(block) > 5 and not block1_split["hit"]:
+            # 第二块首次触发截断拆块，验证 _translate_halves 传给后半段的滚动上下文也是单行
+            block1_split["hit"] = True
+            raise translate.ChatOutputTruncated("模拟输出上限")
+        return json.dumps(
+            [{"i": e["i"], "t": f"译文{e['i']}"} for e in reversed(block)],
+            ensure_ascii=False,
+        )
+
+    # 强制单并发让块 1 必然收到块 0 的滚动上下文
+    throttle = translate.ProviderThrottle(initial_concurrency=1, max_concurrency=1)
+    out, stats = await translate.translate_events(
+        chat,
+        events,
+        CTX,
+        "chs",
+        file_id=13624,
+        secondary_language="eng",
+        source_language="eng",
+        throttle=throttle,
+    )
+
+    assert stats.failed_blocks == 0
+    assert block0_attempts["n"] == 3
+    assert block1_split["hit"] is True
+    for i, (s, e, text) in enumerate(out):
+        assert (s, e) == (events[i][0], events[i][1])
+        assert text == f"译文{i}\nOriginal English line #{i}, with punctuation!"
+
+    # 验证块 1 与拆块后半段收到的「上文衔接」全部是单行译文，不泄漏双语第二行
+    ctx_prompts = [u for u in seen_users if "上文衔接" in u]
+    assert len(ctx_prompts) >= 2
+    for prompt in ctx_prompts:
+        section = prompt.split("上文衔接（前一段的原文与译文，保持连贯）：\n", 1)[1].split(
+            "\n\n翻译下列对白：", 1
+        )[0]
+        ctx_lines = [line for line in section.splitlines() if line.strip()]
+        assert all(" → " in line for line in ctx_lines), f"滚动上下文混入多行双语：{section!r}"
+
+
+async def test_bilingual_preserved_source_failure_fallback_and_resume(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """单块失败回退为原文且绕过终检标点改写，不污染后续块上下文，续传仅重译失败块。"""
+    monkeypatch.chdir(tmp_path)
+    events = [
+        (i * 3000, i * 3000 + 2500, f"Wait, officer #{i}, don't shoot!")
+        for i in range(500)
+    ]  # 10 块：块 0 失败（10% <= 20%）不触发熔断
+    block1_users: list[str] = []
+
+    async def flaky_chat(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": [{"src": "officer", "dst": "警官"}]}'
+        block = _prompt_block(user)
+        if block[0]["i"] == 0:
+            return "不是 JSON"
+        if block[0]["i"] == 50:
+            block1_users.append(user)
+        return json.dumps(
+            [{"i": e["i"], "t": f"等等，警官{e['i']}。"} for e in block],
+            ensure_ascii=False,
+        )
+
+    throttle = translate.ProviderThrottle(initial_concurrency=1, max_concurrency=1)
+    out, stats = await translate.translate_events(
+        flaky_chat,
+        events,
+        CTX,
+        "chs",
+        file_id=13625,
+        secondary_language="eng",
+        source_language="eng",
+        throttle=throttle,
+    )
+
+    assert stats.failed_blocks == 1 and stats.kept_original == 50
+    assert out[0][2] == "Wait, officer #0, don't shoot!"
+    assert out[50][2] == "等等，警官50。\nWait, officer #50, don't shoot!"
+    # 块 0 失败时，块 1 不能把块 0 的英文回退当成「上文衔接」译文
+    assert block1_users and "上文衔接" not in block1_users[0]
+    assert "上文原文" in block1_users[0]
+
+    # 终检：失败回退的单行英文绕过中文标点改写（逗号不能被清掉），正常块中文行仍清理标点
+    final, report = validate.finalize_events(
+        out,
+        stats.glossary,
+        target_language="chs",
+        secondary_language="eng",
+        preserved_source_line=1,
+    )
+    assert final[0][2] == "Wait, officer #0, don't shoot!"
+    assert final[50][2] == "等等 警官50\nWait, officer #50, don't shoot!"
+    assert report.event_count == 500
+
+    # 续传只重译失败块 0，不重译已成功的块 1..9 与术语表
+    retried_blocks: list[int] = []
+
+    async def fixed_chat(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            raise AssertionError("术语表应从断点恢复")
+        block = _prompt_block(user)
+        retried_blocks.append(block[0]["i"] // 50)
+        return json.dumps(
+            [{"i": e["i"], "t": f"等等，警官{e['i']}。"} for e in block],
+            ensure_ascii=False,
+        )
+
+    out2, stats2 = await translate.translate_events(
+        fixed_chat,
+        events,
+        CTX,
+        "chs",
+        file_id=13625,
+        secondary_language="eng",
+        source_language="eng",
+    )
+    assert retried_blocks == [0]
+    assert stats2.failed_blocks == 0 and stats2.kept_original == 0
+    assert out2[0][2] == "等等，警官0。\nWait, officer #0, don't shoot!"
+
+
+async def test_bilingual_checkpoint_version_compatibility_and_resume(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """旧版（模型写双行）断点不可续进保源模式；新版断点可正常续传且旧模式仍兼容 v1 断点。"""
+    monkeypatch.chdir(tmp_path)
+    events = [
+        (i * 2000, i * 2000 + 1800, f"Long original English cue number {i}, verbatim.")
+        for i in range(100)
+    ]  # 2 块
+
+    # 1) 写入一份修前 v1 断点（含被模型改写缩短的英文行，无 version 字段）
+    v1_fp = translate.source_fingerprint(events, "chs", "eng")
+    v1_ckpt = translate.Checkpoint(13626, "chs-eng", v1_fp)
+    v1_ckpt.glossary = {"Old": "旧术语"}
+    v1_ckpt.blocks = {0: [f"旧译{i}\nShort {i}." for i in range(50)]}
+    v1_ckpt.save()
+    assert v1_fp != translate.source_fingerprint(
+        events, "chs", "eng", source_language="eng"
+    )
+
+    # 2) 保源模式首次运行：拒绝旧 v1 断点、重新建术语表并重译块 0，在块 1 模拟中断
+    called_first: list[int] = []
+
+    async def chat_interrupt(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": [{"src": "cue", "dst": "台词"}]}'
+        block = _prompt_block(user)
+        called_first.append(block[0]["i"] // 50)
+        if block[0]["i"] >= 50:
+            raise RuntimeError("模拟中途断网")
+        return json.dumps([{"i": e["i"], "t": f"新译{e['i']}"} for e in block], ensure_ascii=False)
+
+    throttle = translate.ProviderThrottle(initial_concurrency=1, max_concurrency=1)
+    with pytest.raises(RuntimeError, match="模拟中途断网"):
+        await translate.translate_events(
+            chat_interrupt,
+            events,
+            CTX,
+            "chs",
+            file_id=13626,
+            secondary_language="eng",
+            source_language="eng",
+            throttle=throttle,
+        )
+    assert called_first == [0, 1]
+    saved_v2 = json.loads(v1_ckpt.path.read_text(encoding="utf-8"))
+    assert saved_v2["version"] == 2
+    assert saved_v2["blocks"]["0"][0] == "新译0\nLong original English cue number 0, verbatim."
+
+    # 3) 保源模式续传：复用 v2 断点的术语表与块 0，只翻块 1
+    called_second: list[int] = []
+
+    async def chat_resume(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            raise AssertionError("v2 断点应复用术语表")
+        block = _prompt_block(user)
+        called_second.append(block[0]["i"] // 50)
+        assert "Long original English cue number 49, verbatim. → 新译49" in user
+        return json.dumps([{"i": e["i"], "t": f"新译{e['i']}"} for e in block], ensure_ascii=False)
+
+    out, stats = await translate.translate_events(
+        chat_resume,
+        events,
+        CTX,
+        "chs",
+        file_id=13626,
+        secondary_language="eng",
+        source_language="eng",
+    )
+    assert called_second == [1]
+    assert stats.glossary == {"cue": "台词"}
+    assert out[0][2] == "新译0\nLong original English cue number 0, verbatim."
+    assert out[99][2] == "新译99\nLong original English cue number 99, verbatim."
+
+    # 4) 旧模式（第三语/未知/歧义 chi）仍完全兼容 v1 断点
+    legacy_ckpt = translate.Checkpoint(13627, "chs-eng", v1_fp)
+    legacy_ckpt.glossary = {"Legacy": "旧表"}
+    legacy_ckpt.blocks = {0: [f"旧译{i}\nLegacy English {i}" for i in range(50)]}
+    legacy_ckpt.save()
+    legacy_called: list[int] = []
+
+    async def chat_legacy(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            raise AssertionError("旧模式应兼容并复用 v1 断点")
+        block = _prompt_block(user)
+        legacy_called.append(block[0]["i"] // 50)
+        return json.dumps(
+            [{"i": e["i"], "t": f"新双译{e['i']}\nNew English {e['i']}"} for e in block],
+            ensure_ascii=False,
+        )
+
+    out_legacy, _ = await translate.translate_events(
+        chat_legacy,
+        events,
+        CTX,
+        "chs",
+        file_id=13627,
+        secondary_language="eng",
+        source_language="chi",  # 歧义 chi 走旧模式
+    )
+    assert legacy_called == [1]
+    assert out_legacy[0][2] == "旧译0\nLegacy English 0"
+
+
+@pytest.mark.parametrize(
+    ("source_lang", "events"),
+    [
+        ("jpn", [(0, 2000, "これは日本語のセリフです。")]),  # 第三语
+        (None, [(0, 2000, "Unknown language cue.")]),  # 未知语言
+        ("und", [(0, 2000, "Undetermined language cue.")]),  # und
+        ("chi", [(0, 2000, "可能是简中或繁中")]),  # 歧义 chi
+        ("zh", [(0, 2000, "可能是简中或繁中")]),  # 歧义 zh
+        ("yue", [(0, 2000, "佢今日唔返工")]),  # 粤语
+        (
+            "eng",
+            [
+                (0, 2000, "你好世界 Hello world."),
+                (3000, 5000, "明天见 See you tomorrow."),
+            ],
+        ),  # 既有双语内容
+    ],
+)
+async def test_bilingual_non_matching_or_bilingual_sources_keep_legacy_behavior(
+    tmp_path: Path, monkeypatch, source_lang: str | None, events: list[extract.SubEvent]
+) -> None:
+    """第三语、未知、歧义 chi、粤语及既有双语内容保留旧的双行模型输出行为。"""
+    monkeypatch.chdir(tmp_path)
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", source_lang, events=events) is None
+    )
+    systems: list[str] = []
+
+    async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": []}'
+        assert call.bilingual is True
+        systems.append(system)
+        block = _prompt_block(user)
+        return json.dumps(
+            [{"i": e["i"], "t": f"中文译{e['i']}\nEnglish line {e['i']}"} for e in block],
+            ensure_ascii=False,
+        )
+
+    out, stats = await translate.translate_events(
+        chat,
+        events,
+        CTX,
+        "chs",
+        file_id=13628,
+        secondary_language="eng",
+        source_language=source_lang,
+    )
+    assert stats.failed_blocks == 0
+    assert "每个 t 必须恰好两行" in systems[0]
+    assert out[0][2] == "中文译0\nEnglish line 0"
+
+
+def test_text_source_language_resolution_is_conservative() -> None:
+    """文本轨语种解析：明确单语命中，歧义 chi、双语标记、多语冲突与 ai_bilingual 回退 None。"""
+    row = _file(
+        [
+            {"codec": "subrip", "language": "eng", "title": "English Pt. 1"},
+            {"codec": "subrip", "language": "chi"},
+            {"codec": "subrip", "language": "chi", "title": "简体中文"},
+            {"codec": "subrip", "language": "chi", "title": "简体&繁体"},
+            {"codec": "subrip", "language": "eng", "title": "English + Chinese"},
+            {"codec": "subrip", "language": "eng", "title": "Japanese"},
+            {"codec": "subrip", "language": "und"},
+        ],
+        [
+            {"filename": "Movie.eng.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.chs.srt", "format": "srt", "language": "chi"},
+            {"filename": "Movie.chi.srt", "format": "srt", "language": "chi"},
+            {"filename": "Movie.asr.eng.srt", "format": "srt", "language": "eng", "title": "asr"},
+            {"filename": "Movie.asr.chi.srt", "format": "srt", "language": "chi", "title": "asr"},
+            {
+                "filename": "Movie.ai-bilingual-chs-eng.chi.srt",
+                "format": "srt",
+                "language": "chi",
+                "title": "ai-bilingual-chs-eng",
+            },
+            {"filename": "Movie.chs.eng.srt", "format": "srt", "language": "eng", "title": "chs"},
+            {"filename": "Movie.双语.eng.srt", "format": "srt", "language": "eng", "title": "双语"},
+            {"filename": "Movie.srt", "format": "srt", "language": None},
+        ],
+    )
+    ranked = source.rank_candidates(row, original_language="eng", target_language="__bilingual__")
+    by_key = {f"{c.candidate.kind}:{c.candidate.key}": c.candidate for c in ranked}
+
+    assert tasks._text_source_language(row, by_key["embedded:0"]) == "eng"
+    assert tasks._text_source_language(row, by_key["embedded:1"]) is None  # 歧义 chi
+    assert tasks._text_source_language(row, by_key["embedded:2"]) == "chs"
+    assert tasks._text_source_language(row, by_key["embedded:3"]) is None  # 简繁双语
+    assert tasks._text_source_language(row, by_key["embedded:4"]) is None  # 中英双语
+    assert tasks._text_source_language(row, by_key["embedded:5"]) is None  # 元数据与标题冲突
+    assert tasks._text_source_language(row, by_key["embedded:6"]) is None  # und
+
+    assert tasks._text_source_language(row, by_key["external:Movie.eng.srt"]) == "eng"
+    assert tasks._text_source_language(row, by_key["external:Movie.chs.srt"]) == "chs"
+    assert tasks._text_source_language(row, by_key["external:Movie.chi.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.asr.eng.srt"]) == "eng"
+    assert tasks._text_source_language(row, by_key["external:Movie.asr.chi.srt"]) is None
+    assert (
+        tasks._text_source_language(row, by_key["external:Movie.ai-bilingual-chs-eng.chi.srt"])
+        is None
+    )
+    assert tasks._text_source_language(row, by_key["external:Movie.chs.eng.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.双语.eng.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.srt"]) is None
+
+
+async def test_e2e_text_track_bilingual_generates_srt_preserving_source_and_cleans_checkpoint(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """端到端文本轨：实际落盘 SRT（正反行序 + 非匹配回退）并验证断点在写盘后被清理。"""
+    import contextlib
+
+    video = tmp_path / "Slow.Horses.S06E01.mkv"
+    video.write_bytes(b"video")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(translate, "cache_dir", lambda: cache)
+
+    src_cues = [
+        (
+            122_000,
+            126_500,
+            "You put them one on top of the other,\nand you get a tower — isn't that right?",
+        ),
+        (
+            192_000,
+            197_200,
+            "Would you like a cup of tea, or should I come back in a moment?",
+        ),
+        *[
+            (200_000 + i * 60_000, 203_000 + i * 60_000, f"Dialogue cue #{i}, verbatim!")
+            for i in range(58)
+        ],
+    ]
+    eng_srt = tmp_path / "Slow.Horses.S06E01.eng.srt"
+    translate.write_srt(src_cues, eng_srt)
+    jpn_srt = tmp_path / "Slow.Horses.S06E01.jpn.srt"
+    translate.write_srt(
+        [(s, e, f"日本語の台詞{i}。") for i, (s, e, _) in enumerate(src_cues)], jpn_srt
+    )
+
+    row = LibraryFile(
+        id=91,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=3800,
+        subtitle_streams=[],
+        external_subtitles=[
+            {"filename": eng_srt.name, "format": "srt", "language": "eng"},
+            {"filename": jpn_srt.name, "format": "srt", "language": "jpn"},
+        ],
+        source="scanned",
+    )
+
+    class FakeDb:
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield None
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    async def fake_sync(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        return None
+
+    async def fake_refresh(_db, _file_id):  # noqa: ANN001
+        return None
+
+    recorded_systems: list[str] = []
+
+    async def fake_build_chat(_session, **_kwargs):  # noqa: ANN001, ANN003
+        async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+            if call.purpose == "glossary":
+                return '{"items": []}'
+            recorded_systems.append(system)
+            block = _prompt_block(user)
+            if "每个 t 必须恰好两行" in system:
+                return json.dumps(
+                    [{"i": e["i"], "t": f"中文{e['i']}。\nEnglish {e['i']}."} for e in block],
+                    ensure_ascii=False,
+                )
+            return json.dumps(
+                [{"i": e["i"], "t": f"中文译文{e['i']}，请看。"} for e in block],
+                ensure_ascii=False,
+            )
+
+        return chat
+
+    monkeypatch.setattr(tasks, "get_database", lambda: FakeDb())
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+    monkeypatch.setattr(tasks, "_build_chat", fake_build_chat)
+    monkeypatch.setattr(tasks, "_refresh_subtitle_inventory", fake_refresh)
+    monkeypatch.setattr(sync, "sample_sync_score", fake_sync)
+
+    # 1) 英文外挂文本轨 + 正序 chs+eng
+    res_fwd = await tasks._run(
+        91,
+        "chs",
+        tasks.GenState(),
+        secondary_language="eng",
+        source_candidate_key=f"external:{eng_srt.name}",
+        cancelled=lambda: False,
+    )
+    assert res_fwd.ok, res_fwd.message
+    assert res_fwd.filename == "Slow.Horses.S06E01.ai-bilingual-chs-eng.chi.srt"
+    assert not list(cache.glob("*.checkpoint.json")), "写盘成功后必须清理断点文件"
+    parsed_fwd = extract.parse_events(
+        (tmp_path / res_fwd.filename).read_text(encoding="utf-8"),
+        res_fwd.filename,
+        preserve_linebreaks=True,
+    )
+    assert len(parsed_fwd) == len(src_cues)
+    assert parsed_fwd[0] == (
+        122_000,
+        126_500,
+        "中文译文0 请看\n"
+        "You put them one on top of the other, and you get a tower — isn't that right?",
+    )
+    assert parsed_fwd[1] == (
+        192_000,
+        197_200,
+        "中文译文1 请看\n"
+        "Would you like a cup of tea, or should I come back in a moment?",
+    )
+
+    # 2) 英文外挂文本轨 + 反序 eng+chs
+    res_rev = await tasks._run(
+        91,
+        "eng",
+        tasks.GenState(),
+        secondary_language="chs",
+        source_candidate_key=f"external:{eng_srt.name}",
+        cancelled=lambda: False,
+    )
+    assert res_rev.ok, res_rev.message
+    assert res_rev.filename == "Slow.Horses.S06E01.ai-bilingual-eng-chs.eng.srt"
+    assert not list(cache.glob("*.checkpoint.json"))
+    parsed_rev = extract.parse_events(
+        (tmp_path / res_rev.filename).read_text(encoding="utf-8"),
+        res_rev.filename,
+        preserve_linebreaks=True,
+    )
+    assert parsed_rev[0] == (
+        122_000,
+        126_500,
+        "You put them one on top of the other, and you get a tower — isn't that right?\n"
+        "中文译文0 请看",
+    )
+
+    # 3) 日语外挂文本轨（第三语）+ chs+eng → 回退旧双行模型模式
+    recorded_systems.clear()
+    res_third = await tasks._run(
+        91,
+        "chs",
+        tasks.GenState(),
+        secondary_language="eng",
+        source_candidate_key=f"external:{jpn_srt.name}",
+        cancelled=lambda: False,
+    )
+    assert res_third.ok, res_third.message
+    assert "每个 t 必须恰好两行" in recorded_systems[0]
+    parsed_third = extract.parse_events(
+        (tmp_path / res_third.filename).read_text(encoding="utf-8"),
+        res_third.filename,
+        preserve_linebreaks=True,
+    )
+    assert parsed_third[0][2] == "中文0\nEnglish 0."
+
+
+def test_monolingual_language_normalization_distinguishes_bcp47_pairs_and_words() -> None:
+    """独审回归①：严格区分合法地区/脚本变体、双语语言对与普通带连字符词。"""
+    for valid, expected in (
+        ("en-US", "eng"),
+        ("en-GB", "eng"),
+        ("zh-Hans", "chs"),
+        ("zh-Hans-CN", "chs"),
+        ("zh-Hant-TW", "cht"),
+        ("pt-BR", "por"),
+        ("es-419", "spa"),
+        ("fr-CA", "fre"),
+        ("ja-JP", "jpn"),
+        ("ko-KR", "kor"),
+    ):
+        assert translate.normalize_monolingual_language(valid) == expected
+
+    for rejected in (
+        "en-fr",
+        "en-chs",
+        "fr-en",
+        "zh-hans-eng",
+        "en-route",
+        "it-support",
+        "pt-1",
+        "chi",
+        "zh",
+        "und",
+    ):
+        assert translate.normalize_monolingual_language(rejected) is None
+
+    row = _file(
+        [
+            {"codec": "subrip", "language": "eng", "title": "English Pt-1"},
+            {"codec": "subrip", "language": "eng", "title": "En-route Dialogue"},
+            {"codec": "subrip", "language": "eng", "title": "en-chs"},
+            {"codec": "subrip", "language": "eng", "title": "zh-hans-eng"},
+            {"codec": "subrip", "language": "fre", "title": "fr-en"},
+        ],
+        [
+            {"filename": "Movie.en-US.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.zh-Hans-CN.srt", "format": "srt", "language": "chi"},
+            {"filename": "Movie.en-fr.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.en-chs.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.fr-en.srt", "format": "srt", "language": "fre"},
+            {"filename": "Movie.zh-hans-eng.srt", "format": "srt", "language": "eng"},
+            {"filename": "Movie.en-route.srt", "format": "srt", "language": None},
+            {"filename": "Movie.it-support.srt", "format": "srt", "language": None},
+        ],
+    )
+    ranked = source.rank_candidates(row, original_language="eng", target_language="__bilingual__")
+    by_key = {f"{c.candidate.kind}:{c.candidate.key}": c.candidate for c in ranked}
+
+    assert tasks._text_source_language(row, by_key["embedded:0"]) == "eng"
+    assert tasks._text_source_language(row, by_key["embedded:1"]) == "eng"
+    assert tasks._text_source_language(row, by_key["embedded:2"]) is None
+    assert tasks._text_source_language(row, by_key["embedded:3"]) is None
+    assert tasks._text_source_language(row, by_key["embedded:4"]) is None
+
+    assert tasks._text_source_language(row, by_key["external:Movie.en-US.srt"]) == "eng"
+    assert tasks._text_source_language(row, by_key["external:Movie.zh-Hans-CN.srt"]) == "chs"
+    assert tasks._text_source_language(row, by_key["external:Movie.en-fr.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.en-chs.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.fr-en.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.zh-hans-eng.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.en-route.srt"]) is None
+    assert tasks._text_source_language(row, by_key["external:Movie.it-support.srt"]) is None
+
+
+def test_content_contradiction_and_interleaved_bilingual_fallback_without_false_positives() -> None:
+    """独审回归②：识别标错语种与同时间轴分条交错双语并保守回退，同时不误伤正常单语字幕。"""
+    pure_chs = [
+        (i * 3000, i * 3000 + 2000, f"今天天气真好，我们去公园散步第{i}次。") for i in range(60)
+    ]
+    pure_eng = [
+        (i * 3000, i * 3000 + 2000, f"The weather is great today, let us walk #{i}.")
+        for i in range(60)
+    ]
+    # 400 条（200 对）偶数步长采样边界：验证交错双语绝不被步长 2 漏检
+    interleaved_400 = [
+        item
+        for i in range(200)
+        for item in (
+            (i * 4000, i * 4000 + 2500, f"今天天气真好第{i}句。"),
+            (i * 4000, i * 4000 + 2500, f"The weather is great line #{i}."),
+        )
+    ]
+    interleaved_pair = [
+        (1000, 3000, "你好，世界。"),
+        (1000, 3000, "Hello, world."),
+    ]
+    # 正常字幕偶发外来词/引用不应误判
+    normal_eng_with_quote = [
+        *pure_eng[:58],
+        (200_000, 202_000, "你好世界"),
+        (204_000, 206_000, "That's what she said."),
+    ]
+    normal_chs_with_loanwords = [
+        *pure_chs[:57],
+        (200_000, 202_000, "OK"),
+        (204_000, 206_000, "我在 FBI 工作，认识 John。"),
+        (208_000, 210_000, "Thank you very much."),
+    ]
+
+    assert translate.resolve_preserved_source_line("chs", "eng", "eng", events=pure_chs) is None
+    assert translate.resolve_preserved_source_line("chs", "eng", "chs", events=pure_eng) is None
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", "eng", events=interleaved_400) is None
+    )
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", "chs", events=interleaved_400) is None
+    )
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", "eng", events=interleaved_pair)
+        is None
+    )
+    assert (
+        translate.resolve_preserved_source_line("chs", "eng", "eng", events=normal_eng_with_quote)
+        == 1
+    )
+    assert (
+        translate.resolve_preserved_source_line(
+            "chs", "eng", "chs", events=normal_chs_with_loanwords
+        )
+        == 0
+    )
+
+
+async def test_e2e_bilingual_fallback_srt_for_paired_filenames_and_content_contradictions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """独审端到端核验：语言对文件名、标错语种及同时间轴分条交错双语均走旧模式并产出合法双语 SRT。"""
+    import contextlib
+
+    video = tmp_path / "Show.S01E01.mkv"
+    video.write_bytes(b"video")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(translate, "cache_dir", lambda: cache)
+
+    # 1) 双语文件名 en-chs（外挂台账标了 eng，但文件名明确是 en-chs）
+    en_chs_srt = tmp_path / "Show.S01E01.en-chs.srt"
+    translate.write_srt(
+        [(i * 60_000, i * 60_000 + 2500, f"English line #{i}.") for i in range(60)],
+        en_chs_srt,
+    )
+    # 2) eng 标签配纯中文内容（标签与正文明确矛盾）
+    eng_pure_chs_srt = tmp_path / "Show.S01E01.eng.srt"
+    translate.write_srt(
+        [(i * 60_000, i * 60_000 + 2500, f"这是纯中文对白第{i}句。") for i in range(60)],
+        eng_pure_chs_srt,
+    )
+    # 3) chs 标签配纯英文内容（标签与正文明确矛盾）
+    chs_pure_eng_srt = tmp_path / "Show.S01E01.chs.srt"
+    translate.write_srt(
+        [
+            (i * 60_000, i * 60_000 + 2500, f"Pure English line #{i}, mislabeled chs.")
+            for i in range(60)
+        ],
+        chs_pure_eng_srt,
+    )
+    # 4) 同时间轴分条交错中英双语（即使标为 eng）
+    interleaved_srt = tmp_path / "Show.S01E01.interleaved.eng.srt"
+    interleaved_cues = [
+        item
+        for i in range(30)
+        for item in (
+            (i * 120_000, i * 120_000 + 3000, f"交错中文对白第{i}句。"),
+            (i * 120_000, i * 120_000 + 3000, f"Interleaved English line #{i}."),
+        )
+    ]
+    translate.write_srt(interleaved_cues, interleaved_srt)
+
+    row = LibraryFile(
+        id=92,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=3800,
+        subtitle_streams=[],
+        external_subtitles=[
+            {"filename": en_chs_srt.name, "format": "srt", "language": "eng"},
+            {"filename": eng_pure_chs_srt.name, "format": "srt", "language": "eng"},
+            {"filename": chs_pure_eng_srt.name, "format": "srt", "language": "chi"},
+            {"filename": interleaved_srt.name, "format": "srt", "language": "eng"},
+        ],
+        source="scanned",
+    )
+
+    class FakeDb:
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield None
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    async def fake_sync(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        return None
+
+    async def fake_refresh(_db, _file_id):  # noqa: ANN001
+        return None
+
+    seen_systems: list[str] = []
+
+    async def fake_build_chat(_session, **_kwargs):  # noqa: ANN001, ANN003
+        async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+            if call.purpose == "glossary":
+                return '{"items": []}'
+            seen_systems.append(system)
+            block = _prompt_block(user)
+            assert "每个 t 必须恰好两行" in system, (
+                f"应保守回退旧双行模式，实际提示词：{system[:120]}"
+            )
+            return json.dumps(
+                [
+                    {"i": e["i"], "t": f"旧模式中文{e['i']}\nLegacy English {e['i']}."}
+                    for e in block
+                ],
+                ensure_ascii=False,
+            )
+
+        return chat
+
+    monkeypatch.setattr(tasks, "get_database", lambda: FakeDb())
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+    monkeypatch.setattr(tasks, "_build_chat", fake_build_chat)
+    monkeypatch.setattr(tasks, "_refresh_subtitle_inventory", fake_refresh)
+    monkeypatch.setattr(sync, "sample_sync_score", fake_sync)
+
+    for source_name in (
+        en_chs_srt.name,
+        eng_pure_chs_srt.name,
+        chs_pure_eng_srt.name,
+        interleaved_srt.name,
+    ):
+        seen_systems.clear()
+        res = await tasks._run(
+            92,
+            "chs",
+            tasks.GenState(),
+            secondary_language="eng",
+            source_candidate_key=f"external:{source_name}",
+            cancelled=lambda: False,
+        )
+        assert res.ok, f"{source_name}: {res.message}"
+        assert seen_systems and all("每个 t 必须恰好两行" in s for s in seen_systems)
+        out_srt = tmp_path / res.filename
+        parsed = extract.parse_events(
+            out_srt.read_text(encoding="utf-8"), res.filename, preserve_linebreaks=True
+        )
+        assert len(parsed) == 60
+        assert parsed[0][2] == "旧模式中文0\nLegacy English 0."
+        assert not list(cache.glob("*.checkpoint.json"))
+
+
+# ---------------------------------------------------------------------------
+# #1361：块内译文顺序偏移/重排与段尾漏句校验、拆块重试与端到端回归
+# ---------------------------------------------------------------------------
+
+
+def _issue_1361_sample_cues() -> list[tuple[int, str, str]]:
+    """构造贴近 #1361（《流人》S06E01）的 20 条英中对照台词。"""
+    return [
+        (
+            0,
+            "Maybe the shock killed him and he toppled into his roasting pan.",
+            "也许休克要了他的命，一头栽进了烤盘里",
+        ),
+        (
+            1,
+            "Apparently he was earning a living teaching martial arts.",
+            "看来他靠教武术谋生",
+        ),
+        (2, "He got the break, but", "他手臂断了，不过"),
+        (
+            3,
+            "one broken arm wouldn't stop you opening a door.",
+            "一条断臂拦不住你开门",
+        ),
+        (4, "So why didn't he?", "那他为什么不开门？"),
+        (5, "Do we know them? Struan Loy.", "我们认识吗？斯特鲁安",),
+        (6, "A divided opinion is true.", "大家看法不一"),
+        (7, "Check ledger 42 before noon.", "中午前核对42号账本"),
+        (8, "Wait.", "等等"),
+        (9, "Catherine, this will have to be quick.", "凯瑟琳，我们得快点"),
+        (10, "Is anyone watching the back alley?", "后巷有人盯着吗？"),
+        (11, "No.", "没有"),
+        (12, "[phone rings] Pick it up.", "[电话铃响] 快接电话"),
+        (
+            13,
+            "He left Slough House at 1984 Baker Road without telling anyone.",
+            "他没通知任何人就离开了贝克路1984号的斯劳屋",
+        ),
+        (14, "Where did he go?", "他去哪儿了？"),
+        (15, "Down to the canal.", "去运河边了"),
+        (
+            16,
+            "I would like to hear it from the Park and not another rumor.",
+            "我想听总部亲口说，不是又一桩谣言",
+        ),
+        (17, "New development at pier 18.", "18号码头有新进展"),
+        (18, "The boat leaves before the funeral.", "葬礼前船就会开走"),
+        (19, "Meet River by the canal bridge tonight.", "今晚在运河桥边见里弗"),
+    ]
+
+
+def test_validate_block_rejects_bilingual_in_block_shift_and_tail_drop() -> None:
+    """#1361（非保源双语）：块内译文顺延错位与段尾漏句，即使条数序号完整也必须拒收。"""
+    cues = _issue_1361_sample_cues()
+    block = [(i, src) for i, src, _ in cues]
+
+    # 对照组：逐条准确对齐必须通过
+    aligned_raw = json.dumps(
+        [{"i": i, "t": f"{zh}\n{src}"} for i, src, zh in cues],
+        ensure_ascii=False,
+    )
+    aligned = translate._validate_block(aligned_raw, block, "chs", "eng")
+    assert len(aligned) == len(block)
+    assert aligned[-1] == f"{cues[-1][2]}\n{cues[-1][1]}"
+
+    # 1) 块内整体顺延（拆第 0 条为两条，后续顺延 1 格，段尾第 19 条被挤掉，总条数仍 20）
+    shifted_items = [
+        {"i": 0, "t": "也许休克要了他的命\nMaybe the shock killed him"},
+        {"i": 1, "t": "一头栽进了烤盘里\nAnd he toppled into his roasting pan"},
+        *[
+            {"i": k, "t": f"{cues[k - 1][2]}\n{cues[k - 1][1]}"}
+            for k in range(2, len(cues))
+        ],
+    ]
+    with pytest.raises(ValueError, match="错位|对应|漏"):
+        translate._validate_block(
+            json.dumps(shifted_items, ensure_ascii=False), block, "chs", "eng"
+        )
+
+    # 2) 段尾漏句（前 16 条完全对齐，第 16 条起拆分顺延，段尾第 18/19 条被挤掉）
+    tail_dropped_items = [
+        *[{"i": i, "t": f"{zh}\n{src}"} for i, src, zh in cues[:16]],
+        {"i": 16, "t": "我想听总部亲口说\nI would like to hear it from the Park"},
+        {"i": 17, "t": "不是又一桩谣言\nAnd not another rumor"},
+        {"i": 18, "t": "18号码头有新进展\nNew development at pier 18"},
+        {"i": 19, "t": "新线索还在核查\nChecking the new lead now"},
+    ]
+    with pytest.raises(ValueError, match="段尾|漏|错位|对应"):
+        translate._validate_block(
+            json.dumps(tail_dropped_items, ensure_ascii=False), block, "chs", "eng"
+        )
+
+
+def test_validate_block_rejects_preserved_source_and_monolingual_shift_and_tail_drop() -> None:
+    """#1361（保源双语与单语）：模型只输出单行译文时，块内顺延与段尾漏句同样必须被检出。"""
+    cues = _issue_1361_sample_cues()
+    block = [(i, src) for i, src, _ in cues]
+    glossary = {
+        "Struan Loy": "斯特鲁安",
+        "Catherine": "凯瑟琳",
+        "Slough House": "斯劳屋",
+        "River": "里弗",
+    }
+
+    # 对照组：保源模式下逐条准确对齐必须通过
+    aligned_single_raw = json.dumps(
+        [{"i": i, "t": zh} for i, _, zh in cues], ensure_ascii=False
+    )
+    ok_bilingual = translate._validate_block(
+        aligned_single_raw,
+        block,
+        "chs",
+        "eng",
+        preserved_source_line=1,
+        glossary=glossary,
+    )
+    assert ok_bilingual[-1] == f"{cues[-1][2]}\n{cues[-1][1]}"
+
+    # 1) 保源双语：前几条拆开顺延 2 格，段尾 18/19 译文被挤掉（英文源行虽由代码保源）
+    shifted_zh_items = [
+        {"i": 0, "t": "也许休克要了他的命"},
+        {"i": 1, "t": "一头栽进了烤盘里"},
+        {"i": 2, "t": "看来他靠教武术谋生"},
+        {"i": 3, "t": "他手臂断了不过"},
+        {"i": 4, "t": "一条断臂"},
+        {"i": 5, "t": "拦不住你开门"},
+        *[{"i": k, "t": cues[k - 2][2]} for k in range(6, len(cues))],
+    ]
+    with pytest.raises(translate.BlockAlignmentError, match="错位|对应|漏"):
+        translate._validate_block(
+            json.dumps(shifted_zh_items, ensure_ascii=False),
+            block,
+            "chs",
+            "eng",
+            preserved_source_line=1,
+            glossary=glossary,
+        )
+
+    # 2) 无术语表、无数字，仅凭长短句结构与问句分布偏移（单语/保源通用）
+    no_anchor_cues = [
+        (
+            0,
+            "Maybe the shock killed him and he toppled right into the roasting pan.",
+            "也许休克要了他的命，一头栽进了烤盘里",
+        ),
+        (1, "No.", "不"),
+        (2, "Wait.", "等等"),
+        (
+            3,
+            "Apparently he was earning a living teaching martial arts to rich kids.",
+            "看来他靠教富家子弟武术谋生",
+        ),
+        (4, "Why?", "为什么？"),
+        (
+            5,
+            "He never told anyone about the accident or the broken arm.",
+            "他从来没跟任何人提过那次意外和断臂",
+        ),
+        (6, "Stop.", "住手"),
+        (7, "Are you sure about that?", "你确定吗？"),
+        (
+            8,
+            "Look at the door handle from the hallway outside the kitchen.",
+            "看看厨房外面走廊上的门把手",
+        ),
+        (9, "Yes.", "是的"),
+        (10, "Did he lock it himself?", "是他自己锁上的吗？"),
+        (
+            11,
+            "Nobody walked down the narrow stairs after midnight.",
+            "午夜之后没人走过那条窄楼梯",
+        ),
+        (12, "Fine.", "好吧"),
+        (13, "Should we call the office now?", "我们现在要给办公室打电话吗？"),
+        (
+            14,
+            "They left the old wooden boat tied under the dark bridge.",
+            "他们把那艘旧木船系在黑漆漆的桥下",
+        ),
+        (15, "Go.", "走"),
+    ]
+    no_anchor_block = [(i, src) for i, src, _ in no_anchor_cues]
+    no_anchor_aligned = json.dumps(
+        [{"i": i, "t": zh} for i, _, zh in no_anchor_cues], ensure_ascii=False
+    )
+    assert len(translate._validate_block(no_anchor_aligned, no_anchor_block, "chs")) == 16
+
+    no_anchor_shifted = [
+        {"i": 0, "t": "也许休克要了他的命"},
+        {"i": 1, "t": "一头栽进了烤盘里"},
+        *[{"i": k, "t": no_anchor_cues[k - 2][2]} for k in range(2, len(no_anchor_cues))],
+    ]
+    with pytest.raises(translate.BlockAlignmentError, match="错位|对应|漏"):
+        translate._validate_block(
+            json.dumps(no_anchor_shifted, ensure_ascii=False),
+            no_anchor_block,
+            "chs",
+        )
+
+
+def test_check_block_alignment_distinguishes_shift_tail_drop_and_valid_asr_fixes() -> None:
+    """#1361：分别验证逐 cue 对应与段尾覆盖，且合法 ASR 纠错/意译不误报。"""
+    cues = _issue_1361_sample_cues()
+    sources = [src for _, src, _ in cues]
+    glossary = {
+        "Struan Loy": "斯特鲁安",
+        "Catherine": "凯瑟琳",
+        "Slough House": "斯劳屋",
+        "River": "里弗",
+    }
+
+    # 1) 正向对照：允许合理 ASR 纠错与微调措辞，不误报
+    valid_bilingual = [f"{zh}\n{src}" for _, src, zh in cues]
+    valid_bilingual[16] = (
+        "我想听总部亲口说，不是小道消息\n"
+        "I would like to hear it from the Park and not another rumor."
+    )
+    res_ok = validate.check_block_alignment(
+        sources, valid_bilingual, target_language="chs", secondary_language="eng", glossary=glossary
+    )
+    assert res_ok.ok
+
+    # 2) 段尾漏句独立检出：前 18 条完整对齐，仅段尾 2 条被挤掉
+    tail_only_dropped = [
+        *[f"{zh}\n{src}" for _, src, zh in cues[:18]],
+        "这事还在跟进\nStill following up on that case.",
+        "回头再联系\nLet us talk again later today.",
+    ]
+    res_tail = validate.check_block_alignment(
+        sources,
+        tail_only_dropped,
+        target_language="chs",
+        secondary_language="eng",
+        glossary=glossary,
+    )
+    assert not res_tail.ok
+    assert set(res_tail.missing_tail_indices) == {18, 19}
+
+    # 3) 保源双语模式下仅段尾 2 个锚点丢失（前段锚点正常保留）→ 检出段尾漏句
+    preserved_tail_drop = [
+        *[f"{zh}\n{src}" for _, src, zh in cues[:17]],
+        f"事情有新变化\n{cues[17][1]}",  # 丢掉 18
+        f"他们明天出发\n{cues[18][1]}",
+        f"晚上再联系吧\n{cues[19][1]}",  # 丢掉 River/里弗
+    ]
+    res_preserved_tail = validate.check_block_alignment(
+        sources,
+        preserved_tail_drop,
+        target_language="chs",
+        secondary_language="eng",
+        preserved_source_line=1,
+        glossary=glossary,
+    )
+    assert not res_preserved_tail.ok
+    assert 19 in res_preserved_tail.missing_tail_indices
+
+    # 4) 提示词明确禁止跨序号拆分/顺延与 ASR 跨条重排
+    asr_ctx = translate.FilmContext(
+        title="流人", year=2026, genres=["剧情"], overview=None, asr_source=True
+    )
+    prompt = translate.system_prompt(asr_ctx, glossary, "chs", "eng", preserved_source_line=1)
+    assert "不要把一条拆到相邻条" in prompt
+    assert "严禁跨序号挪动、顺延或挤掉段尾条目" in prompt
+    assert "不得跨条重排断句" in prompt
+
+
+async def test_translate_persistent_misalignment_respects_split_cap_and_aborts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1361：持续错位不得静默放行，且拆块调用次数受 1+2+4 封顶约束并触发熔断。"""
+    monkeypatch.chdir(tmp_path)
+    base = _issue_1361_sample_cues()
+    events = [
+        (idx * 3000, idx * 3000 + 2500, base[idx % len(base)][1])
+        for idx in range(50)
+    ]
+    zh_by_idx = {idx: base[idx % len(base)][2] for idx in range(50)}
+    calls = {"n": 0}
+
+    async def always_shifted_chat(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": []}'
+        calls["n"] += 1
+        block = _prompt_block(user)
+        # 无论块多小，始终顺延 1 格并挤掉段尾，模拟持续错位模型
+        shifted = [
+            {"i": block[0]["i"], "t": f"也许休克要了他的命\n{block[0]['s'].split()[0]} shock"},
+            *[
+                {
+                    "i": block[pos]["i"],
+                    "t": f"{zh_by_idx[block[pos - 1]['i']]}\n{block[pos - 1]['s']}",
+                }
+                for pos in range(1, len(block))
+            ],
+        ]
+        return json.dumps({"items": shifted}, ensure_ascii=False)
+
+    with pytest.raises(translate.TranslationAborted) as captured:
+        await translate.translate_events(
+            always_shifted_chat,
+            events,
+            CTX,
+            "chs",
+            file_id=13612,
+            secondary_language="eng",
+            source_language=None,  # 非保源双语，测试双行持续错位
+        )
+    assert calls["n"] <= 1 + 2 + 4
+    assert captured.value.failed_block_truncated is False
+
+
+async def test_translate_non_preserved_bilingual_recovers_from_shift_by_splitting(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1361（非保源双语）：未知语种源发生大块顺延与段尾漏句时自动拆块恢复对齐。"""
+    monkeypatch.chdir(tmp_path)
+    base = _issue_1361_sample_cues()
+    events = [
+        (idx * 3000, idx * 3000 + 2500, base[idx % len(base)][1])
+        for idx in range(50)
+    ]
+    zh_by_idx = {idx: base[idx % len(base)][2] for idx in range(50)}
+    sizes: list[int] = []
+
+    async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+        if call.purpose == "glossary":
+            return '{"items": []}'
+        block = _prompt_block(user)
+        sizes.append(len(block))
+        if len(block) > 25:
+            shifted = [
+                {"i": block[0]["i"], "t": "也许休克要了他的命\nMaybe the shock killed him"},
+                {"i": block[1]["i"], "t": "一头栽进了烤盘里\nAnd he toppled into his roasting pan"},
+                *[
+                    {
+                        "i": block[pos]["i"],
+                        "t": f"{zh_by_idx[block[pos - 1]['i']]}\n{block[pos - 1]['s']}",
+                    }
+                    for pos in range(2, len(block))
+                ],
+            ]
+            return json.dumps({"items": shifted}, ensure_ascii=False)
+        return json.dumps(
+            {
+                "items": [
+                    {"i": e["i"], "t": f"{zh_by_idx[e['i']]}\n{e['s']}"}
+                    for e in block
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+    out, stats = await translate.translate_events(
+        chat,
+        events,
+        CTX,
+        "chs",
+        file_id=13613,
+        secondary_language="eng",
+        source_language=None,
+    )
+    assert stats.failed_blocks == 0
+    assert stats.validation_retries == 1
+    assert sizes == [50, 25, 25]
+    assert out[-1] == (events[-1][0], events[-1][1], f"{zh_by_idx[49]}\n{events[-1][2]}")
+
+
+async def test_e2e_translate_splits_and_recovers_from_misaligned_block(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """#1361 端到端：50 条大块发生块内顺延与段尾漏句时自动校验拒收、拆块重译并落盘对齐 SRT。"""
+    import contextlib
+
+    video = tmp_path / "Slow.Horses.S06E01.mkv"
+    video.write_bytes(b"video")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(extract, "cache_dir", lambda: cache)
+    monkeypatch.setattr(translate, "cache_dir", lambda: cache)
+
+    base = _issue_1361_sample_cues()
+    # 拼出 60 条（块 0 = 50 条，块 1 = 10 条），模拟真实整集分块与完整度门禁
+    full_pairs: list[tuple[int, int, str, str]] = []
+    for idx in range(60):
+        _, src_tpl, zh_tpl = base[idx % len(base)]
+        tag = idx + 100
+        src = f"{src_tpl} [{tag}]" if idx % 5 == 0 else src_tpl
+        zh = f"{zh_tpl} [{tag}]" if idx % 5 == 0 else zh_tpl
+        full_pairs.append((idx * 60_000, idx * 60_000 + 3000, src, zh))
+
+    asr_srt = tmp_path / "Slow.Horses.S06E01.asr.eng.srt"
+    translate.write_srt([(s, e, src) for s, e, src, _ in full_pairs], asr_srt)
+
+    row = LibraryFile(
+        id=13611,
+        library_id=1,
+        media_item_id=1,
+        file_path=str(video),
+        duration_seconds=3800,
+        subtitle_streams=[],
+        external_subtitles=[
+            {"filename": asr_srt.name, "format": "srt", "language": "eng", "title": "asr"},
+        ],
+        source="scanned",
+    )
+
+    class FakeDb:
+        @contextlib.asynccontextmanager
+        async def session(self):
+            yield None
+
+    async def fake_load_row(_session, _file_id):  # noqa: ANN001
+        return row
+
+    async def fake_context(_session, _row):  # noqa: ANN001
+        return CTX, "eng"
+
+    async def fake_sync(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        return None
+
+    async def fake_refresh(_db, _file_id):  # noqa: ANN001
+        return None
+
+    requested_sizes: list[int] = []
+    zh_by_idx = {idx: zh for idx, (_, _, _, zh) in enumerate(full_pairs)}
+
+    async def fake_build_chat(_session, **_kwargs):  # noqa: ANN001, ANN003
+        async def chat(system: str, user: str, call: translate.ChatCall) -> str:
+            if call.purpose == "glossary":
+                return json.dumps(
+                    {
+                        "items": [
+                            {"src": "Struan Loy", "dst": "斯特鲁安"},
+                            {"src": "Catherine", "dst": "凯瑟琳"},
+                            {"src": "Slough House", "dst": "斯劳屋"},
+                            {"src": "River", "dst": "里弗"},
+                        ]
+                    },
+                    ensure_ascii=False,
+                )
+            block = _prompt_block(user)
+            requested_sizes.append(len(block))
+            # 模拟 #1361：50 条大块时模型把第 0 条拆成两条导致整块后移、段尾漏句；
+            # 拆成 <=25 条子块后能够逐条对齐翻译
+            if len(block) > 25:
+                shifted = [
+                    {"i": block[0]["i"], "t": "也许休克要了他的命"},
+                    {"i": block[1]["i"], "t": "一头栽进了烤盘里"},
+                    *[
+                        {"i": block[pos]["i"], "t": zh_by_idx[block[pos - 1]["i"]]}
+                        for pos in range(2, len(block))
+                    ],
+                ]
+                return json.dumps({"items": shifted}, ensure_ascii=False)
+            return json.dumps(
+                {"items": [{"i": e["i"], "t": zh_by_idx[e["i"]]} for e in block]},
+                ensure_ascii=False,
+            )
+
+        return chat
+
+    monkeypatch.setattr(tasks, "get_database", lambda: FakeDb())
+    monkeypatch.setattr(tasks, "_load_row", fake_load_row)
+    monkeypatch.setattr(tasks, "_film_context", fake_context)
+    monkeypatch.setattr(tasks, "_build_chat", fake_build_chat)
+    monkeypatch.setattr(tasks, "_refresh_subtitle_inventory", fake_refresh)
+    monkeypatch.setattr(sync, "sample_sync_score", fake_sync)
+
+    res = await tasks._run(
+        13611,
+        "chs",
+        tasks.GenState(),
+        secondary_language="eng",
+        source_candidate_key=f"external:{asr_srt.name}",
+        cancelled=lambda: False,
+    )
+    assert res.ok, res.message
+    # 块 0（50 条）错位后必须自动拆成 25 + 25 重译，而不是放行错位译文
+    assert 50 in requested_sizes and requested_sizes.count(25) == 2
+
+    out_srt = tmp_path / res.filename
+    parsed = extract.parse_events(
+        out_srt.read_text(encoding="utf-8"), res.filename, preserve_linebreaks=True
+    )
+    assert len(parsed) == len(full_pairs)
+    # 逐条核对时间轴、中文译文与英文原文，尤其是第 0/1 条与段尾第 48/49/59 条
+    for idx in (0, 1, 5, 19, 48, 49, 59):
+        s, e, src, zh = full_pairs[idx]
+        expected_zh = validate.clean_punctuation(zh, "chs")
+        assert parsed[idx] == (s, e, f"{expected_zh}\n{src}")
+
