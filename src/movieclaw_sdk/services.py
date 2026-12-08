@@ -12,6 +12,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict
 
 from movieclaw_sdk.agent import AgentApi
+from movieclaw_sdk.drives import DirectoryChain
 from movieclaw_sdk.ops import OperationRef
 
 
@@ -36,6 +37,14 @@ class DataApi(Protocol):
     async def items(self, scope: str = "global") -> dict[str, Any]: ...
 
     async def scopes(self, key: str, entity: str | None = None) -> dict[str, Any]: ...
+
+
+class DrivePathCacheApi(Protocol):
+    async def get(self, *, account: str, cids: set[str]) -> dict[str, DirectoryChain]: ...
+
+    async def put(self, *, account: str, paths: dict[str, DirectoryChain]) -> None: ...
+
+    async def invalidate(self, *, account: str, cids: set[str]) -> None: ...
 
 
 class HealthApi(Protocol):
@@ -181,6 +190,7 @@ SERVICES: dict[str, type] = {
     "callbacks": CallbacksApi,
     "routes": RoutesApi,
     "files": FilesApi,
+    "drive-path-cache": DrivePathCacheApi,
     "ops": OpsApi,
     "net": NetApi,
     "job": JobApi,

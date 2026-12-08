@@ -67,7 +67,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
-from movieclaw_kernel import RegistryKey, Stability
+from movieclaw_kernel import RegistryKey, ServiceKey, Stability
+
+# Ordered (cid, name) components from the root's child to the directory.
+DirectoryChain = tuple[tuple[str, str], ...]
+DRIVE_PATH_CACHE: ServiceKey[Any] = ServiceKey(
+    "drive-path-cache",
+    stability=Stability.EXPERIMENTAL,
+    # i18n-ignore: contract documentation for plugin developers
+    doc="网盘插件自己的目录路径缓存",
+)
 
 # ---------------------------------------------------------------------- 声明
 
@@ -536,7 +545,8 @@ DRIVE_BACKENDS: RegistryKey[DriveBackend] = RegistryKey(
     # 1.3：ensure_dir / begin_upload / upload_part / finish_upload（上传）；1.4：delete；
     # 1.5：Login.form / login_with_form（填表登录）；1.6：RemoteTree.path（被列目录的路径链）；
     # 1.7：只读后端（writable=False 真正可用）、DirectLink.headers、Capabilities.recheck_hours
-    version="1.7",
+    # 1.8：网盘插件可使用独立的 drive-path-cache 服务
+    version="1.8",
     stability=Stability.EXPERIMENTAL,
     schema=DriveBackend,
     doc="网盘存储后端：插件贡献一家网盘的协议实现（登录、文件操作），主程序负责账号、调度与界面",

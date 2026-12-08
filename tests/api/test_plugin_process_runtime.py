@@ -69,8 +69,43 @@ async def apply(ctx) -> None:
 """
 
 
+DRIVE_PLUGIN = """
+from movieclaw_sdk import plugin
+from movieclaw_sdk import drives as dv
+
+
+class Backend(dv.DriveBackend):
+    type = "path-cache-test"
+    title = "Path cache test"
+
+    def __init__(self, cache):
+        self.cache = cache
+
+    async def list_tree(self, account, dir_id):
+        cids = {dir_id}
+        paths = await self.cache.get(account=account.user_id, cids=cids)
+        chain = paths.get(dir_id)
+        if chain is None:
+            await self.cache.put(account=account.user_id, paths={dir_id: ((dir_id, "片名"),)})
+            return dv.RemoteTree()
+        return dv.RemoteTree(path=tuple(
+            dv.RemoteDir(remote_id=cid, name=name) for cid, name in chain
+        ))
+
+    async def changes(self, account, cursor):
+        await self.cache.invalidate(account=account.user_id, cids={cursor})
+        return dv.ChangePage(cursor=cursor)
+
+
+@plugin("acme.drive-test", title="Drive test", inject=(dv.DRIVE_PATH_CACHE,))
+async def apply(ctx):
+    cache = ctx.use(dv.DRIVE_PATH_CACHE).scoped(ctx)
+    ctx.contribute(dv.DRIVE_BACKENDS, "test", Backend(cache))
+"""
+
+
 @pytest.fixture
-def app_client(tmp_path, monkeypatch):
+def app_client(tmp_path, monkeypatch, request):
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'proc.db'}")
     monkeypatch.setenv("SECRET_KEY_FILE", str(tmp_path / ".secret_key"))
     monkeypatch.setenv("SITE_CONFIGS_DIR", str(tmp_path / "site-configs"))
@@ -93,6 +128,10 @@ def app_client(tmp_path, monkeypatch):
         ),
         encoding="utf-8",
     )
+    if getattr(request, "param", None) == "drive":
+        (tmp_path / "plugins" / "drive_test.py").write_text(DRIVE_PLUGIN, encoding="utf-8")
+        with (tmp_path / "plugins.yaml").open("a", encoding="utf-8") as stream:
+            stream.write("- id: acme.drive-test\n  local: true\n  runtime: process\n")
     from movieclaw_api.app import create_app
 
     app = create_app()
@@ -653,3 +692,24 @@ def test_diagnostics_tell_process_plugins_apart(app_client) -> None:
     assert plugins["acme.blocklist"]["runtime"] == "process"
     assert plugins["acme.blocklist"]["title"] == "发布组黑名单（独立进程）"
     assert plugins["core.database"]["runtime"] == "inline"
+
+
+@pytest.mark.parametrize("app_client", ["drive"], indirect=True)
+def test_drive_path_cache_cross_process(app_client, tmp_path):
+    from movieclaw_api.services.drives.registry import backend
+    from movieclaw_sdk import drives as dv
+
+    _, client = app_client
+
+    async def exercise():
+        drive = backend("path-cache-test")
+        account = dv.DriveAccount(user_id="test-user")
+        assert (await drive.list_tree(account, "42")).path == ()
+        assert (await drive.list_tree(account, "42")).path == (
+            dv.RemoteDir(remote_id="42", name="片名"),
+        )
+        await drive.changes(account, "42")
+        assert (await drive.list_tree(account, "42")).path == ()
+
+    client.portal.call(exercise)
+    assert (tmp_path / "plugins/data/acme.drive-test/directory-paths.sqlite3").is_file()
