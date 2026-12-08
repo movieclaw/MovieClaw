@@ -776,8 +776,8 @@ class Pan115Client:
             raise Pan115Error(f"连不上 115：{exc}", kind="network") from exc
         if response.status_code in (401, 403):
             raise Pan115Error("115 拒绝访问（Cookie 可能已失效）", kind="auth")
-        if response.status_code == 429:
-            raise Pan115Error("115 限流（HTTP 429）", kind="rate")
+        if response.status_code in (405, 429):
+            raise Pan115Error(f"115 限流（HTTP {response.status_code}）", kind="rate")
         if response.status_code >= 500:
             raise Pan115Error(f"115 暂时不可用（HTTP {response.status_code}）", kind="network")
         try:

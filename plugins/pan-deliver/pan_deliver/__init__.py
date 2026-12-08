@@ -22,7 +22,7 @@ from movieclaw_sdk.jobs import (
 )
 from movieclaw_sdk.ops import HOST_OPS
 
-from .delivery import deliver
+from .delivery import StagingCleaner, deliver
 from .note import (
     DeliveryEventPayload,
     DeliveryFinishedEvent,
@@ -200,6 +200,7 @@ async def apply(ctx: Context) -> None:
         logger.warning("事件登记冲突，本实例暂不发送事件：%s", exc)
 
     receipts = _ReceiptDispatcher(publisher)
+    staging_cleaner = StagingCleaner(settings, job_type=DELIVER)
 
     async def emit_scan_failed(
         *, job_id: str, title: str, library_id: int, attempts: int, error: str
@@ -280,6 +281,11 @@ async def apply(ctx: Context) -> None:
                 await asyncio.sleep(RECEIPT_POLL_SECONDS)
                 if receipts._tracked:
                     await receipts.reconcile_once(ops)
+                if settings.cleanup_stale_staging and staging_cleaner.is_due():
+                    try:
+                        await staging_cleaner.sweep_once(ops)
+                    except Exception:  # noqa: BLE001
+                        logger.warning("残留暂存目录清扫异常", exc_info=True)
         except asyncio.CancelledError:
             return
         except Exception:  # noqa: BLE001
@@ -289,8 +295,9 @@ async def apply(ctx: Context) -> None:
     if callable(task_fn):
         task_fn(_reconcile_loop(), name="receipt-reconciler")
 
-    # 供单测直接驱动单次巡检，无需等待真实后台定时器
+    # 供单测直接驱动单次巡检与暂存清扫，无需等待真实后台定时器
     handle._receipts = receipts  # type: ignore[attr-defined]
+    handle._staging_cleaner = staging_cleaner  # type: ignore[attr-defined]
 
     @router.post(
         "/deliveries", status_code=status.HTTP_202_ACCEPTED, operation_id=f"plugins.{PLUGIN_ID}.deliveries.create",

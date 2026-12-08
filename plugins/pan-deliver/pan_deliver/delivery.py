@@ -1,6 +1,7 @@
 """持久化 Job 的投递流程。"""
 
 import asyncio
+from datetime import datetime, timezone
 import logging
 import re
 import time
@@ -35,6 +36,14 @@ from .pan115 import Pan115Client, Pan115Error
 POLL_SECONDS = 15
 LANDING_TIMEOUT_SECONDS = 30 * 60
 STAGING_DIRECTORY = "_pan-deliver-staging"
+STAGING_JOB_PREFIX = "job_"
+STAGING_SWEEP_INTERVAL_SECONDS = 600.0
+STAGING_INITIAL_DELAY_SECONDS = 60.0
+STAGING_MAX_DELETES_PER_SWEEP = 5
+STAGING_DELETE_GAP_SECONDS = 1.0
+STAGING_BACKOFF_STEPS: tuple[float, ...] = (600.0, 1800.0, 3600.0)
+_TERMINAL_STAGING_JOB_STATUSES = frozenset({"succeeded", "cancelled", "failed", "give_up"})
+_ACTIVE_STAGING_JOB_STATUSES = frozenset({"queued", "running", "retry_wait", "cancelling", "waiting", "blocked"})
 SCAN_RETRY_DELAYS: tuple[int, ...] = (60, 300, 600)
 _SXXEYY_RE = re.compile(r"(?<![a-z0-9])s(\d{1,2})[\s._-]*e(\d{1,4})(?![a-z0-9])", re.I)
 _TRAILING_YEAR_RE = re.compile(r"\s*[\(\[（【]?\b(?:19|20)\d{2}\b[\)\]）】]?\s*$")
@@ -318,6 +327,205 @@ async def _cleanup_failed_staging(pan: Pan115Client | None, wrapper: str | None,
         logger.warning("失败投递的暂存容器 %s 无法确认归属，已保留", wrapper)
     except Exception:
         logger.warning("失败投递的暂存容器 %s 清理失败", wrapper)
+
+
+def _parse_iso_timestamp(value: object) -> float | None:
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+class StagingCleaner:
+    """定时清扫 115 根目录 _pan-deliver-staging/ 下已终态且为空的 job_* 暂存目录。"""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        job_type: str = "pan-deliver:deliver",
+        max_deletes: int = STAGING_MAX_DELETES_PER_SWEEP,
+        sweep_interval: float = STAGING_SWEEP_INTERVAL_SECONDS,
+        delete_gap: float = STAGING_DELETE_GAP_SECONDS,
+        initial_delay: float = STAGING_INITIAL_DELAY_SECONDS,
+        sleep_fn=asyncio.sleep,
+    ) -> None:
+        self._settings = settings
+        self._job_type = job_type
+        self._max_deletes = max(1, int(max_deletes))
+        self._sweep_interval = float(sweep_interval)
+        self._delete_gap = float(delete_gap)
+        self._sleep = sleep_fn
+        self._consecutive_failures = 0
+        self._next_run_at = time.time() + float(initial_delay)
+
+    @property
+    def next_run_at(self) -> float:
+        return self._next_run_at
+
+    @property
+    def consecutive_failures(self) -> int:
+        return self._consecutive_failures
+
+    def is_due(self, now: float | None = None) -> bool:
+        if not self._settings.cleanup_stale_staging:
+            return False
+        current = time.time() if now is None else float(now)
+        return current >= self._next_run_at
+
+    def _schedule_backoff(self, now: float, reason: str) -> float:
+        self._consecutive_failures += 1
+        idx = min(self._consecutive_failures - 1, len(STAGING_BACKOFF_STEPS) - 1)
+        delay = STAGING_BACKOFF_STEPS[idx]
+        self._next_run_at = now + delay
+        logger.warning(
+            "清扫残留暂存目录遇到 115 限频或异常（连续第 %d 次），中止本轮并于 %.0f 秒后重试：%s",
+            self._consecutive_failures,
+            delay,
+            reason,
+        )
+        return delay
+
+    async def sweep_once(self, ops, *, now: float | None = None) -> dict:
+        current = time.time() if now is None else float(now)
+        if not self._settings.cleanup_stale_staging:
+            self._next_run_at = current + self._sweep_interval
+            return {"deleted": 0, "skipped": 0, "aborted": False, "backoff_seconds": 0.0}
+        cookie = self._settings.cookie_115.get_secret_value().strip()
+        if not cookie:
+            self._next_run_at = current + self._sweep_interval
+            return {"deleted": 0, "skipped": 0, "aborted": False, "backoff_seconds": 0.0}
+
+        try:
+            active_resp = await ops.call(
+                "jobs.list", {"job_type": self._job_type, "active_only": True, "limit": 100}
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("拉取活跃投递任务列表失败，跳过本轮暂存目录清扫：%s", exc)
+            self._next_run_at = current + self._sweep_interval
+            return {"deleted": 0, "skipped": 0, "aborted": True, "backoff_seconds": 0.0}
+
+        active_items = (
+            active_resp.get("items")
+            if isinstance(active_resp, dict)
+            else (active_resp if isinstance(active_resp, list) else [])
+        )
+        active_ids = {
+            str(row.get("id") or "")
+            for row in (active_items or [])
+            if isinstance(row, dict) and row.get("id")
+        }
+
+        deleted = 0
+        skipped = 0
+        retention_seconds = max(0, int(self._settings.staging_retention_minutes)) * 60.0
+        pan = None
+        try:
+            pan = Pan115Client(cookie)
+            stage = await pan.find_entry("0", STAGING_DIRECTORY)
+            if (
+                stage is None
+                or not stage.is_dir
+                or stage.name != STAGING_DIRECTORY
+                or stage.id in ("", "0")
+            ):
+                self._consecutive_failures = 0
+                self._next_run_at = current + self._sweep_interval
+                return {"deleted": 0, "skipped": 0, "aborted": False, "backoff_seconds": 0.0}
+
+            entries = await pan.list_dir(stage.id)
+            for entry in entries:
+                if (
+                    not entry.is_dir
+                    or entry.id in ("", "0", stage.id)
+                    or not entry.name.startswith(STAGING_JOB_PREFIX)
+                ):
+                    skipped += 1
+                    logger.debug("跳过非 job_* 暂存条目：%s（id=%s）", entry.name, entry.id)
+                    continue
+
+                job_id = entry.name
+                if job_id in active_ids:
+                    skipped += 1
+                    continue
+
+                try:
+                    row = await ops.call("jobs.show", {"job_id": job_id})
+                except Exception as exc:  # noqa: BLE001
+                    skipped += 1
+                    logger.info("无法确认暂存目录 %s 对应任务状态，已跳过：%s", job_id, exc)
+                    continue
+
+                if not isinstance(row, dict):
+                    skipped += 1
+                    logger.info("暂存目录 %s 对应任务状态未知，已跳过", job_id)
+                    continue
+                row_job_type = str(row.get("job_type") or "")
+                if row_job_type and row_job_type != self._job_type:
+                    skipped += 1
+                    logger.info("暂存目录 %s 对应任务类型 %s 不匹配，已跳过", job_id, row_job_type)
+                    continue
+
+                st = str(row.get("status") or "").lower()
+                if st in _ACTIVE_STAGING_JOB_STATUSES or st not in _TERMINAL_STAGING_JOB_STATUSES:
+                    skipped += 1
+                    logger.debug("暂存目录 %s 对应任务状态为 %r（非终态），跳过清理", job_id, st)
+                    continue
+
+                if retention_seconds > 0:
+                    finished_ts = _parse_iso_timestamp(row.get("finished_at") or row.get("updated_at"))
+                    if finished_ts is None or (current - finished_ts) < retention_seconds:
+                        skipped += 1
+                        continue
+
+                try:
+                    children = await pan.list_dir(entry.id, require_complete=True)
+                except Pan115Error as exc:
+                    if exc.kind == "api" and any(
+                        token in str(exc) for token in ("列表完整", "无法识别的条目")
+                    ):
+                        skipped += 1
+                        logger.warning("残留暂存目录 %s（%s）无法确认已空，跳过清理：%s", job_id, entry.id, exc)
+                        continue
+                    raise
+
+                if children:
+                    skipped += 1
+                    logger.warning("残留暂存目录 %s（%s）非空（%d 项），跳过清理", job_id, entry.id, len(children))
+                    continue
+
+                await pan.recycle_files([entry.id])
+                deleted += 1
+                self._consecutive_failures = 0
+                if deleted >= self._max_deletes:
+                    break
+                if self._delete_gap > 0:
+                    await self._sleep(self._delete_gap)
+        except Pan115Error as exc:
+            delay = self._schedule_backoff(current, str(exc))
+            return {"deleted": deleted, "skipped": skipped, "aborted": True, "backoff_seconds": delay}
+        finally:
+            if pan is not None:
+                await pan.aclose()
+
+        self._consecutive_failures = 0
+        self._next_run_at = current + self._sweep_interval
+        if deleted > 0:
+            logger.info("残留暂存目录定时清扫完成：已回收 %d 个空目录（跳过 %d 个）", deleted, skipped)
+        return {"deleted": deleted, "skipped": skipped, "aborted": False, "backoff_seconds": 0.0}
 
 
 async def _scan_full_library(ops, library_id: int) -> None:

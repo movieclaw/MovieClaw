@@ -61,6 +61,7 @@ class Fake115:
         self.link = ""
         self.upload_error = False
         self.cleanup_error = False
+        self.recycle_responses = []
         self.move_response_lost = False
         self.wrapper_delete_error = False
         self.lift_move_response_lost = False
@@ -196,6 +197,10 @@ class Fake115:
             return httpx.Response(200, json={"state": True})
         if path == "/rb/delete":
             fids = [value for key, value in sorted(body.items()) if key.startswith("fid[")]
+            if self.recycle_responses:
+                resp = self.recycle_responses.pop(0)
+                if resp is not None:
+                    return resp
             for fid in fids:
                 if fid == "31" and self.wrapper_delete_error:
                     self.events.append("wrapper-delete-failed")
@@ -237,12 +242,14 @@ async def setup(
     skip_if_in_library=True,
     rename_to_episode_format=True,
     scan_retry_attempts=3,
+    cleanup_stale_staging=True,
+    staging_retention_minutes=60,
 ):
     from movieclaw_api.services.host_ops import _operation_index
     from movieclaw_mcp.dispatch import build_request
 
     manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
-    assert manifest.plugin.version == "0.1.23"
+    assert manifest.plugin.version == "0.1.24"
     installed = packages.Installed(
         id=manifest.plugin.id, version=manifest.plugin.version, title=manifest.plugin.title,
         entry=manifest.plugin.entry, runtime=manifest.plugin.runtime,
@@ -385,6 +392,8 @@ async def setup(
         "skip_if_in_library": skip_if_in_library,
         "rename_to_episode_format": rename_to_episode_format,
         "scan_retry_attempts": scan_retry_attempts,
+        "cleanup_stale_staging": cleanup_stale_staging,
+        "staging_retention_minutes": staging_retention_minutes,
     }
     if subscribe_events is not None:
         config["subscribe_events"] = subscribe_events
@@ -1119,7 +1128,7 @@ async def test_real_durable_events_outbox_delivers_from_mikan_event_to_pan_deliv
     # 校验两个插件清单均符合宿主 Manifest 契约与事件声明规则
     pan_manifest = packages.Manifest.model_validate(tomllib.loads((ROOT / "movieclaw-plugin.toml").read_text()))
     mikan_manifest = packages.Manifest.model_validate(tomllib.loads((mikan_root / "movieclaw-plugin.toml").read_text()))
-    assert pan_manifest.plugin.version == "0.1.23"
+    assert pan_manifest.plugin.version == "0.1.24"
     assert "kernel/durable-events" in pan_manifest.requires
     assert "plugin-events" in pan_manifest.requires
     pan_events, _, _ = pan_manifest.declarations()
@@ -1688,3 +1697,138 @@ async def test_scan_retry_succeeds_on_retry_and_exhaustion_marks_succeeded_with_
     assert quota_msg in scan_evt.error
     fin_evt = next(ev[1] for ev in ops_ex.published_events if ev[0] == "pan-deliver.delivery-finished")
     assert fin_evt.status == "succeeded"
+
+
+async def test_staging_cleaner_safety_rules_and_retention(monkeypatch, caplog):
+    """残留暂存清扫只删 _pan-deliver-staging 下已终态、满保留期且确认空的 job_* 目录，其余一律跳过。"""
+    fake = Fake115()
+    fake.tree["0"] = [fake.folder("50", "_pan-deliver-staging")]
+    fake.tree["50"] = [
+        fake.folder("601", "job_done_old"),
+        fake.folder("602", "job_cancel_old"),
+        fake.folder("603", "job_fail_old"),
+        fake.folder("604", "job_giveup_old"),
+        fake.folder("605", "job_nonempty"),
+        fake.folder("606", "job_active_running"),
+        fake.folder("607", "job_active_queued"),
+        fake.folder("608", "job_unknown_404"),
+        fake.folder("609", "job_recent"),
+        fake.folder("610", "job_other_type"),
+        fake.folder("611", "not_a_job_dir"),
+        fake.file("612", "job_plain_file"),
+    ]
+    for cid in ("601", "602", "603", "604", "606", "607", "608", "609", "610", "611"):
+        fake.tree[cid] = []
+    fake.tree["605"] = [fake.file("9001", "still_here.mkv")]
+
+    _, handle, ops = await setup(
+        monkeypatch, fake, override=6, cleanup_stale_staging=True, staging_retention_minutes=60,
+    )
+    cleaner = handle._staging_cleaner
+    cleaner._delete_gap = 0.0
+
+    # now = 2026-12-08T12:00:00Z
+    now_ts = 1796731200.0
+    old_iso = "2026-12-08T10:00:00+00:00"     # 2 小时前（> 60 分钟）
+    recent_iso = "2026-12-08T11:50:00+00:00"  # 10 分钟前（< 60 分钟）
+    ops.jobs_state = {
+        "job_done_old": {"id": "job_done_old", "job_type": "pan-deliver:deliver", "status": "succeeded", "finished_at": old_iso},
+        "job_cancel_old": {"id": "job_cancel_old", "job_type": "pan-deliver:deliver", "status": "cancelled", "finished_at": old_iso},
+        "job_fail_old": {"id": "job_fail_old", "job_type": "pan-deliver:deliver", "status": "failed", "finished_at": old_iso},
+        "job_giveup_old": {"id": "job_giveup_old", "job_type": "pan-deliver:deliver", "status": "give_up", "updated_at": old_iso},
+        "job_nonempty": {"id": "job_nonempty", "job_type": "pan-deliver:deliver", "status": "succeeded", "finished_at": old_iso},
+        "job_active_running": {"id": "job_active_running", "job_type": "pan-deliver:deliver", "status": "running", "updated_at": old_iso},
+        "job_active_queued": {"id": "job_active_queued", "job_type": "pan-deliver:deliver", "status": "queued", "updated_at": old_iso},
+        "job_recent": {"id": "job_recent", "job_type": "pan-deliver:deliver", "status": "succeeded", "finished_at": recent_iso},
+        "job_other_type": {"id": "job_other_type", "job_type": "other:job", "status": "succeeded", "finished_at": old_iso},
+        "not_a_job_dir": {"id": "not_a_job_dir", "job_type": "pan-deliver:deliver", "status": "succeeded", "finished_at": old_iso},
+    }
+
+    with caplog.at_level("INFO"):
+        res = await cleaner.sweep_once(ops, now=now_ts)
+
+    assert res == {"deleted": 4, "skipped": 8, "aborted": False, "backoff_seconds": 0.0}
+    remaining = {e["n"] for e in fake.tree["50"]}
+    assert remaining == {
+        "job_nonempty",
+        "job_active_running",
+        "job_active_queued",
+        "job_unknown_404",
+        "job_recent",
+        "job_other_type",
+        "not_a_job_dir",
+        "job_plain_file",
+    }
+    assert "job_nonempty" in caplog.text and "非空" in caplog.text
+    assert "job_unknown_404" in caplog.text
+
+    # 关闭 cleanup_stale_staging 开关时不删任何目录
+    fake_off = Fake115()
+    fake_off.tree["0"] = [fake_off.folder("50", "_pan-deliver-staging")]
+    fake_off.tree["50"] = [fake_off.folder("701", "job_done_old")]
+    fake_off.tree["701"] = []
+    _, handle_off, ops_off = await setup(
+        monkeypatch, fake_off, override=6, cleanup_stale_staging=False, staging_retention_minutes=0,
+    )
+    ops_off.jobs_state = {"job_done_old": {"id": "job_done_old", "job_type": "pan-deliver:deliver", "status": "succeeded", "finished_at": old_iso}}
+    assert handle_off._staging_cleaner.is_due(now_ts + 99999) is False
+    res_off = await handle_off._staging_cleaner.sweep_once(ops_off, now=now_ts)
+    assert res_off["deleted"] == 0
+    assert [e["n"] for e in fake_off.tree["50"]] == ["job_done_old"]
+
+
+async def test_staging_cleaner_rate_limit_backoff_and_max_deletes_cap(monkeypatch, caplog):
+    """每轮受最大删除上限约束；遇到 115 限频（HTTP 405/429）立即中止本轮并逐级退避，下轮恢复。"""
+    fake = Fake115()
+    fake.tree["0"] = [fake.folder("50", "_pan-deliver-staging")]
+    old_iso = "2026-12-08T08:00:00+00:00"
+    now_ts = 1796731200.0
+    job_ids = [f"job_stale_{i:02d}" for i in range(1, 9)]
+    fake.tree["50"] = [fake.folder(str(800 + i), jid) for i, jid in enumerate(job_ids, 1)]
+    for i in range(1, 9):
+        fake.tree[str(800 + i)] = []
+
+    _, handle, ops = await setup(
+        monkeypatch, fake, override=6, cleanup_stale_staging=True, staging_retention_minutes=60,
+    )
+    cleaner = handle._staging_cleaner
+    cleaner._delete_gap = 0.0
+    ops.jobs_state = {
+        jid: {"id": jid, "job_type": "pan-deliver:deliver", "status": "succeeded", "finished_at": old_iso}
+        for jid in job_ids
+    }
+
+    # 1) 删除数量上限（默认每轮最多 5 个）：8 个只删前 5 个，剩 3 个留待下轮
+    r1 = await cleaner.sweep_once(ops, now=now_ts)
+    assert r1 == {"deleted": 5, "skipped": 0, "aborted": False, "backoff_seconds": 0.0}
+    assert len(fake.tree["50"]) == 3
+    assert cleaner.is_due(now_ts + 599) is False
+    assert cleaner.is_due(now_ts + 600) is True
+
+    # 2) 第 2 轮：第 1 次删除成功，第 2 次撞 HTTP 405 限频 → 立即中止并退避 600s（不继续打第 3 个）
+    fake.recycle_responses = [None, httpx.Response(405, text="rate limited")]
+    t2 = now_ts + 600.0
+    with caplog.at_level("WARNING"):
+        r2 = await cleaner.sweep_once(ops, now=t2)
+    assert r2 == {"deleted": 1, "skipped": 0, "aborted": True, "backoff_seconds": 600.0}
+    assert len(fake.tree["50"]) == 2
+    assert cleaner.consecutive_failures == 1
+    assert cleaner.is_due(t2 + 599) is False
+    assert cleaner.is_due(t2 + 600) is True
+    assert "限频" in caplog.text
+
+    # 3) 第 3 轮：连续撞 HTTP 429 → 退避升级到 1800s
+    fake.recycle_responses = [httpx.Response(429, text="too many requests")]
+    t3 = t2 + 600.0
+    r3 = await cleaner.sweep_once(ops, now=t3)
+    assert r3 == {"deleted": 0, "skipped": 0, "aborted": True, "backoff_seconds": 1800.0}
+    assert cleaner.consecutive_failures == 2
+    assert cleaner.is_due(t3 + 1799) is False
+    assert cleaner.is_due(t3 + 1800) is True
+
+    # 4) 退避期满后恢复：把剩余 2 个清干净并归零连续失败计数
+    t4 = t3 + 1800.0
+    r4 = await cleaner.sweep_once(ops, now=t4)
+    assert r4 == {"deleted": 2, "skipped": 0, "aborted": False, "backoff_seconds": 0.0}
+    assert fake.tree["50"] == []
+    assert cleaner.consecutive_failures == 0

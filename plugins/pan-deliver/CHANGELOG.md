@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.1.24
+
+- 新增残留暂存空目录定时清扫兜底（`StagingCleaner`，复用现有后台巡检协程，不新增调度器）：每 10 分钟扫描 115 根下 `_pan-deliver-staging/` 的直接 `job_*` 子目录，仅在对应 `pan-deliver:deliver` 任务不在活跃列表、明确处于终态（`succeeded` / `cancelled` / `failed` / `give_up`）、满足保留时长且删前再次 `list_dir(..., require_complete=True)` 确认完全为空时才回收；非空、活跃或状态未知（含 404）一律跳过并记日志。
+- 限频收敛与退避：每轮最多删除 5 个空目录（间隔 1 秒），遇 115 限频（含 `webapi.115.com` HTTP 405 / 429）立即中止本轮并逐级退避（600s / 1800s / 3600s），避免连续打爆限频。
+- 新增克制设置项：`cleanup_stale_staging`（默认 `true`）与 `staging_retention_minutes`（默认 `60` 分钟，范围 `0–10080`）。
+
 ## 0.1.23
 
 - 终态回执收口与幂等化：新增 `_ReceiptDispatcher` 与后台巡检协程（新增只读权限 `jobs.show` / `jobs.list`），覆盖 `queued` 阶段被取消、过期、回收等未进入 handler 的终态路径，且同一 `job_id` 严格只发一次 `pan-deliver.delivery-finished`。

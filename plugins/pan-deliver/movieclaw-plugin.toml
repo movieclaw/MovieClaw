@@ -1,7 +1,7 @@
 [plugin]
 id = "pan-deliver"
 title = "网盘投递"
-version = "0.1.23"
+version = "0.1.24"
 entry = "pan_deliver_entry"
 runtime = "inline"
 sdk = "^1.0"

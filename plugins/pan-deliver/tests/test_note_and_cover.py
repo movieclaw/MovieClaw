@@ -144,6 +144,8 @@ def test_default_scan_enabled_and_library_override_optional():
     assert defaults.skip_if_in_library is True
     assert defaults.rename_to_episode_format is True
     assert defaults.scan_retry_attempts == 3
+    assert defaults.cleanup_stale_staging is True
+    assert defaults.staging_retention_minutes == 60
     assert defaults.subscribe_events == ["mikan-subscribe.deliver-requested"]
     assert not Settings(scan_after_delivery=False, library_id=9).scan_after_delivery
     assert DeliveryNote.model_fields["media_type"].default == "auto"

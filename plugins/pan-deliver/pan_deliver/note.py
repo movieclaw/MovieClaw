@@ -57,6 +57,18 @@ class Settings(BaseModel):
         title="订阅的跨插件投递事件",
         description="持久订阅这些插件事件并自动创建投递任务；载荷须符合投递单格式。",
     )
+    cleanup_stale_staging: bool = Field(
+        default=True,
+        title="自动清理残留暂存目录",
+        description="定时清扫 115 根目录下 _pan-deliver-staging/ 中对应任务已终态且为空的 job_* 暂存目录，遇限频自动退避。",
+    )
+    staging_retention_minutes: int = Field(
+        default=60,
+        ge=0,
+        le=10080,
+        title="残留暂存保留时长（分钟）",
+        description="已终态任务的空暂存目录在任务结束后保留多少分钟再自动清扫（0 表示终态后立即可清扫，默认 60 分钟）。",
+    )
 
     @field_validator("subscribe_events")
     @classmethod
