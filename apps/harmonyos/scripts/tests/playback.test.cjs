@@ -61,6 +61,9 @@ function runtime(overrides = {}, timers = globalThis) {
     })(),
     '@kit.AbilityKit': {}, '@kit.AVSessionKit': {}, '@kit.BackgroundTasksKit': {},
     '@kit.PerformanceAnalysisKit': { hilog: { info() {}, warn() {}, error() {} } },
+    '@kit.ArkGraphics2D': {
+      hdrCapability: { HDRFormat: { VIDEO_HDR10: 3, VIDEO_HLG: 4, VIDEO_HDR_VIVID: 5 } },
+    },
     '@kit.ArkUI': {
       display: foldDisplayMock(),
       window: { getLastWindow: async () => ({ setPreferredOrientation: async () => {} }), Orientation: windowOrientations },
@@ -145,6 +148,10 @@ function playerFixture({ engineId = 'avplayer', play = async () => {}, release =
     id: engineId, onEvent() {}, open: async () => {}, play, pause: async () => {},
     seek: async () => {}, setRate: async () => {}, setGain: async () => {},
     setSubtitleStyle: async () => {}, release,
+    // c4f8604e8 起 avp 的 restoreTracks 无条件反选内核字幕轨（宿主自绘防双字
+    // 幕），fixture 必须实现完整 PlayerEngine 接口，否则首帧后的延迟恢复任务
+    // 抛 TypeError → recover('internal')，startup deadline 系列全挂。
+    tracks: async () => [], selectTrack: async () => {},
   };
   const media = {
     originMs: 0, durationMs: 100000,

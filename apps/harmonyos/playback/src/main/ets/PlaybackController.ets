@@ -390,12 +390,13 @@ export class PlaybackController {
       return;
     }
     // 手动选择内核时，冻结不自动切换到另一个引擎，改为报错提示手动切换。
-    if (this.preference !== 'auto') {
-      const other = id === 'avplayer' ? 'MPV' : 'AVPlayer';
+    // mpv 不在此列：其冻结恢复是同引擎就地重开（下方路径），不是切换引擎，
+    // 手动 mpv（含 PGS 渲染强制 mpv）同样要保留三次自愈预算。只传基础原因，
+    // 引导文案由 recover() 统一拼接一次，避免双拼。
+    if (this.preference !== 'auto' && id !== 'mpv') {
       hilog.error(0x0000, 'MCSub', '视频冻结，手动内核模式不自动切换: engine=%{public}s position=%{public}d',
         id, positionMs);
-      const hint = `视频画面卡死（当前使用${id === 'avplayer' ? 'AVPlayer' : 'MPV'}内核，可前往设置切换至${other}内核重试）`;
-      await this.recover(new EngineFailure('decode', 0, hint), generation, id);
+      await this.recover(new EngineFailure('decode', 0, '视频画面卡死'), generation, id);
       return;
     }
     hilog.error(0x0000, 'MCSub', '视频冻结，就地重开恢复: engine=mpv position=%{public}d 第 %{public}d 次',

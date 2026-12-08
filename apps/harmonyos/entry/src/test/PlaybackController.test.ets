@@ -846,6 +846,33 @@ export default function playbackControllerTest() {
       expect(controller.current().phase).assertEqual('playing');
       await controller.release();
     });
+    it('manual_avplayer_frozen_fails_with_hint_without_switching_engines', 0, async () => {
+      const factory = new FakeFactory(); const controller = new PlaybackController(factory);
+      const intent = new PlaybackIntent(); intent.positionMs = 42000;
+      await controller.open(new FakeDirectRemoteMedia(factory.order), 'surface', intent, 'avplayer');
+      factory.avp.frame(); await microtasks();
+      factory.avp.time(45000);
+      factory.avp.frozen(45000);
+      await microtasks(); await microtasks();
+      // 手动 avplayer 冻结：不切换引擎，终态报错；引导文案由 recover() 拼一次，
+      // 不再出现 recoverFrozen 预拼 + recover 追加的双括号。
+      expect(factory.created.join(',')).assertEqual('avplayer');
+      expect(factory.mpv.calls.length).assertEqual(0);
+      expect(controller.current().phase).assertEqual('failed');
+      expect(controller.current().failure?.message).assertEqual(
+        '视频画面卡死（当前使用AVPlayer内核，可前往设置切换至MPV内核重试）');
+      await controller.release();
+    });
+    it('manual_avplayer_failure_reports_the_switch_hint_once', 0, async () => {
+      const factory = new FakeFactory(); const controller = new PlaybackController(factory);
+      factory.avp.failure = new EngineFailure('decode', 0, 'avp 打不开');
+      await controller.open(new FakeMedia(factory.order), 'surface', new PlaybackIntent(), 'avplayer');
+      expect(factory.created.join(',')).assertEqual('avplayer');
+      expect(controller.current().phase).assertEqual('failed');
+      expect(controller.current().failure?.message).assertEqual(
+        'avp 打不开（当前使用AVPlayer内核，可前往设置切换至MPV内核重试）');
+      await controller.release();
+    });
     it('frozen_recovery_is_capped_and_fails_as_decode', 0, async () => {
       const factory = new FakeFactory(); const controller = new PlaybackController(factory);
       await controller.open(new FakeRemoteMedia(factory.order), 'surface', new PlaybackIntent(), 'mpv');
