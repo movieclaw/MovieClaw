@@ -21,6 +21,7 @@ from movieclaw_api.plugins.keys import (
     PLUGIN_ROUTES,
 )
 from movieclaw_kernel import DURABLE_EVENTS, Context, plugin
+from movieclaw_sdk.drives import DRIVE_PATH_CACHE
 from movieclaw_sdk.events import PLUGIN_EVENTS
 from movieclaw_sdk.jobs import JOB_HANDLERS, PLUGIN_JOBS
 
@@ -91,14 +92,17 @@ async def host_ops(ctx: Context) -> None:
     # i18n-ignore: source default of plugins.builtins.* or programming invariant
     title="插件数据",
     inject=(DB,),
-    provides=(PLUGIN_DATA,),
+    provides=(PLUGIN_DATA, DRIVE_PATH_CACHE),
     disableable=True,
     reloadable=True,
 )
 async def plugin_data(ctx: Context) -> None:
     """为每个插件提供独立的数据存储，插件只能读写自己的数据，敏感值可加密保存。"""
+    from movieclaw_api.services.drives.path_cache import DrivePathCacheService
     from movieclaw_api.services.plugin_data import PluginDataService
 
+    data_dir = getattr(ctx.settings, "data_dir", "./data")
+    ctx.provide(DRIVE_PATH_CACHE, DrivePathCacheService(data_dir))
     ctx.provide(PLUGIN_DATA, PluginDataService(ctx.use(DB)))
 
 

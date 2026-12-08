@@ -912,10 +912,12 @@ def _open_services() -> dict[str, ServiceKey[Any]]:
         PLUGIN_HEALTH,
         PLUGIN_ROUTES,
     )
+    from movieclaw_sdk.drives import DRIVE_PATH_CACHE
     from movieclaw_sdk.events import PLUGIN_EVENTS
     from movieclaw_sdk.jobs import PLUGIN_JOBS
 
     return {
+        DRIVE_PATH_CACHE.name: DRIVE_PATH_CACHE,
         AGENT.name: AGENT,
         PLUGIN_EVENTS.name: PLUGIN_EVENTS,
         PLUGIN_CALLBACKS.name: PLUGIN_CALLBACKS,
@@ -1375,6 +1377,10 @@ async def _exports(ctx: Context, session: Session, names: tuple[str, ...]) -> di
     if PLUGIN_FILES.name in names:
         session.files = ctx.use(PLUGIN_FILES).scoped(ctx)
         exports["files"] = _Files(session, session.files)
+    from movieclaw_sdk.drives import DRIVE_PATH_CACHE
+
+    if DRIVE_PATH_CACHE.name in names:
+        exports["drive-path-cache"] = ctx.use(DRIVE_PATH_CACHE).scoped(ctx)
     if PLUGIN_DATA.name in names:
         exports["data"] = _Data(ctx.use(PLUGIN_DATA).scoped(ctx))
     if PLUGIN_JOBS.name in names:

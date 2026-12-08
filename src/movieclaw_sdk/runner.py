@@ -177,6 +177,14 @@ class _RemoteStore:
         return await self._api.scopes(key=key, entity=entity)
 
 
+class _RemoteDrivePathCache:
+    def __init__(self, runner: Runner) -> None:
+        self._runner = runner
+
+    def scoped(self, ctx: Any) -> ServiceProxy:
+        return self._runner.service("drive-path-cache")
+
+
 class _RemotePluginData:
     def __init__(self, runner: Runner) -> None:
         self._runner = runner
@@ -560,6 +568,7 @@ _SERVICE_PROXIES: dict[str, Callable[[Runner], Any]] = {
     "agent": _RemoteAgentService,
     "host-ops": _RemoteHostOps,
     "plugin-data": _RemotePluginData,
+    "drive-path-cache": _RemoteDrivePathCache,
     "plugin-health": _RemotePluginHealth,
     "plugin-routes": _RemotePluginRoutes,
     "plugin-callbacks": _RemoteCallbacks,
