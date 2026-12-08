@@ -37,6 +37,7 @@ from fastapi.responses import StreamingResponse
 
 from movieclaw_api.i18n import current_locale
 from movieclaw_api.i18n.stored import stored_fields
+from movieclaw_api.services.drives.path_cache import PathCache
 from movieclaw_api.services.plugin_agent import PluginAgent
 from movieclaw_kernel import (
     DURABLE_EVENTS,
@@ -1325,6 +1326,7 @@ EXPORTS: dict[str, type] = {
     "session": _Session,
     "hooks": _Hooks,
     "data": _Data,
+    "drive-path-cache": PathCache,
     "health": _Health,
     "callbacks": _Callbacks,
     "routes": _Routes,
