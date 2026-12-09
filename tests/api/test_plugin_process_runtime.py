@@ -701,15 +701,23 @@ def test_drive_path_cache_cross_process(app_client, tmp_path):
 
     _, client = app_client
 
-    async def exercise():
-        drive = backend("path-cache-test")
-        account = dv.DriveAccount(user_id="test-user")
-        assert (await drive.list_tree(account, "42")).path == ()
-        assert (await drive.list_tree(account, "42")).path == (
-            dv.RemoteDir(remote_id="42", name="片名"),
-        )
-        await drive.changes(account, "42")
-        assert (await drive.list_tree(account, "42")).path == ()
+    async def list_path():
+        return (await backend("path-cache-test").list_tree(account, "42")).path
 
-    client.portal.call(exercise)
+    async def invalidate():
+        await backend("path-cache-test").changes(account, "42")
+
+    account = dv.DriveAccount(user_id="test-user")
+    assert client.portal.call(list_path) == ()
+    expected = (dv.RemoteDir(remote_id="42", name="片名"),)
+    assert client.portal.call(list_path) == expected
+
+    session = plugin_runtime.sessions["acme.drive-test"]
+    pid = session.pid
+    os.kill(pid, 9)
+    wait_for(lambda: session.online and session.pid != pid)
+    assert client.portal.call(list_path) == expected
+
+    client.portal.call(invalidate)
+    assert client.portal.call(list_path) == ()
     assert (tmp_path / "plugins/data/acme.drive-test/directory-paths.sqlite3").is_file()

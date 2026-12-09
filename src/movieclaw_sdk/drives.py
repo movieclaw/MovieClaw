@@ -841,6 +841,8 @@ def account_from(data: dict[str, Any]) -> DriveAccount:
 
 __all__ = [
     "DRIVE_BACKENDS",
+    "DRIVE_PATH_CACHE",
+    "DirectoryChain",
     "AccountInfo",
     "ApiChanged",
     "AuthExpired",
