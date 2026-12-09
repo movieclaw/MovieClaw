@@ -35,13 +35,12 @@ import { http } from '@kit.NetworkKit';
 import { image } from '@kit.ImageKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { display } from '@kit.ArkUI';
-import { hdrCapability } from '@kit.ArkGraphics2D';
 import { AppModel } from './AppModel';
 import { MovieClawApi } from '../api/Endpoints';
 import { ApiError } from '../api/ApiClient';
 import { JsonValue, jsonBoolValue } from '../api/JsonValue';
 import { PlayerPrefs } from '../player/PlayerPrefs';
+import { HdrCapabilityProbe } from '@movieclaw/player-engine';
 import {
   AudioSupportIn,
   ClientCapabilityIn,
@@ -895,26 +894,11 @@ export class AvPlayerEngine {
     mp3.codec = 'mp3';
     cap.audio = [aac, mp3];
     cap.containers = ['mp4', 'mkv', 'ts'];
-    let hdrFormats: hdrCapability.HDRFormat[] = [];
-    try {
-      const disp = display.getDefaultDisplaySync();
-      hdrFormats = disp.hdrFormats ?? [];
-    } catch (error) {
-      hdrFormats = [];
-    }
-    const hdrPassthrough: boolean = hdrFormats.length > 0;
-    const dvProfiles: number[] = [];
-    const dvBaseProfiles: number[] = [];
-    for (const fmt of hdrFormats) {
-      if (fmt === hdrCapability.HDRFormat.VIDEO_HDR_VIVID) {
-        dvProfiles.push(8);
-        dvBaseProfiles.push(8);
-      }
-    }
-    cap.hdr_passthrough = hdrPassthrough;
-    cap.dolby_vision_profiles = dvProfiles.length > 0 ? dvProfiles : undefined;
-    cap.dolby_vision_base_layer_profiles = dvBaseProfiles.length > 0 ? dvBaseProfiles : undefined;
-    cap.hevc_transcode = true;
+    // 杜比视界 profiles 不申报：本机没有杜比视界解码器（HDR Vivid 屏 ≠ 杜比
+    // 视界），申报了服务端就给原样直通，画面会错色。
+    // hevc_transcode 不申报：申报的契约是「HEVC 放不了就剥掉它重试同一硬件
+    // 档、不把档记成失败」（#1008），这层回退没实现前不领。
+    cap.hdr_passthrough = HdrCapabilityProbe.hdrPassthrough;
     cap.is_mobile = false;
     cap.native_hls = true;
     cap.mse = 'full';
@@ -987,20 +971,18 @@ export class AvPlayerEngine {
       if (state === 'initialized') {
         this.armWatchdog();
         player.surfaceId = this.surfaceId;
-        let hdrFormats: hdrCapability.HDRFormat[] = [];
-        try {
-          const disp = display.getDefaultDisplaySync();
-          hdrFormats = disp.hdrFormats ?? [];
-        } catch (error) {
-          hdrFormats = [];
-        }
-        if (hdrFormats.length > 0) {
-          const strategy: media.PlaybackStrategy = { preferredHdr: true };
-          player.setPlaybackStrategy(strategy).catch((err: BusinessError): void => {
+        // setPlaybackStrategy 只在 initialized 态可调：等它落定再 prepare，
+        // 两命令竞态会触发 5400102，preferredHdr 静默失效。
+        let strategy: Promise<void> = Promise.resolve();
+        if (HdrCapabilityProbe.hdrPassthrough) {
+          const preferred: media.PlaybackStrategy = { preferredHdr: true };
+          strategy = player.setPlaybackStrategy(preferred).catch((err: BusinessError): void => {
             hilog.warn(0x0000, 'CarFlow', 'setPlaybackStrategy failed: %{public}d', err.code);
           });
         }
-        player.prepare();
+        strategy.then((): void => {
+          player.prepare();
+        });
       } else if (state === 'prepared') {
         if (player.duration > 0) {
           this.durationMs = player.duration;

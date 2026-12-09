@@ -77,17 +77,22 @@ export class AVPlayerEngine implements PlayerEngine {
       if (this.released) { return; }
       if (state === 'initialized') {
         player.surfaceId = surfaceId;
+        // setPlaybackStrategy 只在 initialized 态可调：等它落定再 prepare，
+        // 两命令竞态会触发 5400102，preferredHdr 静默失效。
+        let strategy: Promise<void> = Promise.resolve();
         if (HdrCapabilityProbe.hdrPassthrough) {
-          const strategy: media.PlaybackStrategy = { preferredHdr: true };
-          player.setPlaybackStrategy(strategy).catch((err: BusinessError): void => {
+          const preferred: media.PlaybackStrategy = { preferredHdr: true };
+          strategy = player.setPlaybackStrategy(preferred).catch((err: BusinessError): void => {
             hilog.warn(0x0000, 'MCSub', 'setPlaybackStrategy failed: %{public}d', err.code);
           });
         }
-        this.prepare(source).catch((error: BusinessError): void => {
-          // prepare() can reject with 5400102 before the error callback supplies the
-          // actual decoder/format failure. Preserve that callback for fallback policy.
-          if (player.state === 'error' || this.released) { return; }
-          this.fail(new EngineFailure(error.code === 5400106 ? 'unsupported' : error.code === 5400103 ? 'source' : 'internal', error.code, '系统播放器无法打开媒体或字幕'));
+        strategy.then((): void => {
+          this.prepare(source).catch((error: BusinessError): void => {
+            // prepare() can reject with 5400102 before the error callback supplies the
+            // actual decoder/format failure. Preserve that callback for fallback policy.
+            if (player.state === 'error' || this.released) { return; }
+            this.fail(new EngineFailure(error.code === 5400106 ? 'unsupported' : error.code === 5400103 ? 'source' : 'internal', error.code, '系统播放器无法打开媒体或字幕'));
+          });
         });
       } else if (state === 'prepared') {
         const event = new EngineEvent(); event.type = 'duration'; event.durationMs = player.duration; this.onEvent(event);

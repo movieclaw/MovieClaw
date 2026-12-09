@@ -1581,6 +1581,8 @@ export struct PlayerPage {
               Text(this.host.hdrLine())
                 .fontSize(12)
                 .fontColor(Theme.textMuted)
+                .width('100%')
+              Text('没有服务端播放会话：原文件直出或本机副本，不产生转码')
                 .fontSize(12)
                 .fontColor(Theme.textMuted)
                 .width('100%')

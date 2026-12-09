@@ -13,14 +13,14 @@ export class MovieClawPlaybackGateway {
       'pcm_s16le', 'pcm_s24le', 'pcm_bluray', 'pcm_dvd'] : ['aac', 'mp3'];
     for (const codec of videos) { video.push({ codec: codec, max_height: 2160 }); }
     for (const codec of audios) { audio.push({ codec: codec }); }
-    const dvProfiles: number[] = HdrCapabilityProbe.dolbyVisionProfiles;
-    const dvBaseProfiles: number[] = HdrCapabilityProbe.dolbyVisionBaseLayerProfiles;
+    // 杜比视界 profiles 不申报：本机没有杜比视界解码器（HDR Vivid 屏 ≠ 杜比
+    // 视界），申报了服务端就给原样直通，画面会错色。
+    // hevc_transcode 不申报：申报的契约是「HEVC 放不了就剥掉它重试同一硬件
+    // 档、不把档记成失败」（#1008），客户端还没实现这层回退，先不领。
     return { video: video, audio: audio, containers: engine === 'mpv'
       ? ['mp4', 'mkv', 'ts', 'avi', 'mov', 'webm', 'flv'] : ['mp4', 'mkv', 'ts'],
       local_tracks: true, hdr_passthrough: HdrCapabilityProbe.hdrPassthrough,
-      dolby_vision_profiles: dvProfiles.length > 0 ? dvProfiles : undefined,
-      dolby_vision_base_layer_profiles: dvBaseProfiles.length > 0 ? dvBaseProfiles : undefined,
-      hevc_transcode: true, mse: 'full', native_hls: true, is_mobile: true, universal: false,
+      mse: 'full', native_hls: true, is_mobile: true, universal: false,
       pgs_overlay: pgsOverlay };
   }
   private api: MovieClawApi;
