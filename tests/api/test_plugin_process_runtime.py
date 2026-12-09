@@ -128,10 +128,15 @@ def app_client(tmp_path, monkeypatch, request):
         ),
         encoding="utf-8",
     )
-    if getattr(request, "param", None) == "drive":
+    if getattr(request, "param", None) in {"drive", "drive-unwritable"}:
         (tmp_path / "plugins" / "drive_test.py").write_text(DRIVE_PLUGIN, encoding="utf-8")
         with (tmp_path / "plugins.yaml").open("a", encoding="utf-8") as stream:
             stream.write("- id: acme.drive-test\n  local: true\n  runtime: process\n")
+    if getattr(request, "param", None) == "drive-unwritable":
+        cache_dir = tmp_path / "plugins/data/acme.drive-test/drive-path-cache"
+        cache_dir.parent.mkdir(parents=True)
+        # An occupied path fails consistently, including when CI runs as root.
+        cache_dir.touch()
     from movieclaw_api.app import create_app
 
     app = create_app()
@@ -720,4 +725,25 @@ def test_drive_path_cache_cross_process(app_client, tmp_path):
 
     client.portal.call(invalidate)
     assert client.portal.call(list_path) == ()
-    assert (tmp_path / "plugins/data/acme.drive-test/directory-paths.sqlite3").is_file()
+    assert (
+        tmp_path / "plugins/data/acme.drive-test/drive-path-cache/directory-paths.sqlite3"
+    ).is_file()
+
+
+@pytest.mark.parametrize("app_client", ["drive-unwritable"], indirect=True)
+def test_drive_path_cache_unwritable_directory_keeps_plugin_running(app_client, caplog):
+    from movieclaw_api.services.drives.registry import backend
+    from movieclaw_sdk import drives as dv
+
+    _, client = app_client
+
+    async def exercise():
+        drive = backend("path-cache-test")
+        account = dv.DriveAccount(user_id="test-user")
+        assert (await drive.list_tree(account, "42")).path == ()
+        assert (await drive.list_tree(account, "42")).path == ()
+        await drive.changes(account, "42")
+
+    client.portal.call(exercise)
+    assert sum("Disabling drive path cache" in record.message for record in caplog.records) == 1
+    assert plugin_runtime.sessions["acme.drive-test"].online

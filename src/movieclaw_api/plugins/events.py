@@ -101,7 +101,7 @@ async def plugin_data(ctx: Context) -> None:
     from movieclaw_api.services.drives.path_cache import DrivePathCacheService
     from movieclaw_api.services.plugin_data import PluginDataService
 
-    data_dir = getattr(ctx.settings, "data_dir", "./data")
+    data_dir = getattr(ctx.settings, "data_dir", "./data") or "./data"
     ctx.provide(DRIVE_PATH_CACHE, DrivePathCacheService(data_dir))
     ctx.provide(PLUGIN_DATA, PluginDataService(ctx.use(DB)))
 
