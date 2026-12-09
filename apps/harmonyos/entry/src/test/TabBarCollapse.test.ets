@@ -34,5 +34,17 @@ export default function tabBarCollapseTest(): void {
       state.onScroll(600, false); expect(state.collapsed).assertFalse();
       state.onScroll(640, false); expect(state.collapsed).assertTrue();
     });
+    it('expand_clears_stale_bottom_anchor_from_other_tab', 0, () => {
+      const state = new TabBarCollapse();
+      state.onScroll(0, false);
+      // 记住本页签内容最底 1200
+      state.onScroll(1200, true); expect(state.collapsed).assertFalse();
+      // 换页签：旧页签的底部锚点随之失效（expand() 复位 endTop）
+      state.expand();
+      // 新页签下滑：expand() 重置 lastTop，此帧无方向
+      state.onScroll(800, false);
+      // 若旧锚点未清：距旧底 392 < 480，会被误判「底部附近」抑制收起
+      state.onScroll(808, false); expect(state.collapsed).assertTrue();
+    });
   });
 }
