@@ -647,6 +647,13 @@ class PackageManager:
             if callbacks is not None:
                 # 回调地址随插件一起作废：卸载后外部平台再调进来一律 404
                 await callbacks.revoke_all(entry_id)
+            if purge_data:
+                from movieclaw_api.services.drives.path_cache import DrivePathCacheService
+
+                cache = DrivePathCacheService(
+                    getattr(self._settings, "data_dir", "./data") or "./data"
+                )
+                await cache.purge(entry_id)
             await _restore_bundled(self._kernel, self._settings, entry_id)
             await _forget_events(entry_id)
             purged = 0
