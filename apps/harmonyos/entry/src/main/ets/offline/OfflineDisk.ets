@@ -513,6 +513,7 @@ export class OfflineDisk {
     const resolution: Object | undefined = record['resolution'];
     const videoCodec: Object | undefined = record['videoCodec'];
     const container: Object | undefined = record['container'];
+    const hdr: Object | undefined = record['hdr'];
     return new OfflinePlaybackSpec(
       durationMs === undefined || durationMs === null ? null : Number(durationMs),
       `${record['chaptersJson'] ?? '[]'}`, `${record['segmentsJson'] ?? '[]'}`,
@@ -521,7 +522,8 @@ export class OfflineDisk {
       subtitles, fonts,
       resolution === undefined || resolution === null ? null : `${resolution}`,
       videoCodec === undefined || videoCodec === null ? null : `${videoCodec}`,
-      container === undefined || container === null ? null : `${container}`);
+      container === undefined || container === null ? null : `${container}`,
+      hdr === undefined || hdr === null ? null : `${hdr}`);
   }
 
   // MARK: 启动快照（§3.3：后台扫一遍 items/*/summary.json，内存里建索引）

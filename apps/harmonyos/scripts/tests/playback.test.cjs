@@ -21,10 +21,10 @@ async function drain() { for (let i = 0; i < 80; i++) { await Promise.resolve();
 // Fold/orientation enums mirror the SDK values PhonePlaybackHost and FoldState read.
 const windowOrientations = { UNSPECIFIED: 0, PORTRAIT: 1, LANDSCAPE: 2, AUTO_ROTATION: 3,
   AUTO_ROTATION_PORTRAIT: 4, AUTO_ROTATION_LANDSCAPE: 5, AUTO_ROTATION_RESTRICTED: 6, UNLOCKED: 7, LOCKED: 8 };
-function foldDisplayMock() {
+function foldDisplayMock(hdrFormats = undefined) {
   const foldStatus = { FOLD_STATUS_UNKNOWN: 0, FOLD_STATUS_EXPANDED: 1, FOLD_STATUS_HALF_FOLDED: 2, FOLD_STATUS_FOLDED: 3 };
   return { FoldStatus: foldStatus, getFoldStatus: () => foldStatus.FOLD_STATUS_EXPANDED,
-    on() {}, off() {}, getDefaultDisplaySync: () => ({ width: 1216, height: 2688 }) };
+    on() {}, off() {}, getDefaultDisplaySync: () => ({ width: 1216, height: 2688, hdrFormats }) };
 }
 
 // The ets-loader transpiler keeps V2 decorators and two ArkUI globals as bare
@@ -62,7 +62,9 @@ function runtime(overrides = {}, timers = globalThis) {
     '@kit.AbilityKit': {}, '@kit.AVSessionKit': {}, '@kit.BackgroundTasksKit': {},
     '@kit.PerformanceAnalysisKit': { hilog: { info() {}, warn() {}, error() {} } },
     '@kit.ArkGraphics2D': {
-      hdrCapability: { HDRFormat: { VIDEO_HDR10: 3, VIDEO_HLG: 4, VIDEO_HDR_VIVID: 5 } },
+      // SDK 真实值（@ohos.graphics.hdrCapability）：NONE=0、VIDEO_HLG=1、
+      // VIDEO_HDR10=2、VIDEO_HDR_VIVID=3、IMAGE_HDR_*(4..7)。
+      hdrCapability: { HDRFormat: { VIDEO_HLG: 1, VIDEO_HDR10: 2, VIDEO_HDR_VIVID: 3 } },
     },
     '@kit.ArkUI': {
       display: foldDisplayMock(),
@@ -1632,4 +1634,115 @@ test('a fold landing while the landscape write is in flight is corrected back to
   await toggling;
   assert.equal(host.landscapeLocked, false);
   assert.deepEqual(writes, [windowOrientations.AUTO_ROTATION_LANDSCAPE, windowOrientations.PORTRAIT]);
+});
+
+// —— HDR 直通门控（PR #1396 第二轮复审）——
+// HDR 输出只跟真实 HDR 流 + AVPlayer 渲染路径走：屏幕探测只认视频 HDR
+// 格式（NONE / IMAGE_HDR_* 是照片口径）；SDR 源、tone-map 成 SDR、mpv 渲染
+// 一律不进广色域；退出时排在途 enable 后面的 disable 必须把窗口还原。
+
+const colorSpaces = { WIDE_GAMUT: 1, DEFAULT: 0 };
+
+function hdrWindowMock(writes, wideGate = null) {
+  return { getLastWindow: async () => ({ setWindowColorSpace: async (cs) => {
+    if (wideGate !== null && cs === colorSpaces.WIDE_GAMUT) { await wideGate.promise; }
+    writes.push(cs);
+  } }), ColorSpace: colorSpaces };
+}
+
+function hdrHost({ hdrFormats = [2], sourceHdr = 'HDR10', toneMap = false } = {}) {
+  const writes = [];
+  const load = runtime({ '@kit.ArkUI': {
+    display: foldDisplayMock(hdrFormats),
+    window: hdrWindowMock(writes),
+  } });
+  const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+  const { PlaybackSnapshot } = load('playback/Index.ets');
+  const host = new PhonePlaybackHost();
+  host.bindUI({ getHostContext: () => ({}) });
+  host.bindController(); // aboutToAppear 才接线，裸构造的宿主要手动接
+  host.session = {
+    decision: { tier: 0, video: { tone_map: toneMap }, audio_tracks: [], subtitles: [], reason: '' },
+    source: { hdr: sourceHdr },
+    progressive_segments: false, start_ms: 0, timeline: 'file', subtitle_urls: [], chapters: [],
+  };
+  const snap = (engine) => {
+    const snapshot = new PlaybackSnapshot();
+    snapshot.engine = engine; snapshot.phase = 'ready';
+    host.controller.onSnapshot(snapshot);
+  };
+  return { host, writes, snap };
+}
+
+test('a screen reporting only photo HDR or NONE never claims video HDR passthrough', async () => {
+  const load = runtime({ '@kit.ArkUI': { display: foldDisplayMock([0, 6]) } });
+  const { HdrCapabilityProbe } = load('player_engine/Index.ets');
+  assert.equal(HdrCapabilityProbe.hdrPassthrough, false);
+  const { MovieClawPlaybackGateway } = load('entry/src/main/ets/playback/MovieClawPlaybackGateway.ets');
+  assert.equal(MovieClawPlaybackGateway.capability('avplayer').hdr_passthrough, false);
+});
+
+test('a vivid-capable screen reports passthrough without dolby vision or hevc transcode claims', async () => {
+  const load = runtime({ '@kit.ArkUI': { display: foldDisplayMock([3]) } });
+  const { HdrCapabilityProbe } = load('player_engine/Index.ets');
+  assert.equal(HdrCapabilityProbe.hdrPassthrough, true);
+  const { MovieClawPlaybackGateway } = load('entry/src/main/ets/playback/MovieClawPlaybackGateway.ets');
+  const cap = MovieClawPlaybackGateway.capability('avplayer');
+  assert.equal(cap.hdr_passthrough, true);
+  // HDR Vivid 屏 ≠ 杜比视界解码器；HEVC 无惩罚回退（#1008）未实现前不申报。
+  assert.equal(cap.dolby_vision_profiles, undefined);
+  assert.equal(cap.dolby_vision_base_layer_profiles, undefined);
+  assert.equal(cap.hevc_transcode, undefined);
+});
+
+test('HDR output follows the actual engine: only avplayer playing an HDR stream goes wide gamut', async () => {
+  const { host, writes, snap } = hdrHost();
+  snap('mpv');
+  await drain();
+  assert.deepEqual(writes, []);
+  snap('avplayer');
+  await drain();
+  assert.deepEqual(writes, [colorSpaces.WIDE_GAMUT]);
+  assert.equal(host.isHdrActive, true);
+  // 冻结回退/换引擎切到 mpv：必须立刻还原默认色彩空间
+  snap('mpv');
+  await drain();
+  assert.deepEqual(writes, [colorSpaces.WIDE_GAMUT, colorSpaces.DEFAULT]);
+  assert.equal(host.isHdrActive, false);
+});
+
+test('SDR sources, tone-mapped streams and photo-only screens never enter wide gamut', async () => {
+  const sdr = hdrHost({ sourceHdr: null });
+  sdr.snap('avplayer');
+  await drain();
+  assert.deepEqual(sdr.writes, []);
+
+  const mapped = hdrHost({ toneMap: true });
+  mapped.snap('avplayer');
+  await drain();
+  assert.deepEqual(mapped.writes, []);
+
+  const photoOnly = hdrHost({ hdrFormats: [6] });
+  photoOnly.snap('avplayer');
+  await drain();
+  assert.deepEqual(photoOnly.writes, []);
+});
+
+test('exiting while the wide-gamut write is still in flight still restores the default color space', async () => {
+  const wideGate = gate();
+  const writes = [];
+  const load = runtime({ '@kit.ArkUI': {
+    display: foldDisplayMock([2]),
+    window: hdrWindowMock(writes, wideGate),
+  } });
+  const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+  const host = new PhonePlaybackHost();
+  host.bindUI({ getHostContext: () => ({}) });
+  const enabling = host.enableHdrOutput();
+  const disabling = host.disableHdrOutput(); // 排在途 enable 后面，不许被吞
+  wideGate.resolve();
+  await enabling;
+  await disabling;
+  assert.deepEqual(writes, [colorSpaces.WIDE_GAMUT, colorSpaces.DEFAULT]);
+  assert.equal(host.isHdrActive, false);
 });

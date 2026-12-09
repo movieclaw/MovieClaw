@@ -31,7 +31,7 @@ import { OfflineDisk } from '../offline/OfflineDisk';
 import { OfflineStore } from '../offline/OfflineStore';
 import { OfflineViewingRecorder } from '../offline/OfflineViewings';
 import { OfflinePlaybackSpec, OfflineProgress, OfflineUnit } from '../offline/OfflineModels';
-import { ClientCapabilityIn, PlaybackSessionRequest, PlaybackSessionView, PlaybackDecisionView, PlaybackStateView, AudioTrackView, EpisodeView, LibraryItemDetailView, PlaybackChapterMarkView, PlaybackItemView, SeasonEpisodesView, SubtitlePlanView, TrickplayView, PlaybackSegmentView, PlaybackDiagnosticsView, PlaybackPolicyView, PlaybackArtifactUploadView } from '../api/Models';
+import { ClientCapabilityIn, PlaybackSessionRequest, PlaybackSessionView, PlaybackDecisionView, PlaybackStateView, AudioTrackView, EpisodeView, LibraryItemDetailView, PlaybackChapterMarkView, PlaybackItemView, SeasonEpisodesView, SubtitlePlanView, TrickplayView, PlaybackSegmentView, PlaybackDiagnosticsView, PlaybackPolicyView, PlaybackArtifactUploadView, VideoPlanView, PlaybackSourceView } from '../api/Models';
 
 import { PlayerParams } from '../player/PlayerParams';
 import { trackLanguageLabel } from '../common/LanguageLabels';
@@ -427,6 +427,8 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   @Trace engineWidth: number = 0;
   @Trace engineHeight: number = 0;
   @Trace isHdrActive: boolean = false;
+  /** 快照驱动的心愿值：与 isHdrActive 分开，避免在途切换期间反复排队 */
+  hdrOutputWanted: boolean = false;
 
   // —— 自绘字幕样式（本机外挂轨；流式轨由系统渲染改不了，iOS SubtitleStyle）——
   @Trace subFontScale: number = 5.2;
@@ -505,6 +507,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     this.restoreBrightness();
     this.allowScreenOff();
     this.restoreOrientation();
+    this.hdrOutputWanted = false;
     this.disableHdrOutput().catch((): void => {});
     this.disarmHoldTimer();
     this.disarmAdjustHide();
@@ -650,13 +653,6 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       this.sessionCoordinator.bind(new MovieClawPlaybackSession(api, view,
         new PlayerParams(this.mediaItemId, view.decision.file_id ?? 0, this.seasonNumber,
           this.episodeNumber, view.start_ms, this.shareSlug, this.clipStartMs, this.clipEndMs)));
-      if (HdrCapabilityProbe.hdrPassthrough && (view.decision.tier ?? 0) === 0
-        && view.decision.video !== null && view.decision.video !== undefined
-        && !view.decision.video.tone_map) {
-        this.enableHdrOutput().catch((): void => {});
-      } else {
-        this.disableHdrOutput().catch((): void => {});
-      }
       this.loadItemInfo();
       this.loadEpisodes();
       this.loadTrickplay();
@@ -716,9 +712,6 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     this.viewingRecorder = new OfflineViewingRecorder(unit, resumeMs,
       spec.durationMs ?? null, this.api());
     this.phase = PlayerPhase.ready;
-    if (HdrCapabilityProbe.hdrPassthrough) {
-      this.enableHdrOutput().catch((): void => {});
-    }
     this.loadItemInfo();
     this.loadEpisodes();
     this.startAutoNextClock();
@@ -804,6 +797,9 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       subtitles: subtitles,
       reason: '播放本机副本'
     };
+    // 源标记带上本机副本的动态范围（原画档才有，转码档恒 SDR）：
+    // HDR 输出的开关跟着它走，SDR 副本不进广色域。
+    const source: PlaybackSourceView = { hdr: spec.hdr };
     const view: PlaybackSessionView = {
       decision: decision,
       session_id: null,
@@ -813,7 +809,8 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       timeline: 'file',
       subtitle_urls: [],
       chapters: this.parseChapters(spec.chaptersJson),
-      segments: this.parseSegments(spec.segmentsJson)
+      segments: this.parseSegments(spec.segmentsJson),
+      source: source
     };
     return view;
   }
@@ -876,13 +873,40 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   hdrLine(): string {
     if (!HdrCapabilityProbe.hdrPassthrough) { return 'HDR：本机不支持'; }
     const formats: string[] = [];
-    for (const fmt of HdrCapabilityProbe.hdrFormats) {
-      if (fmt === 2) { formats.push('HDR10'); }
-      else if (fmt === 1) { formats.push('HLG'); }
-      else if (fmt === 3) { formats.push('HDR Vivid'); }
-    }
+    if (HdrCapabilityProbe.supportsHlg) { formats.push('HLG'); }
+    if (HdrCapabilityProbe.supportsHdr10) { formats.push('HDR10'); }
+    if (HdrCapabilityProbe.supportsHdrVivid) { formats.push('HDR Vivid'); }
+    const known: string = formats.length > 0 ? formats.join(' / ') : '格式未知';
     const active: string = this.isHdrActive ? ' · HDR 已启用' : '';
-    return `HDR：${formats.join(' / ')}${active}`;
+    return `HDR：${known}${active}`;
+  }
+
+  /** 本次会话交付的是不是 HDR 流：源带 HDR 标记且没被 tone-map 成 SDR。 */
+  sessionDeliversHdr(): boolean {
+    if (!HdrCapabilityProbe.hdrPassthrough) { return false; }
+    const view: PlaybackSessionView | null = this.session;
+    if (view === null) { return false; }
+    const sourceHdr: string = view.source?.hdr ?? '';
+    if (sourceHdr.length === 0) { return false; }
+    const video: VideoPlanView | null = view.decision.video ?? null;
+    if (video !== null && video.tone_map) { return false; }
+    return true;
+  }
+
+  /**
+   * HDR 输出跟随实际渲染引擎与真实 HDR 流（快照驱动）：只有 AVPlayer 且
+   * 交付 HDR 流（tier 0 直连或 ≥1 的 HDR 转码，tone_map 除外）才进广色域。
+   * mpv 路径、SDR 源、映射成 SDR 的一律保持默认色彩空间。
+   */
+  syncHdrOutput(engine: string): void {
+    const want: boolean = engine === 'avplayer' && this.sessionDeliversHdr();
+    if (want === this.hdrOutputWanted) { return; }
+    this.hdrOutputWanted = want;
+    if (want) {
+      this.enableHdrOutput().catch((): void => {});
+    } else {
+      this.disableHdrOutput().catch((): void => {});
+    }
   }
 
   get hdrBrightness(): number {
@@ -1226,6 +1250,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       if (this.disposed) { return; }
       PlaybackTestProbe.observe(snapshot);
       this.tickAvpSubtitle(snapshot);
+      this.syncHdrOutput(snapshot.engine);
       this.engineOpening = snapshot.phase === 'opening';
       const previousPlaying = this.playing;
       this.playing = snapshot.playing;
@@ -2605,22 +2630,39 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     });
   }
 
-  async enableHdrOutput(): Promise<void> {
-    if (!HdrCapabilityProbe.hdrPassthrough || this.isHdrActive) { return; }
-    const context: common.Context | undefined = this.hostContext();
-    if (context === undefined) { return; }
-    try {
-      const win: window.Window = this.brightnessWindow ?? await window.getLastWindow(context);
-      if (this.brightnessWindow === null) { this.brightnessWindow = win; }
-      await win.setWindowColorSpace(window.ColorSpace.WIDE_GAMUT);
-      this.isHdrActive = true;
-      hilog.info(0x0000, 'MCSub', 'HDR: 窗口色彩空间切换 WIDE_GAMUT');
-    } catch (error) {
-      hilog.warn(0x0000, 'MCSub', 'HDR: setWindowColorSpace WIDE_GAMUT failed');
-    }
+  /** 串行队列：退出时排在途 enable 后面的 disable 一定能看到已激活的窗口并还原。 */
+  private hdrOutputChain: Promise<void> = Promise.resolve();
+
+  enableHdrOutput(): Promise<void> {
+    this.hdrOutputChain = this.hdrOutputChain
+      .then((): Promise<void> => this.applyHdrOutput(true))
+      .catch((): void => {});
+    return this.hdrOutputChain;
   }
 
-  async disableHdrOutput(): Promise<void> {
+  disableHdrOutput(): Promise<void> {
+    this.hdrOutputChain = this.hdrOutputChain
+      .then((): Promise<void> => this.applyHdrOutput(false))
+      .catch((): void => {});
+    return this.hdrOutputChain;
+  }
+
+  private async applyHdrOutput(on: boolean): Promise<void> {
+    if (on) {
+      if (!HdrCapabilityProbe.hdrPassthrough || this.isHdrActive) { return; }
+      const context: common.Context | undefined = this.hostContext();
+      if (context === undefined) { return; }
+      try {
+        const win: window.Window = this.brightnessWindow ?? await window.getLastWindow(context);
+        if (this.brightnessWindow === null) { this.brightnessWindow = win; }
+        await win.setWindowColorSpace(window.ColorSpace.WIDE_GAMUT);
+        this.isHdrActive = true;
+        hilog.info(0x0000, 'MCSub', 'HDR: 窗口色彩空间切换 WIDE_GAMUT');
+      } catch (error) {
+        hilog.warn(0x0000, 'MCSub', 'HDR: setWindowColorSpace WIDE_GAMUT failed');
+      }
+      return;
+    }
     if (!this.isHdrActive) { return; }
     const win: window.Window | null = this.brightnessWindow;
     if (win === null) { this.isHdrActive = false; return; }

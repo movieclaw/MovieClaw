@@ -251,10 +251,13 @@ export class OfflinePlaybackSpec {
   resolution: string | null;
   videoCodec: string | null;
   container: string | null;
+  /** 原画档原文件的动态范围标记（HDR10/HLG 等）；转码档恒 SDR（null） */
+  hdr: string | null;
 
   constructor(durationMs: number | null, chaptersJson: string, segmentsJson: string,
     audioTracksJson: string, defaultAudio: string | null, subtitles: OfflineSubtitleSpec[],
-    fonts: string[], resolution: string | null, videoCodec: string | null, container: string | null) {
+    fonts: string[], resolution: string | null, videoCodec: string | null, container: string | null,
+    hdr: string | null) {
     this.durationMs = durationMs;
     this.chaptersJson = chaptersJson;
     this.segmentsJson = segmentsJson;
@@ -265,6 +268,7 @@ export class OfflinePlaybackSpec {
     this.resolution = resolution;
     this.videoCodec = videoCodec;
     this.container = container;
+    this.hdr = hdr;
   }
 }
 

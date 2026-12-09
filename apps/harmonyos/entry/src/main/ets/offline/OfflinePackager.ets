@@ -123,7 +123,9 @@ export class OfflinePackager {
       fonts,
       original ? OfflinePackager.fileResolution(manifest, this.unit.fileId) : this.unit.profile,
       original ? OfflinePackager.fileVideoCodec(manifest, this.unit.fileId) : 'h264',
-      original ? (manifest.container ?? null) : 'mp4');
+      original ? (manifest.container ?? null) : 'mp4',
+      // 原画档保留原文件的动态范围标记（HDR 输出门控靠它）；转码档恒 SDR
+      original ? OfflinePackager.fileHdr(manifest, this.unit.fileId) : null);
     OfflineDisk.writeJSON(OfflineDisk.playbackFile(key, itemId, this.unit.fileId), spec as Object);
 
     await this.saveImages();
@@ -229,6 +231,15 @@ export class OfflinePackager {
     for (const file of manifest.item.files) {
       if (file.id === fileId) {
         return file.video_codec ?? null;
+      }
+    }
+    return null;
+  }
+
+  private static fileHdr(manifest: OfflineManifestView, fileId: number): string | null {
+    for (const file of manifest.item.files) {
+      if (file.id === fileId) {
+        return file.hdr ?? null;
       }
     }
     return null;

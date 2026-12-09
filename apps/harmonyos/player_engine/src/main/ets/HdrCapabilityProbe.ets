@@ -1,11 +1,14 @@
 import { display } from '@kit.ArkUI';
 import { hdrCapability } from '@kit.ArkGraphics2D';
 
+/**
+ * 屏幕视频 HDR 能力探测。只回答「这块屏能不能直出 HDR 视频」——
+ * 杜比视界解码能力不从这里推：HDR Vivid 屏不等于有杜比视界解码器，
+ * 误申报会让服务端把杜比视界原样直通，画面直接错色。
+ */
 export class HdrCapabilityProbe {
   private static _hdrFormats: hdrCapability.HDRFormat[] | null = null;
   private static _hdrPassthrough: boolean | null = null;
-  private static _dvProfiles: number[] | null = null;
-  private static _dvBaseProfiles: number[] | null = null;
 
   static probe(): void {
     let formats: hdrCapability.HDRFormat[] = [];
@@ -16,32 +19,23 @@ export class HdrCapabilityProbe {
       formats = [];
     }
     HdrCapabilityProbe._hdrFormats = formats;
-    HdrCapabilityProbe._hdrPassthrough = formats.length > 0;
-    const dvProfiles: number[] = [];
-    const dvBaseProfiles: number[] = [];
+    // 只有视频 HDR 格式算直通：NONE(0) 与 IMAGE_HDR_*(4..7) 是照片口径，
+    // 屏幕只报它们时 HDR 视频仍必须 tone-map，不能申报 hdr_passthrough。
+    let passthrough = false;
     for (const fmt of formats) {
-      if (fmt === hdrCapability.HDRFormat.VIDEO_HDR_VIVID) {
-        dvProfiles.push(8);
-        dvBaseProfiles.push(8);
+      if (fmt === hdrCapability.HDRFormat.VIDEO_HLG
+        || fmt === hdrCapability.HDRFormat.VIDEO_HDR10
+        || fmt === hdrCapability.HDRFormat.VIDEO_HDR_VIVID) {
+        passthrough = true;
+        break;
       }
     }
-    HdrCapabilityProbe._dvProfiles = dvProfiles;
-    HdrCapabilityProbe._dvBaseProfiles = dvBaseProfiles;
+    HdrCapabilityProbe._hdrPassthrough = passthrough;
   }
 
   static get hdrPassthrough(): boolean {
     if (HdrCapabilityProbe._hdrPassthrough === null) { HdrCapabilityProbe.probe(); }
     return HdrCapabilityProbe._hdrPassthrough ?? false;
-  }
-
-  static get dolbyVisionProfiles(): number[] {
-    if (HdrCapabilityProbe._dvProfiles === null) { HdrCapabilityProbe.probe(); }
-    return HdrCapabilityProbe._dvProfiles ?? [];
-  }
-
-  static get dolbyVisionBaseLayerProfiles(): number[] {
-    if (HdrCapabilityProbe._dvBaseProfiles === null) { HdrCapabilityProbe.probe(); }
-    return HdrCapabilityProbe._dvBaseProfiles ?? [];
   }
 
   static get hdrFormats(): hdrCapability.HDRFormat[] {
