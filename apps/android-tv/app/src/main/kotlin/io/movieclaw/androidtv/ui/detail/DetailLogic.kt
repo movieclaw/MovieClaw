@@ -1,6 +1,7 @@
 package io.movieclaw.androidtv.ui.detail
 
 import io.movieclaw.core.model.generated.EpisodeView
+import io.movieclaw.core.model.generated.LibraryFileView
 import io.movieclaw.core.model.generated.LibraryItemDetailView
 import io.movieclaw.core.model.generated.PersonCreditView
 import io.movieclaw.core.model.generated.PersonView
@@ -116,6 +117,79 @@ object DetailLogic {
     /** 能不能播：电影看有没有在位文件，剧集看首屏这一集有没有片源 */
     fun canPlay(detail: LibraryItemDetailView, selectedEpisode: EpisodeView?): Boolean =
         if (detail.kind != "tv") detail.files.any { it.state == "in_place" } else selectedEpisode?.owned == true
+
+    /**
+     * 当前单元（电影或指定季/集）的在位文件列表（`state == "in_place"`）。
+     * 剧集优先按 `(seasonNumber, episodeNumber)` 匹配并沿用 `episode.fileIds` 排序，
+     * 无匹配时按 `episode.fileIds` 兜底（同 iOS `LibraryItemDetailView.resolvedTrackFiles`）。
+     */
+    fun availableFiles(detail: LibraryItemDetailView, season: Long?, episode: EpisodeView?): List<LibraryFileView> {
+        val unitFiles = if (detail.kind != "tv") {
+            detail.files
+        } else {
+            if (season == null || episode == null) return emptyList()
+            val byEpisode = detail.files.filter { it.seasonNumber == season && it.episodeNumber == episode.episodeNumber }
+            if (byEpisode.isNotEmpty()) {
+                val order = HashMap<Long, Int>(episode.fileIds.size)
+                episode.fileIds.forEachIndexed { index, id -> if (id !in order) order[id] = index }
+                byEpisode.withIndex()
+                    .sortedWith(compareBy<IndexedValue<LibraryFileView>> { order[it.value.id] ?: Int.MAX_VALUE }.thenBy { it.index })
+                    .map { it.value }
+            } else {
+                val byId = detail.files.associateBy { it.id }
+                episode.fileIds.distinct().mapNotNull { byId[it] }
+            }
+        }
+        return unitFiles.filter { it.state == "in_place" }
+    }
+
+    /** 同 Web / iOS `formatVideoResolution` */
+    fun formatVideoResolution(resolution: String): String {
+        val trimmed = resolution.trim()
+        val normalized = trimmed.lowercase()
+        val key = if (normalized.isNotEmpty() && normalized.all(Char::isDigit)) "${normalized}p" else normalized
+        return when (key) {
+            "4320p", "8k" -> "8K"
+            "2160p", "4k", "uhd" -> "4K"
+            "1440p", "2k" -> "2K"
+            "1080p" -> "1080p"
+            "720p" -> "720p"
+            else -> trimmed
+        }
+    }
+
+    /** 版本选择器条目文案：「分辨率 — 文件名」，无分辨率时仅文件名（同 Web / iOS `fileOptionLabel`） */
+    fun versionOptionLabel(file: LibraryFileView): String {
+        val res = file.resolution?.trim()?.takeIf { it.isNotEmpty() }?.let(::formatVideoResolution)
+        return if (res != null) "$res — ${file.fileName}" else file.fileName
+    }
+
+    /**
+     * 起播是否锁定文件（同 Web `pickedVersionFileId`）：
+     * 仅当用户显式选过且该文件仍在当前单元的在位列表里才返回 `fileId`，否则 `null` 交由服务端择优。
+     */
+    fun pickedVersionFileId(selectedFileId: Long?, availableFiles: List<LibraryFileView>): Long? =
+        if (selectedFileId != null && availableFiles.any { it.id == selectedFileId }) selectedFileId else null
+
+    /** 首屏「版本」按钮文字：未手选时写「版本」，手选后补紧凑分辨率提示（无分辨率时写「版本 · 已选」） */
+    fun versionButtonLabel(pickedFile: LibraryFileView?): String {
+        if (pickedFile == null) return "版本"
+        val res = pickedFile.resolution?.trim()?.takeIf { it.isNotEmpty() }?.let(::formatVideoResolution)
+        return if (res != null) "版本 · $res" else "版本 · 已选"
+    }
+
+    /** 分集横排卡片点播时是否携带首屏已选版本：仅与首屏同一季同一集时沿用，跨集一律为 null */
+    fun episodeCardFileId(
+        stageSeason: Long?,
+        stageEpisode: Long?,
+        browseSeason: Long?,
+        episodeNumber: Long,
+        pickedVersionFileId: Long?,
+    ): Long? = if (browseSeason != null && browseSeason == stageSeason && episodeNumber == stageEpisode) {
+        pickedVersionFileId
+    } else {
+        null
+    }
 
     /** 按钮上方的提示：剧集、这一集不能播，且一季都没有或这一季全缺 */
     fun noteLine(detail: LibraryItemDetailView, canPlay: Boolean, episodes: List<EpisodeView>): String? {

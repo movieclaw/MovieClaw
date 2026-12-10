@@ -187,6 +187,12 @@ private class ZoneHolder {
     var zone = DetailZone.Stage
 }
 
+/** 版本选择器针对的单元：首屏当前影片/分集，或分集横排长按唤出的某一集 */
+private sealed interface VersionPickerTarget {
+    data object Stage : VersionPickerTarget
+    data class Episode(val season: Long, val episode: EpisodeView) : VersionPickerTarget
+}
+
 @Composable
 private fun DetailContent(
     state: DetailState,
@@ -248,8 +254,10 @@ private fun DetailContent(
     // 完整简介（首屏简介、分集卡长按菜单打开，issue #1238）；关掉时焦点回到 [overviewFrom] 那一处
     var overviewOpen by remember { mutableStateOf<OverviewContent?>(null) }
     var overviewFrom by remember { mutableStateOf("overview") }
-    // 长按了哪一集（弹「标为已看 / 完整简介」菜单）
+    // 长按了哪一集（弹「标为已看 / 完整简介 / 选择版本」菜单）
     var episodeMenu by remember { mutableStateOf<EpisodeView?>(null) }
+    // 版本选择器浮层（首屏「版本」按钮或分集长按菜单「选择版本」打开）
+    var versionPickerTarget by remember { mutableStateOf<VersionPickerTarget?>(null) }
     // 横排直接定位到某一集（换段、从面板选集、锚点变了）：不播一长段滚动动画；[focus] 时焦点跟过去
     fun jumpRow(number: Long, focus: Boolean) {
         state.rowEpisode = number
@@ -324,7 +332,16 @@ private fun DetailContent(
                                 overviewModifier = Modifier.track("overview", DetailZone.Stage),
                             )
                         },
-                        actions = { StageActions(state, detail, Modifier, { k -> Modifier.track(k, DetailZone.Stage) }, stageKey = { req(stageKey) }) },
+                        actions = {
+                            StageActions(
+                                state = state,
+                                detail = detail,
+                                modifier = Modifier,
+                                track = { k -> Modifier.track(k, DetailZone.Stage) },
+                                stageKey = { req(stageKey) },
+                                onVersionClick = { versionPickerTarget = VersionPickerTarget.Stage },
+                            )
+                        },
                     )
                     val (director, actors) = remember(detail) { DetailLogic.stageCredits(detail) }
                     StageCredits(director, actors, Modifier.align(Alignment.BottomEnd).padding(end = McMetrics.Edge, bottom = 34.pt))
@@ -461,7 +478,18 @@ private fun DetailContent(
         )
     }
     episodeMenu?.let { episode ->
+        val browseSeason = state.browseSeason
+        val episodeFiles = if (episode.owned && browseSeason != null) {
+            DetailLogic.availableFiles(detail, browseSeason, episode)
+        } else {
+            emptyList()
+        }
         val actions = listOfNotNull(
+            if (episodeFiles.size >= 2 && browseSeason != null) {
+                MenuAction("选择版本", McIcons.Stack) {
+                    versionPickerTarget = VersionPickerTarget.Episode(browseSeason, episode)
+                }
+            } else null,
             if (episode.owned) {
                 MenuAction(if (episode.played) "标为未看" else "标为已看", if (episode.played) McIcons.CheckCircle else McIcons.Check) {
                     scope.launch { state.markEpisode(episode, !episode.played) }
@@ -470,8 +498,7 @@ private fun DetailContent(
             episode.overview?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
                 MenuAction("完整简介", McIcons.Info) {
                     overviewFrom = "ep:${episode.episodeNumber}"
-                    val season = state.browseSeason
-                    overviewOpen = OverviewContent(detail.title, season?.let { episodeLine(it, episode.episodeNumber, episode.name) }, text)
+                    overviewOpen = OverviewContent(detail.title, browseSeason?.let { episodeLine(it, episode.episodeNumber, episode.name) }, text)
                 }
             },
         )
@@ -479,6 +506,73 @@ private fun DetailContent(
             SideEffect { episodeMenu = null }
         } else {
             ActionMenu(actions, onDismiss = { episodeMenu = null })
+        }
+    }
+    versionPickerTarget?.let { target ->
+        val files = when (target) {
+            VersionPickerTarget.Stage -> state.availableFiles
+            is VersionPickerTarget.Episode -> DetailLogic.availableFiles(detail, target.season, target.episode)
+        }
+        val backKey = when (target) {
+            VersionPickerTarget.Stage -> "version"
+            is VersionPickerTarget.Episode -> "ep:${target.episode.episodeNumber}"
+        }
+        fun closePicker() {
+            versionPickerTarget = null
+            scope.launch {
+                repeat(5) {
+                    delay(16)
+                    if (req(backKey).tryFocus()) return@launch
+                }
+                if (target is VersionPickerTarget.Stage) backToStage()
+            }
+        }
+        if (files.size < 2) {
+            SideEffect { closePicker() }
+        } else {
+            val subtitle = when (target) {
+                VersionPickerTarget.Stage -> {
+                    val ep = state.selectedEpisode
+                    val s = state.season
+                    if (!isMovie && ep != null && s != null) episodeLine(s, ep.episodeNumber, ep.name) else detail.title
+                }
+                is VersionPickerTarget.Episode -> episodeLine(target.season, target.episode.episodeNumber, target.episode.name)
+            }
+            val selectedId = when (target) {
+                VersionPickerTarget.Stage -> state.pickedVersionFileId
+                is VersionPickerTarget.Episode -> DetailLogic.episodeCardFileId(
+                    stageSeason = state.season,
+                    stageEpisode = state.selectedEpisode?.episodeNumber,
+                    browseSeason = target.season,
+                    episodeNumber = target.episode.episodeNumber,
+                    pickedVersionFileId = state.pickedVersionFileId,
+                )
+            }
+            VersionPicker(
+                subtitle = subtitle,
+                files = files,
+                selectedFileId = selectedId,
+                onPick = { fileId ->
+                    when (target) {
+                        VersionPickerTarget.Stage -> {
+                            state.selectVersion(fileId)
+                            closePicker()
+                        }
+                        is VersionPickerTarget.Episode -> {
+                            versionPickerTarget = null
+                            router.play(
+                                PlayRequest(
+                                    mediaItemId = state.itemId,
+                                    seasonNumber = target.season,
+                                    episodeNumber = target.episode.episodeNumber,
+                                    fileId = fileId,
+                                ),
+                            )
+                        }
+                    }
+                },
+                onClose = ::closePicker,
+            )
         }
     }
     // 完整简介：盖满整屏，焦点关在里面；返回键回到打开它的简介 / 分集卡
@@ -538,6 +632,7 @@ private fun StageActions(
     modifier: Modifier,
     track: (String) -> Modifier,
     stageKey: () -> FocusRequester,
+    onVersionClick: () -> Unit,
 ) {
     val router = LocalRouter.current
     val scope = rememberCoroutineScope()
@@ -545,6 +640,7 @@ private fun StageActions(
     val position = state.watched?.positionMs ?: 0
     val finished = state.watched?.played ?: false
     val resumable = canPlay && position > 0
+    val hasVersionPicker = canPlay && state.availableFiles.size >= 2
     val unit = if (state.isMovie) null else DetailLogic.unitLabel(state.season, state.selectedEpisode?.episodeNumber)
     val label = DetailLogic.mainButtonLabel(canPlay, position, finished, unit)
     fun play(start: Long?) {
@@ -554,6 +650,7 @@ private fun StageActions(
                 seasonNumber = if (state.isMovie) null else state.season,
                 episodeNumber = if (state.isMovie) null else state.selectedEpisode?.episodeNumber,
                 startSeconds = start,
+                fileId = state.pickedVersionFileId,
             ),
         )
     }
@@ -572,6 +669,14 @@ private fun StageActions(
             }
             if (resumable) {
                 PillButton(onClick = { play(0) }, text = "从头播放", icon = McIcons.Restart, modifier = track("restart"))
+            }
+            if (hasVersionPicker) {
+                PillButton(
+                    onClick = onVersionClick,
+                    text = DetailLogic.versionButtonLabel(state.pickedVersionFile),
+                    icon = McIcons.Stack,
+                    modifier = track("version").testTag("version"),
+                )
             }
             val fav = state.favorite == true
             PillButton(
@@ -819,7 +924,16 @@ private fun EpisodeRow(
                 runtimeMinutes = detail.localMeta?.runtimeMinutes,
                 onClick = {
                     val season = state.browseSeason
-                    if (episode.owned && season != null) router.play(PlayRequest(state.itemId, season, episode.episodeNumber))
+                    if (episode.owned && season != null) {
+                        val fileId = DetailLogic.episodeCardFileId(
+                            stageSeason = state.season,
+                            stageEpisode = state.selectedEpisode?.episodeNumber,
+                            browseSeason = season,
+                            episodeNumber = episode.episodeNumber,
+                            pickedVersionFileId = state.pickedVersionFileId,
+                        )
+                        router.play(PlayRequest(state.itemId, season, episode.episodeNumber, fileId = fileId))
+                    }
                 },
                 // 长按弹菜单（同 tvOS）：标为已看 / 未看、完整简介（卡片下面的简介只有四行，issue #1238）
                 onLongClick = { onMenu(episode) },
