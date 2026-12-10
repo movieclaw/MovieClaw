@@ -40,6 +40,7 @@ import { MovieClawApi } from '../api/Endpoints';
 import { ApiError } from '../api/ApiClient';
 import { JsonValue, jsonBoolValue } from '../api/JsonValue';
 import { PlayerPrefs } from '../player/PlayerPrefs';
+import { HdrCapabilityProbe } from '@movieclaw/player-engine';
 import {
   AudioSupportIn,
   ClientCapabilityIn,
@@ -168,6 +169,9 @@ class CarCapability implements ClientCapabilityIn {
   is_mobile?: boolean | null;
   native_hls?: boolean | null;
   universal?: boolean | null;
+  dolby_vision_profiles?: number[] | null;
+  dolby_vision_base_layer_profiles?: number[] | null;
+  hevc_transcode?: boolean | null;
 }
 
 class CarVideoSupport implements VideoSupportIn {
@@ -890,11 +894,13 @@ export class AvPlayerEngine {
     mp3.codec = 'mp3';
     cap.audio = [aac, mp3];
     cap.containers = ['mp4', 'mkv', 'ts'];
-    // 杜比视界透传：AVCodec 未列 DV profile/RPU，明确报 false 让服务端走转码
-    cap.hdr_passthrough = false;
+    // 杜比视界 profiles 不申报：本机没有杜比视界解码器（HDR Vivid 屏 ≠ 杜比
+    // 视界），申报了服务端就给原样直通，画面会错色。
+    // hevc_transcode 不申报：申报的契约是「HEVC 放不了就剥掉它重试同一硬件
+    // 档、不把档记成失败」（#1008），这层回退没实现前不领。
+    cap.hdr_passthrough = HdrCapabilityProbe.hdrPassthrough;
     cap.is_mobile = false;
     cap.native_hls = true;
-    // 同既有端：mse 必须是字符串 "full"，传 null 会 422
     cap.mse = 'full';
     return cap;
   }
@@ -965,7 +971,18 @@ export class AvPlayerEngine {
       if (state === 'initialized') {
         this.armWatchdog();
         player.surfaceId = this.surfaceId;
-        player.prepare();
+        // setPlaybackStrategy 只在 initialized 态可调：等它落定再 prepare，
+        // 两命令竞态会触发 5400102，preferredHdr 静默失效。
+        let strategy: Promise<void> = Promise.resolve();
+        if (HdrCapabilityProbe.hdrPassthrough) {
+          const preferred: media.PlaybackStrategy = { preferredHdr: true };
+          strategy = player.setPlaybackStrategy(preferred).catch((err: BusinessError): void => {
+            hilog.warn(0x0000, 'CarFlow', 'setPlaybackStrategy failed: %{public}d', err.code);
+          });
+        }
+        strategy.then((): void => {
+          player.prepare();
+        });
       } else if (state === 'prepared') {
         if (player.duration > 0) {
           this.durationMs = player.duration;

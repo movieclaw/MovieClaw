@@ -3404,7 +3404,7 @@
   "subscription.rules.updated": "规则组已更新",
   "subscription.scope.noSeasons": "（未勾选任何季）",
   "subscription.scope.seasons": "第 {numbers} 季",
-  "subscription.selection.choice": "优先分辨率与片源；同品质延续跟随版本，再比较版本覆盖、核验记录、单包覆盖和做种数；仍相同时按固定标识选择。本版本覆盖 {groupCount} 集，本资源拟覆盖 {resourceCount} 集；{hasVerified, select, yes {有 {verified} 集成功核验记录。} other {暂无成功核验记录，不推断制作组品质。}}做种数：{hasSeeders, select, yes {{seeders}} other {未知}}。",
+  "subscription.selection.choice": "优先分辨率与片源；同品质档内做种存活度过低（濒死）的源降级，再比较版本覆盖、核验记录、单包覆盖和做种数；仍相同时按固定标识选择。本版本覆盖 {groupCount} 集，本资源拟覆盖 {resourceCount} 集；{hasVerified, select, yes {有 {verified} 集成功核验记录。} other {暂无成功核验记录，不推断制作组品质。}}做种数：{hasSeeders, select, yes {{seeders}} other {未知}}。",
   "subscription.selection.manualWait": "已保留用户手动延长的等待时间。",
   "subscription.selection.predictionBeyondBudget": "历史到达窗口超出等待上限，不耗尽预算；选择当前合格候选，品质目标保持不变。",
   "subscription.selection.predictionElapsed": "历史到达窗口已经结束；重新核验当前合格候选，不重新计时。",

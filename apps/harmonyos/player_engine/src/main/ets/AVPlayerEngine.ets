@@ -3,6 +3,7 @@ import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { EngineEvent, EngineFailure, EngineSource, EngineTrack, PlayerEngine, SubtitleStyle } from './PlayerEngine';
+import { HdrCapabilityProbe } from './HdrCapabilityProbe';
 
 /** No UI, server sessions or library IDs cross this adapter. */
 export class AVPlayerEngine implements PlayerEngine {
@@ -76,11 +77,22 @@ export class AVPlayerEngine implements PlayerEngine {
       if (this.released) { return; }
       if (state === 'initialized') {
         player.surfaceId = surfaceId;
-        this.prepare(source).catch((error: BusinessError): void => {
-          // prepare() can reject with 5400102 before the error callback supplies the
-          // actual decoder/format failure. Preserve that callback for fallback policy.
-          if (player.state === 'error' || this.released) { return; }
-          this.fail(new EngineFailure(error.code === 5400106 ? 'unsupported' : error.code === 5400103 ? 'source' : 'internal', error.code, '系统播放器无法打开媒体或字幕'));
+        // setPlaybackStrategy 只在 initialized 态可调：等它落定再 prepare，
+        // 两命令竞态会触发 5400102，preferredHdr 静默失效。
+        let strategy: Promise<void> = Promise.resolve();
+        if (HdrCapabilityProbe.hdrPassthrough) {
+          const preferred: media.PlaybackStrategy = { preferredHdr: true };
+          strategy = player.setPlaybackStrategy(preferred).catch((err: BusinessError): void => {
+            hilog.warn(0x0000, 'MCSub', 'setPlaybackStrategy failed: %{public}d', err.code);
+          });
+        }
+        strategy.then((): void => {
+          this.prepare(source).catch((error: BusinessError): void => {
+            // prepare() can reject with 5400102 before the error callback supplies the
+            // actual decoder/format failure. Preserve that callback for fallback policy.
+            if (player.state === 'error' || this.released) { return; }
+            this.fail(new EngineFailure(error.code === 5400106 ? 'unsupported' : error.code === 5400103 ? 'source' : 'internal', error.code, '系统播放器无法打开媒体或字幕'));
+          });
         });
       } else if (state === 'prepared') {
         const event = new EngineEvent(); event.type = 'duration'; event.durationMs = player.duration; this.onEvent(event);

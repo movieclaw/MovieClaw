@@ -1,6 +1,7 @@
 import { MovieClawApi } from '../api/Endpoints';
 import { ClientCapabilityIn, PlaybackSessionRequest, PlaybackSessionView, PlaybackDecisionView, PlaybackDecideRequest,
   VideoSupportIn, AudioSupportIn } from '../api/Models';
+import { HdrCapabilityProbe } from '@movieclaw/player-engine';
 
 /** Existing-server adapter. Each candidate is evaluated independently, never unioned. */
 export class MovieClawPlaybackGateway {
@@ -12,12 +13,14 @@ export class MovieClawPlaybackGateway {
       'pcm_s16le', 'pcm_s24le', 'pcm_bluray', 'pcm_dvd'] : ['aac', 'mp3'];
     for (const codec of videos) { video.push({ codec: codec, max_height: 2160 }); }
     for (const codec of audios) { audio.push({ codec: codec }); }
+    // 杜比视界 profiles 不申报：本机没有杜比视界解码器（HDR Vivid 屏 ≠ 杜比
+    // 视界），申报了服务端就给原样直通，画面会错色。
+    // hevc_transcode 不申报：申报的契约是「HEVC 放不了就剥掉它重试同一硬件
+    // 档、不把档记成失败」（#1008），客户端还没实现这层回退，先不领。
     return { video: video, audio: audio, containers: engine === 'mpv'
       ? ['mp4', 'mkv', 'ts', 'avi', 'mov', 'webm', 'flv'] : ['mp4', 'mkv', 'ts'],
-      local_tracks: true, hdr_passthrough: false, mse: 'full', native_hls: true, is_mobile: true, universal: false,
-      // B 方案：未烧录 PGS 由本端渲染——tier-0 直连走 mpv 原生内封 sid，其余档
-      // 下载 .sup 旁挂后按次强制 mpv 渲染（对齐 0.49 网页/Android 的本地渲染
-      // 路线）。申报是 app 级能力，与本次协商的投递引擎无关。
+      local_tracks: true, hdr_passthrough: HdrCapabilityProbe.hdrPassthrough,
+      mse: 'full', native_hls: true, is_mobile: true, universal: false,
       pgs_overlay: pgsOverlay };
   }
   private api: MovieClawApi;
