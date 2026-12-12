@@ -777,7 +777,18 @@
     "selectionOwnerUnconfirmed": "无法确认该任务属于本次智能投递，不修改已有任务，等待对账",
     "selectionNotPaused": "文件选择尚未核验且任务不是暂停状态，请在下载器暂停后重试",
     "selectionReadbackMismatch": "下载器文件选择回读不一致，未恢复下载；稍后重试同一任务",
-    "stateUnconfirmed": "下载器状态尚未确认，等待重试同一任务"
+    "stateUnconfirmed": "下载器状态尚未确认，等待重试同一任务",
+    "directUrlScheme": "只支持 magnet:? 磁力链接或 http:// / https:// 公开种子直链",
+    "directMagnetInvalid": "磁力链接无效：未找到合法的 v1 BTIH（需为 40 位十六进制或 32 位 base32）",
+    "directUrlInvalid": "种子链接格式无效（仅支持不带认证信息的 http/https 公网地址）",
+    "directPortInvalid": "种子链接仅允许标准端口（http 80 / https 443）",
+    "directIpForbidden": "不允许直接使用 IP 地址作为种子链接，请提供域名",
+    "directDnsFailed": "无法解析种子域名：{host}",
+    "directPrivateAddress": "拒绝访问解析到内网或保留地址的种子链接",
+    "directSizeLimit": "种子文件体积超过 10 MiB 上限，已拒绝",
+    "directInvalidTorrent": "链接返回的不是有效的 .torrent 文件（bencode 校验失败）",
+    "directTooManyRedirects": "种子链接重定向次数过多（最多允许 3 跳）",
+    "directFetchFailed": "拉取公开种子链接失败：{error}"
   },
   "appUpdate": {
     "manifestMissing": "发布（{tag}）没有携带更新清单，可能是旧版发布或发布流程未完成，暂无法应用内更新",
