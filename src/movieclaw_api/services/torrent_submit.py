@@ -79,7 +79,7 @@ def _build_direct_http_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=20.0,
         follow_redirects=False,
-        transport=egress_transport("default", ssl_context=browser_tls_context()),
+        transport=egress_transport("default", verify=browser_tls_context()),
     )
 
 
