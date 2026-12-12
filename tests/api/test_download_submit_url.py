@@ -161,6 +161,15 @@ def test_submit_url_rejects_invalid_magnet(client) -> None:
 # ---- 2. 公开 http(s) .torrent 直链 + bencode / 体积 / 重定向 ----------------
 
 
+def test_build_direct_http_client_constructs_cleanly() -> None:
+    """回归：真实 _build_direct_http_client() 必须能正常构造并关闭（不靠 mock 遮盖签名错误）。"""
+    async def _check() -> None:
+        async with torrent_submit_service._build_direct_http_client() as hc:
+            assert hc.follow_redirects is False
+
+    asyncio.run(_check())
+
+
 def test_submit_url_http_torrent_valid_and_redirect(client, monkeypatch) -> None:
     _add_default_downloader(client)
 
