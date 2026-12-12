@@ -777,7 +777,18 @@
     "selectionOwnerUnconfirmed": "Couldn’t confirm this task belongs to this smart submission; the existing task is left alone until reconciliation",
     "selectionNotPaused": "File selection isn’t verified and the task isn’t paused; pause it in the downloader and retry",
     "selectionReadbackMismatch": "The downloader’s file selection didn’t read back as set, so the download wasn’t resumed; retry the same task later",
-    "stateUnconfirmed": "The downloader state isn’t confirmed yet; the same task will be retried"
+    "stateUnconfirmed": "The downloader state isn’t confirmed yet; the same task will be retried",
+    "directUrlScheme": "Only magnet:? links and public http:// or https:// torrent URLs are supported",
+    "directMagnetInvalid": "Invalid magnet link: missing a valid v1 BTIH (40-character hex or 32-character base32)",
+    "directUrlInvalid": "Invalid torrent URL (only public http/https URLs without credentials are allowed)",
+    "directPortInvalid": "Torrent URLs may only use standard ports (80 for http, 443 for https)",
+    "directIpForbidden": "Direct IP addresses are not allowed for torrent URLs; use a domain name",
+    "directDnsFailed": "Could not resolve torrent host: {host}",
+    "directPrivateAddress": "Refused to fetch a torrent URL that resolves to a private or reserved address",
+    "directSizeLimit": "Torrent file exceeds the 10 MiB size limit",
+    "directInvalidTorrent": "URL did not return a valid .torrent file (bencode validation failed)",
+    "directTooManyRedirects": "Torrent URL redirected too many times (maximum 3 hops)",
+    "directFetchFailed": "Could not fetch torrent URL: {error}"
   },
   "appUpdate": {
     "manifestMissing": "Release {tag} has no update manifest. It may be an old release or its release process is incomplete. In-app updating is unavailable.",
