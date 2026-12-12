@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from movieclaw_api.i18n.stored import reference, source_render
-from movieclaw_api.services.library.layout import VIDEO_EXTS
+from movieclaw_api.services.library.layout import SUBTITLE_EXTS, VIDEO_EXTS
 from movieclaw_api.services.library.units import resolve_units
 from movieclaw_matcher.seasons import EPISODE_AMBIGUOUS, SeasonMapping, normalize_unit
 
@@ -156,6 +156,10 @@ def plan_strict_file_selection(
     不会被下载，也不会被当成任何一集；裁决只看每个需要的单元是否恰好落在
     一个可确定的文件上。合辑包里个别怪命名文件不再连累整颗候选。
 
+    外挂字幕（SUBTITLE_EXTS）解析出所需单元的一并选中——跟随正片、体积极
+    小；解析不出或对应其他单元的照旧不选，也不参与缺失/重复裁决（字幕替
+    代不了正片，同集多份语言字幕都保留）。
+
     ``season_mapping``：条目站点季号映射（issue #1155），口径同
     :func:`plan_file_selection`——站点 S02 的文件必须先翻译成 ``(1, 13)``，
     否则它们全部不选，整包等于什么都没下。
@@ -185,7 +189,9 @@ def plan_strict_file_selection(
 
     selected, found, unclear = [], set(), []
     for index, path in enumerate(paths):
-        if path.suffix.lower() not in VIDEO_EXTS:
+        suffix = path.suffix.lower()
+        is_subtitle = suffix not in VIDEO_EXTS and suffix in SUBTITLE_EXTS
+        if suffix not in VIDEO_EXTS and not is_subtitle:
             continue  # 压缩包和其他非视频文件不自动下载。
         # 只用显式标记与季目录、单季台账，不用模型猜测文件季集号。
         key = explicit_unit(path.stem)
@@ -202,9 +208,13 @@ def plan_strict_file_selection(
         multiple = len(re.findall(r"S\d+E\d+|\d+x\d+", path.stem, re.I)) > 1
         key = _translate(key)
         if combined or multiple or key is None or key[1] <= 0:
-            unclear.append(path.name)  # 季集不明确或不可拆分：不选，也不算作任何一集
+            if not is_subtitle:
+                unclear.append(path.name)  # 季集不明确或不可拆分：不选，也不算作任何一集
             continue
         if key in needed_units:
+            if is_subtitle:
+                selected.append(index)  # 字幕跟随命中单元：可多份语言，不参与 found/重复裁决
+                continue
             if key in found:
                 raise UnsatisfiableSelection(
                     reference("subscription.smart.duplicateEpisodeFile", name=path.name), {key}

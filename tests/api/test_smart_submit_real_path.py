@@ -190,6 +190,35 @@ async def test_chinese_named_pack_with_stray_file_is_submitted_selectively(real_
         assert task.state == "downloading"
 
 
+async def test_pack_subtitles_follow_grabbed_episodes_only(real_path):
+    """#996 后续（「信号 S01」现场）：整季包自带每集外挂字幕，严格选择原先
+    把字幕和正片一起跳过，下载完没有字幕可切。现在命中集的字幕跟着正片
+    下载，其他集的照旧不选。"""
+    async with real_path.db.session() as session:
+        sub = await smart_sub(session, wait_seconds=0)
+        torrent, info_hash = await real_path.pack(
+            session,
+            "subs",
+            "Test Show S01 1080p WEB-DL-A",
+            [
+                "测试剧集 - 第01季 第01集 国英双语 1080p.mkv",
+                "测试剧集 - 第01季 第01集 简体.srt",
+                "测试剧集 - 第01季 第02集 国英双语 1080p.mkv",
+                "测试剧集 - 第01季 第02集 简体.srt",
+                "测试剧集 - 第01季 第03集 国英双语 1080p.mkv",
+                "测试剧集 - 第01季 第03集 简体.srt",
+            ],
+        )
+        await evaluate_and_dispatch(session, [torrent], source="整季包")
+        intent = (await session.execute(select(SubscriptionDownloadAttempt))).scalar_one()
+        assert intent.status == "active", intent.cleanup_note
+        rows = await _wanted_map(session, sub.id)
+        assert rows[(1, 1)].status == rows[(1, 2)].status == "grabbed"
+        task = FakeQbit.tasks[info_hash]
+        assert [f.selected for f in task.files] == [True, True, True, True, False, False]
+        assert task.state == "downloading"
+
+
 async def test_unsatisfiable_pack_removes_only_its_own_paused_task(real_path):
     """#997：文件清单证明一集都满足不了 → 意图失败，同时删掉本次新建的 0% 暂停任务。"""
     async with real_path.db.session() as session:
