@@ -2833,5 +2833,38 @@
   },
   "llm.modelParamsUnknown": {
     "sourceHash": "6aeb36e833dc50cdb5293cdb936c48fbc746ff159a584ce83589c0c74205ff80"
+  },
+  "torrent.directUrlScheme": {
+    "sourceHash": "b567f10e2f7ffff51069a260b0a17f3f01256365986cef3f9be429f2cc5b48d6"
+  },
+  "torrent.directMagnetInvalid": {
+    "sourceHash": "a4602e1e863179aa7019d32b34051fb7c1b7a1b9d124d3a86b9fdfb6619bfe15"
+  },
+  "torrent.directUrlInvalid": {
+    "sourceHash": "4fb16f63a851ba2116a41a3bf1ad2c12638d826c542a3f651d09b77feb3daad8"
+  },
+  "torrent.directPortInvalid": {
+    "sourceHash": "1a3a294be0d91b584a8a3f7e7f387e235ec75025ceca499f5c7accc1eb8144dc"
+  },
+  "torrent.directIpForbidden": {
+    "sourceHash": "9c1f25c5dc70355f5ec65ca00441a66c174d4d997d45a5955e2c12c0344ddc4a"
+  },
+  "torrent.directDnsFailed": {
+    "sourceHash": "c6c1aaaf8370bca8fb371f6d89f694e461197178dbf31563cef65b8c964cf4b4"
+  },
+  "torrent.directPrivateAddress": {
+    "sourceHash": "78f5c6f2f252a41471eaa999f85d828b1b2be27eeae1e6d7b2663dbbe83bb134"
+  },
+  "torrent.directSizeLimit": {
+    "sourceHash": "8a58efcc8063d4c23d9ace66f6ac875b6c6edda81262aecb8ccfb26d9a1df2ee"
+  },
+  "torrent.directInvalidTorrent": {
+    "sourceHash": "ad46b04c6be106d0e0c6c3bbae6985598d9c2befa66f318e5a41d21aee8ccbfe"
+  },
+  "torrent.directTooManyRedirects": {
+    "sourceHash": "f4e7f71ac2896b9326d60826b2eeb64aa53ea2a877183c34319581afc3896c2a"
+  },
+  "torrent.directFetchFailed": {
+    "sourceHash": "f8c992178aed28831b25ffeb7fa97851a28700001683e286a4e1006914c41df7"
   }
 }
