@@ -251,3 +251,45 @@ def test_site_season_pilot_is_never_selected_as_a_regular_episode():
     # 订阅确实在等 E12 时，特辑也不能顶替它：E12 在这个包里不存在
     with pytest.raises(UnsatisfiableSelection):
         plan_strict_file_selection(files, {(1, 12)}, known_seasons=[1], season_mapping=mapping)
+
+
+def test_subtitles_of_needed_units_follow_their_episodes():
+    """#996 后续（NAS 现场「信号 S01」）：严格选择原先只认正片，整包外挂
+    字幕被一并跳过，下载回来的正片没有字幕可切。命中所需单元的外挂字幕
+    现在跟随正片一起保留；其他集的照旧不选。"""
+    files = FILES + [
+        "Cold.Hunt.S01/Cold.Hunt.S01E01.chs.srt",
+        "Cold.Hunt.S01/Cold.Hunt.S01E16.chs.srt",
+        "Cold.Hunt.S01/Cold.Hunt.S01E18.zh.ass",
+    ]
+    plan = plan_strict_file_selection(files, NEEDED, known_seasons=[1])
+    assert plan.keep_indices == [15, 16, 17, 19, 20]
+
+
+def test_multiple_language_subtitles_of_one_unit_are_all_kept():
+    """同集多份语言字幕都保留：字幕不参与 found/重复集裁决，不会被当成重复正片。"""
+    files = FILES + [
+        "Cold.Hunt.S01/Cold.Hunt.S01E16.chs.srt",
+        "Cold.Hunt.S01/Cold.Hunt.S01E16.eng.srt",
+    ]
+    plan = plan_strict_file_selection(files, NEEDED, known_seasons=[1])
+    assert plan.keep_indices == [15, 16, 17, 18, 19]
+
+
+def test_subtitle_cannot_stand_in_for_missing_episode():
+    """字幕替代不了正片：正片缺失仍判不可满足，且字幕不计入「不确定文件」。"""
+    files = FILES[:-1] + ["Cold.Hunt.S01/Cold.Hunt.S01E18.chs.srt"]
+    with pytest.raises(UnsatisfiableSelection) as exc:
+        plan_strict_file_selection(files, NEEDED, known_seasons=[1])
+    assert exc.value.units == {(1, 18)}
+    assert "无法确定季集" not in str(exc.value)
+
+
+def test_unrelated_or_unparseable_subtitles_are_skipped_not_fatal():
+    """认不出季集/合并集的字幕只是不选，不连累整颗候选。"""
+    files = FILES + [
+        "Cold.Hunt.S01/subtitle.srt",
+        "Cold.Hunt.S01/Cold.Hunt.S01E01-E02.chs.srt",
+    ]
+    plan = plan_strict_file_selection(files, NEEDED, known_seasons=[1])
+    assert plan.keep_indices == [15, 16, 17]
