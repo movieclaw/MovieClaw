@@ -126,6 +126,21 @@ async def _validate_direct_torrent_url(url: str) -> str:
     return host
 
 
+def _format_direct_fetch_error(exc: httpx.HTTPError) -> str:
+    """把 httpx 异常整理为非空可读说明，避免 TimeoutException 等空 str(exc) 造成空白提示。"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        reason = (exc.response.reason_phrase or "").strip()
+        code = exc.response.status_code
+        return f"HTTP {code} {reason}" if reason else f"HTTP {code}"
+    detail = str(exc).strip()
+    if detail:
+        return detail
+    cause = str(exc.__cause__).strip() if exc.__cause__ else ""
+    if cause:
+        return f"{type(exc).__name__}: {cause}"
+    return type(exc).__name__
+
+
 async def _fetch_direct_torrent_bytes(url: str) -> bytes:
     """服务端安全拉取公开 .torrent 文件，逐跳防 SSRF、限 10 MiB 并校验 bencode。"""
     current = url
@@ -142,7 +157,12 @@ async def _fetch_direct_torrent_bytes(url: str) -> bytes:
                         location = response.headers.get("location")
                         if not location:
                             raise BadRequestException(message_key="errors.torrent.directUrlInvalid")
-                        current = str(httpx.URL(current).join(location))
+                        try:
+                            current = str(httpx.URL(current).join(location))
+                        except httpx.InvalidURL as exc:
+                            raise BadRequestException(
+                                message_key="errors.torrent.directUrlInvalid"
+                            ) from exc
                         continue
                     response.raise_for_status()
                     declared = response.headers.get("content-length")
@@ -172,7 +192,8 @@ async def _fetch_direct_torrent_bytes(url: str) -> bytes:
             raise
         except httpx.HTTPError as exc:
             raise UpstreamServiceException(
-                message_key="errors.torrent.directFetchFailed", params={"error": exc}
+                message_key="errors.torrent.directFetchFailed",
+                params={"error": _format_direct_fetch_error(exc)},
             ) from exc
 
 

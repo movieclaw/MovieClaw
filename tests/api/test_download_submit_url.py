@@ -264,6 +264,75 @@ def test_submit_url_rejects_non_bencode_oversize_and_redirect_loop(client, monke
     assert len(_TrackingDownloader.captured) == 0
 
 
+@pytest.mark.parametrize(
+    ("outcome", "expected_error"),
+    [
+        (httpx.ConnectTimeout(""), "ConnectTimeout"),
+        (httpx.ReadTimeout(""), "ReadTimeout"),
+        (httpx.ConnectError("connection refused"), "connection refused"),
+        (httpx.Response(404), "HTTP 404 Not Found"),
+        (httpx.Response(503), "HTTP 503 Service Unavailable"),
+    ],
+)
+def test_submit_url_direct_fetch_error_always_non_empty(
+    client, monkeypatch, outcome: Exception | httpx.Response, expected_error: str
+) -> None:
+    """回归：直链拉取超时/连接失败/HTTP 错误时 params.error 与渲染消息必须非空且有诊断信息。"""
+    _add_default_downloader(client)
+
+    async def fake_dns(host: str) -> list[str]:
+        return ["93.184.216.34"]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(torrent_submit_service, "_resolve_direct_host_ips", fake_dns)
+    monkeypatch.setattr(
+        torrent_submit_service,
+        "_build_direct_http_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+    )
+
+    r = client.post(
+        "/api/v1/downloaders/submit-url", json={"url": "https://cdn.example.com/ep01.torrent"}
+    )
+    assert r.status_code == 502, r.text
+    body = r.json()
+    assert body["code"] == "UPSTREAM_ERROR"
+    assert body["message_key"] == "errors.torrent.directFetchFailed"
+    assert body["params"]["error"] == expected_error
+    assert expected_error in body["message"]
+
+
+def test_submit_url_direct_fetch_empty_connect_error_uses_cause(client, monkeypatch) -> None:
+    _add_default_downloader(client)
+
+    async def fake_dns(host: str) -> list[str]:
+        return ["93.184.216.34"]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        err = httpx.ConnectError("")
+        err.__cause__ = OSError("network unreachable")
+        raise err
+
+    monkeypatch.setattr(torrent_submit_service, "_resolve_direct_host_ips", fake_dns)
+    monkeypatch.setattr(
+        torrent_submit_service,
+        "_build_direct_http_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+    )
+
+    r = client.post(
+        "/api/v1/downloaders/submit-url", json={"url": "https://cdn.example.com/ep01.torrent"}
+    )
+    assert r.status_code == 502, r.text
+    body = r.json()
+    assert body["params"]["error"] == "ConnectError: network unreachable"
+    assert "ConnectError: network unreachable" in body["message"]
+
+
 # ---- 3. SSRF 防护 ---------------------------------------------------------
 
 
