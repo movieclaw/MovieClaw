@@ -777,7 +777,18 @@
     "selectionOwnerUnconfirmed": "No se pudo confirmar que esta tarea pertenezca a este envío inteligente; la tarea existente no se modificará hasta la conciliación",
     "selectionNotPaused": "La selección de archivos no está verificada y la tarea no está en pausa; páusala en el descargador y vuelve a intentarlo",
     "selectionReadbackMismatch": "La lectura de comprobación de la selección de archivos del descargador no coincidió, por lo que no se reanudó la descarga; reintenta la misma tarea más tarde",
-    "stateUnconfirmed": "El estado del descargador aún no se ha confirmado; se reintentará la misma tarea"
+    "stateUnconfirmed": "El estado del descargador aún no se ha confirmado; se reintentará la misma tarea",
+    "directUrlScheme": "Solo se admiten enlaces magnet:? y URLs públicas http:// o https:// de archivos torrent",
+    "directMagnetInvalid": "Enlace magnet no válido: falta un BTIH v1 válido (40 caracteres hexadecimales o 32 caracteres base32)",
+    "directUrlInvalid": "URL de torrent no válida (solo se permiten URLs públicas http/https sin credenciales)",
+    "directPortInvalid": "Las URLs de torrent solo pueden usar puertos estándar (80 para http, 443 para https)",
+    "directIpForbidden": "No se permiten direcciones IP directas en URLs de torrent; utiliza un nombre de dominio",
+    "directDnsFailed": "No se pudo resolver el host del torrent: {host}",
+    "directPrivateAddress": "Se rechazó descargar una URL de torrent que resuelve a una dirección privada o reservada",
+    "directSizeLimit": "El archivo torrent supera el límite de tamaño de 10 MiB",
+    "directInvalidTorrent": "La URL no devolvió un archivo .torrent válido (falló la validación bencode)",
+    "directTooManyRedirects": "La URL del torrent tuvo demasiadas redirecciones (máximo 3 saltos)",
+    "directFetchFailed": "No se pudo descargar la URL del torrent: {error}"
   },
   "appUpdate": {
     "manifestMissing": "La versión {tag} no incluye un manifiesto de actualización. Puede tratarse de una versión antigua o de un proceso de publicación incompleto. La actualización desde la aplicación no está disponible.",
@@ -997,18 +1008,7 @@
     "verifyUnexpected": "Se produjo un error inesperado durante la prueba de conexión ({kind}): {detail}",
     "pluginNotRunning": "El plugin de descargador {entry} no se está ejecutando. Se reintentará automáticamente.",
     "verifyInterrupted": "Se interrumpió la prueba de conexión del cliente de descargas. Vuelve a probar.",
-    "verifyTimeout": "La prueba de conexión del cliente de descargas superó el tiempo de espera tras {seconds} segundos.",
-    "directUrlScheme": "Solo se admiten enlaces magnet:? y URLs públicas http:// o https:// de archivos torrent",
-    "directMagnetInvalid": "Enlace magnet no válido: falta un BTIH v1 válido (40 caracteres hexadecimales o 32 caracteres base32)",
-    "directUrlInvalid": "URL de torrent no válida (solo se permiten URLs públicas http/https sin credenciales)",
-    "directPortInvalid": "Las URLs de torrent solo pueden usar puertos estándar (80 para http, 443 para https)",
-    "directIpForbidden": "No se permiten direcciones IP directas en URLs de torrent; utiliza un nombre de dominio",
-    "directDnsFailed": "No se pudo resolver el host del torrent: {host}",
-    "directPrivateAddress": "Se rechazó descargar una URL de torrent que resuelve a una dirección privada o reservada",
-    "directSizeLimit": "El archivo torrent supera el límite de tamaño de 10 MiB",
-    "directInvalidTorrent": "La URL no devolvió un archivo .torrent válido (falló la validación bencode)",
-    "directTooManyRedirects": "La URL del torrent tuvo demasiadas redirecciones (máximo 3 saltos)",
-    "directFetchFailed": "No se pudo descargar la URL del torrent: {error}"
+    "verifyTimeout": "La prueba de conexión del cliente de descargas superó el tiempo de espera tras {seconds} segundos."
   },
   "driveLogin": {
     "qrExpired": "El código QR ha caducado. Escanea un nuevo código.",

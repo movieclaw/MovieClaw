@@ -777,7 +777,18 @@
     "selectionOwnerUnconfirmed": "Es konnte nicht bestätigt werden, dass diese Aufgabe zu dieser intelligenten Übermittlung gehört; die bestehende Aufgabe bleibt bis zum Abgleich unverändert",
     "selectionNotPaused": "Die Dateiauswahl ist noch nicht geprüft und die Aufgabe ist nicht pausiert; pausiere sie im Downloader und versuche es erneut",
     "selectionReadbackMismatch": "Das Zurücklesen der Dateiauswahl im Downloader stimmte nicht überein, daher wurde der Download nicht fortgesetzt; versuche dieselbe Aufgabe später erneut",
-    "stateUnconfirmed": "Der Status des Downloaders ist noch nicht bestätigt; dieselbe Aufgabe wird erneut versucht"
+    "stateUnconfirmed": "Der Status des Downloaders ist noch nicht bestätigt; dieselbe Aufgabe wird erneut versucht",
+    "directUrlScheme": "Es werden nur magnet:?-Links und öffentliche http://- oder https://-Torrent-URLs unterstützt",
+    "directMagnetInvalid": "Ungültiger Magnet-Link: Kein gültiger v1-BTIH gefunden (40-stelliger Hex- oder 32-stelliger Base32-Wert erforderlich)",
+    "directUrlInvalid": "Ungültige Torrent-URL (nur öffentliche http/https-URLs ohne Zugangsdaten sind zulässig)",
+    "directPortInvalid": "Torrent-URLs dürfen nur Standardports verwenden (80 für http, 443 für https)",
+    "directIpForbidden": "Direkte IP-Adressen sind für Torrent-URLs nicht zulässig; verwende einen Domainnamen",
+    "directDnsFailed": "Torrent-Host konnte nicht aufgelöst werden: {host}",
+    "directPrivateAddress": "Abruf einer Torrent-URL verweigert, die auf eine private oder reservierte Adresse verweist",
+    "directSizeLimit": "Die Torrent-Datei überschreitet das Größenlimit von 10 MiB",
+    "directInvalidTorrent": "Die URL hat keine gültige .torrent-Datei zurückgegeben (Bencode-Prüfung fehlgeschlagen)",
+    "directTooManyRedirects": "Die Torrent-URL wurde zu oft weitergeleitet (maximal 3 Sprünge)",
+    "directFetchFailed": "Torrent-URL konnte nicht abgerufen werden: {error}"
   },
   "appUpdate": {
     "manifestMissing": "Release {tag} enthält kein Update-Manifest. Möglicherweise handelt es sich um ein älteres Release oder der Veröffentlichungsprozess ist noch nicht abgeschlossen. Ein Update in der App ist nicht möglich.",
@@ -997,18 +1008,7 @@
     "verifyUnexpected": "Unerwarteter Fehler beim Verbindungstest ({kind}): {detail}",
     "pluginNotRunning": "Das Downloader-Plugin {entry} läuft nicht. Es wird automatisch erneut versucht.",
     "verifyInterrupted": "Der Verbindungstest wurde unterbrochen. Bitte teste erneut.",
-    "verifyTimeout": "Zeitüberschreitung beim Verbindungstest nach {seconds} Sekunden.",
-    "directUrlScheme": "Es werden nur magnet:?-Links und öffentliche http://- oder https://-Torrent-URLs unterstützt",
-    "directMagnetInvalid": "Ungültiger Magnet-Link: Kein gültiger v1-BTIH gefunden (40-stelliger Hex- oder 32-stelliger Base32-Wert erforderlich)",
-    "directUrlInvalid": "Ungültige Torrent-URL (nur öffentliche http/https-URLs ohne Zugangsdaten sind zulässig)",
-    "directPortInvalid": "Torrent-URLs dürfen nur Standardports verwenden (80 für http, 443 für https)",
-    "directIpForbidden": "Direkte IP-Adressen sind für Torrent-URLs nicht zulässig; verwende einen Domainnamen",
-    "directDnsFailed": "Torrent-Host konnte nicht aufgelöst werden: {host}",
-    "directPrivateAddress": "Abruf einer Torrent-URL verweigert, die auf eine private oder reservierte Adresse verweist",
-    "directSizeLimit": "Die Torrent-Datei überschreitet das Größenlimit von 10 MiB",
-    "directInvalidTorrent": "Die URL hat keine gültige .torrent-Datei zurückgegeben (Bencode-Prüfung fehlgeschlagen)",
-    "directTooManyRedirects": "Die Torrent-URL wurde zu oft weitergeleitet (maximal 3 Sprünge)",
-    "directFetchFailed": "Torrent-URL konnte nicht abgerufen werden: {error}"
+    "verifyTimeout": "Zeitüberschreitung beim Verbindungstest nach {seconds} Sekunden."
   },
   "driveLogin": {
     "qrExpired": "Der QR-Code ist abgelaufen. Scanne einen neuen Code.",
