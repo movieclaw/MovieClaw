@@ -67,21 +67,26 @@ def parse_magnet_info_hash(magnet: str) -> str | None:
 #
 # 只做一件事：扫过一个 bencode 值并返回其结束位置；对字典额外记录每个
 # 顶层 value 的字节区间。不构建 Python 对象，天然保留原始字节。
+# 限制最大嵌套深度，防止恶意构造的深层嵌套 .torrent 触发 RecursionError / DoS。
 # ---------------------------------------------------------------------------
 
+_MAX_BENCODE_DEPTH = 64
 
-def _skip_value(data: bytes, pos: int) -> int:
+
+def _skip_value(data: bytes, pos: int, depth: int = 0) -> int:
     """跳过 pos 处的一个 bencode 值，返回其结束位置（开区间）。"""
+    if depth > _MAX_BENCODE_DEPTH:
+        raise ValueError(f"bencode 嵌套深度超过上限 ({_MAX_BENCODE_DEPTH})")
     head = data[pos : pos + 1]
     if head == b"i":  # 整数 i<digits>e
         return data.index(b"e", pos) + 1
     if head == b"l":  # 列表 l<values>e
         pos += 1
         while data[pos : pos + 1] != b"e":
-            pos = _skip_value(data, pos)
+            pos = _skip_value(data, pos, depth + 1)
         return pos + 1
     if head == b"d":  # 字典 d<key><value>...e
-        end, _ = _parse_dict_spans(data, pos)
+        end, _ = _parse_dict_spans(data, pos, depth)
         return end
     if head.isdigit():  # 字符串 <len>:<bytes>
         colon = data.index(b":", pos)
@@ -95,8 +100,12 @@ def _skip_value(data: bytes, pos: int) -> int:
     raise ValueError(f"位置 {pos} 出现未知的 bencode 类型标记: {head!r}")
 
 
-def _parse_dict_spans(data: bytes, pos: int) -> tuple[int, dict[bytes, tuple[int, int]]]:
+def _parse_dict_spans(
+    data: bytes, pos: int, depth: int = 0
+) -> tuple[int, dict[bytes, tuple[int, int]]]:
     """解析 pos 处的 bencode 字典，返回 (结束位置, {key: value 字节区间})。"""
+    if depth > _MAX_BENCODE_DEPTH:
+        raise ValueError(f"bencode 嵌套深度超过上限 ({_MAX_BENCODE_DEPTH})")
     if data[pos : pos + 1] != b"d":
         raise ValueError(f"位置 {pos} 不是 bencode 字典")
     pos += 1
@@ -104,9 +113,13 @@ def _parse_dict_spans(data: bytes, pos: int) -> tuple[int, dict[bytes, tuple[int
     while data[pos : pos + 1] != b"e":
         colon = data.index(b":", pos)
         key_len = int(data[pos:colon])
-        key = data[colon + 1 : colon + 1 + key_len]
+        if key_len < 0:
+            raise ValueError(f"字典键长度非法: {key_len}")
         value_start = colon + 1 + key_len
-        value_end = _skip_value(data, value_start)
+        if value_start > len(data):
+            raise ValueError("字典键长度超出文件末尾")
+        key = data[colon + 1 : value_start]
+        value_end = _skip_value(data, value_start, depth + 1)
         spans[key] = (value_start, value_end)
         pos = value_end
     return pos + 1, spans

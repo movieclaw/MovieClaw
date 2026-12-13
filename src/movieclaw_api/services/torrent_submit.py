@@ -48,7 +48,13 @@ from movieclaw_downloader.torrent import compute_info_hash, parse_magnet_info_ha
 from movieclaw_enrich import enrich
 from movieclaw_matcher.seasons import SeasonMapping
 from movieclaw_media.models import MediaKind
-from movieclaw_net import browser_tls_context, egress_transport, resolve_proxy_url
+from movieclaw_net import (
+    ProxyMode,
+    browser_tls_context,
+    build_async_http_transport,
+    env_proxy_url,
+    get_egress_config,
+)
 
 if TYPE_CHECKING:
     from movieclaw_api.services.library.resolve import ResolveCandidate
@@ -74,12 +80,34 @@ async def _resolve_direct_host_ips(host: str) -> list[str]:
     return [str(info[4][0]) for info in infos]
 
 
+def _resolve_direct_proxy_url() -> str | None:
+    """解析直投 .torrent 拉取的出口代理地址，遵循已配置的 egress 代理策略。
+
+    直投面向任意公开种子域名，不归属固定内置服务标签；原先使用
+    ``egress_transport("default")`` / ``resolve_proxy_url("default")`` 时，
+    由于 ``"default"`` 不在 ``proxy_services`` 内，会始终返回 ``None`` 并绕过代理。
+    此处按 ``get_egress_config()`` 的全局模式决策：``OFF`` 强制直连、``MANUAL``
+    走配置的 ``proxy_url``、``ENV`` 读取环境代理，保证传输层与 SSRF 校验口径一致。
+    """
+    cfg = get_egress_config()
+    if cfg.proxy_mode is ProxyMode.OFF:
+        return None
+    if cfg.proxy_mode is ProxyMode.MANUAL:
+        return cfg.proxy_url.strip() or None
+    return env_proxy_url()
+
+
 def _build_direct_http_client() -> httpx.AsyncClient:
-    """构造直投 .torrent 拉取客户端（禁用自动重定向，逐跳重验）。"""
+    """构造直投 .torrent 拉取客户端（禁用自动重定向，逐跳重验，遵循 egress 代理策略）。"""
     return httpx.AsyncClient(
         timeout=20.0,
         follow_redirects=False,
-        transport=egress_transport("default", verify=browser_tls_context()),
+        trust_env=False,
+        transport=build_async_http_transport(
+            proxy=_resolve_direct_proxy_url(),
+            verify=browser_tls_context(),
+            trust_env=False,
+        ),
     )
 
 
@@ -102,7 +130,7 @@ async def _validate_direct_torrent_url(url: str) -> str:
         pass
     else:
         raise BadRequestException(message_key="errors.torrent.directIpForbidden")
-    if resolve_proxy_url("default") is not None:
+    if _resolve_direct_proxy_url() is not None:
         return host
     try:
         addresses = await _resolve_direct_host_ips(host)
@@ -144,10 +172,12 @@ def _format_direct_fetch_error(exc: httpx.HTTPError) -> str:
 async def _fetch_direct_torrent_bytes(url: str) -> bytes:
     """服务端安全拉取公开 .torrent 文件，逐跳防 SSRF、限 10 MiB 并校验 bencode。"""
     current = url
+    await _validate_direct_torrent_url(current)
     async with _build_direct_http_client() as client:
         try:
-            for _ in range(_DIRECT_TORRENT_MAX_REDIRECTS + 1):
-                await _validate_direct_torrent_url(current)
+            for hop in range(_DIRECT_TORRENT_MAX_REDIRECTS + 1):
+                if hop > 0:
+                    await _validate_direct_torrent_url(current)
                 async with client.stream(
                     "GET",
                     current,
@@ -594,24 +624,19 @@ async def submit_torrent(
     )
 
 
-async def submit_direct_download(
-    session: AsyncSession,
-    *,
-    url: str,
-    tags: list[str],
-    save_path: str | None = None,
-    subtitle: str | None = None,
-    downloader_id: int | None = None,
-    category: str = "movieclaw",
-    route_hint: hooks.DownloaderQuery | None = None,
-) -> tuple[SubmitResult, DownloaderClient]:
-    """直投磁力链或公网 .torrent URL 到下载器（不依赖站点适配器）。
+@dataclass(frozen=True)
+class DirectDownloadSource:
+    """已通过协议/SSRF/bencode 校验的直投来源（magnet 或已拉回的 .torrent 字节）。"""
 
-    安全边界：
-    - 仅接受 ``magnet:?xt=urn:btih:...``（须解析出合法 v1 BTIH）或 ``http(s)://`` 公网种子链接；
-    - ``http(s)://`` 由服务端先按防 SSRF 口径拉回字节、校验 10 MiB 上限与合法 bencode，
-      再以 ``torrent_bytes`` 交给下载器，避免下载器代理打内网；
-    - 复用同一套下载器选择、路径映射守门、幂等去重（``already_exists``）与刷流接管内核。
+    magnet: str | None = None
+    torrent_bytes: bytes | None = None
+
+
+async def prepare_direct_download(url: str) -> DirectDownloadSource:
+    """校验直投 URL（磁力 BTIH 或公网 http(s) .torrent），必要时安全拉回字节并验 bencode。
+
+    纯校验与外网拉取，不触碰数据库——调用方应在任何建档/落库写入前先完成此步骤，
+    确保被 SSRF、协议、体积或 bencode 校验拒绝的请求不会留下部分 DB 写入。
     """
     cleaned = (url or "").strip()
     lowered = cleaned.lower()
@@ -623,9 +648,46 @@ async def submit_direct_download(
     if is_magnet:
         if parse_magnet_info_hash(cleaned) is None:
             raise BadRequestException(message_key="errors.torrent.directMagnetInvalid")
-    else:
-        # 先过首跳 SSRF 校验：协议/端口/IP 字面量/内网域名立即返回 400
-        await _validate_direct_torrent_url(cleaned)
+        return DirectDownloadSource(magnet=cleaned)
+
+    torrent_bytes = await _fetch_direct_torrent_bytes(cleaned)
+    return DirectDownloadSource(torrent_bytes=torrent_bytes)
+
+
+async def submit_direct_download(
+    session: AsyncSession,
+    *,
+    url: str,
+    tags: list[str],
+    save_path: str | None = None,
+    subtitle: str | None = None,
+    downloader_id: int | None = None,
+    category: str = "movieclaw",
+    route_hint: hooks.DownloaderQuery | None = None,
+    prepared: DirectDownloadSource | None = None,
+) -> tuple[SubmitResult, DownloaderClient]:
+    """直投磁力链或公网 .torrent URL 到下载器（不依赖站点适配器）。
+
+    安全边界：
+    - 仅接受 ``magnet:?xt=urn:btih:...``（须解析出合法 v1 BTIH）或 ``http(s)://`` 公网种子链接；
+    - ``http(s)://`` 由服务端先按防 SSRF 口径拉回字节、校验 10 MiB 上限与合法 bencode，
+      再以 ``torrent_bytes`` 交给下载器，避免下载器代理打内网；
+    - 复用同一套下载器选择、路径映射守门、幂等去重（``already_exists``）与刷流接管内核。
+    """
+    if prepared is None:
+        cleaned = (url or "").strip()
+        lowered = cleaned.lower()
+        is_magnet = lowered.startswith("magnet:")
+        is_http = lowered.startswith(("http://", "https://"))
+        if not is_magnet and not is_http:
+            raise BadRequestException(message_key="errors.torrent.directUrlScheme")
+
+        if is_magnet:
+            if parse_magnet_info_hash(cleaned) is None:
+                raise BadRequestException(message_key="errors.torrent.directMagnetInvalid")
+        else:
+            # 先过首跳 SSRF 校验：协议/端口/IP 字面量/内网域名立即返回 400
+            await _validate_direct_torrent_url(cleaned)
 
     row = await _resolve_downloader(
         session,
@@ -634,7 +696,15 @@ async def submit_direct_download(
     )
     effective_save_path, submit_save_path = _resolve_save_path_for_downloader(row, save_path)
 
-    if is_magnet:
+    if prepared is not None:
+        request = DownloadRequest(
+            magnet=prepared.magnet,
+            torrent_bytes=prepared.torrent_bytes,
+            save_path=submit_save_path,
+            category=category,
+            tags=list(tags),
+        )
+    elif is_magnet:
         request = DownloadRequest(
             magnet=cleaned,
             save_path=submit_save_path,
