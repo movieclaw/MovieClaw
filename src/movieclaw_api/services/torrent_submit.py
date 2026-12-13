@@ -97,23 +97,31 @@ def _resolve_direct_proxy_url() -> str | None:
     return env_proxy_url()
 
 
-def _build_direct_http_client() -> httpx.AsyncClient:
+_UNSET = object()
+
+
+def _build_direct_http_client(*, proxy_url: str | None | object = _UNSET) -> httpx.AsyncClient:
     """构造直投 .torrent 拉取客户端（禁用自动重定向，逐跳重验，遵循 egress 代理策略）。"""
+    effective_proxy = _resolve_direct_proxy_url() if proxy_url is _UNSET else proxy_url
+    assert effective_proxy is None or isinstance(effective_proxy, str)
     return httpx.AsyncClient(
         timeout=20.0,
         follow_redirects=False,
         trust_env=False,
         transport=build_async_http_transport(
-            proxy=_resolve_direct_proxy_url(),
+            proxy=effective_proxy,
             verify=browser_tls_context(),
             trust_env=False,
         ),
     )
 
 
-async def _validate_direct_torrent_url(url: str) -> str:
+async def _validate_direct_torrent_url(url: str, *, proxy_url: str | None | object = _UNSET) -> str:
     """校验单个公开 .torrent URL（含重定向每一跳）：仅公网 http/https 标准端口，禁 IP 与内网。"""
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise BadRequestException(message_key="errors.torrent.directUrlInvalid") from exc
     host = (parsed.hostname or "").lower()
     if (
         parsed.scheme not in _DIRECT_STANDARD_PORTS
@@ -122,7 +130,11 @@ async def _validate_direct_torrent_url(url: str) -> str:
         or parsed.password
     ):
         raise BadRequestException(message_key="errors.torrent.directUrlInvalid")
-    if parsed.port not in (None, _DIRECT_STANDARD_PORTS[parsed.scheme]):
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise BadRequestException(message_key="errors.torrent.directPortInvalid") from exc
+    if port not in (None, _DIRECT_STANDARD_PORTS[parsed.scheme]):
         raise BadRequestException(message_key="errors.torrent.directPortInvalid")
     try:
         ipaddress.ip_address(host)
@@ -130,7 +142,8 @@ async def _validate_direct_torrent_url(url: str) -> str:
         pass
     else:
         raise BadRequestException(message_key="errors.torrent.directIpForbidden")
-    if _resolve_direct_proxy_url() is not None:
+    effective_proxy = _resolve_direct_proxy_url() if proxy_url is _UNSET else proxy_url
+    if effective_proxy is not None:
         return host
     try:
         addresses = await _resolve_direct_host_ips(host)
@@ -172,12 +185,13 @@ def _format_direct_fetch_error(exc: httpx.HTTPError) -> str:
 async def _fetch_direct_torrent_bytes(url: str) -> bytes:
     """服务端安全拉取公开 .torrent 文件，逐跳防 SSRF、限 10 MiB 并校验 bencode。"""
     current = url
-    await _validate_direct_torrent_url(current)
-    async with _build_direct_http_client() as client:
+    proxy_url = _resolve_direct_proxy_url()
+    await _validate_direct_torrent_url(current, proxy_url=proxy_url)
+    async with _build_direct_http_client(proxy_url=proxy_url) as client:
         try:
             for hop in range(_DIRECT_TORRENT_MAX_REDIRECTS + 1):
                 if hop > 0:
-                    await _validate_direct_torrent_url(current)
+                    await _validate_direct_torrent_url(current, proxy_url=proxy_url)
                 async with client.stream(
                     "GET",
                     current,
