@@ -808,18 +808,57 @@ async def enabled() -> bool:
     return bool((await get_setting_store().get(PlaybackPolicySetting)).reel_clips_enabled)
 
 
+def _use_clips_from_raw(raw: object, *, subject: str) -> bool:
+    """从持久化界面偏好中安全读取 ``reels.use_clips``；旧结构或异常值回落为 False。"""
+    from pydantic import ValidationError
+
+    from movieclaw_api.settings.schemas import ReelsUiPrefs, parse_stored_ui_preferences
+
+    if not raw:
+        return False
+    try:
+        return bool(parse_stored_ui_preferences(raw).reels.use_clips)
+    except ValidationError:
+        logger.warning("%s 的界面偏好结构不兼容，尝试仅解析 reels 偏好并回落为关闭", subject)
+    if isinstance(raw, dict):
+        reels = raw.get("reels")
+        if isinstance(reels, dict):
+            try:
+                return bool(ReelsUiPrefs.model_validate(reels).use_clips)
+            except ValidationError:
+                return False
+    return False
+
+
 async def member_prefers_clips(principal, *, session=None) -> bool:
     """读取当前主体的个人偏好（``UiPreferencesSetting.reels.use_clips``，默认 False）。"""
-    from movieclaw_api.settings.schemas import UiPreferencesSetting, get_ui_preferences
+    from pydantic import ValidationError
+
+    from movieclaw_api.settings.schemas import get_ui_preferences
+    from movieclaw_api.settings.store import get_setting_store
     from movieclaw_db.repositories.member_repo import MemberRepository
+    from movieclaw_db.repositories.setting_repo import SettingRepository
 
     if principal.kind == "member":
         raw = principal.member.ui_prefs if principal.member is not None else None
         if raw is None and principal.member is None and session is not None and principal.member_id:
             member = await MemberRepository(session).get(principal.member_id)
             raw = member.ui_prefs if member is not None else None
-        return bool(UiPreferencesSetting.model_validate(raw).reels.use_clips) if raw else False
-    return bool((await get_ui_preferences()).reels.use_clips)
+        return _use_clips_from_raw(raw, subject=f"成员 {principal.member_id}")
+    try:
+        return bool((await get_ui_preferences()).reels.use_clips)
+    except (ValidationError, ValueError):
+        store = get_setting_store()
+        async with store._db().session() as db_session:
+            row = await SettingRepository(db_session).get("ui.preferences")
+        if row is None:
+            return False
+        try:
+            raw = json.loads(row.value_json)
+        except ValueError:
+            logger.warning("全局界面偏好 JSON 损坏，片段预切个人偏好回落为关闭")
+            return False
+        return _use_clips_from_raw(raw, subject="全局")
 
 
 async def effective_policy(principal, *, session=None) -> ReelClipPolicy:
