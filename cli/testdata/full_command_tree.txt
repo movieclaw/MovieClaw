@@ -151,6 +151,7 @@ dl show
 dl status
 dl status set
 dl submit
+dl submit-url
 dl target-prefs
 dl target-prefs forget
 dl target-prefs list
