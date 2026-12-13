@@ -2,7 +2,7 @@ import { media } from '@kit.MediaKit';
 import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { EngineEvent, EngineFailure, EngineSource, EngineTrack, PlayerEngine, SubtitleStyle } from './PlayerEngine';
+import { AUDIO_ONLY_SURFACE, EngineEvent, EngineFailure, EngineSource, EngineTrack, PlayerEngine, SubtitleStyle } from './PlayerEngine';
 import { HdrCapabilityProbe } from './HdrCapabilityProbe';
 
 /** No UI, server sessions or library IDs cross this adapter. */
@@ -76,11 +76,14 @@ export class AVPlayerEngine implements PlayerEngine {
     player.on('stateChange', (state: string): void => {
       if (this.released) { return; }
       if (state === 'initialized') {
-        player.surfaceId = surfaceId;
+        const audioOnly = surfaceId === AUDIO_ONLY_SURFACE;
+        if (!audioOnly && surfaceId.length > 0) {
+          player.surfaceId = surfaceId;
+        }
         // setPlaybackStrategy 只在 initialized 态可调：等它落定再 prepare，
         // 两命令竞态会触发 5400102，preferredHdr 静默失效。
         let strategy: Promise<void> = Promise.resolve();
-        if (HdrCapabilityProbe.hdrPassthrough) {
+        if (!audioOnly && HdrCapabilityProbe.hdrPassthrough) {
           const preferred: media.PlaybackStrategy = { preferredHdr: true };
           strategy = player.setPlaybackStrategy(preferred).catch((err: BusinessError): void => {
             hilog.warn(0x0000, 'MCSub', 'setPlaybackStrategy failed: %{public}d', err.code);

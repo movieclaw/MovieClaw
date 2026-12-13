@@ -20,8 +20,11 @@ export class LiveViewBridge {
 
   private active: boolean = false;
   private sequence: number = 0;
-  private enabledChecked: boolean = false;
-  private liveEnabled: boolean = false;
+  private sessionEpoch: number = 0;
+  private enabledKnownTrue: boolean = false;
+  private disabledEpoch: number = -1;
+  private enableProbe: Promise<boolean> | null = null;
+  private opChain: Promise<void> = Promise.resolve();
   private readonly throttle: LiveViewThrottle = new LiveViewThrottle(1200, 2);
 
   private constructor() {
@@ -32,58 +35,106 @@ export class LiveViewBridge {
     if (context === null) {
       return;
     }
+    const epoch: number = this.sessionEpoch;
     const pct: number = snap.progressPercent();
     if (!this.throttle.shouldEmit(Date.now(), pct, this.active, force || snap.done)) {
       return;
     }
-    if (!(await this.ensureEnabled())) {
-      return;
-    }
-    try {
-      const clickAction: WantAgent = await this.buildOfflineWantAgent(context);
-      const view: liveViewManager.LiveView = this.buildDownloadView(snap, clickAction);
-      if (!this.active) {
-        await liveViewManager.startLiveView(view);
-        this.active = true;
-      } else {
-        await liveViewManager.updateLiveView(view);
+    const task: Promise<void> = this.opChain.then(async (): Promise<void> => {
+      if (epoch !== this.sessionEpoch) {
+        return;
       }
-    } catch (_err) {
-      // 未签发实况窗权益或模拟器不支持时静默跳过
-      this.active = false;
-    }
+      if (!(await this.ensureEnabled(epoch))) {
+        return;
+      }
+      if (epoch !== this.sessionEpoch) {
+        return;
+      }
+      try {
+        const clickAction: WantAgent = await this.buildOfflineWantAgent(context);
+        if (epoch !== this.sessionEpoch) {
+          return;
+        }
+        const view: liveViewManager.LiveView = this.buildDownloadView(snap, clickAction);
+        if (!this.active) {
+          await liveViewManager.startLiveView(view);
+          if (epoch !== this.sessionEpoch) {
+            try {
+              await liveViewManager.stopLiveView(view);
+            } catch (_stopErr) {
+            }
+            this.active = false;
+            return;
+          }
+          this.active = true;
+        } else {
+          await liveViewManager.updateLiveView(view);
+        }
+      } catch (_err) {
+        // 未签发实况窗权益或模拟器不支持时静默跳过
+        this.active = false;
+      }
+    });
+    this.opChain = task.catch((): void => {
+    });
+    return task;
   }
 
   async stopDownload(context: common.UIAbilityContext | null, finalSnap?: DownloadLiveSnapshot): Promise<void> {
-    if (!this.active) {
-      this.throttle.reset();
-      return;
-    }
-    this.active = false;
+    this.sessionEpoch += 1;
     this.throttle.reset();
-    if (context === null) {
-      return;
-    }
-    try {
-      const clickAction: WantAgent = await this.buildOfflineWantAgent(context);
-      const snap: DownloadLiveSnapshot = finalSnap ?? new DownloadLiveSnapshot('MovieClaw', '', 1, 1, 0, 0, true);
-      const view: liveViewManager.LiveView = this.buildDownloadView(snap, clickAction);
-      await liveViewManager.stopLiveView(view);
-    } catch (_err) {
-    }
+    const task: Promise<void> = this.opChain.then(async (): Promise<void> => {
+      if (!this.active) {
+        return;
+      }
+      this.active = false;
+      if (context === null) {
+        return;
+      }
+      try {
+        const clickAction: WantAgent = await this.buildOfflineWantAgent(context);
+        const snap: DownloadLiveSnapshot = finalSnap ?? new DownloadLiveSnapshot('MovieClaw', '', 1, 1, 0, 0, true);
+        const view: liveViewManager.LiveView = this.buildDownloadView(snap, clickAction);
+        await liveViewManager.stopLiveView(view);
+      } catch (_err) {
+      }
+    });
+    this.opChain = task.catch((): void => {
+    });
+    return task;
   }
 
-  private async ensureEnabled(): Promise<boolean> {
-    if (this.enabledChecked) {
-      return this.liveEnabled;
+  private ensureEnabled(epoch: number): Promise<boolean> {
+    if (this.enabledKnownTrue) {
+      return Promise.resolve(true);
     }
-    this.enabledChecked = true;
-    try {
-      this.liveEnabled = await liveViewManager.isLiveViewEnabled();
-    } catch (_err) {
-      this.liveEnabled = false;
+    if (this.disabledEpoch === epoch) {
+      return Promise.resolve(false);
     }
-    return this.liveEnabled;
+    if (this.enableProbe !== null) {
+      return this.enableProbe;
+    }
+    const probe: Promise<boolean> = liveViewManager.isLiveViewEnabled()
+      .then((enabled: boolean): boolean => {
+        if (enabled) {
+          this.enabledKnownTrue = true;
+          this.disabledEpoch = -1;
+        } else {
+          this.disabledEpoch = epoch;
+        }
+        return enabled;
+      })
+      .catch((): boolean => {
+        this.disabledEpoch = epoch;
+        return false;
+      })
+      .finally((): void => {
+        if (this.enableProbe === probe) {
+          this.enableProbe = null;
+        }
+      });
+    this.enableProbe = probe;
+    return probe;
   }
 
   private async buildOfflineWantAgent(context: common.UIAbilityContext): Promise<WantAgent> {

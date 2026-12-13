@@ -178,7 +178,6 @@ export struct CarPlayerPage {
   private pageHeight: number = 0;
   /** 传输条轨道宽（拖动/点击换算用） */
   private trackWidth: number = 0;
-  private surfaceId: string = '';
   private surfaceController: XComponentController = new XComponentController();
   private chromeTimer: number = -1;
   private clockTimer: number = -1;
@@ -203,6 +202,9 @@ export struct CarPlayerPage {
       // 兜底：视图比 begin 先挂（异常路径）——就地建引擎并预协商
       this.engine = CarPlayback.begin(request);
     }
+    if (this.engine !== null) {
+      this.engine.prepareSurfaceForPageMount();
+    }
     this.ui.playerBackHandler = (): boolean => this.handleBack();
     this.startClock();
     this.showChrome();
@@ -222,7 +224,12 @@ export struct CarPlayerPage {
       this.clockTimer = -1;
     }
     // 引擎不收尾：收起播放器后音频继续（mini 播控条承接，T019）；「停止」才 end()
+    // 仍被 CarPlayback 持有时明确脱离旧 Surface 切入无画面后台纯音频态。
+    const activeEngine: CarAvPlayerEngine | null = this.engine;
     this.engine = null;
+    if (activeEngine !== null && CarPlayback.adopt() === activeEngine) {
+      activeEngine.detachSurfaceForBackgroundAudio();
+    }
   }
 
   /** 引擎非空断言：aboutToAppear 先于 build，页面挂起时引擎一定就位 */
@@ -1009,11 +1016,7 @@ export struct CarPlayerPage {
         .visibility(this.engine !== null && this.eng().videoSurfaceVisible
           ? Visibility.Visible : Visibility.Hidden)
         .onLoad((): void => {
-          const engine: CarAvPlayerEngine | null = this.engine;
-          if (engine !== null) {
-            this.surfaceId = engine.surfaceController.getXComponentSurfaceId();
-            engine.start(this.surfaceId);
-          }
+          this.engine?.surfaceReady(gen);
         })
     }, (gen: number): string => `car_surface_${gen}`)
   }

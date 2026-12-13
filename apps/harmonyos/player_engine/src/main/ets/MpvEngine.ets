@@ -1,7 +1,7 @@
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { createEngine, initEngine, destroyEngine, command, setProperty, getProperty, tracks, MpvEvent } from 'libmovieclaw_mpv.so';
-import { EngineEvent, EngineFailure, EngineSource, EngineTrack, PlayerEngine, SubtitleStyle } from './PlayerEngine';
+import { AUDIO_ONLY_SURFACE, EngineEvent, EngineFailure, EngineSource, EngineTrack, PlayerEngine, SubtitleStyle } from './PlayerEngine';
 
 interface NativeTrack {
   id: number;
@@ -96,6 +96,7 @@ export class MpvEngine implements PlayerEngine {
   // 采样在途闸：原生属性读取可能超过一个采样周期，重入的采样会与上一拍交叉
   // 读写基线，闸住——上一拍没回来就跳过本拍。
   private watchdogSampling: boolean = false;
+  private audioOnly: boolean = false;
 
   async open(source: EngineSource, surfaceId: string): Promise<void> {
     const loaded = new Promise<void>((resolve, reject): void => {
@@ -104,22 +105,29 @@ export class MpvEngine implements PlayerEngine {
     // Install a rejection observer immediately: initialization can fail before loadfile.
     loaded.catch((): void => {});
     try {
-      const options: Record<string, string> = {
-        'vo': 'gpu', 'gpu-api': 'vulkan', 'gpu-context': 'ohosvk', 'ao': 'ohaudio',
-        // Buffer-mode hardware decode. The dex2oat fork (vd_lavc.c select_and_set_hwdec)
-        // only accepts ohcodec surface entries for vo=ohcodec* VOs; under vo=gpu the
-        // surface entry "ohcodec" is skipped and playback silently falls back to
-        // software decoding. "ohcodec-copy" is the contract for GL VOs (fork comment:
-        // "vo=gpu-next + hwdec=ohcodec-copy"): the OHCodec decoder outputs NV12
-        // system-memory frames which the ra_hwdec_ohcodec interop uploads to the GPU.
-        'hwdec': 'ohcodec-copy',
-        // The host sizes the surface for fit/fill/stretch, just as for AVPlayer.
-        'wid': surfaceId, 'pause': 'yes', 'keep-open': 'yes', 'keepaspect': 'no',
-        'sub-fonts-dir': '/system/fonts', 'tls-verify': 'yes',
-        // mpv 内部日志按模块放开（其余压到 warn）：字幕加载/选择/渲染走
-        // MpvLog 进 hilog，用于排查「sid 选中但不渲染」类问题。
-        'msg-level': 'all=warn,sub=v,dec_sub=v,ass=v,osd=v,cplayer=info'
-      };
+      this.audioOnly = surfaceId === AUDIO_ONLY_SURFACE;
+      const options: Record<string, string> = this.audioOnly
+        ? {
+          'vo': 'null', 'vid': 'no', 'ao': 'ohaudio',
+          'pause': 'yes', 'keep-open': 'yes', 'tls-verify': 'yes',
+          'msg-level': 'all=warn,cplayer=info'
+        }
+        : {
+          'vo': 'gpu', 'gpu-api': 'vulkan', 'gpu-context': 'ohosvk', 'ao': 'ohaudio',
+          // Buffer-mode hardware decode. The dex2oat fork (vd_lavc.c select_and_set_hwdec)
+          // only accepts ohcodec surface entries for vo=ohcodec* VOs; under vo=gpu the
+          // surface entry "ohcodec" is skipped and playback silently falls back to
+          // software decoding. "ohcodec-copy" is the contract for GL VOs (fork comment:
+          // "vo=gpu-next + hwdec=ohcodec-copy"): the OHCodec decoder outputs NV12
+          // system-memory frames which the ra_hwdec_ohcodec interop uploads to the GPU.
+          'hwdec': 'ohcodec-copy',
+          // The host sizes the surface for fit/fill/stretch, just as for AVPlayer.
+          'wid': surfaceId, 'pause': 'yes', 'keep-open': 'yes', 'keepaspect': 'no',
+          'sub-fonts-dir': '/system/fonts', 'tls-verify': 'yes',
+          // mpv 内部日志按模块放开（其余压到 warn）：字幕加载/选择/渲染走
+          // MpvLog 进 hilog，用于排查「sid 选中但不渲染」类问题。
+          'msg-level': 'all=warn,sub=v,dec_sub=v,ass=v,osd=v,cplayer=info'
+        };
       // 外网 https：mbedtls 在鸿蒙上没有系统信任路径，必须显式给 CA 包，
       // 否则 tls-verify 下证书校验必败（BADCERT_NOT_TRUSTED，打开秒退 -13）。
       if (this.caPath.length > 0) { options['tls-ca-file'] = this.caPath; }
@@ -371,6 +379,10 @@ export class MpvEngine implements PlayerEngine {
   private async startWatchdog(source: EngineSource): Promise<void> {
     this.stopWatchdog();
     if (this.released) { return; }
+    if (this.audioOnly) {
+      hilog.info(0x0000, 'MCSub', '%{public}s', 'mpv 看门狗未启用（无画面纯音频态）');
+      return;
+    }
     this.seekInFlight = false;
     this.seekInFlightSinceMs = 0;
     this.lastTimePos = -1; this.lastVoPts = -1;

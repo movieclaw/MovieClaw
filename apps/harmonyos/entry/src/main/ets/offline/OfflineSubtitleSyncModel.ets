@@ -82,6 +82,16 @@ function fileExtensionOf(name: string): string {
   return name.substring(dot + 1).toLowerCase();
 }
 
+function normalizeExternalExt(ext: string): string {
+  if (ext === 'subrip') {
+    return 'srt';
+  }
+  if (ext === 'webvtt') {
+    return 'vtt';
+  }
+  return ext;
+}
+
 function safeToken(raw: string): string {
   let out: string = '';
   for (let i: number = 0; i < raw.length && out.length < 40; i++) {
@@ -270,10 +280,11 @@ export function buildOfflineSubtitleSyncPlan(
 
     const baseHash: string = stableHashHex(sub.track_ref);
     const langTag: string = safeToken(sub.language ?? 'und');
-    let candidate: string = `sync-${baseHash}-${langTag}.${ext}`;
+    const fileExt: string = normalizeExternalExt(ext);
+    let candidate: string = `sync-${baseHash}-${langTag}.${fileExt}`;
     let seq: number = 1;
     while (usedNames.has(candidate)) {
-      candidate = `sync-${baseHash}-${seq}-${langTag}.${ext}`;
+      candidate = `sync-${baseHash}-${seq}-${langTag}.${fileExt}`;
       seq += 1;
     }
     usedNames.add(candidate);

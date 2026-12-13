@@ -251,6 +251,18 @@ export default function harmonyPhase2Test(): void {
       expect(plan.downloads[0].url).assertEqual('/ai');
       expect(plan.obsoleteFiles.length).assertEqual(1);
       expect(plan.obsoleteFiles[0]).assertEqual('2-gone.srt');
+
+      const aliasPlan: OfflineSubtitleSyncPlan = buildOfflineSubtitleSyncPlan(
+        [],
+        [
+          { track_ref: 'external:a.srt', format: 'subrip', language: 'zho', title: 'SRT', is_default: false, is_forced: false, is_ai: false, embedded: false, url: '/a' },
+          { track_ref: 'external:b.vtt', format: 'webvtt', language: 'eng', title: 'VTT', is_default: false, is_forced: false, is_ai: false, embedded: false, url: '/b' }
+        ],
+        (): boolean => false
+      );
+      expect(aliasPlan.downloads.length).assertEqual(2);
+      expect(aliasPlan.downloads[0].fileName.endsWith('.srt')).assertTrue();
+      expect(aliasPlan.downloads[1].fileName.endsWith('.vtt')).assertTrue();
     });
 
     it('rejects_unit_stamp_mismatch_on_same_profile_redownload', 0, () => {

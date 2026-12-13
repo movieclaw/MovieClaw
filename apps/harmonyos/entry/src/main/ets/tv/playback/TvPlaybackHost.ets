@@ -22,7 +22,7 @@ import {
   parseSubtitleCues,
   subtitleCueTextAt
 } from '@movieclaw/playback';
-import { DefaultEngineFactory, EngineEvent, EngineFailure } from '@movieclaw/player-engine';
+import { AUDIO_ONLY_SURFACE, DefaultEngineFactory, EngineEvent, EngineFailure } from '@movieclaw/player-engine';
 import { AppModel } from '../../common/AppModel';
 import { ContinuationBridge } from '../../common/ContinuationBridge';
 import { ImageUrls } from '../../common/ImageUrls';
@@ -170,6 +170,8 @@ export class TvPlaybackHost {
   private prepared: boolean = false;
   private released: boolean = false;
   private reopening: boolean = false;
+  private surfaceMounted: boolean = false;
+  private backgroundAudioMode: boolean = false;
   private pausedIntent: boolean = false;
   private timeBucket: number = -1;
 
@@ -240,6 +242,8 @@ export class TvPlaybackHost {
     if (surfaceId.length === 0 || this.released) {
       return;
     }
+    this.surfaceMounted = true;
+    this.backgroundAudioMode = false;
     if (surfaceId === this.surfaceId && this.controller.current().phase !== 'idle') {
       return;
     }
@@ -266,6 +270,65 @@ export class TvPlaybackHost {
     }
   }
 
+  /** 播放页（重新）挂载前准备全新 Surface 代次与控制器，确保 XComponent 触发新代次 onLoad。 */
+  prepareSurfaceForPageMount(): void {
+    if (this.released) {
+      return;
+    }
+    this.surfaceMounted = true;
+    this.backgroundAudioMode = false;
+    const waiter: ((surface: string) => void) | null = this.surfaceWaiter;
+    this.surfaceWaiter = null;
+    if (waiter !== null) {
+      waiter('');
+    }
+    this.surfaceId = '';
+    this.surfaceController = new XComponentController();
+    this.surfaceGeneration++;
+  }
+
+  /** 车机播放页收起至 Mini 播控条：脱离旧原生 Surface，切入无画面后台纯音频态。 */
+  detachSurfaceForBackgroundAudio(): void {
+    if (this.released) {
+      return;
+    }
+    this.surfaceMounted = false;
+    this.backgroundAudioMode = true;
+    this.surfaceId = '';
+    this.controller.detachSurfaceToAudioOnly();
+    const waiter: ((surface: string) => void) | null = this.surfaceWaiter;
+    this.surfaceWaiter = null;
+    if (waiter !== null) {
+      waiter(AUDIO_ONLY_SURFACE);
+    }
+    // libmpv 依赖原生 Vulkan Surface（且带有 8s 帧冻结看门狗）；收起后立即切到
+    // vo=null / vid=no 纯音频态续播，避免画面销毁触发看门狗后卡死。
+    const snap: PlaybackSnapshot = this.controller.current();
+    if (snap.engine === 'mpv' && snap.phase !== 'idle' && snap.phase !== 'ended' && snap.phase !== 'failed') {
+      if (this.positionMs > 0) {
+        this.pendingSeekMs = this.positionMs;
+      }
+      if (this.localSpec !== null) {
+        this.attachLocalPlayer().catch((): void => {
+        });
+      } else {
+        const view: PlaybackSessionView | null = this.session;
+        const url: string | null = view !== null ? (view.stream_url ?? null) : null;
+        if (url !== null && url.length > 0) {
+          this.attachPlayer(url).catch((): void => {
+          });
+        }
+      }
+    }
+  }
+
+  private activeSurfaceId(): string {
+    if (this.surfaceId.length > 0) {
+      return this.surfaceId;
+    }
+    return this.backgroundAudioMode ? AUDIO_ONLY_SURFACE : '';
+  }
+
   surfaceReady(generation: number): void {
     if (generation !== this.surfaceGeneration || this.released) {
       return;
@@ -277,6 +340,12 @@ export class TvPlaybackHost {
   surfaceDestroyed(generation: number): void {
     if (generation !== this.surfaceGeneration) {
       return;
+    }
+    this.surfaceMounted = false;
+    const waiter: ((surface: string) => void) | null = this.surfaceWaiter;
+    this.surfaceWaiter = null;
+    if (waiter !== null) {
+      waiter('');
     }
     this.pendingSeekMs = this.positionMs;
     this.surfaceId = '';
@@ -355,6 +424,9 @@ export class TvPlaybackHost {
     this.controller.onSurfaceReset = async (): Promise<string> => {
       if (this.released) {
         return '';
+      }
+      if (!this.surfaceMounted || this.backgroundAudioMode) {
+        return this.backgroundAudioMode ? AUDIO_ONLY_SURFACE : '';
       }
       this.surfaceId = '';
       this.surfaceController = new XComponentController();
@@ -703,7 +775,8 @@ export class TvPlaybackHost {
   }
 
   private async attachPlayer(url: string): Promise<void> {
-    if (this.surfaceId.length === 0 || this.released) {
+    const surface: string = this.activeSurfaceId();
+    if (surface.length === 0 || this.released) {
       return;
     }
     const view: PlaybackSessionView | null = this.session;
@@ -769,7 +842,7 @@ export class TvPlaybackHost {
         `file:${view.decision.file_id ?? 0}`,
         stallSamples
       ),
-      this.surfaceId,
+      surface,
       intent,
       enginePref
     );
@@ -1564,7 +1637,8 @@ export class TvPlaybackHost {
 
   private async attachLocalPlayer(): Promise<void> {
     const spec: OfflinePlaybackSpec | null = this.localSpec;
-    if (this.surfaceId.length === 0 || this.released || spec === null) {
+    const surface: string = this.activeSurfaceId();
+    if (surface.length === 0 || this.released || spec === null) {
       return;
     }
     let subtitlePath: string = '';
@@ -1580,7 +1654,7 @@ export class TvPlaybackHost {
     await this.controller.open(
       new PhoneMedia(0, spec.durationMs ?? 0, '', this.localMediaPath, '', subtitlePath, '', false,
         `local:${this.localMediaPath}`),
-      this.surfaceId,
+      surface,
       this.makeIntent(enginePref),
       enginePref
     );
