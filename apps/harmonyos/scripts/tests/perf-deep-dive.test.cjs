@@ -927,6 +927,8 @@ test('Reusable list cells and PosterRowView update all fields and reset defaults
     abnormal: '2 个文件缺失',
     working: '扫描中',
     cornerLabel: '第 1 季',
+    goldBadge: '★ 4.5',
+    geometryId: 'mc-item-1',
     artworkOpacity: 0.4,
     placeholderSymbol: { resource: 'sys.symbol.tv' },
   };
@@ -944,6 +946,8 @@ test('Reusable list cells and PosterRowView update all fields and reset defaults
     abnormal: null,
     working: null,
     cornerLabel: null,
+    goldBadge: null,
+    geometryId: '',
     artworkOpacity: 1,
     placeholderSymbol: { resource: 'sys.symbol.film' },
   });

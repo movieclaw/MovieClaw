@@ -2,6 +2,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { Context } from '@kit.AbilityKit';
 import { MovieClawApi } from '../api/Endpoints';
+import { WidgetSync } from '../common/WidgetSync';
 import {
   CollectionView,
   FavoritesView,
@@ -244,6 +245,7 @@ export class LibraryHomeStore {
 
   /** 刷新成功后把整页数据落盘（fire-and-forget；失败静默） */
   private saveToCache(key: string): void {
+    WidgetSync.shared.publishUpNext(this.upNext);
     if (this.cachePath === null || this.libraries === null) {
       return;
     }
@@ -545,7 +547,7 @@ export class LibraryHomeStore {
         const sort: string = kind.sort;
         fetches.set(LibraryHomeStore.fetchKey(row), (): Promise<LibraryItemView[]> =>
           api.libraryItemsList(id, sort, order, limit, undefined, undefined, undefined,
-            undefined, undefined, watch));
+            undefined, undefined, watch, undefined, undefined, 'my_rating,progress,unwatched,hdr,atmos,zh_sub'));
       } else if (row.kind instanceof CollectionRowKind) {
         const kind = row.kind;
         const order: string | undefined =
@@ -576,7 +578,9 @@ export class LibraryHomeStore {
           if (!fetches.has(key)) {
             const id: number = library.id;
             fetches.set(key, (): Promise<LibraryItemView[]> =>
-              api.libraryItemsList(id, 'added_at', undefined, limit));
+              api.libraryItemsList(id, 'added_at', undefined, limit, undefined, undefined,
+                undefined, undefined, undefined, undefined, undefined, undefined,
+                'my_rating,progress,unwatched,hdr,atmos,zh_sub'));
           }
         }
       }

@@ -36,8 +36,15 @@ struct Index {
    */
   @Local private consentPending: boolean = true;
   @Local private privacyConsented: boolean = false;
+  /** 启动页最短停留：快照秒进时也展示满这一段，避免品牌页一闪而过 */
+  @Local private splashHold: boolean = true;
+  /** 品牌标淡入：onAppear 首帧后从 0 → 1 */
+  @Local private splashOpacity: number = 0;
 
   aboutToAppear(): void {
+    setTimeout((): void => {
+      this.splashHold = false;
+    }, 700);
     this.boot();
   }
 
@@ -76,7 +83,7 @@ struct Index {
   build() {
     Stack() {
       if (this.privacyConsented) {
-        if (this.model.phase === AppPhase.launching) {
+        if (this.model.phase === AppPhase.launching || this.splashHold) {
           this.LaunchSplash()
         } else if (this.model.phase === AppPhase.unreachable) {
           this.UnreachableCard()
@@ -109,25 +116,37 @@ struct Index {
     .backgroundColor(Theme.bg)
   }
 
-  /** 启动字标（launching 期与同意状态加载期共用） */
+  /** 品牌启动页（launching 期与同意状态加载期共用） */
   @Builder
   LaunchSplash() {
-    // 静态字标，刻意不放 LoadingProgress（无限转圈）：上架自检的「启动加载完成快」用
-    // 光流法看截图，画面在动＝「占位符还没加载完」。冷启动这一屏通常几百毫秒就切走，
-    // 放静态字标既不误导检测，也不让用户盯空屏。
-    Row({ space: 1 }) {
-      Text('Movie')
-        .fontFamily('serif')
-        .fontSize(34)
-        .fontWeight(FontWeight.Lighter)
-        .fontColor(Theme.textMuted)
-      Text('Claw')
-        .fontFamily('serif')
-        .fontSize(34)
-        .fontWeight(FontWeight.Lighter)
-        .fontStyle(FontStyle.Italic)
-        .fontColor(Theme.textMuted)
+    // 渐变爪标 + 字标。刻意不放 LoadingProgress（无限转圈）：上架自检的「启动加载完成快」用
+    // 光流法看截图，画面在动＝「占位符还没加载完」。
+    // splashHold 保证最短停留 700ms——restore 秒进时不会一闪而过；restore 慢时它也不添延迟。
+    Column({ space: 18 }) {
+      Image($r('app.media.brand_mark'))
+        .width(88)
+        .height(88)
+      Row({ space: 1 }) {
+        Text('Movie')
+          .fontFamily('serif')
+          .fontSize(34)
+          .fontWeight(FontWeight.Lighter)
+          .fontColor(Theme.textMuted)
+        Text('Claw')
+          .fontFamily('serif')
+          .fontSize(34)
+          .fontWeight(FontWeight.Lighter)
+          .fontStyle(FontStyle.Italic)
+          .fontColor(Theme.textMuted)
+      }
     }
+    .opacity(this.splashOpacity)
+    .onAppear((): void => {
+      this.getUIContext().animateTo({ duration: 450, curve: Curve.EaseOut }, (): void => {
+        this.splashOpacity = 1;
+      });
+    })
+    .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
   }
 
   /** 服务器连不上：令牌还在，恢复后点重试就能进（对应 iOS 的 unreachable 卡片） */

@@ -3073,6 +3073,8 @@ export interface LibraryItemDetailView {
   series_collection_id?: number | null
   /// 这部片所属的合集（不含系列与「我的收藏」）
   collections: ItemCollectionRef[]
+  /// 剧集播出状态：airing=在播 / ended=完结；电影或状态未知为 null
+  air_status?: string | null
 }
 
 /** 海报行「选中展开」要的展示信息（电视首页，同 Netflix 电视版的焦点卡）。 */
@@ -3140,6 +3142,12 @@ export interface LibraryItemView {
   inventory_summary?: LibraryInventorySummaryView | null
   /// 在位但尚未探出介质规格的文件数——扫描补探阶段前端据此把「还在处理」的条目排到海报墙前面并点亮标记
   probe_pending_count: number
+  /// 海报墙按需角标字段（badges 参数请求时回填）
+  dynamic_range?: string | null
+  has_atmos?: boolean | null
+  has_chinese_subtitle?: boolean | null
+  progress_percent?: number | null
+  unplayed_count?: number | null
 }
 
 /** 首页「按类型找电影 / 剧集」的一格：一个 TMDB 类型、跨库部数，以及贴在卡片上的封面。 */
@@ -4859,6 +4867,36 @@ export interface PlaybackMarksView {
   played: boolean
   is_favorite: boolean
   unplayed_count?: number | null
+}
+
+/** 一条外部播放器能直接加载的文本字幕。 */
+export interface PlaybackExternalSubtitleView {
+  track: string
+  label?: string | null
+  language?: string | null
+  format: string
+  url: string
+}
+
+/** 外部播放器签名直链请求。 */
+export interface PlaybackExternalLinkRequest {
+  media_item_id: number
+  season_number?: number
+  episode_number?: number
+  file_id?: number | null
+}
+
+/** 外部播放器签名直链响应（12 小时有效、单文件范围、不建播放会话）。 */
+export interface PlaybackExternalLinkView {
+  file_id: number
+  stream_url: string
+  subtitles: PlaybackExternalSubtitleView[]
+  title: string
+  file_name: string
+  container?: string | null
+  start_ms: number
+  duration_ms?: number | null
+  expires_at: string
 }
 
 /** 一次播放结束时上报的记录。指标口径按 CTA-2066，不自创。 */
