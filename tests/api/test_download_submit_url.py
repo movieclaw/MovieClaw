@@ -32,6 +32,7 @@ from movieclaw_downloader.models import DownloadRequest, SubmitResult
 from movieclaw_downloader.torrent import compute_info_hash, parse_magnet_info_hash
 from movieclaw_kernel import Entry, plugin
 from movieclaw_media.models import MediaKind
+from movieclaw_net import EgressConfig, ProxyMode, apply_egress_config, get_egress_config
 
 # 最小合法 bencode .torrent（name=demo.mkv, length=123, piece length=16384）
 _VALID_TORRENT_BYTES = (
@@ -101,8 +102,12 @@ def client(tmp_path, monkeypatch):
     _TrackingDownloader.seen_hashes = {}
     monkeypatch.setattr(downloader_config_service, "create_downloader", _TrackingDownloader)
     monkeypatch.setattr(torrent_submit_service, "create_downloader", _TrackingDownloader)
-    # 屏蔽环境代理干扰 DNS 校验测试
-    monkeypatch.setattr(torrent_submit_service, "resolve_proxy_url", lambda _svc="default": None)
+    # 屏蔽环境代理干扰 DNS 校验测试，并隔离全局 egress 配置状态
+    for env_name in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"):
+        monkeypatch.delenv(env_name, raising=False)
+        monkeypatch.delenv(env_name.lower(), raising=False)
+    prev_egress = get_egress_config()
+    apply_egress_config(EgressConfig())
 
     from movieclaw_api.api.deps import require_login
     from movieclaw_api.app import create_app
@@ -112,6 +117,7 @@ def client(tmp_path, monkeypatch):
     app.dependency_overrides[require_login] = lambda: Principal(kind="admin", name="tester")
     with TestClient(app, headers={"Accept-Language": "zh-Hans"}) as c:
         yield c
+    apply_egress_config(prev_egress)
     get_settings.cache_clear()
 
 
@@ -163,11 +169,128 @@ def test_submit_url_rejects_invalid_magnet(client) -> None:
 
 def test_build_direct_http_client_constructs_cleanly() -> None:
     """回归：真实 _build_direct_http_client() 必须能正常构造并关闭（不靠 mock 遮盖签名错误）。"""
+
     async def _check() -> None:
         async with torrent_submit_service._build_direct_http_client() as hc:
             assert hc.follow_redirects is False
 
     asyncio.run(_check())
+
+
+def test_direct_http_client_respects_egress_proxy_policy(monkeypatch) -> None:
+    """回归：直投拉取不得用 egress_transport('default') 绕过已配置的代理策略。"""
+    import httpcore
+
+    for env_name in ("ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"):
+        monkeypatch.delenv(env_name, raising=False)
+        monkeypatch.delenv(env_name.lower(), raising=False)
+
+    prev = get_egress_config()
+    try:
+        # 1. MANUAL HTTP 代理：即便 proxy_services 不含 "default"，仍走配置的代理
+        apply_egress_config(
+            EgressConfig(
+                proxy_mode=ProxyMode.MANUAL,
+                proxy_url="http://127.0.0.1:7890",
+                proxy_services=frozenset({"tmdb"}),
+            )
+        )
+        assert torrent_submit_service._resolve_direct_proxy_url() == "http://127.0.0.1:7890"
+
+        async def _check_http_proxy() -> None:
+            async with torrent_submit_service._build_direct_http_client() as hc:
+                assert isinstance(hc._transport._pool, httpcore.AsyncHTTPProxy)
+                assert hc._transport._pool._proxy_url.host == b"127.0.0.1"
+                assert hc._transport._pool._proxy_url.port == 7890
+
+        asyncio.run(_check_http_proxy())
+
+        # 2. MANUAL SOCKS5 代理：走 build_async_http_transport（带 SOCKS5 超时补丁）
+        apply_egress_config(
+            EgressConfig(
+                proxy_mode=ProxyMode.MANUAL,
+                proxy_url="socks5://192.168.1.2:7891",
+                proxy_services=frozenset({"tmdb"}),
+            )
+        )
+        assert torrent_submit_service._resolve_direct_proxy_url() == "socks5://192.168.1.2:7891"
+
+        async def _check_socks_proxy() -> None:
+            async with torrent_submit_service._build_direct_http_client() as hc:
+                assert isinstance(hc._transport._pool, httpcore.AsyncSOCKSProxy)
+
+        asyncio.run(_check_socks_proxy())
+
+        # 3. ENV 模式：读取环境变量代理
+        monkeypatch.setenv("HTTPS_PROXY", "http://10.0.0.1:8080")
+        apply_egress_config(
+            EgressConfig(proxy_mode=ProxyMode.ENV, proxy_services=frozenset({"tmdb"}))
+        )
+        assert torrent_submit_service._resolve_direct_proxy_url() == "http://10.0.0.1:8080"
+
+        # 4. OFF 模式：即使环境存在 HTTPS_PROXY，也强制直连不走代理
+        apply_egress_config(
+            EgressConfig(proxy_mode=ProxyMode.OFF, proxy_services=frozenset({"tmdb"}))
+        )
+        assert torrent_submit_service._resolve_direct_proxy_url() is None
+
+        async def _check_off() -> None:
+            async with torrent_submit_service._build_direct_http_client() as hc:
+                assert isinstance(hc._transport._pool, httpcore.AsyncConnectionPool)
+                assert not isinstance(
+                    hc._transport._pool, (httpcore.AsyncHTTPProxy, httpcore.AsyncSOCKSProxy)
+                )
+
+        asyncio.run(_check_off())
+    finally:
+        apply_egress_config(prev)
+
+
+def test_submit_url_uses_configured_proxy_and_skips_local_dns_only_when_proxied(
+    client, monkeypatch
+) -> None:
+    """端到端回归：配置 MANUAL 代理时，直投拉取传入该代理、不因本地 DNS 拦截，但仍禁 IP 字面量。"""
+    _add_default_downloader(client)
+    seen_proxies: list[str | None] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if str(req.url) == "https://mikan.example.com/proxied.torrent":
+            return httpx.Response(200, content=_VALID_TORRENT_BYTES)
+        return httpx.Response(404)
+
+    def fake_build_transport(*, proxy=None, **_kwargs):
+        seen_proxies.append(proxy)
+        return httpx.MockTransport(handler)
+
+    async def fail_if_dns_called(host: str) -> list[str]:
+        raise AssertionError(f"代理模式下不应执行本地 DNS 校验: {host}")
+
+    monkeypatch.setattr(torrent_submit_service, "build_async_http_transport", fake_build_transport)
+    monkeypatch.setattr(torrent_submit_service, "_resolve_direct_host_ips", fail_if_dns_called)
+
+    apply_egress_config(
+        EgressConfig(
+            proxy_mode=ProxyMode.MANUAL,
+            proxy_url="http://127.0.0.1:7890",
+            proxy_services=frozenset({"tmdb"}),
+        )
+    )
+
+    # IP 字面量在代理模式下仍必须被拒绝
+    r_ip = client.post(
+        "/api/v1/downloaders/submit-url", json={"url": "http://127.0.0.1/evil.torrent"}
+    )
+    assert r_ip.status_code == 400
+    assert seen_proxies == []
+
+    # 域名直链应通过已配置代理拉取成功
+    r_ok = client.post(
+        "/api/v1/downloaders/submit-url",
+        json={"url": "https://mikan.example.com/proxied.torrent"},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert r_ok.json()["data"]["info_hash"] == _VALID_TORRENT_HASH
+    assert seen_proxies == ["http://127.0.0.1:7890"]
 
 
 def test_submit_url_http_torrent_valid_and_redirect(client, monkeypatch) -> None:
@@ -261,6 +384,35 @@ def test_submit_url_rejects_non_bencode_oversize_and_redirect_loop(client, monke
         "/api/v1/downloaders/submit-url", json={"url": "https://cdn.example.com/hop0"}
     )
     assert r_loop.status_code == 400
+    assert len(_TrackingDownloader.captured) == 0
+
+
+def test_submit_url_rejects_deeply_nested_bencode_without_recursion_error(
+    client, monkeypatch
+) -> None:
+    """回归：恶意深层嵌套 bencode .torrent 返回 400（不触发 500 RecursionError）。"""
+    _add_default_downloader(client)
+    nested_payload = b"d1:a" + b"l" * 2000 + b"e" * 2000 + b"e"
+
+    async def fake_dns(host: str) -> list[str]:
+        return ["93.184.216.34"]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=nested_payload)
+
+    monkeypatch.setattr(torrent_submit_service, "_resolve_direct_host_ips", fake_dns)
+    monkeypatch.setattr(
+        torrent_submit_service,
+        "_build_direct_http_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+    )
+
+    r = client.post(
+        "/api/v1/downloaders/submit-url",
+        json={"url": "https://cdn.example.com/nested-bomb.torrent"},
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["message_key"] == "errors.torrent.directInvalidTorrent"
     assert len(_TrackingDownloader.captured) == 0
 
 
@@ -396,6 +548,117 @@ def test_submit_url_ssrf_blocks_private_dns_and_redirect_to_internal(
     )
     assert r_redir.status_code == 400
     assert len(_TrackingDownloader.captured) == 0
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://127.0.0.1/evil.torrent",
+        "https://internal.example.com/evil.torrent",
+        "https://public.example.com/redirect-to-internal.torrent",
+        "https://public.example.com/nested-bomb.torrent",
+    ],
+)
+def test_submit_url_ssrf_or_bencode_rejection_leaves_no_db_writes(
+    client, monkeypatch, bad_url: str
+) -> None:
+    """回归：SSRF（含跳转）或恶意 bencode 拒绝时，不得提前 commit MediaItem 或留下任何 DB 写入。"""
+    _add_default_downloader(client)
+    lib = client.post(
+        "/api/v1/libraries",
+        json={
+            "name": "日番剧集",
+            "kind": "tv",
+            "root_paths": ["/media/clawlink/电视剧/动漫"],
+        },
+    ).json()["data"]
+    client.post(
+        "/api/v1/import-watch",
+        json={
+            "source_path": "/media/downloads/电视剧",
+            "strategy": "hardlink",
+            "kind": "tv",
+        },
+    )
+
+    ensure_calls = 0
+
+    async def committing_ensure(self, kind: MediaKind, tmdb_id: int, extra_aliases=None):
+        nonlocal ensure_calls
+        ensure_calls += 1
+        item = MediaItem(
+            kind=kind.value,
+            tmdb_id=tmdb_id,
+            title="迷宫饭",
+            original_title="Dungeon Meshi",
+            year=2024,
+            aliases=[],
+        )
+        self._session.add(item)
+        # 复现真实 MediaLibraryService.ensure_media_item 内部提前 commit 的行为
+        await self._session.commit()
+        await self._session.refresh(item)
+        return item
+
+    from movieclaw_api.services.media_library import MediaLibraryService
+
+    monkeypatch.setattr(MediaLibraryService, "ensure_media_item", committing_ensure)
+
+    async def fake_dns(host: str) -> list[str]:
+        if host == "internal.example.com":
+            return ["127.0.0.1"]
+        return ["93.184.216.34"]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/redirect-to-internal.torrent":
+            return httpx.Response(
+                302, headers={"Location": "http://internal.example.com/secret.torrent"}
+            )
+        if req.url.path == "/nested-bomb.torrent":
+            return httpx.Response(200, content=b"d1:a" + b"l" * 2000 + b"e" * 2000 + b"e")
+        raise AssertionError(f"unexpected request: {req.url}")
+
+    monkeypatch.setattr(torrent_submit_service, "_resolve_direct_host_ips", fake_dns)
+    monkeypatch.setattr(
+        torrent_submit_service,
+        "_build_direct_http_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+    )
+
+    # 覆盖 auto_route 与 library_id + tmdb_id 两条建档路径
+    r_auto = client.post(
+        "/api/v1/downloaders/submit-url",
+        json={
+            "url": bad_url,
+            "auto_route": True,
+            "media_kind": "tv",
+            "tmdb_id": 209867,
+            "title": "迷宫饭",
+        },
+    )
+    assert r_auto.status_code == 400, (bad_url, r_auto.text)
+
+    r_lib = client.post(
+        "/api/v1/downloaders/submit-url",
+        json={
+            "url": bad_url,
+            "library_id": lib["id"],
+            "media_kind": "tv",
+            "tmdb_id": 209868,
+            "title": "葬送的芙莉莲",
+        },
+    )
+    assert r_lib.status_code == 400, (bad_url, r_lib.text)
+    assert ensure_calls == 0
+    assert len(_TrackingDownloader.captured) == 0
+
+    async def _count_rows() -> tuple[int, int]:
+        async with get_database().session() as s:
+            items = (await s.execute(select(MediaItem))).scalars().all()
+            intents = (await s.execute(select(ManualDownloadIntent))).scalars().all()
+            return len(items), len(intents)
+
+    assert asyncio.run(_count_rows()) == (0, 0)
 
 
 # ---- 4. 路由与入库锚定 -----------------------------------------------------

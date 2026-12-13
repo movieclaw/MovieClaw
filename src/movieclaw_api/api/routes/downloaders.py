@@ -47,6 +47,7 @@ from movieclaw_api.services.site_visibility import (
 from movieclaw_api.services.torrent_submit import (
     ManualTargetResolution,
     anchor_manual_download,
+    prepare_direct_download,
     resolve_manual_target,
     search_hint_candidates,
     submit_direct_download,
@@ -368,6 +369,15 @@ async def submit_direct_download_url(
     manual_item = None
     route_reason: str | None = None
 
+    if payload.auto_route and (
+        payload.media_kind is None or payload.tmdb_id is None or not payload.title
+    ):
+        raise BadRequestException(message_key="errors.downloaders.smartIdentityRequired")
+
+    # 在任何建档/落库写入前先完成直投 URL 校验（磁力 BTIH 或 http(s) 全跳 SSRF + bencode），
+    # 防止被拒绝的请求因 ensure_media_item 提前 commit 而留下部分写入。
+    prepared = await prepare_direct_download(payload.url)
+
     if payload.auto_route:
         from movieclaw_api.services.library.routing import route_for_item
         from movieclaw_api.services.media_discover import get_tmdb_client
@@ -375,8 +385,7 @@ async def submit_direct_download_url(
         from movieclaw_api.services.scrape_config import assign_scrape_library
         from movieclaw_media.models import MediaKind
 
-        if payload.media_kind is None or payload.tmdb_id is None or not payload.title:
-            raise BadRequestException(message_key="errors.downloaders.smartIdentityRequired")
+        assert payload.media_kind is not None and payload.tmdb_id is not None and payload.title
         manual_item = await MediaLibraryService(session, get_tmdb_client()).ensure_media_item(
             MediaKind(payload.media_kind), payload.tmdb_id, extra_aliases=[payload.title]
         )
@@ -458,6 +467,7 @@ async def submit_direct_download_url(
             category=payload.category,
             tags=tuple(tags),
         ),
+        prepared=prepared,
     )
     assert row.id is not None
     if manual_item is not None and library is not None:

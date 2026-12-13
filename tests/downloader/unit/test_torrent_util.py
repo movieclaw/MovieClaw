@@ -55,6 +55,31 @@ class TestComputeInfoHash:
         with pytest.raises(TorrentParseError, match="info"):
             compute_info_hash(b"d8:announce18:http://tracker/anne")
 
+    def test_deeply_nested_lists_raises_parse_error_not_recursion_error(self):
+        payload = b"d1:a" + b"l" * 2000 + b"e" * 2000 + b"e"
+        with pytest.raises(TorrentParseError):
+            compute_info_hash(payload)
+
+    def test_deeply_nested_dicts_raises_parse_error_not_recursion_error(self):
+        payload = b"d1:a" * 2000 + b"i0e" + b"e" * 2000
+        with pytest.raises(TorrentParseError):
+            compute_info_hash(payload)
+
+    def test_deeply_nested_info_dict_raises_parse_error(self):
+        payload = b"d4:info" + b"d1:a" * 2000 + b"i0e" + b"e" * 2000 + b"e"
+        with pytest.raises(TorrentParseError):
+            compute_info_hash(payload)
+
+    def test_deeply_nested_mixed_dict_list_raises_parse_error(self):
+        payload = b"d1:al" * 100 + b"i0e" + b"ee" * 100
+        with pytest.raises(TorrentParseError):
+            compute_info_hash(payload)
+
+    def test_moderate_nesting_within_limit_succeeds(self):
+        nested = b"l" * 20 + b"i1e" + b"e" * 20
+        torrent = b"d5:extra" + nested + b"4:info" + INFO_BYTES + b"e"
+        assert compute_info_hash(torrent) == INFO_HASH
+
 
 class TestParseMagnetInfoHash:
     def test_hex_hash_lowercased(self):
