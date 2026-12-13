@@ -927,3 +927,167 @@ def test_member_turning_off_keeps_background_queue_and_existing_files(clip_clien
         "bytes": len(b"CLIPDATA" * 32),
     }
     assert clip_client.get("/api/v1/playback/policy").json()["data"]["reel_clips_enabled"] is True
+
+
+def _set_member_ui_prefs(tc, username: str, raw_prefs) -> None:
+    """直接写入成员表 ui_prefs，模拟历史版本遗留或异常结构。"""
+    from movieclaw_db.models import Member
+
+    async def write() -> None:
+        async with get_database().session() as session:
+            member = (
+                await session.execute(select(Member).where(Member.username == username))
+            ).scalar_one()
+            member.ui_prefs = raw_prefs
+            session.add(member)
+            await session.commit()
+
+    tc.portal.call(write)
+
+
+def _set_global_ui_prefs_json(tc, value_json: str) -> None:
+    """直接写入全局 ui.preferences 配置行并清缓存，模拟旧结构或脏数据。"""
+    from movieclaw_api.settings.store import get_setting_store
+    from movieclaw_db.models import AppSetting
+    from movieclaw_db.repositories.setting_repo import SettingRepository
+
+    async def write() -> None:
+        async with get_database().session() as session:
+            row = await SettingRepository(session).get("ui.preferences")
+            if row is None:
+                session.add(AppSetting(namespace="ui.preferences", value_json=value_json))
+            else:
+                row.value_json = value_json
+                session.add(row)
+            await session.commit()
+        get_setting_store().invalidate("ui.preferences")
+
+    tc.portal.call(write)
+
+
+def test_legacy_member_ui_prefs_do_not_500_on_clips_endpoints(clip_client, tmp_path):
+    """成员库里有旧偏好（缺 reels、残留 rated 行、异常字段）时，policy/feed/preview 不 500。"""
+    ids = seed(clip_client, tmp_path, movies=2, episodes=0, extras=False)
+    ready = ids["movies"][0]
+    make_clip(clip_client, ready)
+    member_cookie = _create_member_and_login(clip_client, "legacy_member")
+    enable(clip_client, True)
+    planned(clip_client)
+    _use_cookie(clip_client, member_cookie)
+
+    # 1. 残留已撤回的 rated 首页行 + 缺少 reels 字段（升级前真实存量形态）
+    _set_member_ui_prefs(
+        clip_client,
+        "legacy_member",
+        {
+            "theme": "silver",
+            "home": {"rows": [{"id": "rated"}, {"id": "up-next"}]},
+            "poster_badges": {"rating": True, "my_rating": True},
+        },
+    )
+    assert clip_policy(clip_client) == {"allowed": True, "preferred": False, "effective": False}
+    data = feed(clip_client, modes="seek,clip")
+    assert all(i["play"]["mode"] == "seek" for i in data["items"])
+    assert data["clips"] is None
+    assert preview(clip_client, ready, modes="seek,clip")["play"]["mode"] == "seek"
+
+    # 2. 残留 rated 首页行且已开启 reels.use_clips
+    _set_member_ui_prefs(
+        clip_client,
+        "legacy_member",
+        {
+            "theme": "silver",
+            "home": {"rows": [{"id": "rated"}, {"id": "up-next"}]},
+            "reels": {"use_clips": True},
+        },
+    )
+    assert clip_policy(clip_client) == {"allowed": True, "preferred": True, "effective": True}
+    assert feed(clip_client, modes="seek,clip")["items"][0]["play"]["mode"] == "clip"
+    assert preview(clip_client, ready, modes="seek,clip")["play"]["mode"] == "clip"
+
+    # 3. 其它不兼容旧结构 / reels 为 null 或非法类型：安全回落为 False，不抛 500
+    for broken in (
+        {"home": {"rows": [{"id": "legacy_unknown"}]}, "reels": None},
+        {"reels": "bad"},
+        {"reels": {"use_clips": "not-a-bool"}},
+        ["not-a-dict"],
+    ):
+        _set_member_ui_prefs(clip_client, "legacy_member", broken)
+        assert clip_policy(clip_client) == {
+            "allowed": True,
+            "preferred": False,
+            "effective": False,
+        }
+        data = feed(clip_client, modes="seek,clip")
+        assert all(i["play"]["mode"] == "seek" for i in data["items"])
+        assert data["clips"] is None
+        assert preview(clip_client, ready, modes="seek,clip")["play"]["mode"] == "seek"
+
+    # 4. 无关分组不兼容但 reels 有效：保留用户的 reels.use_clips 偏好，不抛 500
+    _set_member_ui_prefs(
+        clip_client,
+        "legacy_member",
+        {"home": {"rows": [{"id": "legacy_unknown"}]}, "reels": {"use_clips": True}},
+    )
+    assert clip_policy(clip_client) == {"allowed": True, "preferred": True, "effective": True}
+    assert feed(clip_client, modes="seek,clip")["items"][0]["play"]["mode"] == "clip"
+
+
+def test_legacy_admin_ui_prefs_do_not_500_on_clips_endpoints(clip_client, tmp_path):
+    """超管全局 ui.preferences 存在旧结构或损坏 JSON 时，policy/feed/preview 不得 500。"""
+    ids = seed(clip_client, tmp_path, movies=2, episodes=0, extras=False)
+    ready = ids["movies"][0]
+    make_clip(clip_client, ready)
+    enable(clip_client, True)
+    planned(clip_client)
+
+    # 1. 不兼容旧结构 + reels 为 null：回落为 False
+    _set_global_ui_prefs_json(
+        clip_client,
+        json.dumps({"home": {"rows": [{"id": "legacy_unknown"}]}, "reels": None}),
+    )
+    assert clip_policy(clip_client) == {"allowed": True, "preferred": False, "effective": False}
+    assert all(i["play"]["mode"] == "seek" for i in feed(clip_client, modes="seek,clip")["items"])
+    assert preview(clip_client, ready, modes="seek,clip")["play"]["mode"] == "seek"
+
+    # 2. 无关字段不兼容但 reels 有效：读取 reels.use_clips=True
+    _set_global_ui_prefs_json(
+        clip_client,
+        json.dumps({"language": "legacy-unknown", "reels": {"use_clips": True}}),
+    )
+    assert clip_policy(clip_client) == {"allowed": True, "preferred": True, "effective": True}
+    assert feed(clip_client, modes="seek,clip")["items"][0]["play"]["mode"] == "clip"
+
+    # 3. JSON 损坏：安全回落为 False
+    _set_global_ui_prefs_json(clip_client, "{broken json")
+    assert clip_policy(clip_client) == {"allowed": True, "preferred": False, "effective": False}
+
+
+@pytest.mark.parametrize(
+    ("raw_prefs", "expected"),
+    [
+        (None, False),
+        ({}, False),
+        ({"theme": "silver"}, False),
+        ({"reels": {}}, False),
+        ({"reels": None}, False),
+        ({"reels": "yes"}, False),
+        ({"reels": {"use_clips": None}}, False),
+        ({"reels": {"use_clips": "not-a-bool"}}, False),
+        (["unexpected"], False),
+        ({"home": {"rows": [{"id": "rated"}]}}, False),
+        ({"home": {"rows": [{"id": "rated"}]}, "reels": {"use_clips": True}}, True),
+        ({"home": {"rows": [{"id": "unknown-legacy"}]}}, False),
+        ({"home": {"rows": [{"id": "unknown-legacy"}]}, "reels": {"use_clips": True}}, True),
+    ],
+)
+def test_member_prefers_clips_legacy_and_malformed_prefs(raw_prefs, expected):
+    """member_prefers_clips 对缺省值、旧结构与异常类型均不得抛异常。"""
+    from types import SimpleNamespace
+
+    principal = SimpleNamespace(
+        kind="member",
+        member_id=1,
+        member=SimpleNamespace(ui_prefs=raw_prefs),
+    )
+    assert asyncio.run(clips.member_prefers_clips(principal)) is expected
