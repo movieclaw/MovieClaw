@@ -950,7 +950,10 @@
       "tipOpen": "Activar",
       "closeTip": "Cerrar sugerencia",
       "pairHint": "Vincula desde el ordenador donde esté instalado el transcodificador de MovieClaw: ábrelo, elige el servidor MovieClaw encontrado en tu red local (o introduce su dirección) y selecciona «Conectar y vincular». Mostrará un código de vinculación y abrirá una página de aprobación; comprueba el código y apruébalo. Si la página no se abre, introduce el código en Ajustes → Dispositivos. En ningún momento necesitas escribir un token: al aprobar, las credenciales del worker se envían directamente a ese ordenador sin mostrarse en pantalla.",
-      "advancedHint": "El servidor indica a cada worker de dónde obtener el vídeo de origen y adónde subir los archivos HLS. De forma predeterminada, usa la dirección a través de la cual se conectó el worker, que es accesible y suele ser la ruta local más rápida. Personalízala solo si un proxy inverso reescribe el encabezado Host a una dirección interna (como 127.0.0.1:8000) a la que el worker no puede llegar."
+      "advancedHint": "El servidor indica a cada worker de dónde obtener el vídeo de origen y adónde subir los archivos HLS. De forma predeterminada, usa la dirección a través de la cual se conectó el worker, que es accesible y suele ser la ruta local más rápida. Personalízala solo si un proxy inverso reescribe el encabezado Host a una dirección interna (como 127.0.0.1:8000) a la que el worker no puede llegar.",
+      "myClipsTitle": "Clips preparados (mi preferencia)",
+      "myClipsHint": "Cuando está activado, los clips y los tráileres del encabezado reproducen archivos 1080p precodificados en lugar de los archivos originales. Solo afecta a tu propia reproducción y no cambia el procesamiento en segundo plano ni elimina clips preparados.",
+      "myClipsSaveFailed": "No se pudo guardar la preferencia de clips preparados; se restauró el ajuste anterior"
     },
     "completion": {
       "title": "Estado de visto",
@@ -962,7 +965,8 @@
       "footnote": "Las películas, las bibliotecas con detección desactivada o los episodios sin créditos válidos usan el porcentaje indicado. Con el valor predeterminado del 90 %, los vídeos de menos de 5 minutos siguen contándose como vistos tras reproducir al menos un 5 %; con otros porcentajes se aplica el valor introducido. Al marcarse como visto, se reinicia la posición de reanudación. Activa la detección en Editar biblioteca de series → Detectar intros y créditos. El 100 % admite 1 segundo de margen por precisión de duración.",
       "detection": "Detección de intros y créditos activada en {enabled}/{total} bibliotecas de series. Cada episodio aún debe analizarse correctamente.",
       "upgrade": "Actualiza el servidor para usar estas opciones."
-    }
+    },
+    "personalTitle": "Preferencias de reproducción"
   },
   "drives": {
     "title": "Almacenamiento en la nube",
