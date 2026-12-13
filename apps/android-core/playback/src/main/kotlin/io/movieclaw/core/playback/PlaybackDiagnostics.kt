@@ -302,6 +302,14 @@ class DeviceFacts(private val context: Context) {
             put("passthrough", JsonArray(PASSTHROUGH.filter { caps.supportsEncoding(it) }.map { JsonPrimitive(EngineFacts.encodingName(it)) }))
             put("max_channels", caps.maxChannelCount)
         }
+        val hdmi = HdmiPassthrough.probe(context)
+        put("passthrough_report", hdmi.reportState)
+        put("hdmi_plug", buildJsonObject {
+            put("present", hdmi.hdmiPlug.present)
+            put("plugged", hdmi.hdmiPlug.plugged)
+            put("encodings", JsonArray(hdmi.hdmiPlug.encodings.map { JsonPrimitive(EngineFacts.encodingName(it)) }))
+            if (hdmi.hdmiPlug.maxChannels > 0) put("max_channels", hdmi.hdmiPlug.maxChannels)
+        })
     }
 
     private fun decoders(): JsonObject = buildJsonObject {

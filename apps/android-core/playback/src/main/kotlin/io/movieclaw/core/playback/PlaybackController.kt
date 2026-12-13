@@ -122,9 +122,14 @@ class PlaybackController(
     private val local: LocalPlaybackSource? = null,
     /** 每次协商前冻结 API 与媒体入口；网络断流时先等待一轮重新选路。播放中不观察路由变化。 */
     private val connect: (suspend (reselect: Boolean) -> PlaybackConnection)? = null,
+    /** 旧固件手动开启的强制 HDMI 透传开关（默认从本机偏好读取；蓝牙输出时自动跳过） */
+    private val forceHdmiPassthrough: Boolean = prefs.string(HdmiPassthrough.PREF_KEY) == "on",
 ) {
+    private val hdmiStatus = HdmiPassthrough.probe(context)
+    private val passthroughGate: PassthroughGate? =
+        if (forceHdmiPassthrough && !hdmiStatus.bluetoothActive) PassthroughGate() else null
     private val denylist = DecoderDenylist(prefs, identity.appVersion)
-    private val capability = capabilityOverride ?: CapabilityProbe(context, denylist::isDenied)
+    private val capability = capabilityOverride ?: CapabilityProbe(context, denylist::isDenied, forceHdmiPassthrough = passthroughGate != null)
     private val deviceFacts = DeviceFacts(context)
 
     /** 最近一次 Exo 报错里出错的解码器（名字, MIME）：确定这一路解不了时拉黑它 */
@@ -172,7 +177,7 @@ class PlaybackController(
      */
     private val ass = AssHandler(AssRenderType.OVERLAY_OPEN_GL, AssHandlerConfig(maxRenderPixels = 1920 * 1080))
 
-    private val exo: ExoPlayer = UnifiedExo.build(context, dataSource, denylist, ass, bandwidth)
+    private val exo: ExoPlayer = UnifiedExo.build(context, dataSource, denylist, ass, bandwidth, passthroughGate = passthroughGate)
 
     /** ASS 字幕的叠加层（界面放在画面上方、与画面同大小） */
     fun assOverlay(context: Context): android.view.View = AssSubtitleView(context, ass)
@@ -408,12 +413,19 @@ class PlaybackController(
             engineFacts.audioOutputEncoding?.let { encoding ->
                 add(
                     "音频交付 " + if (engineFacts.audioPassthrough) {
-                        "原样直通（${EngineFacts.encodingName(encoding).uppercase(java.util.Locale.ROOT)}）"
+                        val suffix = if (passthroughGate != null) " · 强制 HDMI 透传" else ""
+                        "原样直通（${EngineFacts.encodingName(encoding).uppercase(java.util.Locale.ROOT)}$suffix）"
                     } else {
                         "本机解码为 PCM" + (engineFacts.audioOutputChannels?.let { " $it 声道" } ?: "")
                     },
                 )
             }
+            HdmiPassthrough.diagnosticHint(
+                status = hdmiStatus,
+                audioPassthrough = engineFacts.audioPassthrough,
+                forcedRequested = forceHdmiPassthrough,
+                fallbackTriggered = passthroughGate?.hasRejections == true,
+            )?.let(::add)
             if (engineFacts.audioTunneling) add("隧道播放")
         }
         return EngineReading(
@@ -1189,6 +1201,7 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (tryFallbackForcedPassthrough(error)) return
             failedDecoder = failingDecoder(error)
             val status = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             val cause = FailurePolicy.classify(error.errorCode, status, playsOriginalFile)
@@ -1314,6 +1327,23 @@ class PlaybackController(
                 is SourceProbe.Verdict.Unreachable -> engineFailed("取不到片源（${verdict.why}）：$reason", FailureCause.Network)
             }
         }
+    }
+
+    /** 强制透传遇到功放 / 电视不支持的格式时，把该格式从透传闸门剔除并原地重 prepare 回退本机 PCM 解码 */
+    private fun tryFallbackForcedPassthrough(error: PlaybackException): Boolean {
+        val gate = passthroughGate ?: return false
+        if (exo.mediaItemCount == 0) return false
+        val (isSinkError, mime) = HdmiPassthrough.failedPassthroughMime(error, engineFacts.audioFormat?.sampleMimeType)
+        if (!isSinkError || !gate.reject(mime)) return false
+        val detail = "强制 HDMI 透传初始化失败（${mime ?: "unknown"}），回退本机 PCM 解码：${EngineFacts.chain(error)}"
+        Log.w(TAG, detail, error)
+        EngineLog.add("audio", detail)
+        flash("当前音频格式不支持透传，已改用本机解码")
+        val resumeStreamMs = (s.positionMs - originMs).coerceAtLeast(0L)
+        exo.seekTo(resumeStreamMs)
+        exo.prepare()
+        exo.playWhenReady = !s.paused
+        return true
     }
 
     /** 播放链路失败：按 [FailurePolicy] 走——网络问题等片源回来原地重开，一时的问题原位重开，确定解不了才换流 / 降档 */
@@ -2448,6 +2478,9 @@ class PlaybackController(
                     put("decoder", engineFacts.audioDecoder)
                     put("tunneling", engineFacts.audioTunneling)
                     put("underruns", engineFacts.audioUnderruns)
+                    put("passthrough_report", hdmiStatus.reportState)
+                    if (forceHdmiPassthrough) put("forced_passthrough", passthroughGate != null)
+                    if (passthroughGate?.hasRejections == true) put("forced_passthrough_fallback", true)
                 })
                 put("subtitle", buildJsonObject { put("mode", subtitleMode) })
                 put("output", buildJsonObject {

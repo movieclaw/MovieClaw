@@ -179,6 +179,14 @@ fun AccountsScreen() {
                     icon = McIcons.PlayPauseCircle,
                     style = McType.Callout,
                 )
+                if (graph.showForceHdmiPassthrough) {
+                    WelcomeButton(
+                        if (graph.forceHdmiPassthrough) "强制 HDMI 透传：开" else "强制 HDMI 透传：关",
+                        onClick = { graph.saveForceHdmiPassthrough(!graph.forceHdmiPassthrough) },
+                        icon = McIcons.Audio,
+                        style = McType.Callout,
+                    )
+                }
                 WelcomeButton(
                     "检查更新",
                     onClick = { graph.appUpdate.checkNow(session) },

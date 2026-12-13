@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Language
@@ -103,4 +104,6 @@ object McIcons {
     val Backspace = Icons.AutoMirrored.Filled.Backspace
     /** playpause.circle.fill（遥控器的播放 / 暂停键） */
     val PlayPauseCircle = Icons.Filled.PlayCircleFilled
+    /** speaker.wave.2.fill（音频透传） */
+    val Audio = Icons.AutoMirrored.Filled.VolumeUp
 }
