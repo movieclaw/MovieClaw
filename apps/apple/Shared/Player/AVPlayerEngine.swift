@@ -40,6 +40,8 @@ final class AVPlayerEngine: NSObject, PlayerEngine {
     private var ended = false
     private var desiredRate: Float = 1
     private(set) var isPictureInPictureActive = false
+    private var lastExternalPlayback = false
+    private var pendingAudioIndex: Int?
     /// 顶栏「↓」的实时加载速度（每个播放项从头量）
     private var loadingMeter = LoadingSpeedMeter()
     /// 诊断面板「带宽」与申报给服务端的 downlink_bps（口径见 `BandwidthMeter`）
@@ -301,10 +303,25 @@ final class AVPlayerEngine: NSObject, PlayerEngine {
     /// 系统正在渲染字幕（隔空播放中）：叠加层此时画在一块黑的本机画面上，应当收起
     var systemSubtitlesActive: Bool { player.isExternalPlaybackActive && systemSubtitleIndex != nil }
 
-    // MARK: - 轨道与字幕（AVPlayer 模式下由控制器重开会话 / 叠加层渲染）
+    // MARK: - 轨道与字幕（AVPlayer 模式下由控制器重开会话 / 叠加层渲染；本机 file:// 资产直接切内封音轨）
 
-    var canSwitchAudioInPlace: Bool { false }
-    func selectAudio(embeddedIndex: Int) {}
+    var canSwitchAudioInPlace: Bool { (player.currentItem?.asset as? AVURLAsset)?.url.isFileURL == true }
+
+    func selectAudio(embeddedIndex: Int) {
+        pendingAudioIndex = embeddedIndex
+        applyLocalAudioSelection()
+    }
+
+    private func applyLocalAudioSelection() {
+        guard let index = pendingAudioIndex, let item = player.currentItem,
+              (item.asset as? AVURLAsset)?.url.isFileURL == true else { return }
+        Task { @MainActor [weak self, weak item] in
+            guard let item, let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else { return }
+            guard let self, self.player.currentItem === item, index < group.options.count else { return }
+            item.select(group.options[index], in: group)
+        }
+    }
+
     func rendersSubtitle(kind: String) -> Bool { false }
     func selectSubtitle(_ option: SubtitleOption?, url: URL?) {}
     func applySubtitleStyle(_ style: SubtitleStyle) {}
@@ -319,6 +336,7 @@ final class AVPlayerEngine: NSObject, PlayerEngine {
     // MARK: - 画中画
 
     var supportsPictureInPicture: Bool { pipController != nil }
+    var isExternalPlaybackActive: Bool { player.isExternalPlaybackActive }
 
     func togglePictureInPicture() {
         guard let pipController else { return }
@@ -336,6 +354,7 @@ final class AVPlayerEngine: NSObject, PlayerEngine {
     }
 
     func destroy() {
+        onEvent = nil
         metricsTask?.cancel()
         metricsTask = nil
         if let timeObserver { player.removeTimeObserver(timeObserver) }
@@ -349,7 +368,6 @@ final class AVPlayerEngine: NSObject, PlayerEngine {
         pipController = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
-        onEvent = nil
     }
 
     // MARK: - 观察
@@ -382,9 +400,10 @@ final class AVPlayerEngine: NSObject, PlayerEngine {
                 self.player.rate = self.desiredRate
             }
         }
-        // 隔空播放进出：切换系统字幕轨（卡顿 / 缺粮由控制器的 StallWatch 统一判定）
-        observations.append(player.observe(\.isExternalPlaybackActive, options: [.new]) { @Sendable [weak self] _, _ in
-            Task { @MainActor in self?.applySystemSubtitle() }
+        // 隔空播放进出：切换系统字幕轨并同步给控制器
+        observations.append(player.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { @Sendable [weak self] player, _ in
+            let active = player.isExternalPlaybackActive
+            Task { @MainActor in self?.externalPlaybackChanged(active) }
         })
         // 第一帧真正可以上屏（起播分段计时的「首帧」）：timeControlStatus 变成 playing 时画面未必已经出来
         observations.append(layerView.playerLayer.observe(\.isReadyForDisplay, options: [.new]) { @Sendable [weak self] layer, _ in
@@ -424,6 +443,7 @@ final class AVPlayerEngine: NSObject, PlayerEngine {
             didPrepare = true
             onEvent?(.milestone(.ready))
             applySystemSubtitle()
+            applyLocalAudioSelection()
             // HLS 列表带了 EXT-X-START（服务端按续播点写）：就绪时已经停在起播点，不用再跳——
             // 再零容差 seek 一次，起播点压在分片边界上时会去要前一段、把刚起转的转码拉回去重启
             let alreadyThere = abs(player.currentTime().seconds - pendingStart) < 0.25
@@ -453,6 +473,13 @@ final class AVPlayerEngine: NSObject, PlayerEngine {
         } else {
             onEvent?(.paused)
         }
+    }
+
+    private func externalPlaybackChanged(_ active: Bool) {
+        applySystemSubtitle()
+        guard active != lastExternalPlayback else { return }
+        lastExternalPlayback = active
+        onEvent?(.externalPlayback(active))
     }
 
     private func timeControlChanged(_ status: AVPlayer.TimeControlStatus, reason: AVPlayer.WaitingReason?) {

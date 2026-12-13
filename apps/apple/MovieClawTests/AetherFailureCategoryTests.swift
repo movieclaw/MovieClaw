@@ -7,9 +7,12 @@ import AetherEngine
 /// 只有「解不了」才可能换播放器——归错一类就是一次白降级。
 @MainActor
 struct AetherFailureCategoryTests {
-    private func category(_ kind: PlaybackErrorKind, domain: String? = nil, code: Int? = nil)
-        -> AetherPlayback.FailureCategory {
-        AetherPlayback.category(of: PlaybackErrorInfo(kind: kind, message: "", underlyingDomain: domain, underlyingCode: code))
+    private func category(_ kind: PlaybackErrorKind, domain: String? = nil, code: Int? = nil,
+                          externalPlayback: Bool = false) -> AetherPlayback.FailureCategory {
+        AetherPlayback.category(
+            of: PlaybackErrorInfo(kind: kind, message: "", underlyingDomain: domain, underlyingCode: code),
+            externalPlayback: externalPlayback
+        )
     }
 
     @Test func notDecodeFailures() {
@@ -39,5 +42,17 @@ struct AetherFailureCategoryTests {
         #expect(category(.reloadFailed) == .decode(final: false))
         #expect(category(.audioTrackSwitchFailed) == .decode(final: false))
         #expect(AetherPlayback.category(of: nil) == .decode(final: false))
+    }
+
+    @Test func externalPlaybackNetworkFailuresAreNotDecode() {
+        // 隔空播放接收端拉流失败（超时、连接拒绝、CoreMedia HTTP 拉流失败）是网络问题，不能误判为本机解码失败
+        #expect(category(.nativeItemFailed, domain: "NSURLErrorDomain", code: -1001, externalPlayback: true) == .network)
+        #expect(category(.nativeItemFailed, domain: "NSURLErrorDomain", code: -1005, externalPlayback: true) == .network)
+        #expect(category(.nativeItemFailed, domain: "AVFoundationErrorDomain", code: -11863, externalPlayback: true) == .network)
+        #expect(category(.nativeItemFailed, domain: "CoreMediaErrorDomain", code: -12938, externalPlayback: true) == .network)
+        #expect(category(.nativeItemFailed, domain: "CoreMediaErrorDomain", code: -12660, externalPlayback: true) == .network)
+        // 真正的格式不支持即使在隔空播放下也保持解码判决
+        #expect(category(.nativeItemFailed, domain: "AVFoundationErrorDomain", code: -11833, externalPlayback: true) == .decode(final: true))
+        #expect(category(.nativeItemFailed, domain: "CoreMediaErrorDomain", code: -12906, externalPlayback: true) == .decode(final: true))
     }
 }

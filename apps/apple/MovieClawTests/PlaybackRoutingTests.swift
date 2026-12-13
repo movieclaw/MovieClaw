@@ -320,4 +320,82 @@ struct PlaybackRoutingTests {
         SpeedMemory.remember(1, mediaItemId: title)
         #expect(SpeedMemory.rate(mediaItemId: title) == nil)
     }
+
+    #if os(iOS)
+    // MARK: 本机副本隔空播放直通与防误标损坏
+
+    @Test func localAirPlayDirectAVPlayerEligibility() {
+        let cap = API.ClientCapabilityIn(
+            video: [
+                .init(codec: "h264", maxHeight: 2160, smooth: true, powerEfficient: true),
+                .init(codec: "hevc", maxHeight: 2160, smooth: true, powerEfficient: true),
+            ],
+            audio: [.init(codec: "aac", maxChannels: 2), .init(codec: "eac3", maxChannels: 6)],
+            containers: ["mp4", "hls-fmp4"]
+        )
+        // H.264 / HEVC + AAC / EAC3 的原画 MP4 与离线转码 MP4 可直接交给 AVPlayer 原生 AirPlay 传文件
+        #expect(LocalAirPlayPolicy.canDirectPlayWithAVPlayer(
+            fileExtension: "mp4", container: "mp4", videoCodec: "h264", audioCodecs: ["aac"], capability: cap))
+        #expect(LocalAirPlayPolicy.canDirectPlayWithAVPlayer(
+            fileExtension: "mp4", container: "mov,mp4,m4a,3gp,3g2,mj2", videoCodec: "hevc", audioCodecs: ["truehd", "eac3"], capability: cap))
+        #expect(LocalAirPlayPolicy.canDirectPlayWithAVPlayer(
+            fileExtension: "mp4", container: "mp4", videoCodec: "avc1", audioCodecs: [], capability: cap))
+        // MKV 或音视频全都不被系统播放器支持的 MP4 仍须走自研引擎换封装
+        #expect(!LocalAirPlayPolicy.canDirectPlayWithAVPlayer(
+            fileExtension: "mkv", container: "mkv", videoCodec: "hevc", audioCodecs: ["aac"], capability: cap))
+        #expect(!LocalAirPlayPolicy.canDirectPlayWithAVPlayer(
+            fileExtension: "mp4", container: "mp4", videoCodec: "hevc", audioCodecs: ["truehd", "dts"], capability: cap))
+        #expect(!LocalAirPlayPolicy.canDirectPlayWithAVPlayer(
+            fileExtension: "mp4", container: "mp4", videoCodec: "mpeg2video", audioCodecs: ["aac"], capability: cap))
+    }
+
+    @Test func localCopyDamagePolicyNeverMarksIntactFilesOnAirPlayOrRuntimeStalls() {
+        let intact = LocalCopyDamagePolicy.Input(
+            fileExists: true, fileSizeBytes: 10_000_000, expectedBytes: 10_000_000,
+            isOriginalProfile: true, externalPlaybackActive: false, wirelessAirPlayRoute: false,
+            failureCause: .decode, failureKind: nil, hadFirstFrame: false, hasKnownDuration: true
+        )
+        // 车载 AirPlay 视频 / 无线 AirPlay 音频 / 手机临时空间写满 / 已探出片长后的看门狗卡顿：绝不标文件损坏
+        #expect(!LocalCopyDamagePolicy.shouldMarkDamaged(intact))
+        var airPlayVideo = intact
+        airPlayVideo.externalPlaybackActive = true
+        airPlayVideo.hasKnownDuration = false
+        airPlayVideo.failureKind = "sourceOpenFailed"
+        #expect(!LocalCopyDamagePolicy.shouldMarkDamaged(airPlayVideo))
+
+        var airPlayAudio = intact
+        airPlayAudio.wirelessAirPlayRoute = true
+        airPlayAudio.hasKnownDuration = false
+        airPlayAudio.failureKind = "sourceOpenFailed"
+        #expect(!LocalCopyDamagePolicy.shouldMarkDamaged(airPlayAudio))
+
+        var storageFull = intact
+        storageFull.failureCause = .storageFull
+        storageFull.hasKnownDuration = false
+        storageFull.failureKind = "storageExhausted"
+        #expect(!LocalCopyDamagePolicy.shouldMarkDamaged(storageFull))
+
+        // 离线转码档 expectedBytes 是估算值，实际文件更小但已出画 / 探出片长时不是截断损坏
+        let transcode = LocalCopyDamagePolicy.Input(
+            fileExists: true, fileSizeBytes: 6_000_000, expectedBytes: 10_000_000,
+            isOriginalProfile: false, externalPlaybackActive: false, wirelessAirPlayRoute: false,
+            failureCause: .decode, failureKind: nil, hadFirstFrame: true, hasKnownDuration: true
+        )
+        #expect(!LocalCopyDamagePolicy.shouldMarkDamaged(transcode))
+
+        // 真正损坏的三种情形：文件缺失/0 字节、原文件字节截断、非 AirPlay 下本机文件头都打不开
+        var missing = intact
+        missing.fileExists = false
+        #expect(LocalCopyDamagePolicy.shouldMarkDamaged(missing))
+
+        var truncatedOriginal = intact
+        truncatedOriginal.fileSizeBytes = 5_000_000
+        #expect(LocalCopyDamagePolicy.shouldMarkDamaged(truncatedOriginal))
+
+        var corruptHeader = intact
+        corruptHeader.hasKnownDuration = false
+        corruptHeader.failureKind = "sourceOpenFailed"
+        #expect(LocalCopyDamagePolicy.shouldMarkDamaged(corruptHeader))
+    }
+    #endif
 }

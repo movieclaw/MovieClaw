@@ -337,6 +337,17 @@ final class OfflineStore {
         OfflineDisk.queue.async { try? OfflineDisk.write(unit, to: OfflineDisk.unitFile(key, unit.mediaItemId, unit.fileId)) }
     }
 
+    /// 清除损坏标记（本机媒体文件仍在位时允许用户直接恢复重试，不必白删几个 GB 重新下载）
+    @discardableResult
+    func clearDamage(fileId: Int) -> Bool {
+        guard var unit = units[fileId], unit.damaged, let media = mediaURL(unit),
+              let size = (try? media.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0 else { return false }
+        unit.damaged = false
+        unit.damageVerified = nil
+        upsert(unit)
+        return true
+    }
+
     /// 按给定顺序给进行中的单元重新编号 0、1、2…（§5.5）；没列出的接在后面、保持原来的先后。只写编号变了的
     func renumberQueue(_ fileIds: [Int]) {
         for (index, fileId) in OfflineQueue.order(front: fileIds, in: queue).enumerated() {

@@ -1,13 +1,17 @@
 import Foundation
 import Testing
+import AetherCore
 @testable import AetherEngine
 
 /// 换封装通路的 `colr`（引擎补丁 P60）：真跑 HLSVideoEngine，读本机服务吐出的 init.mp4。
 /// 样片是 x265 编的 128×64 小片，色彩标签只在码流 VUI（容器里没写传递函数，现实里常见的形态）：
-/// SDR（未标注 / BT.709）写成 1/13/1，HDR 不能被改成 sRGB。
+/// SDR（未标注 / BT.709）传递函数统一写成 sRGB（13），其中 128×64 未标注标清尺寸按上游 7.71 的标清规则取 BT.601 矩阵（6），
+/// BT.709 标注取 BT.709 矩阵（1）；HDR 不能被改成 sRGB。
 @Suite(.serialized)
 struct LoopbackColrTests {
     private final class BundleToken {}
+
+    init() { AetherPlayback.configureEngine() }
 
     private func initSegment(of fixture: String) async throws -> [UInt8] {
         let bundle = Bundle(for: BundleToken.self)
@@ -40,7 +44,7 @@ struct LoopbackColrTests {
     }
 
     @Test func untaggedSDRGoesOutAsSRGB() async throws {
-        #expect(nclx(try await initSegment(of: "sdr-untagged")) == [1, 13, 1])
+        #expect(nclx(try await initSegment(of: "sdr-untagged")) == [1, 13, 6])
     }
 
     @Test func bt709SDRGoesOutAsSRGB() async throws {
