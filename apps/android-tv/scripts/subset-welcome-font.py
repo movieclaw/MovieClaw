@@ -43,7 +43,8 @@ POSTSCRIPT = "MovieClawWelcomeSerif-Regular"
 if len(sys.argv) != 2:
     sys.exit(__doc__)
 chars = {chr(c) for c in range(0x20, 0x7F)}
-# Include Latin-1 Supplement (German/Spanish diacritics & inverted punctuation: äöüßÄÖÜáéíóúñ¿¡«»·) + typographic punctuation
+# Include Latin-1 Supplement (German/Spanish diacritics & inverted punctuation:
+# äöüßÄÖÜáéíóúñ¿¡«»·) plus typographic punctuation.
 chars.update(chr(c) for c in range(0xA0, 0x100))
 chars.update("—–…“”‘’„")
 for folder, pattern in SOURCES:
