@@ -293,6 +293,61 @@ def test_submit_url_uses_configured_proxy_and_skips_local_dns_only_when_proxied(
     assert seen_proxies == ["http://127.0.0.1:7890"]
 
 
+def test_submit_url_proxy_snapshot_prevents_mid_redirect_toctou(client, monkeypatch) -> None:
+    """回归：单次拉取只读一次代理配置；重定向期间热更新代理不得绕过直连客户端的 DNS SSRF 校验。"""
+    _add_default_downloader(client)
+    apply_egress_config(EgressConfig(proxy_mode=ProxyMode.OFF))
+
+    resolve_calls = 0
+    original_resolve = torrent_submit_service._resolve_direct_proxy_url
+
+    def counting_resolve() -> str | None:
+        nonlocal resolve_calls
+        resolve_calls += 1
+        return original_resolve()
+
+    async def fake_dns(host: str) -> list[str]:
+        if host == "internal.example.com":
+            return ["127.0.0.1"]
+        return ["93.184.216.34"]
+
+    seen_client_proxies: list[str | None] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "public.example.com":
+            # 模拟请求在途时网络设置热更新为 MANUAL 代理：
+            # 已构造的 client 仍是直连，后续跳必须继续沿用首跳快照执行本地 DNS 校验！
+            apply_egress_config(
+                EgressConfig(
+                    proxy_mode=ProxyMode.MANUAL,
+                    proxy_url="http://127.0.0.1:7890",
+                    proxy_services=frozenset({"tmdb"}),
+                )
+            )
+            return httpx.Response(
+                302, headers={"Location": "http://internal.example.com/secret.torrent"}
+            )
+        raise AssertionError("TOCTOU：热更新代理后绕过了直连客户端的重定向 SSRF 校验")
+
+    def fake_build_client(*, proxy_url=None) -> httpx.AsyncClient:
+        seen_client_proxies.append(proxy_url)
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+
+    monkeypatch.setattr(torrent_submit_service, "_resolve_direct_proxy_url", counting_resolve)
+    monkeypatch.setattr(torrent_submit_service, "_resolve_direct_host_ips", fake_dns)
+    monkeypatch.setattr(torrent_submit_service, "_build_direct_http_client", fake_build_client)
+
+    r = client.post(
+        "/api/v1/downloaders/submit-url",
+        json={"url": "https://public.example.com/start.torrent"},
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["message_key"] == "errors.torrent.directPrivateAddress"
+    assert resolve_calls == 1
+    assert seen_client_proxies == [None]
+    assert len(_TrackingDownloader.captured) == 0
+
+
 def test_submit_url_http_torrent_valid_and_redirect(client, monkeypatch) -> None:
     _add_default_downloader(client)
 
@@ -312,7 +367,9 @@ def test_submit_url_http_torrent_valid_and_redirect(client, monkeypatch) -> None
     monkeypatch.setattr(
         torrent_submit_service,
         "_build_direct_http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+        lambda **_kw: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=False
+        ),
     )
 
     r = client.post(
@@ -362,7 +419,9 @@ def test_submit_url_rejects_non_bencode_oversize_and_redirect_loop(client, monke
     monkeypatch.setattr(
         torrent_submit_service,
         "_build_direct_http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+        lambda **_kw: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=False
+        ),
     )
 
     r_html = client.post(
@@ -404,7 +463,9 @@ def test_submit_url_rejects_deeply_nested_bencode_without_recursion_error(
     monkeypatch.setattr(
         torrent_submit_service,
         "_build_direct_http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+        lambda **_kw: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=False
+        ),
     )
 
     r = client.post(
@@ -444,7 +505,9 @@ def test_submit_url_direct_fetch_error_always_non_empty(
     monkeypatch.setattr(
         torrent_submit_service,
         "_build_direct_http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+        lambda **_kw: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=False
+        ),
     )
 
     r = client.post(
@@ -473,7 +536,9 @@ def test_submit_url_direct_fetch_empty_connect_error_uses_cause(client, monkeypa
     monkeypatch.setattr(
         torrent_submit_service,
         "_build_direct_http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+        lambda **_kw: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=False
+        ),
     )
 
     r = client.post(
@@ -509,6 +574,25 @@ def test_submit_url_ssrf_blocks_bad_schemes_ips_ports_and_creds(client, bad_url:
 
 
 @pytest.mark.parametrize(
+    ("malformed_url", "expected_key"),
+    [
+        ("https://[invalid-ipv6/demo.torrent", "errors.torrent.directUrlInvalid"),
+        ("https://example.org:99999/demo.torrent", "errors.torrent.directPortInvalid"),
+        ("https://example.org:abc/demo.torrent", "errors.torrent.directPortInvalid"),
+    ],
+)
+def test_submit_url_rejects_malformed_url_and_invalid_port_as_400(
+    client, malformed_url: str, expected_key: str
+) -> None:
+    """回归：畸形 IPv6 URL 或越界/非数字端口不得抛未捕获 ValueError 返回 500。"""
+    _add_default_downloader(client)
+    r = client.post("/api/v1/downloaders/submit-url", json={"url": malformed_url})
+    assert r.status_code == 400, (malformed_url, r.text)
+    assert r.json()["message_key"] == expected_key
+    assert len(_TrackingDownloader.captured) == 0
+
+
+@pytest.mark.parametrize(
     "private_ip",
     ["127.0.0.1", "192.168.1.10", "10.1.2.3", "169.254.169.254", "::ffff:192.168.2.17"],
 )
@@ -533,7 +617,9 @@ def test_submit_url_ssrf_blocks_private_dns_and_redirect_to_internal(
     monkeypatch.setattr(
         torrent_submit_service,
         "_build_direct_http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+        lambda **_kw: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=False
+        ),
     )
 
     r_direct = client.post(
@@ -622,7 +708,9 @@ def test_submit_url_ssrf_or_bencode_rejection_leaves_no_db_writes(
     monkeypatch.setattr(
         torrent_submit_service,
         "_build_direct_http_client",
-        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False),
+        lambda **_kw: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=False
+        ),
     )
 
     # 覆盖 auto_route 与 library_id + tmdb_id 两条建档路径
