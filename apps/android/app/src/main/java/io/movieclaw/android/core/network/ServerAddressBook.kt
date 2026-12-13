@@ -333,7 +333,7 @@ class ServerAddressBook @Inject constructor(
                 apply(loginUrl, url, kindOf(entries, url), verified = true, alternates = trusted)
                 android.util.Log.i(
                     "McRoutes",
-                    "验证通过 $url（${if (isLan) "内网" else "外网"}），已切换",
+                    "验证通过 $url（${if (isLan) "内网" else "外网"}），已切换", // i18n-ignore: developer log
                 )
             }
         }
@@ -401,8 +401,8 @@ class ServerAddressBook @Inject constructor(
         _selection.value = Selection(cleanOrigin, cleanUrl, kind, fingerprint(), verified)
         android.util.Log.i(
             "McRoutes",
-            "当前入口 $cleanUrl（${if (verified) "已验证" else "预选"}，路线 ${ServerRoutes.route.header}，" +
-                "备选 ${ServerRoutes.alternates.size} 个）",
+            "当前入口 $cleanUrl（${if (verified) "已验证" else "预选"}，路线 ${ServerRoutes.route.header}，" + // i18n-ignore: developer log
+                "备选 ${ServerRoutes.alternates.size} 个）", // i18n-ignore: developer log
         )
     }
 

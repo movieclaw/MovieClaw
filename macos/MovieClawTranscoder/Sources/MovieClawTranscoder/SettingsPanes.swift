@@ -99,12 +99,20 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
     private let statusDetail = NSTextField(labelWithString: "")
     private let nameField = NSTextField()
     private let nameError = PanelText.wrapping("", size: 11, lines: 2, width: contentWidth, color: .systemRed)
+    private let languagePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let autoConnect = NSSwitch()
     private let launchAtLogin = NSSwitch()
     private let loginHint = PanelText.wrapping("", size: 11, lines: 2, width: contentWidth, color: .systemOrange)
 
+    private static let languageOptions: [(title: String, preference: AppLanguagePreference)] = [
+        ("简体中文", .zhHans), // i18n-ignore
+        ("English", .en), // i18n-ignore
+        ("Deutsch", .de), // i18n-ignore
+        ("Español", .es), // i18n-ignore
+    ]
+
     init(settings: SettingsWindowController) {
-        super.init(settings: settings, title: "连接")
+        super.init(settings: settings, title: I18n.tr(.tabConnection))
     }
 
     required init?(coder: NSCoder) {
@@ -121,7 +129,7 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 2
-        let open = NSButton(title: "打开网页", target: self, action: #selector(openWeb))
+        let open = NSButton(title: I18n.tr(.connectionOpenWeb), target: self, action: #selector(openWeb))
         open.bezelStyle = .rounded
         let serverRow = NSStackView(views: [statusDot, texts, SettingsStyle.flexibleSpacer(), open])
         serverRow.orientation = .horizontal
@@ -129,11 +137,26 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
         serverRow.spacing = 10
         serverRow.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 12)
         serverRow.translatesAutoresizingMaskIntoConstraints = false
-        add(SectionView(title: "服务器", rows: [serverRow]))
+        add(SectionView(title: I18n.tr(.connectionServerSection), rows: [serverRow]))
 
         nameField.delegate = self
         nameField.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        nameField.setAccessibilityLabel("名称")
+        nameField.setAccessibilityLabel(I18n.tr(.connectionName))
+
+        let followItem = NSMenuItem(title: I18n.tr(.settingsLanguageFollowSystem), action: nil, keyEquivalent: "")
+        followItem.tag = 0
+        languagePopup.menu?.addItem(followItem)
+        languagePopup.menu?.addItem(.separator())
+        for (index, option) in Self.languageOptions.enumerated() {
+            let item = NSMenuItem(title: option.title, action: nil, keyEquivalent: "")
+            item.tag = index + 1
+            languagePopup.menu?.addItem(item)
+        }
+        languagePopup.target = self
+        languagePopup.action = #selector(languageChanged)
+        let languageHolder = NSStackView(views: [SettingsStyle.flexibleSpacer(), languagePopup])
+        languageHolder.orientation = .horizontal
+
         autoConnect.target = self
         autoConnect.action = #selector(toggleAutoConnect)
         autoConnect.controlSize = .small
@@ -144,16 +167,16 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
         launchAtLogin.controlSize = .small
         let loginHolder = NSStackView(views: [SettingsStyle.flexibleSpacer(), launchAtLogin])
         loginHolder.orientation = .horizontal
-        let machine = SectionView(title: "这台 Mac", rows: [
-            SettingsStyle.row("名称", trailing: nameField),
-            SettingsStyle.row("启动后自动连接", trailing: switchHolder),
-            SettingsStyle.row("开机时自动启动", trailing: loginHolder),
+        let machine = SectionView(title: I18n.tr(.connectionThisMacSection), rows: [
+            SettingsStyle.row(I18n.tr(.connectionName), trailing: nameField),
+            SettingsStyle.row(I18n.tr(.connectionLanguage), trailing: languageHolder),
+            SettingsStyle.row(I18n.tr(.connectionAutoConnect), trailing: switchHolder),
+            SettingsStyle.row(I18n.tr(.connectionLaunchAtLogin), trailing: loginHolder),
         ])
-        machine.note = "名称会显示在网页的设备列表和播放活动里。改名会重新连接一次。"
-            + "开机自启动还会在 App 意外退出后自动把它重新打开。"
+        machine.note = I18n.tr(.connectionMachineNote)
         add(machine, spacingAfter: 6)
         add(nameError)
-        let approve = NSButton(title: "打开「登录项」设置", target: self, action: #selector(openLoginItems))
+        let approve = NSButton(title: I18n.tr(.connectionOpenLoginItems), target: self, action: #selector(openLoginItems))
         approve.bezelStyle = .rounded
         approve.controlSize = .small
         let hintRow = NSStackView(views: [loginHint, SettingsStyle.flexibleSpacer(), approve])
@@ -162,7 +185,7 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
         hintRow.identifier = NSUserInterfaceItemIdentifier("loginHint")
         add(hintRow)
 
-        let reset = NSButton(title: "断开并重新配置…", target: self, action: #selector(reset))
+        let reset = NSButton(title: I18n.tr(.connectionResetButton), target: self, action: #selector(reset))
         reset.isBordered = false
         reset.contentTintColor = .systemRed
         reset.font = .systemFont(ofSize: 12.5)
@@ -181,18 +204,21 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
         guard isViewLoaded else { return }
         let presentation = WorkerStatePresentation.make(state.status?.state, configured: true)
         statusDot.color = presentation.color
-        statusTitle.stringValue = state.status == nil ? "已配对，未连接" : presentation.title
+        statusTitle.stringValue = state.status == nil ? I18n.tr(.connectionPairedNotConnected) : presentation.title
         let host = DisplayText.host(of: state.snapshot.nasURL) ?? "-"
         statusDetail.stringValue = [host, state.connectedSince.map(Self.since)].compactMap { $0 }.joined(separator: " · ")
         // 正在输入时不覆盖
         if nameField.currentEditor() == nil {
             nameField.stringValue = state.snapshot.workerID
         }
+        let selectedTag = Self.languageOptions.firstIndex { $0.preference == state.snapshot.language }
+            .map { $0 + 1 } ?? 0
+        languagePopup.selectItem(withTag: selectedTag)
         autoConnect.state = state.snapshot.autoConnect ? .on : .off
         let login = LoginItem.state
         launchAtLogin.state = login == .enabled || login == .requiresApproval ? .on : .off
         loginHint.stringValue = login == .requiresApproval
-            ? "已加入登录项，但还要在「系统设置 → 通用 → 登录项」里允许它。"
+            ? I18n.tr(.connectionLoginItemApprovalHint)
             : ""
         stack.arrangedSubviews.first { $0.identifier?.rawValue == "loginHint" }?.isHidden = login != .requiresApproval
         nameError.isHidden = nameError.stringValue.isEmpty
@@ -202,9 +228,7 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
     /// 「已连接 2 小时 5 分」「已连接 12 分钟」「刚刚连上」
     private static func since(_ date: Date) -> String {
         let minutes = Int(Date().timeIntervalSince(date) / 60)
-        if minutes < 1 { return "刚刚连上" }
-        if minutes < 60 { return "已连接 \(minutes) 分钟" }
-        return minutes % 60 == 0 ? "已连接 \(minutes / 60) 小时" : "已连接 \(minutes / 60) 小时 \(minutes % 60) 分"
+        return I18n.connectedSinceText(minutes: minutes)
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
@@ -227,6 +251,15 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
         Task { await settings.apply(restartsWorker: true) { $0.workerID = name } }
     }
 
+    @objc private func languageChanged() {
+        let tag = languagePopup.selectedTag()
+        let chosen: AppLanguagePreference = (1...Self.languageOptions.count).contains(tag)
+            ? Self.languageOptions[tag - 1].preference
+            : .auto
+        guard chosen != settings?.state.snapshot.language else { return }
+        settings?.changeLanguage(chosen)
+    }
+
     @objc private func toggleAutoConnect() {
         let on = autoConnect.state == .on
         Task { await settings?.apply(restartsWorker: false) { $0.autoConnect = on } }
@@ -236,7 +269,7 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
         do {
             try LoginItem.setEnabled(launchAtLogin.state == .on)
         } catch {
-            settings?.showError(error.localizedDescription, title: "没能修改开机自启动")
+            settings?.showError(error.localizedDescription, title: I18n.tr(.connectionLaunchAtLoginErrorTitle))
         }
         if let settings {
             render(settings.state)
@@ -264,7 +297,10 @@ final class ConnectionPaneController: PaneController, NSTextFieldDelegate {
 @MainActor
 final class TranscodePaneController: PaneController {
     private let source = NSSegmentedControl(
-        labels: ["Jellyfin-ffmpeg（推荐）", "自定义"], trackingMode: .selectOne, target: nil, action: nil
+        labels: [I18n.tr(.transcodeSourceManaged), I18n.tr(.transcodeSourceCustom)],
+        trackingMode: .selectOne,
+        target: nil,
+        action: nil
     )
     private let ffmpegStatus = FFmpegStatusView(width: contentWidth - SettingsStyle.rowPaddingX * 2)
     private var managedRow = NSView()
@@ -284,7 +320,7 @@ final class TranscodePaneController: PaneController {
     private var probe: Result<WorkerCapabilities, Error>?
 
     init(settings: SettingsWindowController) {
-        super.init(settings: settings, title: "转码")
+        super.init(settings: settings, title: I18n.tr(.tabTranscode))
     }
 
     required init?(coder: NSCoder) {
@@ -294,9 +330,8 @@ final class TranscodePaneController: PaneController {
     override func build() {
         source.target = self
         source.action = #selector(sourceChanged)
-        source.segmentDistribution = .fillEqually
-        source.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        let sourceRow = SettingsStyle.row("来源", trailing: NSStackView(views: [SettingsStyle.flexibleSpacer(), source]))
+        source.segmentDistribution = .fillProportionally
+        let sourceRow = SettingsStyle.row(I18n.tr(.transcodeSourceRow), trailing: NSStackView(views: [SettingsStyle.flexibleSpacer(), source]))
 
         ffmpegStatus.onAction = { [weak self] action in
             self?.settings?.ffmpegAction(action, preferManaged: self?.pendingSource == .managed)
@@ -305,10 +340,10 @@ final class TranscodePaneController: PaneController {
         managedHolder.pin(ffmpegStatus, padding: 12, insetX: SettingsStyle.rowPaddingX)
         managedRow = managedHolder
 
-        let choose = NSButton(title: "选择…", target: self, action: #selector(choosePath))
+        let choose = NSButton(title: I18n.tr(.transcodeChooseButton), target: self, action: #selector(choosePath))
         choose.bezelStyle = .rounded
         pathValue.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        pathRow = SettingsStyle.row("路径", trailing: NSStackView(views: [pathValue, choose]))
+        pathRow = SettingsStyle.row(I18n.tr(.transcodePathRow), trailing: NSStackView(views: [pathValue, choose]))
 
         let ffmpeg = SectionView(title: "ffmpeg", rows: [sourceRow, managedRow, pathRow])
         ffmpegSection = ffmpeg
@@ -317,8 +352,8 @@ final class TranscodePaneController: PaneController {
         codecsColumn.orientation = .vertical
         codecsColumn.alignment = .leading
         codecsColumn.spacing = 0
-        let codecs = SectionView(title: "硬件编码", rows: [codecsColumn])
-        codecs.note = "检测的是当前使用的 ffmpeg，连接时会上报给 movieclaw。"
+        let codecs = SectionView(title: I18n.tr(.transcodeHardwareSection), rows: [codecsColumn])
+        codecs.note = I18n.tr(.transcodeHardwareNote)
         codecsSection = codecs
         add(codecs)
 
@@ -333,8 +368,8 @@ final class TranscodePaneController: PaneController {
         let jobsControl = NSStackView(views: [SettingsStyle.flexibleSpacer(), jobsValue, jobsStepper])
         jobsControl.orientation = .horizontal
         jobsControl.spacing = 6
-        let jobs = SectionView(title: "并发", rows: [SettingsStyle.row("同时转码", trailing: jobsControl)])
-        jobs.note = "上限保存在服务器，与网页同步。降低上限不打断当前任务；连接服务器后可调整。"
+        let jobs = SectionView(title: I18n.tr(.transcodeConcurrencySection), rows: [SettingsStyle.row(I18n.tr(.transcodeMaxJobsRow), trailing: jobsControl)])
+        jobs.note = I18n.tr(.transcodeConcurrencyNote)
         add(jobs)
     }
 
@@ -348,14 +383,14 @@ final class TranscodePaneController: PaneController {
         managedRow.isHidden = shown != .managed
         pathRow.isHidden = shown != .custom
         ffmpegStatus.apply(state.ffmpeg, installedVersion: snapshot.managedFFmpegVersion, waitingForJobs: state.waitingForJobs)
-        pathValue.stringValue = snapshot.ffmpegSource == .custom ? snapshot.ffmpegPath : "未选择"
+        pathValue.stringValue = snapshot.ffmpegSource == .custom ? snapshot.ffmpegPath : I18n.tr(.transcodePathNotSelected)
         pathValue.toolTip = pathValue.stringValue
         ffmpegSection?.refresh()
 
         let limit = state.status?.maxJobs ?? snapshot.maxJobs
         jobsStepper.integerValue = limit
         jobsStepper.isEnabled = [.ready, .busy, .paused, .draining].contains(state.status?.state ?? .stopped)
-        jobsValue.stringValue = "\(limit) 路"
+        jobsValue.stringValue = I18n.transcodeJobsCount(limit)
 
         startProbeIfNeeded(path: snapshot.ffmpegPath)
         renderCodecs()
@@ -391,7 +426,7 @@ final class TranscodePaneController: PaneController {
             spinner.style = .spinning
             spinner.controlSize = .small
             spinner.startAnimation(nil)
-            rows.append(SettingsStyle.rawRow(views: [spinner, SettingsStyle.rowValue("正在检测…")]))
+            rows.append(SettingsStyle.rawRow(views: [spinner, SettingsStyle.rowValue(I18n.tr(.transcodeDetecting))]))
         case let .failure(error):
             let label = PanelText.wrapping(error.localizedDescription, size: 12, lines: 4,
                                            width: SettingsStyle.rowContentWidth, color: .systemRed)
@@ -422,7 +457,7 @@ final class TranscodePaneController: PaneController {
             supported ? "checkmark.circle.fill" : "minus.circle", pointSize: 13, weight: .medium
         ) ?? NSImage())
         icon.contentTintColor = supported ? .systemGreen : .tertiaryLabelColor
-        let value = SettingsStyle.rowValue(supported ? "VideoToolbox 硬件编码" : "不支持")
+        let value = SettingsStyle.rowValue(supported ? I18n.tr(.transcodeCodecSupported) : I18n.tr(.transcodeCodecUnsupported))
         let trailing = NSStackView(views: [SettingsStyle.flexibleSpacer(), value, icon])
         trailing.orientation = .horizontal
         trailing.spacing = 6
@@ -459,7 +494,7 @@ final class TranscodePaneController: PaneController {
     @objc private func choosePath() {
         guard let settings, let window = view.window else { return }
         let panel = NSOpenPanel()
-        panel.message = "选择带 VideoToolbox 的 ffmpeg 可执行文件"
+        panel.message = I18n.tr(.transcodeChoosePanelMessage)
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -473,7 +508,7 @@ final class TranscodePaneController: PaneController {
                     Result { try CapabilityProbe.run(ffmpegPath: path) }
                 }.value
                 if case let .failure(error) = result {
-                    settings.showError(error.localizedDescription, title: "这个 ffmpeg 不能用")
+                    settings.showError(error.localizedDescription, title: I18n.tr(.transcodeInvalidFFmpegTitle))
                     return
                 }
                 if await settings.apply(restartsWorker: true, { $0.ffmpegPath = path }) {
@@ -485,7 +520,7 @@ final class TranscodePaneController: PaneController {
 
     @objc private func jobsChanged() {
         let value = jobsStepper.integerValue
-        jobsValue.stringValue = "\(value) 路"
+        jobsValue.stringValue = I18n.transcodeJobsCount(value)
         settings?.setMaxJobs(value)
     }
 }
@@ -496,11 +531,11 @@ final class TranscodePaneController: PaneController {
 @MainActor
 final class AboutPaneController: PaneController {
     private let versions = NSStackView()
-    private let copyButton = NSButton(title: "复制诊断信息", target: nil, action: nil)
+    private let copyButton = NSButton(title: I18n.tr(.menuCopyDiagnostics), target: nil, action: nil)
     private let ffmpegValue = SettingsStyle.rowValue(mono: true)
 
     init(settings: SettingsWindowController) {
-        super.init(settings: settings, title: "关于")
+        super.init(settings: settings, title: I18n.tr(.tabAbout))
     }
 
     required init?(coder: NSCoder) {
@@ -509,8 +544,8 @@ final class AboutPaneController: PaneController {
 
     override func build() {
         let tile = GlyphTile(side: 64)
-        let name = PanelText.label("MovieClaw 转码器", size: 17, weight: .semibold, color: .labelColor)
-        let tagline = PanelText.label("用这台 Mac 的硬件为 movieclaw 转码", size: 12, color: .secondaryLabelColor)
+        let name = PanelText.label(I18n.tr(.appName), size: 17, weight: .semibold, color: .labelColor)
+        let tagline = PanelText.label(I18n.tr(.aboutTagline), size: 12, color: .secondaryLabelColor)
         let hero = NSStackView(views: [tile, name, tagline])
         hero.orientation = .vertical
         hero.alignment = .centerX
@@ -525,16 +560,16 @@ final class AboutPaneController: PaneController {
             return SettingsStyle.row(title, trailing: trailing)
         }
         let info = SectionView(title: nil, rows: [
-            valueRow("版本", SettingsStyle.rowValue(BuildInfo.version, mono: true)),
+            valueRow(I18n.tr(.aboutVersionRow), SettingsStyle.rowValue(BuildInfo.version, mono: true)),
             valueRow("ffmpeg", ffmpegValue),
-            valueRow("系统", SettingsStyle.rowValue(ProcessInfo.processInfo.operatingSystemVersionString, mono: true)),
+            valueRow(I18n.tr(.aboutSystemRow), SettingsStyle.rowValue(I18n.systemVersionString(), mono: true)),
         ])
         add(info)
 
-        let log = NSButton(title: "打开日志", target: self, action: #selector(openLog))
+        let log = NSButton(title: I18n.tr(.menuOpenLog), target: self, action: #selector(openLog))
         copyButton.target = self
         copyButton.action = #selector(copyDiagnostics)
-        let devices = NSButton(title: "在网页中管理设备", target: self, action: #selector(openDevices))
+        let devices = NSButton(title: I18n.tr(.aboutManageDevicesButton), target: self, action: #selector(openDevices))
         for button in [log, copyButton, devices] {
             button.bezelStyle = .rounded
         }
@@ -543,8 +578,7 @@ final class AboutPaneController: PaneController {
         buttons.spacing = 8
         add(buttons, spacingAfter: 8)
         add(SettingsStyle.footnote(
-            "连接密钥保存在这台 Mac 的钥匙串里，任何界面都不会显示。要停用这台 Mac，在网页「设置 → 设备」里吊销即可。"
-                + "诊断信息已脱敏，可以直接贴到 issue 里。",
+            I18n.tr(.aboutFootnote),
             width: Self.contentWidth
         ))
     }
@@ -564,10 +598,10 @@ final class AboutPaneController: PaneController {
 
     @objc private func copyDiagnostics() {
         settings?.onCopyDiagnostics?()
-        copyButton.title = "已复制"
+        copyButton.title = I18n.tr(.commonCopied)
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            self?.copyButton.title = "复制诊断信息"
+            self?.copyButton.title = I18n.tr(.menuCopyDiagnostics)
         }
     }
 

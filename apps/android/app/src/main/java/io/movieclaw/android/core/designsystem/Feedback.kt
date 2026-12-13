@@ -1,6 +1,7 @@
 package io.movieclaw.android.core.designsystem
 
 import io.movieclaw.android.core.AppScopes
+import io.movieclaw.android.i18n.MobileStrings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -181,5 +182,5 @@ private fun ToastRow(toast: FeedbackBus.Toast, onDismiss: () -> Unit) {
 
 /** 全局反馈总线在 Compose 里的入口(根布局提供) */
 val LocalFeedback = androidx.compose.runtime.staticCompositionLocalOf<FeedbackBus> {
-    error("FeedbackBus 未提供:应在根布局用 LocalFeedback 注入")
+    error(MobileStrings.coreFeedbackNotProvided())
 }

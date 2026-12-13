@@ -60,6 +60,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,30 +85,44 @@ private data class KindSortOption(val sort: String, val label: String)
 /** 其他视频没有评分与上映时间（列出来只会排出一面按 id 的墙，按类型裁掉） */
 private fun sortOptionsFor(kind: String): List<KindSortOption> = listOf(
     // 默认档就是「最近添加」：从首页那一行点进来，顺序不该变
-    KindSortOption("added_at", "最近添加"),
-    KindSortOption("title", "按标题"),
+    KindSortOption("added_at", MobileStrings.libSortRecentlyAdded()),
+    KindSortOption("title", MobileStrings.libSortByTitle()),
 ) + if (kind == "video") {
     listOf(
-        KindSortOption("runtime", "按片长"),
-        KindSortOption("size", "按体积"),
-        KindSortOption("last_played", "最近观看"),
+        KindSortOption("runtime", MobileStrings.libSortByRuntime()),
+        KindSortOption("size", MobileStrings.libSortBySize()),
+        KindSortOption("last_played", MobileStrings.libSortRecentlyWatched()),
     )
 } else {
     listOf(
-        KindSortOption("release_date", "按上映时间"),
-        KindSortOption("rating", "按评分"),
-        KindSortOption("runtime", "按片长"),
-        KindSortOption("size", "按体积"),
-        KindSortOption("last_played", "最近观看"),
+        KindSortOption("release_date", MobileStrings.libSortByReleaseDate()),
+        KindSortOption("rating", MobileStrings.libSortByRating()),
+        KindSortOption("runtime", MobileStrings.libSortByRuntime()),
+        KindSortOption("size", MobileStrings.libSortBySize()),
+        KindSortOption("last_played", MobileStrings.libSortRecentlyWatched()),
     )
 }
 
 /** 「全部电影」这类行的名字（网页 `MEDIA_KIND_LABELS` 同口径） */
 internal fun mediaKindLabel(kind: String): String = when (kind) {
-    "movie" -> "电影"
-    "tv" -> "剧集"
-    "video" -> "其他视频"
-    else -> "作品"
+    "movie" -> MobileStrings.libMediaKindMovie()
+    "tv" -> MobileStrings.libMediaKindTv()
+    "video" -> MobileStrings.libMediaKindOtherVideo()
+    else -> MobileStrings.libMediaKindTitles()
+}
+
+private fun allKindTitle(kind: String): String = when (kind) {
+    "movie" -> MobileStrings.libKindWallAllMovies()
+    "tv" -> MobileStrings.libKindWallAllTv()
+    "video" -> MobileStrings.libKindWallAllVideos()
+    else -> MobileStrings.libKindWallAllTitles()
+}
+
+private fun genreKindSummary(kind: String, total: Int, libraryCount: Int): String = when (kind) {
+    "movie" -> MobileStrings.libKindWallGenreMovieSummary(total, libraryCount)
+    "tv" -> MobileStrings.libKindWallGenreTvSummary(total, libraryCount)
+    "video" -> MobileStrings.libKindWallGenreVideoSummary(total, libraryCount)
+    else -> MobileStrings.libKindWallGenreTitleSummary(total, libraryCount)
 }
 
 @HiltViewModel
@@ -149,7 +164,7 @@ class KindWallViewModel @Inject constructor(
         requestJob?.cancel()
         requestJob = viewModelScope.launch {
             val origin = origin
-            if (origin == null) { _ui.update { it.copy(loading = false, error = "尚未连接服务器") }; return@launch }
+            if (origin == null) { _ui.update { it.copy(loading = false, error = MobileStrings.libCommonServerNotConnected()) }; return@launch }
             _ui.update { it.copy(loading = true, error = null) }
             try {
                 val api = apiFactory.forOrigin(origin)
@@ -218,7 +233,12 @@ class KindWallViewModel @Inject constructor(
 }
 
 /** 类型墙观看条件（值 → 文案）；"" = 全部 */
-private val KIND_WALL_WATCH_OPTIONS = listOf("" to "全部", "unwatched" to "未看", "unfinished" to "未看完")
+private val KIND_WALL_WATCH_OPTIONS: List<Pair<String, String>>
+    get() = listOf(
+        "" to MobileStrings.libCommonAll(),
+        "unwatched" to MobileStrings.libCommonUnwatched(),
+        "unfinished" to MobileStrings.libCommonUnfinished(),
+    )
 
 @Composable
 fun KindWallScreen(
@@ -231,7 +251,7 @@ fun KindWallScreen(
     // 带类型（首页色块点进来）：标题是类型名——与 Web/iOS 同一张表按 id 反查，查不到用「类型 N」兜底；
     // 不带类型：「全部电影 / 全部剧集」。标题**只在顶栏写一遍**（与 iOS 同版式；
     // 此前页头大标题与顶栏各写一遍，看起来就是标题重复）
-    val label = vm.genre?.toIntOrNull()?.let { GenreLabels.nameOf(it) } ?: "全部${mediaKindLabel(vm.kind)}"
+    val label = vm.genre?.toIntOrNull()?.let { GenreLabels.nameOf(it) } ?: allKindTitle(vm.kind)
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
 
     androidx.compose.runtime.LaunchedEffect(gridState, state.items.size) {
@@ -258,9 +278,9 @@ fun KindWallScreen(
                 if (state.total > 0) {
                     Text(
                         if (vm.genre == null) {
-                            "${state.total} 部作品 · 来自 ${state.libraryCount} 个库，同一部片只算一次"
+                            MobileStrings.libKindWallSummaryDedup(state.total, state.libraryCount)
                         } else {
-                            "${state.total} 部${mediaKindLabel(vm.kind)} · 来自 ${state.libraryCount} 个库"
+                            genreKindSummary(vm.kind, state.total, state.libraryCount)
                         },
                         style = McType.body,
                         color = TextMuted,
@@ -315,13 +335,18 @@ fun KindWallScreen(
                 state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val watchLabel = KIND_WALL_WATCH_OPTIONS.firstOrNull { it.first == state.watch }?.second
                     if (watchLabel == null) {
-                        Text("这个类型下还没有作品", style = McType.body, color = TextFaint)
+                        Text(MobileStrings.libKindWallEmptyKind(), style = McType.body, color = TextFaint)
                     } else {
                         // 观看条件把墙筛空了：说清是筛选造成的，并给一键清除
+                        val emptyWatchTitle = when (state.watch) {
+                            "unwatched" -> MobileStrings.libKindWallEmptyUnwatched()
+                            "unfinished" -> MobileStrings.libKindWallEmptyUnfinished()
+                            else -> MobileStrings.libKindWallEmptyByWatch(watchLabel)
+                        }
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("没有${watchLabel}的作品", style = McType.body, color = TextPrimary)
-                            Text("当前观看筛选下没有作品，清除筛选即可查看全部。", style = McType.caption, color = TextFaint)
-                            TextButton(onClick = { vm.setWatch(null) }) { Text("清除观看筛选", style = McType.caption, color = Accent) }
+                            Text(emptyWatchTitle, style = McType.body, color = TextPrimary)
+                            Text(MobileStrings.libKindWallEmptyWatchHint(), style = McType.caption, color = TextFaint)
+                            TextButton(onClick = { vm.setWatch(null) }) { Text(MobileStrings.libKindWallClearWatchFilter(), style = McType.caption, color = Accent) }
                         }
                     }
                 }

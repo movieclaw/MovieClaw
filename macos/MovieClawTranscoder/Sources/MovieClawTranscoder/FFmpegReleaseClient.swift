@@ -49,17 +49,17 @@ struct FFmpegReleaseClient: Sendable {
               Self.isAllowedHost(httpResponse.url?.host, expected: "api.github.com")
         else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            throw FFmpegReleaseError.message("无法读取 Jellyfin 官方版本信息（HTTP \(status)）")
+            throw FFmpegReleaseError.message(I18n.ffmpegReleaseHTTPFailed(status))
         }
 
         let release: GitHubReleaseResponse
         do {
             release = try JSONDecoder().decode(GitHubReleaseResponse.self, from: data)
         } catch {
-            throw FFmpegReleaseError.message("Jellyfin 官方版本信息格式无法识别")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegReleaseInvalidFormat))
         }
         guard !release.draft, !release.prerelease, !release.tagName.isEmpty else {
-            throw FFmpegReleaseError.message("Jellyfin 官方最新版本不可用")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegReleaseUnavailable))
         }
 
         let candidates = release.assets.filter { asset in
@@ -69,18 +69,18 @@ struct FFmpegReleaseClient: Sendable {
                 && name.hasSuffix(".tar.xz")
         }
         guard candidates.count == 1, let asset = candidates.first else {
-            throw FFmpegReleaseError.message("官方版本中没有唯一的 macOS arm64 Jellyfin-ffmpeg 资产")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegReleaseMissingArm64Asset))
         }
         guard asset.size > 0, asset.size <= Self.maxAssetSize else {
-            throw FFmpegReleaseError.message("官方 Jellyfin-ffmpeg 下载包大小不在安全范围内")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegReleaseUnsafeAssetSize))
         }
         guard let digest = normalizedDigest(asset.digest) else {
-            throw FFmpegReleaseError.message("官方 Jellyfin-ffmpeg 缺少可验证的 SHA-256 摘要，已拒绝安装")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegReleaseMissingDigest))
         }
         guard let downloadURL = URL(string: asset.browserDownloadURL),
               validateDownloadURL(downloadURL, assetName: asset.name)
         else {
-            throw FFmpegReleaseError.message("官方 Jellyfin-ffmpeg 下载地址无效")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegReleaseInvalidDownloadURL))
         }
 
         return FFmpegRelease(
@@ -208,7 +208,7 @@ final class FFmpegDownloadDelegate: NSObject, URLSessionDownloadDelegate, URLSes
             try fileManager.moveItem(at: location, to: destination)
             finish(.success(destination))
         } catch {
-            finish(.failure(FFmpegReleaseError.message("保存 Jellyfin-ffmpeg 下载包失败：\(error.localizedDescription)")))
+            finish(.failure(FFmpegReleaseError.message(I18n.ffmpegSaveDownloadFailed(error.localizedDescription))))
         }
     }
 
@@ -231,7 +231,7 @@ final class FFmpegDownloadDelegate: NSObject, URLSessionDownloadDelegate, URLSes
               FFmpegReleaseClient.isAllowedHost(url.host)
         else {
             completionHandler(nil)
-            finish(.failure(FFmpegReleaseError.message("下载地址跳转到了不受信任的主机")))
+            finish(.failure(FFmpegReleaseError.message(I18n.tr(.ffmpegReleaseUntrustedRedirect))))
             return
         }
         completionHandler(request)

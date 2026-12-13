@@ -155,6 +155,8 @@ export function WelcomeScreen({
  */
 function WelcomeMasthead({ compact }: { compact: boolean }) {
   const t = useTranslations("auth");
+  const locale = useLocale();
+  const isZh = locale === "zh-Hans";
   return (
     <header
       className="flex origin-top flex-col items-center gap-3.5 [text-shadow:0_0_16px_rgba(0,0,0,0.35)] transition-transform duration-600 ease-out"
@@ -168,7 +170,11 @@ function WelcomeMasthead({ compact }: { compact: boolean }) {
       </h1>
       <span aria-hidden="true" className="welcome-reveal--rule block h-px bg-white/50" />
       <p
-        className="welcome-reveal welcome-reveal--tagline pl-[8px] text-[13px] tracking-[8px] md:text-[14px] text-[var(--text-muted)]"
+        className={
+          isZh
+            ? "welcome-reveal welcome-reveal--tagline pl-[8px] text-[13px] tracking-[8px] md:text-[14px] text-[var(--text-muted)]"
+            : "welcome-reveal welcome-reveal--tagline text-center text-[12px] tracking-[0.22em] md:text-[13px] text-[var(--text-muted)]"
+        }
         style={{ fontFamily: WELCOME_SERIF }}
       >
         {t("welcome.tagline")}

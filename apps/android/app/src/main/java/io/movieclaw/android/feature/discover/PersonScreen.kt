@@ -75,6 +75,7 @@ import javax.inject.Inject
 import io.movieclaw.android.core.designsystem.CardMetrics
 import io.movieclaw.android.core.designsystem.mcGridCells
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 @Composable
 internal fun TitleCell(t: DiscTitle, origin: String?, onClick: () -> Unit) {
@@ -129,7 +130,7 @@ class PersonViewModel @Inject constructor(
 
     fun load() {
         viewModelScope.launch {
-            val origin = origin ?: run { _ui.update { it.copy(loading = false, error = "尚未连接服务器") }; return@launch }
+            val origin = origin ?: run { _ui.update { it.copy(loading = false, error = MobileStrings.exploreDiscoverNotConnected()) }; return@launch }
             try {
                 val raw = apiFactory.forOrigin(origin).discoveredPerson(personId).dataOrThrow().jsonObject
                 _ui.update {
@@ -155,7 +156,7 @@ fun PersonScreen(
 ) {
     val state by vm.ui.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().background(Bg)) {
-        io.movieclaw.android.feature.library.SubTopBar(state.name.ifBlank { "影人" }, onBack)
+        io.movieclaw.android.feature.library.SubTopBar(state.name.ifBlank { MobileStrings.exploreDiscoverPersonFallback() }, onBack)
         if (state.loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = TextMuted) }
         } else {
@@ -166,9 +167,9 @@ fun PersonScreen(
                 ) { RemoteImage(state.avatarUrl, vm.origin, Modifier.fillMaxSize(), contentDescription = state.name) }
                 Spacer(Modifier.width(14.dp))
                 Column {
-                    Text("TMDB 影人", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.5.sp, color = Color(0xFF9FB0C9))
+                    Text(MobileStrings.exploreDiscoverTmdbPerson(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.5.sp, color = Color(0xFF9FB0C9))
                     Text(state.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary, modifier = Modifier.padding(top = 4.dp))
-                    Text("共 ${state.titles.size} 部影视作品", fontSize = 13.sp, color = TextMuted, modifier = Modifier.padding(top = 6.dp))
+                    Text(MobileStrings.exploreDiscoverPersonCreditsCount(state.titles.size), fontSize = 13.sp, color = TextMuted, modifier = Modifier.padding(top = 6.dp))
                 }
             }
             LazyVerticalGrid(

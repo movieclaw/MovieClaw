@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.hardware.display.DisplayManager
@@ -11,11 +12,16 @@ import io.movieclaw.core.playback.FrameRateMatch
 import io.movieclaw.core.playback.LabFaults
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import io.movieclaw.androidtv.i18n.TvLocale
 import io.movieclaw.androidtv.system.DeepLink
 import io.movieclaw.androidtv.ui.AppRoot
 import io.movieclaw.androidtv.ui.LaunchArgs
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(TvLocale.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val args = LaunchArgs.from(intent)
@@ -28,7 +34,7 @@ class MainActivity : ComponentActivity() {
             }
             val list = io.movieclaw.core.playback.DecoderDenylist(prefs, graph.identity.appVersion)
             val parts = spec.split(":", limit = 2)
-            if (spec == "clear") list.clear() else if (parts.size == 2) list.deny(parts[0], parts[1], "实验台")
+            if (spec == "clear") list.clear() else if (parts.size == 2) list.deny(parts[0], parts[1], "实验台") // i18n-ignore
         }
         labFaults(intent)
         DeepLink.from(intent)?.let { graph.deepLinks.value = it }
@@ -68,7 +74,7 @@ class MainActivity : ComponentActivity() {
         }
         EngineLog.add(
             "display",
-            "帧率匹配 片源 ${fps ?: "?"}fps 设置 $preference 当前 ${modeOf(current)}" + (target?.let { " → 切到 $it" } ?: " → 不切"),
+            "帧率匹配 片源 ${fps ?: "?"}fps 设置 $preference 当前 ${modeOf(current)}" + (target?.let { " → 切到 $it" } ?: " → 不切"), // i18n-ignore
         )
         if (target != null) window.attributes = window.attributes.also { it.preferredDisplayModeId = target.id }
     }

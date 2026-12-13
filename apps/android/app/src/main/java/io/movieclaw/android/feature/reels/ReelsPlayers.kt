@@ -34,6 +34,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.movieclaw.android.core.network.ServerRoutes
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 一条片段怎么放：直出与转码两条路统一成同一个形状。
@@ -147,7 +148,7 @@ class ReelsPlayers(
     private var standbyJob: Job? = null
     private var pingJob: Job? = null
 
-    /** 预取任务：键 = "条目id#full|light"（同 iOS） */
+    /** 预取任务：键 = "条目id#full|light"（同 iOS） <!-- i18n-ignore --> */
     private val prefetchJobs = mutableMapOf<String, Job>()
 
     private var qualityCap: Int = ReelsQuality.AUTO
@@ -237,7 +238,7 @@ class ReelsPlayers(
             settleJob = scope.launch {
                 // 失败原因分开报：光盘类开不出会话要说清（"缺少取流地址"会把光盘说错）
                 val source = openSource(item) ?: run {
-                    failMessage = openFailureReason ?: "这一条缺少取流地址"
+                    failMessage = openFailureReason ?: MobileStrings.libReelsMissingStream()
                     onEvent(
                         item, "fail", null, null, null,
                         if (openFailureReason != null) "disc_unsupported" else "no_stream_url",
@@ -266,8 +267,8 @@ class ReelsPlayers(
                 attach(clip, impressionAt)
                 android.util.Log.i(
                     "McReels",
-                    "起播 ${item.title.name}：${if (source.sessionId == null) "直出" else "转码"} " +
-                        "起=${source.playerStartMs}ms 停=${source.playerEndMs}ms " +
+                    "起播 ${item.title.name}：${if (source.sessionId == null) "直出" else "转码"} " + // i18n-ignore: developer log
+                        "起=${source.playerStartMs}ms 停=${source.playerEndMs}ms " + // i18n-ignore: developer log
                         "url=${source.url.substringBefore('?').take(90)}",
                 )
                 // 冷起播补两段：和引擎的打开、探测并行（iOS `boostColdStart`）
@@ -329,7 +330,7 @@ class ReelsPlayers(
             if (raw.isNullOrEmpty()) {
                 closeSession(view.sessionId, api)
                 if (disc) {
-                    openFailureReason = view.decision.reason.ifEmpty { "这张光盘没法播放" }
+                    openFailureReason = view.decision.reason.ifEmpty { MobileStrings.libReelsDiscCannotPlay() }
                     return@runCatching null
                 }
                 return@runCatching directSource(item, origin)
@@ -349,12 +350,12 @@ class ReelsPlayers(
                 if (direct || fileTimeline) item.segment.endMs else (item.segment.endMs - item.segment.startMs)
             android.util.Log.i(
                 "McReels",
-                "会话 ${item.title.name}：时间轴=${view.timeline} 服务端起点=${view.startMs}ms " +
-                    "起=${engineStartMs}ms 停=${engineEndMs}ms 会话=${view.sessionId ?: "直出"} " +
-                    "硬件=${view.hwBackend ?: "软转"} 源=${view.source?.resolution ?: "?"}·" +
+                "会话 ${item.title.name}：时间轴=${view.timeline} 服务端起点=${view.startMs}ms " + // i18n-ignore: developer log
+                    "起=${engineStartMs}ms 停=${engineEndMs}ms 会话=${view.sessionId ?: "直出"} " + // i18n-ignore: developer log
+                    "硬件=${view.hwBackend ?: "软转"} 源=${view.source?.resolution ?: "?"}·" + // i18n-ignore: developer log
                     "${view.source?.videoCodec ?: "?"}" +
                     (view.source?.hdr?.takeIf { it.isNotBlank() }?.let { "·$it" } ?: "") +
-                    "·" + (view.source?.bitRate?.let { "${it / 1000}kbps" } ?: "码率?"),
+                    "·" + (view.source?.bitRate?.let { "${it / 1000}kbps" } ?: "码率?"), // i18n-ignore: developer log
             )
             ReelSource(
                 url = url,
@@ -370,7 +371,7 @@ class ReelsPlayers(
         }.getOrElse { error ->
             if (error is CancellationException) throw error
             if (disc) {
-                openFailureReason = "光盘片源开不出播放会话：${error.message ?: "未知原因"}"
+                openFailureReason = MobileStrings.libReelsDiscSessionFailed(error.message ?: MobileStrings.libReelsUnknownReason())
                 return null
             }
             directSource(item, origin)
@@ -403,7 +404,7 @@ class ReelsPlayers(
         val span = (item.segment.endMs - item.segment.startMs).coerceAtLeast(1L)
         android.util.Log.i(
             "McReels",
-            "预切片段 ${item.title.name}：${url.substringBefore('?')} 起始=${item.segment.startMs}ms 时长=${span}ms",
+            "预切片段 ${item.title.name}：${url.substringBefore('?')} 起始=${item.segment.startMs}ms 时长=${span}ms", // i18n-ignore: developer log
         )
         return ReelSource(
             url = url,
@@ -503,7 +504,7 @@ class ReelsPlayers(
         )
         android.util.Log.i(
             "McReels",
-            "出画 ${clip.item.title.name}：等 ${clip.startedAtMs - impressionAt}ms",
+            "出画 ${clip.item.title.name}：等 ${clip.startedAtMs - impressionAt}ms", // i18n-ignore: developer log
         )
         val index = pendingItems.indexOfFirst { it.id == clip.item.id }
         if (index >= 0) afterFirstFrame(clip.item, index, pendingItems)

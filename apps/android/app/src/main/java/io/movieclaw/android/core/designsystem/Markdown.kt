@@ -3,6 +3,7 @@ package io.movieclaw.android.core.designsystem
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import io.movieclaw.android.i18n.MobileStrings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -285,7 +286,7 @@ private fun CodeBlock(language: String?, code: String, baseSize: TextUnit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                language ?: "代码",
+                language ?: MobileStrings.coreMarkdownCode(),
                 style = McType.caption2,
                 color = TextFaint,
                 modifier = Modifier.weight(1f),

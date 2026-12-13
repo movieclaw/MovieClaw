@@ -64,6 +64,7 @@ import io.movieclaw.android.core.designsystem.mcGridCells
 import io.movieclaw.android.core.designsystem.mcCards
 import io.movieclaw.android.core.designsystem.formSheetScroll
 import io.movieclaw.android.core.designsystem.formSheetContent
+import io.movieclaw.android.i18n.MobileStrings
 
 /*
  * 长剧集分段的界面件（docs/design/long-season-episode-ranges.md §4，手机版）：
@@ -127,7 +128,7 @@ internal fun EpisodeRangeChips(
                             .size(6.dp)
                             .clip(CircleShape)
                             .background(AnchorOrange)
-                            .semantics { contentDescription = "接着看在这一段" },
+                            .semantics { contentDescription = MobileStrings.detailRangeResumeHere() },
                     )
                 }
             }
@@ -161,7 +162,7 @@ internal fun RangeEdgeCard(label: String, range: EpisodeRanges.Range, tag: Strin
 @Composable
 internal fun ResumeTag(modifier: Modifier = Modifier) {
     Text(
-        "接着看",
+        MobileStrings.detailResumeTag(),
         fontSize = 10.sp,
         fontWeight = FontWeight.Bold,
         color = Color.Black,
@@ -211,16 +212,16 @@ internal fun AllEpisodesSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = mcCards.pagePadding),
             ) {
-                Text("全部分集", style = McType.headline, color = TextPrimary)
+                Text(MobileStrings.detailAllEpisodes(), style = McType.headline, color = TextPrimary)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "在库 ${episodes.count { it.owned }} / ${episodes.size}",
+                    MobileStrings.detailInLibraryRatio(episodes.count { it.owned }, episodes.size),
                     style = McType.micro,
                     color = TextFaint,
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "完成",
+                    MobileStrings.detailDone(),
                     style = McType.sub,
                     color = TextMuted,
                     modifier = Modifier
@@ -285,7 +286,7 @@ private fun EpisodeCell(episode: EpisodeView, anchor: Boolean, selected: Boolean
             .testTag("ep-cell-${episode.episodeNumber}")
             .semantics {
                 this.selected = selected
-                if (anchor) contentDescription = "接着看"
+                if (anchor) contentDescription = MobileStrings.detailResumeTag()
             }
             .height(46.dp)
             .clip(shape)

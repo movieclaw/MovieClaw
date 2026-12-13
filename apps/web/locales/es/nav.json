@@ -1,0 +1,72 @@
+{
+  "main": {
+    "new": "Nueva sesión",
+    "library": "Biblioteca",
+    "subscriptions": "Mis suscripciones",
+    "activity": "Actividad",
+    "discover": "Descubrir"
+  },
+  "actions": {
+    "home": "Ir al inicio",
+    "expandSidebar": "Expandir barra lateral",
+    "collapseSidebar": "Contraer barra lateral",
+    "back": "Volver",
+    "library": "Ir a la biblioteca",
+    "workspace": "Volver al panel",
+    "backFallback": "Volver atrás; ir a {page} si no hay historial"
+  },
+  "sessions": {
+    "renameTitle": "Renombrar sesión",
+    "renameFailed": "No se pudo renombrar la sesión: {reason}",
+    "forkFailed": "No se pudo continuar en una nueva sesión: {reason}",
+    "idCopied": "ID de sesión copiado",
+    "copyFailed": "No se pudo copiar: {reason}",
+    "deleteTitle": "¿Eliminar permanentemente la sesión «{title}»?",
+    "deleteDescription": "También se eliminará la conversación completa del servidor. Esta acción no se puede deshacer.",
+    "deleteConfirm": "Eliminar permanentemente",
+    "deleteFailed": "No se pudo eliminar la sesión: {reason}",
+    "recent": "Sesiones recientes",
+    "empty": "Aún no hay sesiones. Empieza con «Nueva sesión».",
+    "loading": "Cargando…",
+    "updated": "Actualizado {time}",
+    "pluginOwner": "Iniciada por el plugin {plugin}",
+    "plugin": "Plugin",
+    "actions": "Acciones de la sesión",
+    "continue": "Continuar en una nueva sesión",
+    "copyId": "Copiar ID de sesión",
+    "rename": "Renombrar",
+    "delete": "Eliminar sesión"
+  },
+  "tabs": {
+    "subscriptions": "Suscripciones",
+    "my": "Yo",
+    "primary": "Navegación principal",
+    "expand": "Expandir barra de pestañas"
+  },
+  "badges": {
+    "watching": "Hay alguien viendo",
+    "update": "Actualización disponible",
+    "attention": "{count, plural, one {# elemento requiere atención} other {# elementos requieren atención}}",
+    "active": "{count, plural, one {# tarea en curso} other {# tareas en curso}}",
+    "noActive": "No hay tareas en curso",
+    "activityHint": "Actividad ({hint})"
+  },
+  "cinema": {
+    "browse": "Explorar",
+    "sessions": "Conversaciones con IA",
+    "emptySessions": "Aún no hay conversaciones. Empieza con «Nueva tarea».",
+    "myEntries": "Mis accesos directos",
+    "pluginPages": "Páginas de plugins",
+    "accountActions": "Acciones de la cuenta",
+    "back": "Volver atrás",
+    "newTask": "Nueva tarea",
+    "accountMenu": "Menú de la cuenta"
+  },
+  "more": {
+    "quickAccess": "Acceso rápido",
+    "account": "Cuenta",
+    "noSessions": "Aún no hay sesiones. Selecciona «Nueva sesión» arriba para empezar.",
+    "loadingMore": "Cargando más sesiones…",
+    "profileAria": "{name}, ver y editar perfil"
+  }
+}

@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.alpha
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /** 简单加载态包装:Loading / Ready / Failed(对齐 iOS Loadable<Value>) */
 sealed interface Loadable<out T> {
@@ -100,11 +101,11 @@ fun ErrorPane(message: String, onRetry: () -> Unit, modifier: Modifier = Modifie
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("加载失败", style = McType.bodySemibold)
+        Text(MobileStrings.coreUiLoadFailed(), style = McType.bodySemibold)
         Spacer(Modifier.height(6.dp))
         Text(message, style = McType.caption, color = TextMuted, lineHeight = 20.sp)
         Spacer(Modifier.height(14.dp))
-        TextButton(onClick = onRetry) { Text("重试", style = McType.subSemibold, color = Accent) }
+        TextButton(onClick = onRetry) { Text(MobileStrings.coreUiRetry(), style = McType.subSemibold, color = Accent) }
     }
 }
 
@@ -230,9 +231,16 @@ fun PosterPlaceholder(seed: String, modifier: Modifier = Modifier) {
 }
 
 /** 保留类型（网页端海报卡没有缎带，仅为旧调用兼容） */
-enum class PosterRibbon(val label: String) {
-    OWNED("已入库"),
-    SUBSCRIBED("已订阅"),
+enum class PosterRibbon {
+    OWNED,
+    SUBSCRIBED,
+    ;
+
+    val label: String
+        get() = when (this) {
+            OWNED -> MobileStrings.coreUiRibbonOwned()
+            SUBSCRIBED -> MobileStrings.coreUiRibbonSubscribed()
+        }
 }
 
 /**
@@ -435,7 +443,7 @@ fun McRow(content: LazyListScope.() -> Unit) {
  *   （轨白 25%、已播段 accent2 实心），中央一枚 40 空心播放钮；
  *   图下三到四行：标题 / 分集（`S1E3 · 集名`，电影是年份）/ 为什么在这儿（「3 天前看到 37%」）/「还有 N 集」。
  *
- * 之前那版没有进度条、剧集也只显示年份——用户反馈"没有进度条，没有集数"。
+ * 之前那版没有进度条、剧集也只显示年份——用户反馈「没有进度条，没有集数」。
  */
 @Composable
 fun ContinueWatchingCard(
@@ -482,7 +490,7 @@ fun ContinueWatchingCard(
                 ) {
                     androidx.compose.material3.Icon(
                         Icons.Rounded.Close,
-                        contentDescription = "从接下来继续中隐藏",
+                        contentDescription = MobileStrings.coreUiHideFromUpNext(),
                         tint = Color.White,
                         modifier = Modifier.size(14.dp),
                     )
@@ -548,7 +556,7 @@ fun ContinueWatchingCard(
             Text(stateLabel, style = McType.caption, color = TextFaint, maxLines = 1)
         }
         if (remainingEpisodes != null && remainingEpisodes > 0) {
-            Text("还有 $remainingEpisodes 集", style = McType.caption, color = TextFaint, maxLines = 1)
+            Text(MobileStrings.coreUiRemainingEpisodes(remainingEpisodes), style = McType.caption, color = TextFaint, maxLines = 1)
         }
     }
 }
@@ -891,7 +899,11 @@ fun LibraryItemCard(
             ) {
                 val episodeLine = item.seasons.takeIf { it.isNotEmpty() }?.let { seasons ->
                     val season = seasons.first()
-                    if (item.episodeCount != null) "第 $season 季 · 全 ${item.episodeCount} 集" else "第 $season 季"
+                    if (item.episodeCount != null) {
+                        MobileStrings.coreUiSeasonEpisodeTotal(season, item.episodeCount)
+                    } else {
+                        MobileStrings.coreUiSeasonOnly(season)
+                    }
                 }
                 if (episodeLine != null) {
                     Text(episodeLine, style = McType.captionSemibold, color = Accent2, maxLines = 1)

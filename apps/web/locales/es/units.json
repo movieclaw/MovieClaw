@@ -1,0 +1,9 @@
+{
+  "duration": {
+    "seconds": "{count, plural, one {# segundo} other {# segundos}}",
+    "minutes": "{count, plural, one {# minuto} other {# minutos}}",
+    "hours": "{count, plural, one {# hora} other {# horas}}",
+    "fractionalHours": "{count, number, oneDecimal} horas",
+    "hoursMinutes": "{hours} h {minutes} min"
+  }
+}

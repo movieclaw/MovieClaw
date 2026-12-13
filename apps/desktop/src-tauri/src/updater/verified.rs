@@ -82,10 +82,10 @@ impl Drop for Cleanup {
 fn register_download(id: &str, cancellation: &CancellationToken) -> Result<(), String> {
     let mut pending = PENDING.lock().unwrap();
     if SHUTTING_DOWN.load(Ordering::SeqCst) {
-        return Err(error("UPDATE_SHUTDOWN", "程序正在退出，不能开始更新下载"));
+        return Err(error("UPDATE_SHUTDOWN", crate::i18n::tr("verified.shutting_down")));
     }
     if !pending.is_empty() {
-        return Err(error("UPDATE_BUSY", "已有更新正在下载"));
+        return Err(error("UPDATE_BUSY", crate::i18n::tr("verified.already_downloading")));
     }
     pending.insert(id.to_owned(), cancellation.clone());
     Ok(())
@@ -128,7 +128,7 @@ pub(super) fn valid_tag(tag: &str) -> bool {
         })
 }
 pub(super) fn delivery_url(value: &str) -> Result<Url, String> {
-    let url = Url::parse(value).map_err(|_| error("UPDATE_URL", "更新下载地址无效"))?;
+    let url = Url::parse(value).map_err(|_| error("UPDATE_URL", crate::i18n::tr("verified.invalid_download_url")))?;
     if url.scheme() != "https"
         || url.port().is_some_and(|v| v != 443)
         || !url.username().is_empty()
@@ -144,7 +144,7 @@ pub(super) fn delivery_url(value: &str) -> Result<Url, String> {
             )
         )
     {
-        return Err(error("UPDATE_URL", "更新地址不属于受信任的 GitHub 发布源"));
+        return Err(error("UPDATE_URL", crate::i18n::tr("verified.untrusted_github_source")));
     }
     Ok(url)
 }
@@ -155,9 +155,9 @@ fn asset_url(asset: &Value, tag: &str, name: &str) -> Result<Url, String> {
     );
     let value = asset["browser_download_url"]
         .as_str()
-        .ok_or_else(|| error("UPDATE_ASSET", "发布资源缺少下载地址"))?;
+        .ok_or_else(|| error("UPDATE_ASSET", crate::i18n::tr("verified.asset_missing_url")))?;
     if value != expected {
-        return Err(error("UPDATE_ASSET", "发布资源的仓库或文件名不匹配"));
+        return Err(error("UPDATE_ASSET", crate::i18n::tr("verified.asset_mismatch")));
     }
     delivery_url(value)
 }
@@ -178,29 +178,29 @@ async fn response(mut url: Url) -> Result<reqwest::Response, String> {
                 .send(),
         )
         .await
-        .map_err(|_| error("UPDATE_TIMEOUT", "更新服务器响应超时"))?
-        .map_err(|_| error("UPDATE_NETWORK", "更新服务器暂时无法连接"))?;
+        .map_err(|_| error("UPDATE_TIMEOUT", crate::i18n::tr("verified.server_timeout")))?
+        .map_err(|_| error("UPDATE_NETWORK", crate::i18n::tr("verified.server_unreachable")))?;
         if result.status().is_redirection() {
             if hop == 5 {
-                return Err(error("UPDATE_REDIRECT", "更新下载重定向过多"));
+                return Err(error("UPDATE_REDIRECT", crate::i18n::tr("verified.too_many_redirects")));
             }
             let location = result
                 .headers()
                 .get("location")
                 .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| error("UPDATE_REDIRECT", "更新重定向无效"))?;
+                .ok_or_else(|| error("UPDATE_REDIRECT", crate::i18n::tr("verified.invalid_redirect")))?;
             url = delivery_url(
                 url.join(location)
-                    .map_err(|_| error("UPDATE_REDIRECT", "更新重定向无效"))?
+                    .map_err(|_| error("UPDATE_REDIRECT", crate::i18n::tr("verified.invalid_redirect")))?
                     .as_str(),
             )?;
             continue;
         }
         if result.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(error("UPDATE_NOT_FOUND", "发布资源不存在"));
+            return Err(error("UPDATE_NOT_FOUND", crate::i18n::tr("verified.asset_not_found")));
         }
         if !result.status().is_success() {
-            return Err(error("UPDATE_HTTP", "发布资源暂时不可用，请稍后重试"));
+            return Err(error("UPDATE_HTTP", crate::i18n::tr("verified.asset_unavailable")));
         }
         return Ok(result);
     }
@@ -218,17 +218,17 @@ async fn small_with_deadline(url: Url, max: usize, deadline: Duration) -> Result
         while let Some(bytes) = result
             .chunk()
             .await
-            .map_err(|_| error("UPDATE_NETWORK", "更新响应中断"))?
+            .map_err(|_| error("UPDATE_NETWORK", crate::i18n::tr("verified.response_interrupted")))?
         {
             if output.len() + bytes.len() > max {
-                return Err(error("UPDATE_RESPONSE", "更新响应超过大小限制"));
+                return Err(error("UPDATE_RESPONSE", crate::i18n::tr("verified.response_too_large")));
             }
             output.extend_from_slice(&bytes);
         }
         Ok(output)
     })
     .await
-    .map_err(|_| error("UPDATE_TIMEOUT", "更新服务器响应超时"))?
+    .map_err(|_| error("UPDATE_TIMEOUT", crate::i18n::tr("verified.server_timeout")))?
 }
 fn checksum(text: &str, filename: &str) -> Result<String, String> {
     let mut found = None;
@@ -239,14 +239,14 @@ fn checksum(text: &str, filename: &str) -> Result<String, String> {
         }
         let hash = fields[0];
         if found.is_some() || hash.len() != 64 || !hash.bytes().all(|v| v.is_ascii_hexdigit()) {
-            return Err(error("UPDATE_HASH", "发布校验清单无效"));
+            return Err(error("UPDATE_HASH", crate::i18n::tr("verified.invalid_checksum_manifest")));
         }
         found = Some(hash.to_ascii_lowercase());
     }
     found.ok_or_else(|| {
         error(
             "UPDATE_HASH_MISSING",
-            "该版本缺少 SHA-256 校验清单，请使用发布页手动下载",
+            crate::i18n::tr("verified.missing_checksum_manifest"),
         )
     })
 }
@@ -297,12 +297,12 @@ pub async fn download_update(
     version: String,
 ) -> Result<DownloadedUpdate, String> {
     if SHUTTING_DOWN.load(Ordering::SeqCst) {
-        return Err(error("UPDATE_SHUTDOWN", "程序正在退出，不能开始更新下载"));
+        return Err(error("UPDATE_SHUTDOWN", crate::i18n::tr("verified.shutting_down")));
     }
     if !valid_tag(&version)
         || super::parse_version(&version) < super::parse_version(super::CURRENT_VERSION)
     {
-        return Err(error("UPDATE_VERSION", "只能下载较新的正式版本"));
+        return Err(error("UPDATE_VERSION", crate::i18n::tr("verified.only_newer_stable")));
     }
     clean_cache();
     let id = crate::credential_vault::random_id()?;
@@ -322,21 +322,21 @@ pub async fn download_update(
             super::GITHUB_REPO
         ))?;
         let release: Value = serde_json::from_slice(&small(release_url, 1024 * 1024).await?)
-            .map_err(|_| error("UPDATE_RELEASE", "发布信息无效"))?;
+            .map_err(|_| error("UPDATE_RELEASE", crate::i18n::tr("verified.invalid_release_info")))?;
         if release["tag_name"] != version
             || release["draft"].as_bool() != Some(false)
             || release["prerelease"].as_bool() != Some(false)
         {
-            return Err(error("UPDATE_RELEASE", "该版本不是可安装的正式发布"));
+            return Err(error("UPDATE_RELEASE", crate::i18n::tr("verified.not_installable_stable")));
         }
         if super::parse_version(&version) == super::parse_version(super::CURRENT_VERSION)
             && super::same_version_update(&release).await?.is_none()
         {
-            return Err(error("UPDATE_VERSION", "该版本没有较新的构建"));
+            return Err(error("UPDATE_VERSION", crate::i18n::tr("verified.no_newer_build")));
         }
         let assets = release["assets"]
             .as_array()
-            .ok_or_else(|| error("UPDATE_RELEASE", "发布资源为空"))?;
+            .ok_or_else(|| error("UPDATE_RELEASE", crate::i18n::tr("verified.empty_assets")))?;
         let numeric = super::parse_version(&version);
         let name_version = format!("{}.{}.{}", numeric.0, numeric.1, numeric.2);
         let mut selected = None;
@@ -351,11 +351,11 @@ pub async fn download_update(
             }
         }
         let (asset, filename, format) =
-            selected.ok_or_else(|| error("UPDATE_ASSET", "发布没有 Windows x64 安装包"))?;
+            selected.ok_or_else(|| error("UPDATE_ASSET", crate::i18n::tr("verified.missing_win_x64_asset")))?;
         let size = asset["size"]
             .as_u64()
             .filter(|v| *v > 0 && *v <= LIMIT)
-            .ok_or_else(|| error("UPDATE_SIZE", "更新包大小无效"))?;
+            .ok_or_else(|| error("UPDATE_SIZE", crate::i18n::tr("verified.invalid_package_size")))?;
         let url = asset_url(asset, &version, &filename)?;
         let list = assets
             .iter()
@@ -363,21 +363,21 @@ pub async fn download_update(
             .ok_or_else(|| {
                 error(
                     "UPDATE_HASH_MISSING",
-                    "该版本缺少 SHA-256 校验清单，请使用发布页手动下载",
+                    crate::i18n::tr("verified.missing_checksum_manifest"),
                 )
             })?;
         let sums = small(asset_url(list, &version, "SHA256SUMS.txt")?, 64 * 1024).await?;
         let expected = checksum(
-            std::str::from_utf8(&sums).map_err(|_| error("UPDATE_HASH", "发布校验清单无效"))?,
+            std::str::from_utf8(&sums).map_err(|_| error("UPDATE_HASH", crate::i18n::tr("verified.invalid_checksum_manifest")))?,
             &filename,
         )?;
         if let Some(digest) = asset["digest"].as_str() {
             if digest != format!("sha256:{expected}") {
-                return Err(error("UPDATE_HASH", "GitHub 资源摘要与发布校验清单不一致"));
+                return Err(error("UPDATE_HASH", crate::i18n::tr("verified.digest_mismatch")));
             }
         }
         std::fs::create_dir_all(&directory)
-            .map_err(|_| error("UPDATE_STORAGE", "无法创建更新缓存"))?;
+            .map_err(|_| error("UPDATE_STORAGE", crate::i18n::tr("verified.create_cache_failed")))?;
         let temporary = directory.join("download.part");
         let source = response(url).await?;
         let mut last = Instant::now();
@@ -390,13 +390,13 @@ pub async fn download_update(
         })
         .await?;
         if actual != expected {
-            return Err(error("UPDATE_HASH", "更新包 SHA-256 校验失败，文件已丢弃"));
+            return Err(error("UPDATE_HASH", crate::i18n::tr("verified.sha256_mismatch")));
         }
         let received = size;
         progress(&app, &id, &version, "verifying", received, size);
         let path = directory.join(&filename);
         std::fs::rename(&temporary, &path)
-            .map_err(|_| error("UPDATE_STORAGE", "无法提交更新缓存"))?;
+            .map_err(|_| error("UPDATE_STORAGE", crate::i18n::tr("verified.commit_cache_failed")))?;
         let signature_path = path.clone();
         let (signature, signer) = if format == "nsis" {
             let verification_cancellation = cancellation.clone();
@@ -405,7 +405,7 @@ pub async fn download_update(
             }));
             let result = verifier.as_mut().unwrap().await;
             verifier.take();
-            result.map_err(|_| error("UPDATE_SIGNATURE", "签名验证无法完成"))??
+            result.map_err(|_| error("UPDATE_SIGNATURE", crate::i18n::tr("verified.signature_incomplete")))??
         } else {
             ("unsigned".into(), None)
         };
@@ -429,7 +429,7 @@ pub async fn download_update(
         );
         Ok(metadata)
     };
-    let result = tokio::select! { biased; _=cancellation.cancelled()=>Err(error("UPDATE_CANCELLED", "更新下载已取消")), result=operation=>result };
+    let result = tokio::select! { biased; _=cancellation.cancelled()=>Err(error("UPDATE_CANCELLED", crate::i18n::tr("verified.download_cancelled"))), result=operation=>result };
     settle_verifier(&mut verifier, &cancellation).await;
     match &result {
         Ok(metadata) => {
@@ -462,34 +462,34 @@ async fn download_file(
     mut update: impl FnMut(u64),
 ) -> Result<String, String> {
     if source.content_length().is_some_and(|v| v != size) {
-        return Err(error("UPDATE_SIZE", "更新包长度与发布信息不符"));
+        return Err(error("UPDATE_SIZE", crate::i18n::tr("verified.content_length_mismatch")));
     }
     let mut file = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(temporary)
-        .map_err(|_| error("UPDATE_STORAGE", "无法创建更新文件"))?;
+        .map_err(|_| error("UPDATE_STORAGE", crate::i18n::tr("verified.create_file_failed")))?;
     let mut hasher = Sha256::new();
     let mut received = 0;
     while let Some(bytes) = source
         .chunk()
         .await
-        .map_err(|_| error("UPDATE_NETWORK", "更新下载中断"))?
+        .map_err(|_| error("UPDATE_NETWORK", crate::i18n::tr("verified.download_interrupted")))?
     {
         received += bytes.len() as u64;
         if received > size || received > LIMIT {
-            return Err(error("UPDATE_SIZE", "更新包超过声明大小"));
+            return Err(error("UPDATE_SIZE", crate::i18n::tr("verified.exceeded_declared_size")));
         }
         file.write_all(&bytes)
-            .map_err(|_| error("UPDATE_STORAGE", "更新文件无法保存"))?;
+            .map_err(|_| error("UPDATE_STORAGE", crate::i18n::tr("verified.save_file_failed")))?;
         hasher.update(&bytes);
         update(received);
     }
     if received != size {
-        return Err(error("UPDATE_SIZE", "更新包下载不完整"));
+        return Err(error("UPDATE_SIZE", crate::i18n::tr("verified.download_incomplete")));
     }
     file.sync_all()
-        .map_err(|_| error("UPDATE_STORAGE", "更新文件无法同步"))?;
+        .map_err(|_| error("UPDATE_STORAGE", crate::i18n::tr("verified.sync_file_failed")))?;
     Ok(format!("{:x}", hasher.finalize()))
 }
 
@@ -512,7 +512,7 @@ fn cached(id: &str) -> Result<CachedUpdate, String> {
         .get(id)
         .filter(|v| v.created.elapsed() < Duration::from_secs(86400))
         .cloned()
-        .ok_or_else(|| error("UPDATE_HANDLE", "更新缓存已失效，请重新下载"))
+        .ok_or_else(|| error("UPDATE_HANDLE", crate::i18n::tr("verified.cache_expired")))
 }
 fn verify_file(item: &CachedUpdate) -> Result<std::fs::File, String> {
     let mut options = std::fs::OpenOptions::new();
@@ -524,14 +524,14 @@ fn verify_file(item: &CachedUpdate) -> Result<std::fs::File, String> {
     }
     let mut file = options
         .open(&item.path)
-        .map_err(|_| error("UPDATE_STORAGE", "更新文件已不可用"))?;
+        .map_err(|_| error("UPDATE_STORAGE", crate::i18n::tr("verified.file_unavailable")))?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     let mut length = 0;
     loop {
         let n = file
             .read(&mut buffer)
-            .map_err(|_| error("UPDATE_STORAGE", "更新文件无法读取"))?;
+            .map_err(|_| error("UPDATE_STORAGE", crate::i18n::tr("verified.read_file_failed")))?;
         if n == 0 {
             break;
         }
@@ -539,7 +539,7 @@ fn verify_file(item: &CachedUpdate) -> Result<std::fs::File, String> {
         length += n as u64;
     }
     if length != item.metadata.size || format!("{:x}", hash.finalize()) != item.metadata.sha256 {
-        return Err(error("UPDATE_HASH", "更新缓存已被更改，不能安装"));
+        return Err(error("UPDATE_HASH", crate::i18n::tr("verified.cache_tampered")));
     }
     Ok(file)
 }
@@ -551,12 +551,12 @@ pub async fn install_downloaded_update(
 ) -> Result<Value, String> {
     let item = cached(&download_id)?;
     if item.metadata.format != "nsis" {
-        return Err(error("UPDATE_PORTABLE", "便携包请关闭程序后手动解压替换"));
+        return Err(error("UPDATE_PORTABLE", crate::i18n::tr("verified.portable_manual_extract")));
     }
     #[cfg(not(windows))]
     {
         let _ = (app, allow_unsigned);
-        return Err(error("UPDATE_PLATFORM", "安装更新仅支持 Windows"));
+        return Err(error("UPDATE_PLATFORM", crate::i18n::tr("verified.install_windows_only")));
     }
     #[cfg(windows)]
     {
@@ -566,17 +566,17 @@ pub async fn install_downloaded_update(
             if signature == "unsigned" && !allow_unsigned.unwrap_or(false) {
                 return Err(error(
                     "UPDATE_UNSIGNED",
-                    "此更新没有发行者签名，请确认后再安装",
+                    crate::i18n::tr("verified.unsigned_confirm_required"),
                 ));
             }
             std::process::Command::new(&item.path)
                 .current_dir(item.path.parent().unwrap())
                 .spawn()
-                .map_err(|_| error("UPDATE_INSTALL", "无法启动安装程序"))?;
+                .map_err(|_| error("UPDATE_INSTALL", crate::i18n::tr("verified.launch_installer_failed")))?;
             Ok::<(), String>(())
         })
         .await
-        .map_err(|_| error("UPDATE_INSTALL", "无法启动安装程序"))??;
+        .map_err(|_| error("UPDATE_INSTALL", crate::i18n::tr("verified.launch_installer_failed")))??;
         let _ = process;
         crate::request_shutdown(&app);
         Ok(json!({"installing":true}))
@@ -592,11 +592,11 @@ pub fn open_downloaded_update(download_id: String) -> Result<bool, String> {
             .arg("/select,")
             .arg(&item.path)
             .spawn()
-            .map_err(|_| error("UPDATE_OPEN", "无法显示下载的更新"))?;
+            .map_err(|_| error("UPDATE_OPEN", crate::i18n::tr("verified.reveal_file_failed")))?;
     }
     #[cfg(not(windows))]
     {
-        return Err(error("UPDATE_PLATFORM", "此功能仅支持 Windows"));
+        return Err(error("UPDATE_PLATFORM", crate::i18n::tr("verified.feature_windows_only")));
     }
     #[cfg(windows)]
     {
@@ -612,7 +612,7 @@ fn system_directory() -> Result<PathBuf, String> {
     let mut buffer = [0u16; 32768];
     let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
     if length == 0 || length >= buffer.len() {
-        return Err(error("UPDATE_PLATFORM", "无法定位 Windows 系统目录"));
+        return Err(error("UPDATE_PLATFORM", crate::i18n::tr("verified.locate_system_dir_failed")));
     }
     Ok(PathBuf::from(String::from_utf16_lossy(&buffer[..length])))
 }
@@ -641,7 +641,7 @@ fn signature_process_error(exit_code: Option<i32>, output: &str) -> String {
     };
     // Only fixed stage/type/version identifiers and numeric HRESULTs survive.
     // Never include stderr, exception messages, paths or raw script output.
-    json!({"code":"UPDATE_SIGNATURE", "message":"Windows 签名验证失败", "exitCode":exit_code,
+    json!({"code":"UPDATE_SIGNATURE", "message":crate::i18n::tr("verified.signature_failed"), "exitCode":exit_code,
         "diagnostics":{"stage":identifier("stage"), "exceptionType":identifier("exceptionType"),
             "powershell":identifier("powershell"), "hresult":value["hresult"].as_i64()}})
     .to_string()
@@ -663,13 +663,13 @@ fn verifier_output(
     let start = Instant::now();
     let status = loop {
         if cancellation.is_cancelled() {
-            return Err(error("UPDATE_CANCELLED", "更新下载已取消"));
+            return Err(error("UPDATE_CANCELLED", crate::i18n::tr("verified.download_cancelled")));
         }
         match child.0.try_wait() {
             Ok(Some(status)) => break status,
-            Err(_) => return Err(error("UPDATE_SIGNATURE", "无法读取签名验证进程状态")),
+            Err(_) => return Err(error("UPDATE_SIGNATURE", crate::i18n::tr("verified.signature_status_failed"))),
             Ok(None) if start.elapsed() >= deadline => {
-                return Err(error("UPDATE_SIGNATURE", "Windows 签名验证超时"));
+                return Err(error("UPDATE_SIGNATURE", crate::i18n::tr("verified.signature_timeout")));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
         }
@@ -679,10 +679,10 @@ fn verifier_output(
         .0
         .stdout
         .take()
-        .ok_or_else(|| error("UPDATE_SIGNATURE", "签名验证响应无效"))?
+        .ok_or_else(|| error("UPDATE_SIGNATURE", crate::i18n::tr("verified.signature_response_invalid")))?
         .take(16 * 1024)
         .read_to_string(&mut output)
-        .map_err(|_| error("UPDATE_SIGNATURE", "签名验证响应无效"))?;
+        .map_err(|_| error("UPDATE_SIGNATURE", crate::i18n::tr("verified.signature_response_invalid")))?;
     if !status.success() {
         return Err(signature_process_error(status.code(), &output));
     }
@@ -693,12 +693,12 @@ fn signature(
     cancellation: &CancellationToken,
 ) -> Result<(String, Option<String>), String> {
     if cancellation.is_cancelled() {
-        return Err(error("UPDATE_CANCELLED", "更新下载已取消"));
+        return Err(error("UPDATE_CANCELLED", crate::i18n::tr("verified.download_cancelled")));
     }
     #[cfg(not(windows))]
     {
         let _ = path;
-        Err(error("UPDATE_PLATFORM", "签名验证仅支持 Windows"))
+        Err(error("UPDATE_PLATFORM", crate::i18n::tr("verified.signature_windows_only")))
     }
     #[cfg(windows)]
     {
@@ -745,16 +745,16 @@ try {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .map_err(|_| error("UPDATE_SIGNATURE", "无法启动 Windows 签名验证"))?;
+            .map_err(|_| error("UPDATE_SIGNATURE", crate::i18n::tr("verified.signature_start_failed")))?;
         let output = verifier_output(child, cancellation, Duration::from_secs(20))?;
         let value: Value = serde_json::from_str(output.trim_start_matches('\u{feff}'))
-            .map_err(|_| error("UPDATE_SIGNATURE", "签名验证响应无效"))?;
+            .map_err(|_| error("UPDATE_SIGNATURE", crate::i18n::tr("verified.signature_response_invalid")))?;
         match value["status"].as_str() {
             Some("Valid") => Ok(("valid".into(), value["signer"].as_str().map(str::to_owned))),
             Some("NotSigned") => Ok(("unsigned".into(), None)),
             _ => Err(error(
                 "UPDATE_SIGNATURE_INVALID",
-                "更新包的签名无效，不能安装",
+                crate::i18n::tr("verified.signature_invalid"),
             )),
         }
     }

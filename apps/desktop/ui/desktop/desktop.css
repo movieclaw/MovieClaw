@@ -2025,7 +2025,10 @@ button.player-settings-item:focus-visible { outline-offset: -3px; }
 .settings-preferences .settings-row:nth-last-child(-n+2) { border-bottom: none; }
 .settings-page .settings-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .settings-page .settings-toggle { flex: 0 0 44px; }
-.settings-page .select-trigger { width: 116px; flex: 0 0 116px; }
+.settings-appearance { margin-bottom: 20px; }
+.settings-appearance .settings-hint { display: block; margin-top: 3px; font-size: 12px; color: var(--text-secondary); }
+.settings-page .select-trigger { width: 144px; flex: 0 0 144px; }
+.settings-page #setAppLangTrigger { width: auto; min-width: 148px; flex: 0 0 auto; }
 .settings-value { color: var(--text-secondary); overflow-wrap: anywhere; }
 .settings-row > .settings-value { text-align: right; min-width: 0; }
 .settings-page .settings-actions {
@@ -2391,6 +2394,19 @@ button.player-settings-item:focus-visible { outline-offset: -3px; }
   text-align: center;
   letter-spacing: -0.02em;
   margin-bottom: 6px;
+}
+
+.login-lang-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: -14px 0 10px;
+}
+
+.login-lang-row .settings-select {
+  font-size: 12px;
+  padding: 5px 10px;
+  max-width: 170px;
+  cursor: pointer;
 }
 
 .login-subtitle {

@@ -61,6 +61,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -193,15 +194,16 @@ class LibraryCollectionViewModel @Inject constructor(
 }
 
 /** 合集详情可选的排序档（iOS CollectionDetailView.prefLabels） */
-private val collectionSortOptions = listOf(
-    "default" to "合集默认",
-    "title" to "按标题",
-    "added_at" to "最近添加",
-    "release_date" to "按上映时间",
-    "rating" to "按评分",
-    "runtime" to "按片长",
-    "last_played" to "最近观看",
-)
+private val collectionSortOptions: List<Pair<String, String>>
+    get() = listOf(
+        "default" to MobileStrings.libCollectionSortDefault(),
+        "title" to MobileStrings.libSortByTitle(),
+        "added_at" to MobileStrings.libSortRecentlyAdded(),
+        "release_date" to MobileStrings.libSortByReleaseDate(),
+        "rating" to MobileStrings.libSortByRating(),
+        "runtime" to MobileStrings.libSortByRuntime(),
+        "last_played" to MobileStrings.libSortRecentlyWatched(),
+    )
 
 @Composable
 fun LibraryCollectionScreen(
@@ -228,14 +230,14 @@ fun LibraryCollectionScreen(
             Box {
                 TextButton(onClick = { open = true }) {
                     Text(
-                        collectionSortOptions.firstOrNull { it.first == state.sort }?.second ?: "排序",
+                        collectionSortOptions.firstOrNull { it.first == state.sort }?.second ?: MobileStrings.libCommonSort(),
                         style = McType.subheadline,
                         color = Accent,
                     )
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "排序",
+                        contentDescription = MobileStrings.libCommonSort(),
                         tint = Accent,
                         modifier = Modifier.size(16.dp),
                     )
@@ -296,7 +298,7 @@ fun LibraryCollectionScreen(
                     if (state.items.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Text(
-                                "这个合集里还没有作品。",
+                                MobileStrings.libCollectionEmpty(),
                                 fontSize = 15.sp, color = TextMuted,
                                 modifier = Modifier.padding(vertical = 40.dp),
                             )
@@ -338,21 +340,21 @@ private fun CollectionHeader(col: CollectionView?, hasNoItems: Boolean, origin: 
             )
             Text(
                 listOfNotNull(
-                    "${c.itemCount} 部",
+                    MobileStrings.libCommonItemCount(c.itemCount),
                     when {
-                        c.kind == "series" -> "系列"
-                        c.ruleDriven -> "自动收录"
-                        else -> "固定名单"
+                        c.kind == "series" -> MobileStrings.libCollectionSeries()
+                        c.ruleDriven -> MobileStrings.libCollectionAutoRule()
+                        else -> MobileStrings.libCollectionFixedList()
                     },
-                    if (c.libraryId == null) "跨库" else null,
-                    if (c.visibility == "private") "只有我" else null,
-                    if (c.hidden) "已隐藏" else null,
+                    if (c.libraryId == null) MobileStrings.libCollectionCrossLibrary() else null,
+                    if (c.visibility == "private") MobileStrings.libCollectionOnlyMe() else null,
+                    if (c.hidden) MobileStrings.libCollectionHidden() else null,
                 ).joinToString(" · "),
                 fontSize = 13.sp, color = TextFaint,
                 modifier = Modifier.padding(top = 4.dp),
             )
         } ?: run {
-            if (!hasNoItems) Text("正在读取合集…", fontSize = 13.sp, color = TextMuted)
+            if (!hasNoItems) Text(MobileStrings.libCollectionLoading(), fontSize = 13.sp, color = TextMuted)
         }
     }
 }

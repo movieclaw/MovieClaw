@@ -4,8 +4,11 @@ const { expect } = require('@playwright/test');
 // fixture: native WebView2, Win32 child-window rendering and hardware decode need Windows.
 async function openDesktop(page, request, options = {}) {
   await request.post('/__test/reset', { data: options });
-  await page.addInitScript(({ native, nativeAuth, updater }) => {
+  await page.addInitScript(({ native, nativeAuth, updater, discoveredServers }) => {
+    let defaultTz = 'UTC';
+    try { defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (_) {}
     window.__fixture = { calls: [], windows: [], running: false, instanceId: null,
+      locale: null, preference: 'auto', timezone: defaultTz, savedServerUrl: '',
       props: { 'time-pos': 21, duration: 3300, pause: false, 'eof-reached': false,
         'video-out-params': { w: 1280, h: 720 }, 'demuxer-cache-duration': 30 } };
     const pending = new Map();
@@ -27,6 +30,17 @@ async function openDesktop(page, request, options = {}) {
         const f = window.__fixture;
         f.calls.push({ command, args });
         if (command === 'get_server_url') return location.origin;
+        if (command === 'load_server_url') return f.savedServerUrl || '';
+        if (command === 'save_server_url') { f.savedServerUrl = args.url || ''; return { ok: true, message: f.savedServerUrl }; }
+        if (command === 'probe_server') return { ok: true, message: 'OK' };
+        if (command === 'discover_servers') return discoveredServers || [];
+        if (command === 'set_app_locale') {
+          f.locale = args.locale || 'zh-Hans';
+          f.preference = args.preference || 'auto';
+          if (args.timezone) f.timezone = args.timezone;
+          return f.locale;
+        }
+        if (command === 'native_ready') return '0.2.111';
         if (command === 'open_catalog_link') return true;
         if (command === 'get_app_version') return '0.2.111';
         if (command === 'get_about_info') return {version:'1.0.0',revision:'a'.repeat(40),components:[{name:'mpv — GPL',source:'https://github.com/mpv-player/mpv',text:'GNU GENERAL PUBLIC LICENSE\n<img src=x onerror=alert(1)> fixture license'}]};
@@ -47,7 +61,16 @@ async function openDesktop(page, request, options = {}) {
           return result;
         }
         if (command.startsWith('native_') && nativeAuth) {
-          const response = await fetch('/__test/native', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, args }) });
+          const activeLang = f.locale || window.MovieClawI18n?.getLocale?.() || 'zh-Hans';
+          const response = await fetch('/__test/native', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept-Language': activeLang,
+              'X-MovieClaw-Timezone': f.timezone || 'UTC',
+            },
+            body: JSON.stringify({ command, args }),
+          });
           if (!response.ok) throw JSON.stringify(await response.json());
           return response.json();
         }
@@ -63,8 +86,15 @@ async function openDesktop(page, request, options = {}) {
             }
             if (target.startsWith('/__stream__')) target = new URLSearchParams(target.split('?')[1]).get('url');
             const url = target.startsWith('http') ? target : location.origin + (target.startsWith('/api/') ? target : '/api/v1' + target);
+            const activeLang = f.locale || window.MovieClawI18n?.getLocale?.() || 'zh-Hans';
+            const mergedHeaders = {
+              'Content-Type': 'application/json',
+              'Accept-Language': activeLang,
+              'X-MovieClaw-Timezone': f.timezone || 'UTC',
+              ...args.headers,
+            };
             const response = await fetch(url, { method: args.method, body: args.body,
-              signal: controller.signal, headers: { 'Content-Type': 'application/json', ...args.headers } });
+              signal: controller.signal, headers: mergedHeaders });
             const binary = args.path.startsWith('/__stream__') && response.headers.get('Content-Type')?.includes('video/');
             const body = binary ? btoa(String.fromCharCode(...new Uint8Array(await response.arrayBuffer()))) : await response.text();
             return { status: response.status, body, headers: Object.fromEntries(response.headers) };
@@ -106,8 +136,13 @@ async function openDesktop(page, request, options = {}) {
         throw new Error('Unexpected fixture command: ' + command);
       } },
     };
-  }, { native: options.native !== false, nativeAuth: options.nativeAuth || false, updater: options.updater || false });
-  await page.goto('/desktop/index.html');
+  }, {
+    native: options.native !== false,
+    nativeAuth: options.nativeAuth || false,
+    updater: options.updater || false,
+    discoveredServers: options.discoveredServers || [],
+  });
+  await page.goto(options.pageUrl || '/desktop/index.html');
 }
 async function state(request) { return (await request.get('/__test/state', { maxRetries: 1 })).json(); }
 async function browseLibrary(page) {

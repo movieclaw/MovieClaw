@@ -35,6 +35,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.LaunchArgs
 import io.movieclaw.androidtv.ui.accounts.AboutScreen
 import io.movieclaw.androidtv.ui.accounts.AccountsScreen
@@ -47,6 +48,7 @@ import io.movieclaw.androidtv.ui.library.LibraryWallScreen
 import io.movieclaw.androidtv.ui.library.RowWallScreen
 import io.movieclaw.androidtv.ui.player.PlayerScreen
 import io.movieclaw.androidtv.ui.search.SearchScreen
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
 import io.movieclaw.androidtv.ui.theme.McColors
 import io.movieclaw.androidtv.ui.theme.pt
 import kotlinx.coroutines.delay
@@ -245,19 +247,22 @@ fun MainShell(args: LaunchArgs) {
                                 io.movieclaw.androidtv.ui.components.LocalLayerFocusMemory provides memory,
                             ) {
                                 saveable.SaveableStateProvider(key) {
-                                    when (route) {
-                                        null -> when (router.tab) {
-                                            MainTab.Home -> HomeScreen()
-                                            MainTab.Search -> SearchScreen()
-                                            MainTab.Account -> AccountsScreen()
+                                    val localeKey = if (route == null && router.tab == MainTab.Account) "account" else LocalAppLocale.current
+                                    androidx.compose.runtime.key(localeKey) {
+                                        when (route) {
+                                            null -> when (router.tab) {
+                                                MainTab.Home -> HomeScreen()
+                                                MainTab.Search -> SearchScreen()
+                                                MainTab.Account -> AccountsScreen()
+                                            }
+                                            is Route.Item -> ItemDetailScreen(route.libraryId, route.itemId)
+                                            is Route.Library -> LibraryWallScreen(route.id, route.actor)
+                                            is Route.Collection -> CollectionWallScreen(route.id, route.name)
+                                            is Route.Person -> PersonScreen(route)
+                                            is Route.RowWall -> RowWallScreen(route.title, route.source)
+                                            Route.About -> AboutScreen()
+                                            is Route.License -> LicenseScreen(route.componentName)
                                         }
-                                        is Route.Item -> ItemDetailScreen(route.libraryId, route.itemId)
-                                        is Route.Library -> LibraryWallScreen(route.id, route.actor)
-                                        is Route.Collection -> CollectionWallScreen(route.id, route.name)
-                                        is Route.Person -> PersonScreen(route)
-                                        is Route.RowWall -> RowWallScreen(route.title, route.source)
-                                        Route.About -> AboutScreen()
-                                        is Route.License -> LicenseScreen(route.componentName)
                                     }
                                 }
                             }
@@ -297,7 +302,7 @@ fun MainShell(args: LaunchArgs) {
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 48.pt),
                 enter = fadeIn(tween(200)),
                 exit = fadeOut(tween(200)),
-            ) { io.movieclaw.androidtv.ui.player.NoticeCapsule("再按一次返回键退出") }
+            ) { io.movieclaw.androidtv.ui.player.NoticeCapsule(TvStrings.shellPressBackAgainToExit()) }
             router.player?.let { request ->
                 PlayerScreen(request, onClose = {
                     router.closePlayer()

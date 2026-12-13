@@ -106,22 +106,22 @@ class EngineFacts : AnalyticsListener {
 
     override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
         videoDecoder = decoderName
-        EngineLog.add("exo", "视频解码器 $decoderName（初始化 $initializationDurationMs 毫秒）")
+        EngineLog.add("exo", "视频解码器 $decoderName（初始化 $initializationDurationMs 毫秒）") // i18n-ignore
     }
 
     override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
         audioDecoder = decoderName
-        EngineLog.add("exo", "音频解码器 $decoderName")
+        EngineLog.add("exo", "音频解码器 $decoderName") // i18n-ignore
     }
 
     override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
         videoFormat = format
-        EngineLog.add("exo", "视频格式 ${describe(format)}")
+        EngineLog.add("exo", "视频格式 ${describe(format)}") // i18n-ignore
     }
 
     override fun onAudioInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
         audioFormat = format
-        EngineLog.add("exo", "音频格式 ${describe(format)}")
+        EngineLog.add("exo", "音频格式 ${describe(format)}") // i18n-ignore
     }
 
     override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
@@ -130,34 +130,34 @@ class EngineFacts : AnalyticsListener {
         audioTunneling = audioTrackConfig.tunneling
         EngineLog.add(
             "exo",
-            "音频输出 ${encodingName(audioTrackConfig.encoding)} ${audioOutputChannels}ch ${audioTrackConfig.sampleRate}Hz" +
+            "音频输出 ${encodingName(audioTrackConfig.encoding)} ${audioOutputChannels}ch ${audioTrackConfig.sampleRate}Hz" + // i18n-ignore
                 (if (audioTrackConfig.tunneling) " tunneling" else "") + (if (audioTrackConfig.offload) " offload" else ""),
         )
     }
 
     override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
         audioUnderruns += 1
-        if (audioUnderruns <= 20) EngineLog.add("exo", "音频欠载（缓冲 $bufferSizeMs 毫秒，距上次喂数据 $elapsedSinceLastFeedMs 毫秒）")
+        if (audioUnderruns <= 20) EngineLog.add("exo", "音频欠载（缓冲 $bufferSizeMs 毫秒，距上次喂数据 $elapsedSinceLastFeedMs 毫秒）") // i18n-ignore
     }
 
     override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
-        EngineLog.add("exo", "掉帧 $droppedFrames（$elapsedMs 毫秒内）")
+        EngineLog.add("exo", "掉帧 $droppedFrames（$elapsedMs 毫秒内）") // i18n-ignore
     }
 
     override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
-        EngineLog.add("exo", "音频输出出错：${chain(audioSinkError)}")
+        EngineLog.add("exo", "音频输出出错：${chain(audioSinkError)}") // i18n-ignore
     }
 
     override fun onVideoCodecError(eventTime: AnalyticsListener.EventTime, videoCodecError: Exception) {
-        EngineLog.add("exo", "视频解码出错：${chain(videoCodecError)}")
+        EngineLog.add("exo", "视频解码出错：${chain(videoCodecError)}") // i18n-ignore
     }
 
     override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) {
-        EngineLog.add("exo", "音频解码出错：${chain(audioCodecError)}")
+        EngineLog.add("exo", "音频解码出错：${chain(audioCodecError)}") // i18n-ignore
     }
 
     override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
-        EngineLog.add("exo", "播放器错误 ${error.errorCodeName}：${chain(error)}")
+        EngineLog.add("exo", "播放器错误 ${error.errorCodeName}：${chain(error)}") // i18n-ignore
     }
 
     override fun onBandwidthEstimate(eventTime: AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) = Unit

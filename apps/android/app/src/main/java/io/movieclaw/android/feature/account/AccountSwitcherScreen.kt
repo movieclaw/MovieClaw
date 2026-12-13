@@ -67,6 +67,7 @@ import io.movieclaw.android.core.designsystem.TextMuted
 import io.movieclaw.android.core.designsystem.Warning
 import io.movieclaw.android.core.session.SavedServer
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,14 +97,14 @@ class AccountSwitcherViewModel @Inject constructor(
     fun remove(origin: String, username: String) {
         viewModelScope.launch {
             repository.removeAccount(origin, username)
-            feedback.success("已从本机移除「$username」")
+            feedback.success(MobileStrings.shellAccountRemovedFromDevice(username))
         }
     }
 
     fun logoutAll() {
         viewModelScope.launch {
             repository.logoutAll()
-            feedback.success("已退出全部账号")
+            feedback.success(MobileStrings.shellAccountLoggedOutAll())
         }
     }
 }
@@ -129,10 +130,10 @@ fun AccountSwitcherScreen(
         ) {
             McNavButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
+                contentDescription = MobileStrings.shellBack(),
                 onClick = onBack,
             )
-            Text("切换账号", style = McType.headline)
+            Text(MobileStrings.shellAccountSwitchTitle(), style = McType.headline)
         }
 
         Column(
@@ -142,7 +143,7 @@ fun AccountSwitcherScreen(
                 .padding(horizontal = 16.dp),
         ) {
             Text(
-                "本机已登录的账号,点击即可切换,不用再输密码。",
+                MobileStrings.shellAccountSwitchHint(),
                 style = McType.caption,
                 color = TextFaint,
                 modifier = Modifier.padding(bottom = 12.dp),
@@ -186,7 +187,7 @@ fun AccountSwitcherScreen(
             ) {
                 Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = AccentStrong, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
-                Text("添加账号", style = McType.subheadline)
+                Text(MobileStrings.shellAccountAdd(), style = McType.subheadline)
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -199,12 +200,11 @@ fun AccountSwitcherScreen(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = Danger, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
-                Text("退出全部账号", style = McType.subheadline, color = Danger)
+                Text(MobileStrings.shellAccountLogoutAll(), style = McType.subheadline, color = Danger)
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                "添加账号时改一下服务器地址,就能登录到另一台 MovieClaw;" +
-                    "要撤销某台设备上的登录凭证,请到「设置 → 设备管理」。",
+                MobileStrings.shellAccountMultiServerFootnote(),
                 style = McType.caption2,
                 color = TextFaint,
                 lineHeight = 17.sp,
@@ -216,10 +216,10 @@ fun AccountSwitcherScreen(
     if (confirmLogoutAll) {
         AlertDialog(
             onDismissRequest = { confirmLogoutAll = false },
-            title = { Text("退出全部账号?") },
+            title = { Text(MobileStrings.shellAccountLogoutAllConfirmTitle()) },
             text = {
                 Text(
-                    "本机将不再保留任何登录状态,账号本身不受影响;下次使用需要重新输入密码。",
+                    MobileStrings.shellAccountLogoutAllConfirmBody(),
                     style = McType.footnote,
                     lineHeight = 20.sp,
                 )
@@ -228,9 +228,9 @@ fun AccountSwitcherScreen(
                 TextButton(onClick = {
                     confirmLogoutAll = false
                     askOfflineCleanup = true
-                }) { Text("退出", color = Danger) }
+                }) { Text(MobileStrings.shellAccountLogoutConfirm(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { confirmLogoutAll = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { confirmLogoutAll = false }) { Text(MobileStrings.shellCancel()) } },
         )
     }
     // 共用设备交还前：问一句要不要连这台设备上的全部下载一起删
@@ -289,21 +289,21 @@ private fun AccountRow(
                 if (isCurrent) {
                     Spacer(Modifier.width(6.dp))
                     Icon(Icons.Rounded.Check, contentDescription = null, tint = Accent, modifier = Modifier.size(14.dp))
-                    Text("当前", style = McType.caption, color = Accent)
+                    Text(MobileStrings.shellAccountCurrentBadge(), style = McType.caption, color = Accent)
                 }
             }
             Text(
-                "@${account.username} · ${if (account.role == "admin") "超级管理员" else "成员"}",
+                "@${account.username} · ${if (account.role == "admin") MobileStrings.shellRoleSuperAdmin() else MobileStrings.shellRoleMember()}",
                 style = McType.caption,
                 color = TextMuted,
             )
             if (account.expired) {
-                Text("登录已失效，点一下重新输入密码", style = McType.caption2, color = Warning)
+                Text(MobileStrings.shellAccountSessionExpiredTapToReauth(), style = McType.caption2, color = Warning)
             }
         }
         if (!isCurrent) {
             IconButton(onClick = onRemove) {
-                Icon(Icons.Rounded.Close, contentDescription = "从本机移除", tint = TextFaint, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Close, contentDescription = MobileStrings.shellAccountRemoveFromDevice(), tint = TextFaint, modifier = Modifier.size(16.dp))
             }
         }
     }

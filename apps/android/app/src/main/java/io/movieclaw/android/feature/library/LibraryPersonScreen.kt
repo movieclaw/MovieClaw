@@ -49,6 +49,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -112,7 +113,7 @@ class LibraryPersonViewModel @Inject constructor(
     init { load() }
 
     fun load(refresh: Boolean = false) = viewModelScope.launch {
-        val origin = origin ?: run { _ui.update { it.copy(loading = false, error = "尚未连接服务器") }; return@launch }
+        val origin = origin ?: run { _ui.update { it.copy(loading = false, error = MobileStrings.libCommonServerNotConnected()) }; return@launch }
         _ui.update { it.copy(loading = !refresh, refreshing = refresh, error = null, missing = false) }
         runCatching { apiFactory.forOrigin(origin).libraryPerson(personId).dataOrThrow().jsonObject }
             .onSuccess { raw ->
@@ -159,21 +160,21 @@ fun LibraryPersonScreen(
     val origin = vm.origin
 
     Column(Modifier.fillMaxSize().background(Bg)) {
-        SubTopBar(ui.name.ifBlank { "影人" }, onBack)
+        SubTopBar(ui.name.ifBlank { MobileStrings.libPersonTitle() }, onBack)
         when {
             ui.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TextMuted)
             }
             ui.missing -> CenterNote(
-                title = "库内没有这位影人的作品",
-                message = "可能是他参演的片都已从库里移除；也可能这个库是早前扫描的——影人档案随入库刮削一并建立，对它执行一次「刷新元数据」即可补齐，之后这里就会列出他在库内的全部作品。",
-                actionText = "去媒体库",
+                title = MobileStrings.libPersonMissingTitle(),
+                message = MobileStrings.libPersonMissingBody(),
+                actionText = MobileStrings.libPersonOpenLibrary(),
                 onAction = onOpenLibrary,
             )
             ui.error != null -> CenterNote(
-                title = "未能加载影人档案",
+                title = MobileStrings.libPersonLoadFailedTitle(),
                 message = ui.error,
-                actionText = "重试",
+                actionText = MobileStrings.libCommonRetry(),
                 onAction = { vm.load() },
             )
             else -> LazyVerticalGrid(
@@ -195,16 +196,15 @@ fun LibraryPersonScreen(
                         avatarUrl = ui.avatarUrl,
                         origin = origin,
                         subtitle = ui.originalName?.takeIf { it != ui.name },
-                        summary = "库内 ${ui.credits.size} 部" +
-                            if (ui.cast.isNotEmpty() && ui.directed.isNotEmpty()) {
-                                "（参演 ${ui.cast.size} · 执导 ${ui.directed.size}）"
-                            } else {
-                                ""
-                            },
+                        summary = if (ui.cast.isNotEmpty() && ui.directed.isNotEmpty()) {
+                            MobileStrings.libPersonSummaryWithBreakdown(ui.credits.size, ui.cast.size, ui.directed.size)
+                        } else {
+                            MobileStrings.libPersonSummaryCount(ui.credits.size)
+                        },
                     )
                 }
-                creditSection(ui.cast, "参演", showCharacter = true, onOpenItem = onOpenItem, origin = origin)
-                creditSection(ui.directed, "执导", showCharacter = false, onOpenItem = onOpenItem, origin = origin)
+                creditSection(ui.cast, MobileStrings.libPersonActing(), showCharacter = true, onOpenItem = onOpenItem, origin = origin)
+                creditSection(ui.directed, MobileStrings.libPersonDirecting(), showCharacter = false, onOpenItem = onOpenItem, origin = origin)
             }
         }
     }
@@ -235,7 +235,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.creditSection(
             origin = origin,
             title = credit.title,
             meta = if (showCharacter && credit.character != null) {
-                "饰 ${credit.character}"
+                MobileStrings.libPersonCharacterAs(credit.character)
             } else {
                 credit.year?.toString()
             },
@@ -277,7 +277,7 @@ private fun PersonHeader(
         }
         Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "影人",
+                MobileStrings.libPersonTitle(),
                 style = McType.caption.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 2.5.sp),
                 color = Accent2,
             )

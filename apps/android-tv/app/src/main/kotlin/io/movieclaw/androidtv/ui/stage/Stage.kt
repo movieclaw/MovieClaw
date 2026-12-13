@@ -69,6 +69,7 @@ import io.movieclaw.androidtv.ui.components.Text
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.MediaBadge
 import io.movieclaw.androidtv.ui.components.ModulatedCrossfade
 import io.movieclaw.androidtv.ui.components.RemoteImage
@@ -403,16 +404,19 @@ fun StageInfo(
 
 /** 「第 1 季 第 3 集 · 名」；名字为空或就是「第 N 集 / Episode N」时省掉 */
 fun episodeLine(season: Long, episode: Long, name: String?): String {
-    val number = "第 $season 季 第 $episode 集"
+    val number = TvStrings.stageSeasonEpisode(season, episode)
     return episodeTitle(name)?.let { "$number · $it" } ?: number
 }
 
-/** 分集的真名：空的、或只是「第 N 集 / Episode N」这种占位名（TMDB 没有中文集名时就给这个）返回 null，界面只写一次集号 */
+/** 分集的真名：空的、或只是「第 N 集 / Episode N / Folge N / Episodio N」这种占位名（TMDB 没有分集名时就给这个）返回 null，界面只写一次集号 */
 fun episodeTitle(name: String?): String? {
     val trimmed = name?.trim().orEmpty()
-    if (trimmed.isEmpty() || Regex("^(第\\s*\\d+\\s*集|Episode\\s*\\d+)$", RegexOption.IGNORE_CASE).matches(trimmed)) return null
+    if (trimmed.isEmpty() || EPISODE_PLACEHOLDER_RE.matches(trimmed)) return null
     return trimmed
 }
+
+private val EPISODE_PLACEHOLDER_RE =
+    Regex("^(第\\s*\\d+\\s*集|Episode\\s*\\d+|Folge\\s*\\d+|Episodio\\s*\\d+)$", RegexOption.IGNORE_CASE) // i18n-ignore
 
 /**
  * 首屏上半块（TVStageBlock）：文字贴底、下面一排按钮（间距 36、底 30），整块从屏幕顶到 [bottomPt]（两页都是 918）。

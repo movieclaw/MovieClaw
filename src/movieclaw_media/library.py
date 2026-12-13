@@ -492,7 +492,7 @@ def _translation_text(index: dict[str, dict], tag: str, *fields: str) -> str | N
 
 
 #: 刮削时顺手存下译文的语言：就是界面支持的那几种（movieclaw_api.i18n.content）
-CONTENT_LANGUAGES = ("zh-CN", "en-US")
+CONTENT_LANGUAGES = ("zh-CN", "en-US", "de-DE", "es-ES")
 
 
 def _content_translations(

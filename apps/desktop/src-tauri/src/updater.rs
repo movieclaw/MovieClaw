@@ -36,17 +36,17 @@ impl ReleaseBuild {
 }
 
 async fn release_build(release: &serde_json::Value) -> Result<Option<ReleaseBuild>, String> {
-    let tag = release["tag_name"].as_str().ok_or("发布版本无效")?;
-    if !verified::valid_tag(tag) { return Err("发布版本无效".into()); }
+    let tag = release["tag_name"].as_str().ok_or_else(|| crate::i18n::tr("updater.invalid_release_version").to_owned())?;
+    if !verified::valid_tag(tag) { return Err(crate::i18n::tr("updater.invalid_release_version").into()); }
     let Some(asset) = release["assets"].as_array().and_then(|assets| assets.iter().find(|asset| asset["name"] == "release-manifest.json")) else { return Ok(None); };
     let expected = format!("https://github.com/{GITHUB_REPO}/releases/download/{tag}/release-manifest.json");
-    if asset["browser_download_url"].as_str() != Some(&expected) { return Err("发布构建信息的仓库不匹配".into()); }
+    if asset["browser_download_url"].as_str() != Some(&expected) { return Err(crate::i18n::tr("updater.manifest_repo_mismatch").into()); }
     let bytes = verified::small(verified::delivery_url(&expected)?, 64 * 1024).await?;
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    let build: ReleaseBuild = serde_json::from_slice(bytes).map_err(|_| "发布构建信息无效")?;
-    if build.source_revision.len() != 40 || !build.source_revision.bytes().all(|byte| byte.is_ascii_hexdigit()) { return Err("发布构建标识无效".into()); }
+    let build: ReleaseBuild = serde_json::from_slice(bytes).map_err(|_| crate::i18n::tr("updater.invalid_build_info").to_owned())?;
+    if build.source_revision.len() != 40 || !build.source_revision.bytes().all(|byte| byte.is_ascii_hexdigit()) { return Err(crate::i18n::tr("updater.invalid_build_revision").into()); }
     if format!("{TAG_PREFIX}{}", build.version) != tag {
-        return Err("发布构建版本与标签不一致".into());
+        return Err(crate::i18n::tr("updater.build_version_tag_mismatch").into());
     }
     Ok(Some(build))
 }
@@ -131,7 +131,7 @@ async fn latest_windows_release() -> Result<Option<serde_json::Value>, String> {
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/git/matching-refs/tags/{TAG_PREFIX}");
     let bytes = verified::small(verified::delivery_url(&url)?, 1024 * 1024).await?;
     let refs: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|_| "更新发布信息无效".to_owned())?;
+        serde_json::from_slice(&bytes).map_err(|_| crate::i18n::tr("updater.invalid_release_metadata").to_owned())?;
     for tag in windows_tags(&refs) {
         if parse_version(tag) < floor {
             break;
@@ -143,7 +143,7 @@ async fn latest_windows_release() -> Result<Option<serde_json::Value>, String> {
             Err(error) => return Err(error),
         };
         let release: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|_| "更新发布信息无效".to_owned())?;
+            serde_json::from_slice(&bytes).map_err(|_| crate::i18n::tr("updater.invalid_release_metadata").to_owned())?;
         if release.get("tag_name").and_then(|t| t.as_str()) == Some(tag) && installable(&release) {
             return Ok(Some(release));
         }
@@ -202,11 +202,14 @@ pub async fn check_for_updates() -> Result<UpdateInfo, String> {
         download_url,
         release_notes,
         message: if let Some(revision) = latest_revision {
-            format!("发现 {CURRENT_VERSION} 的新构建 {}（当前 {}）", &revision[..8], &CURRENT_REVISION[..8])
+            crate::i18n::tr_args(
+                "updater.found_new_build",
+                &[CURRENT_VERSION, &revision[..8], &CURRENT_REVISION[..CURRENT_REVISION.len().min(8)]],
+            )
         } else if has_update {
-            format!("发现新版本 {latest_tag}（当前 {CURRENT_VERSION}）")
+            crate::i18n::tr_args("updater.found_new_version", &[&latest_tag, CURRENT_VERSION])
         } else {
-            format!("已是最新版本 ({CURRENT_VERSION})")
+            crate::i18n::tr_arg("updater.up_to_date", CURRENT_VERSION)
         },
     })
 }
@@ -223,7 +226,7 @@ fn windows_release_page(tag: Option<&str>) -> String {
 fn open_windows_release_page() -> Result<bool, String> {
     let tag = LATEST_TAG.lock().ok().and_then(|tag| tag.clone());
     let url = windows_release_page(tag.as_deref());
-    open::that(&url).map_err(|e| format!("打开浏览器失败: {e}"))?;
+    open::that(&url).map_err(|e| crate::i18n::tr_arg("connect.open_browser_failed", e))?;
     Ok(true)
 }
 

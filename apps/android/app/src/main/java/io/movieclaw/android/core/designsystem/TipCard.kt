@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 内联的使用提示卡（与 iOS `TipCard` 同一版式，照 TipKit 的 TipView：左边图标、标题加一句说明、右上角关闭）。
@@ -88,7 +89,7 @@ fun TipCard(
             Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onClose),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = TextFaint, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Close, contentDescription = MobileStrings.coreUiClose(), tint = TextFaint, modifier = Modifier.size(16.dp))
         }
     }
 }

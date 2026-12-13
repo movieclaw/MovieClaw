@@ -13,6 +13,8 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import filedialog, messagebox, ttk
 
+from movieclaw_transcoder.i18n import language_options, t
+
 from . import discovery
 from .model import AppModel, Snapshot
 
@@ -37,17 +39,21 @@ class AppWindow:
         self._model = model
         self._on_tick = on_tick
         self._root = tk.Tk()
-        self._root.title("MovieClaw 转码器")
+        self._root.title(t("app.name"))
         self._root.resizable(False, False)
         self._root.minsize(452, 0)  # 折行宽度按 420 排版；高度随内容
         self._root.protocol("WM_DELETE_WINDOW", self.hide)
         if icon_path:
             with contextlib.suppress(tk.TclError):
                 self._root.iconbitmap(icon_path)
-        self._phase_built = ""
+        self._built_state: tuple[str, str, str] = ("", "", "")
+        self._last_phase = ""
         self._server_var = tk.StringVar()
         self._autostart_var = tk.BooleanVar()
+        self._lang_codes: list[str] = []
         self._discovered: list[discovery.DiscoveredServer] = []
+        self._discovery_started = False
+        self._discovery_done = False
         self._version = version
 
         container = ttk.Frame(self._root, padding=16)
@@ -86,10 +92,15 @@ class AppWindow:
     # -- 渲染 -------------------------------------------------------------------
 
     def _render(self, snapshot: Snapshot) -> None:
-        if snapshot.phase != self._phase_built:
-            self._phase_built = snapshot.phase
+        state_key = (snapshot.phase, snapshot.locale, snapshot.language)
+        if state_key != self._built_state:
+            if snapshot.phase != self._last_phase and snapshot.phase == "onboarding":
+                self._discovery_started = False
+                self._discovery_done = False
+            self._last_phase = snapshot.phase
+            self._built_state = state_key
+            self._root.title(t("app.name", locale=snapshot.locale))
             self._build(snapshot)
-            return
         builder = {
             "onboarding": self._update_onboarding,
             "approving": self._update_approving,
@@ -121,24 +132,68 @@ class AppWindow:
             self._build_approving(snapshot)
         else:
             self._build_ready(snapshot)
+        self._build_footer(snapshot)
+
+    def _build_footer(self, snapshot: Snapshot) -> None:
+        locale = snapshot.locale
+        footer = ttk.Frame(self._container)
+        footer.pack(fill="x", pady=(12, 0))
+        ttk.Label(footer, text=t("app.window.language", locale=locale), foreground=_MUTED_FG).pack(
+            side="left"
+        )
+        options = language_options(locale=locale)
+        self._lang_codes = [code for code, _ in options]
+        combo = ttk.Combobox(
+            footer,
+            state="readonly",
+            width=15,
+            values=[label for _, label in options],
+        )
+        selected_index = (
+            self._lang_codes.index(snapshot.language)
+            if snapshot.language in self._lang_codes
+            else 0
+        )
+        combo.current(selected_index)
+        combo.bind("<<ComboboxSelected>>", self._language_selected)
+        combo.pack(side="left", padx=(6, 0))
+        self._lang_combo = combo
         if self._version:
             ttk.Label(
-                self._container, text=f"MovieClaw 转码器 {self._version}", foreground=_MUTED_FG
-            ).pack(anchor="e", pady=(10, 0))
+                footer,
+                text=t("app.window.version_footer", locale=locale, version=self._version),
+                foreground=_MUTED_FG,
+            ).pack(side="right")
+
+    def _language_selected(self, _event: object = None) -> None:
+        index = self._lang_combo.current()
+        if 0 <= index < len(self._lang_codes):
+            self._model.set_language(self._lang_codes[index])
+            snapshot = self._model.snapshot()
+            self._on_tick(snapshot)
+            self._render(snapshot)
 
     def _build_onboarding(self, snapshot: Snapshot) -> None:
+        locale = snapshot.locale
         self._title(
-            "连接你的 NAS",
-            "MovieClaw 转码器把这台电脑的 NVIDIA 显卡借给 NAS：4K HDR、字幕烧录这些"
-            " NAS 扛不住的转码交给它，媒体文件不会存到这台电脑上。",
+            t("app.onboarding.title", locale=locale),
+            t("app.onboarding.subtitle", locale=locale),
         )
         if self._server_var.get() == "":
             self._server_var.set(snapshot.server)
-        self._found_frame = ttk.LabelFrame(self._container, text="在局域网里找到了", padding=8)
-        self._found_label = ttk.Label(self._found_frame, text="正在搜索…", foreground=_MUTED_FG)
+        self._found_frame = ttk.LabelFrame(
+            self._container, text=t("app.onboarding.found_frame", locale=locale), padding=8
+        )
+        self._found_label = ttk.Label(
+            self._found_frame,
+            text=t("app.onboarding.searching", locale=locale),
+            foreground=_MUTED_FG,
+        )
         self._found_label.pack(anchor="w")
         self._found_frame.pack(fill="x", pady=(0, 10))
-        ttk.Label(self._container, text="NAS 地址").pack(anchor="w")
+        ttk.Label(self._container, text=t("app.onboarding.server_label", locale=locale)).pack(
+            anchor="w"
+        )
         entry = ttk.Entry(self._container, textvariable=self._server_var, width=42)
         entry.pack(anchor="w", pady=(2, 4))
         entry.focus_set()
@@ -146,33 +201,55 @@ class AppWindow:
             self._container, text="", foreground=_ERROR_FG, wraplength=420
         )
         self._error_label.pack(anchor="w", fill="x")
-        ttk.Button(self._container, text="连接并配对", command=self._pair_clicked).pack(
-            anchor="w", pady=(8, 0)
-        )
-        self._start_discovery()
+        ttk.Button(
+            self._container,
+            text=t("app.onboarding.pair_button", locale=locale),
+            command=self._pair_clicked,
+        ).pack(anchor="w", pady=(8, 0))
+        if self._discovery_done:
+            self._apply_discovery(self._discovered)
+        elif not self._discovery_started:
+            self._discovery_started = True
+            self._start_discovery()
 
     def _start_discovery(self) -> None:
         def run() -> None:
             found = discovery.find()
-            self._root.after(0, lambda: self._apply_discovery(found))
+            self._root.after(0, lambda: self._on_discovery_finished(found))
 
         threading.Thread(target=run, name="discover", daemon=True).start()
 
-    def _apply_discovery(self, found: list[discovery.DiscoveredServer]) -> None:
+    def _on_discovery_finished(self, found: list[discovery.DiscoveredServer]) -> None:
         self._discovered = found
+        self._discovery_done = True
+        self._apply_discovery(found)
+
+    def _apply_discovery(self, found: list[discovery.DiscoveredServer]) -> None:
+        if not hasattr(self, "_found_frame") or not self._found_frame.winfo_exists():
+            return
+        locale = self._model.snapshot().locale
         for child in self._found_frame.winfo_children():
             child.destroy()
         if not found:
             self._found_label = ttk.Label(
                 self._found_frame,
-                text="没找到。不在同一局域网，或 NAS 关了发现——直接填地址就行。",
+                text=t("app.onboarding.not_found", locale=locale),
                 foreground=_MUTED_FG,
                 wraplength=400,
             )
             self._found_label.pack(anchor="w")
             return
         for server in found:
-            text = f"{server.name}（{server.address}）" if server.name else server.address
+            text = (
+                t(
+                    "app.onboarding.discovered_named",
+                    locale=locale,
+                    name=server.name,
+                    address=server.address,
+                )
+                if server.name
+                else server.address
+            )
             ttk.Radiobutton(
                 self._found_frame,
                 text=text,
@@ -193,7 +270,10 @@ class AppWindow:
     # 引导：批准 ------------------------------------------------------------
 
     def _build_approving(self, snapshot: Snapshot) -> None:
-        ttk.Label(self._container, text="等网页批准", font=("", 13, "bold")).pack(anchor="w")
+        locale = snapshot.locale
+        ttk.Label(
+            self._container, text=t("app.approving.title", locale=locale), font=("", 13, "bold")
+        ).pack(anchor="w")
         ttk.Label(self._container, text="").pack(pady=(0, 10))
         self._code_label = tk.Label(
             self._container,
@@ -204,33 +284,38 @@ class AppWindow:
         self._code_label.pack(pady=(2, 8))
         ttk.Label(
             self._container,
-            text=(
-                "浏览器已打开批准页。用管理员账号核对上面的配对码并批准"
-                "（转码器只能由管理员批准）。批准页没打开的话，到 NAS 网页"
-                "「设置 → 设备」输入这个配对码。"
-            ),
+            text=t("app.approving.instructions", locale=locale),
             wraplength=420,
         ).pack(anchor="w")
         self._countdown_label = ttk.Label(self._container, text="", foreground=_MUTED_FG)
         self._countdown_label.pack(anchor="w", pady=(8, 0))
-        ttk.Button(self._container, text="取消", command=self._model.cancel_pairing).pack(
-            anchor="w", pady=(10, 0)
-        )
+        ttk.Button(
+            self._container,
+            text=t("common.cancel", locale=locale),
+            command=self._model.cancel_pairing,
+        ).pack(anchor="w", pady=(10, 0))
 
     def _update_approving(self, snapshot: Snapshot) -> None:
+        locale = snapshot.locale
         if snapshot.pairing_code:
             self._code_label.config(text=snapshot.pairing_code)
         remaining = int(snapshot.pairing_deadline - time.time())
         if remaining <= 0:
-            self._countdown_label.config(text="等批准中…")
+            self._countdown_label.config(text=t("app.approving.waiting_short", locale=locale))
             return
         self._countdown_label.config(
-            text=f"等待批准 · {remaining // 60} 分 {remaining % 60:02d} 秒后过期"
+            text=t(
+                "app.approving.countdown",
+                locale=locale,
+                minutes=remaining // 60,
+                seconds=remaining % 60,
+            )
         )
 
     # 状态页 ----------------------------------------------------------------
 
     def _build_ready(self, snapshot: Snapshot) -> None:
+        locale = snapshot.locale
         self._connection_label = ttk.Label(self._container, text="", font=("", 11))
         self._connection_label.pack(anchor="w")
         self._connection_detail = ttk.Label(self._container, text="", foreground=_MUTED_FG)
@@ -242,30 +327,38 @@ class AppWindow:
         self._ffmpeg_progress = ttk.Progressbar(self._container, length=380, maximum=1.0)
         self._ffmpeg_buttons = ttk.Frame(self._container)
         ttk.Button(
-            self._ffmpeg_buttons, text="重试", command=self._model.retry_ffmpeg
+            self._ffmpeg_buttons,
+            text=t("common.retry", locale=locale),
+            command=self._model.retry_ffmpeg,
         ).pack(side="left", padx=(0, 8))
-        ttk.Button(self._ffmpeg_buttons, text="手动选择 ffmpeg…", command=self._choose_ffmpeg).pack(
-            side="left"
-        )
+        ttk.Button(
+            self._ffmpeg_buttons,
+            text=t("app.ready.choose_ffmpeg", locale=locale),
+            command=self._choose_ffmpeg,
+        ).pack(side="left")
         self._ffmpeg_actions = ttk.Frame(self._container)
         ttk.Button(
-            self._ffmpeg_actions, text="更换 ffmpeg…", command=self._choose_ffmpeg
+            self._ffmpeg_actions,
+            text=t("app.ready.change_ffmpeg", locale=locale),
+            command=self._choose_ffmpeg,
         ).pack(side="left", padx=(0, 8))
         ttk.Button(
             self._ffmpeg_actions,
-            text="断开并重新配置…",
+            text=t("app.ready.reset_button", locale=locale),
             command=self._reset_clicked,
         ).pack(side="left")
         self._ffmpeg_actions.pack(anchor="w", pady=(8, 0))
         self._autostart_var.set(snapshot.autostart)
         ttk.Checkbutton(
             self._container,
-            text="开机自启",
+            text=t("app.common.autostart", locale=locale),
             variable=self._autostart_var,
             command=lambda: self._model.set_autostart(self._autostart_var.get()),
         ).pack(anchor="w", pady=(10, 0))
         self._log_button = ttk.Button(
-            self._container, text="打开日志", command=self._model.open_logs
+            self._container,
+            text=t("app.common.open_logs", locale=locale),
+            command=self._model.open_logs,
         )
         self._log_button.pack(anchor="w", pady=(8, 0))
 
@@ -278,35 +371,55 @@ class AppWindow:
         self._render_ffmpeg(snapshot)
 
     def _render_connection(self, snapshot: Snapshot) -> None:
+        locale = snapshot.locale
         if snapshot.connection == "online":
             self._connection_label.config(
-                text=f"● 已连上 {snapshot.server}", foreground=_OK_FG
+                text=t("app.ready.connected", locale=locale, server=snapshot.server),
+                foreground=_OK_FG,
             )
             self._connection_detail.config(
-                text=f"并发上限 {snapshot.max_jobs} 路（NAS 下发）", foreground=_MUTED_FG
+                text=t("app.ready.max_jobs", locale=locale, max_jobs=snapshot.max_jobs),
+                foreground=_MUTED_FG,
             )
         elif snapshot.connection == "connecting":
-            self._connection_label.config(text="○ 正在连接 NAS…", foreground=_MUTED_FG)
+            self._connection_label.config(
+                text=t("app.ready.connecting", locale=locale), foreground=_MUTED_FG
+            )
             self._connection_detail.config(text="")
         else:
+            reason = snapshot.connection_reason or t(
+                "app.tray.tooltip.disconnected_default", locale=locale
+            )
             self._connection_label.config(
-                text=f"● 连接断开：{snapshot.connection_reason}", foreground=_ERROR_FG
+                text=t("app.ready.disconnected", locale=locale, reason=reason),
+                foreground=_ERROR_FG,
             )
             self._connection_detail.config(
                 text=snapshot.connection_hint, foreground=_MUTED_FG
             )
 
     def _render_jobs(self, snapshot: Snapshot) -> None:
+        locale = snapshot.locale
         if snapshot.connection != "online":
             self._job_label.config(text="")
             return
         if snapshot.active_jobs > 0:
-            name = f"（{snapshot.job_name}）" if snapshot.job_name else ""
-            self._job_label.config(text=f"正在转码：{snapshot.active_jobs} 路{name}")
+            text = (
+                t(
+                    "app.ready.transcoding_named",
+                    locale=locale,
+                    count=snapshot.active_jobs,
+                    name=snapshot.job_name,
+                )
+                if snapshot.job_name
+                else t("app.ready.transcoding", locale=locale, count=snapshot.active_jobs)
+            )
+            self._job_label.config(text=text)
         else:
-            self._job_label.config(text="空闲——有播放需要硬件转码时会自动接单")
+            self._job_label.config(text=t("app.ready.idle", locale=locale))
 
     def _render_ffmpeg(self, snapshot: Snapshot) -> None:
+        locale = snapshot.locale
         state = snapshot.ffmpeg_state
         self._ffmpeg_progress.pack_forget()
         self._ffmpeg_buttons.pack_forget()
@@ -317,7 +430,12 @@ class AppWindow:
             )
         elif state == "downloading":
             self._ffmpeg_label.config(
-                text=f"正在下载 jellyfin-ffmpeg {snapshot.ffmpeg_version}…", foreground=_MUTED_FG
+                text=t(
+                    "app.ready.downloading_ffmpeg",
+                    locale=locale,
+                    version=snapshot.ffmpeg_version,
+                ),
+                foreground=_MUTED_FG,
             )
             self._ffmpeg_progress.pack(anchor="w", pady=(4, 0))
             self._ffmpeg_progress.config(value=snapshot.ffmpeg_progress)
@@ -325,21 +443,27 @@ class AppWindow:
             self._ffmpeg_label.config(text=snapshot.ffmpeg_error, foreground=_ERROR_FG)
             self._ffmpeg_buttons.pack(anchor="w", pady=(4, 0))
         elif state == "missing":
-            self._ffmpeg_label.config(text="正在准备 ffmpeg…", foreground=_MUTED_FG)
+            self._ffmpeg_label.config(
+                text=t("app.ready.preparing_ffmpeg", locale=locale), foreground=_MUTED_FG
+            )
         else:
-            self._ffmpeg_label.config(text="正在检查 ffmpeg 与显卡…", foreground=_MUTED_FG)
+            self._ffmpeg_label.config(
+                text=t("app.ready.checking_ffmpeg", locale=locale), foreground=_MUTED_FG
+            )
 
     def _choose_ffmpeg(self) -> None:
+        locale = self._model.snapshot().locale
         path = filedialog.askopenfilename(
-            title="选择 ffmpeg.exe（推荐 jellyfin-ffmpeg）",
-            filetypes=[("ffmpeg", "ffmpeg.exe"), ("所有文件", "*.*")],
+            title=t("app.dialog.choose_ffmpeg_title", locale=locale),
+            filetypes=[("ffmpeg", "ffmpeg.exe"), (t("app.dialog.all_files", locale=locale), "*.*")],
         )
         if path:
             self._model.choose_ffmpeg(path)
 
     def _reset_clicked(self) -> None:
+        locale = self._model.snapshot().locale
         if messagebox.askyesno(
-            "断开并重新配置",
-            "会在 NAS 上注销这台电脑的凭证并清掉本机令牌，然后重新走一遍配对。继续吗？",
+            t("app.dialog.reset_title", locale=locale),
+            t("app.dialog.reset_confirm", locale=locale),
         ):
             self._model.reset_pairing()

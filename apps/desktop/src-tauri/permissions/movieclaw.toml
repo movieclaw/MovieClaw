@@ -256,3 +256,8 @@ commands.allow = ["install_downloaded_update"]
 identifier = "allow-open-downloaded-update"
 description = "Reveal a verified portable update for manual installation"
 commands.allow = ["open_downloaded_update"]
+
+[[permission]]
+identifier = "allow-set-app-locale"
+description = "Synchronize active application locale and timezone with native layer and tray"
+commands.allow = ["set_app_locale"]

@@ -8,6 +8,16 @@ import XCTest
 final class PanelModelTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
 
+    override func setUp() {
+        super.setUp()
+        I18n.overrideLocale = .zhHans
+    }
+
+    override func tearDown() {
+        I18n.overrideLocale = nil
+        super.tearDown()
+    }
+
     private func status(
         _ state: WorkerConnectionState,
         jobs: [RunningJob] = [],
@@ -338,6 +348,16 @@ final class SpeedTrackerTests: XCTestCase {
 /// CPU / 内存小图表：数字怎么写、图按什么刻度画、没连上时不显示。
 @MainActor
 final class ResourceGaugeTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        I18n.overrideLocale = .zhHans
+    }
+
+    override func tearDown() {
+        I18n.overrideLocale = nil
+        super.tearDown()
+    }
+
     private func sample(_ cpu: Double, _ system: Double, memoryMB: UInt64) -> ResourceMonitor.Sample {
         ResourceMonitor.Sample(transcoderCPU: cpu, systemCPU: system,
                                transcoderMemory: memoryMB * 1_048_576,

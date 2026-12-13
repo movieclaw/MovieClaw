@@ -58,12 +58,13 @@ def check_lock(spec, lock):
 
 
 def stage_catalogs(root: Path) -> None:
-    """Supply English values for missing German keys in the catalogs Xcode builds."""
+    """Supply English values for missing German/Spanish keys in the catalogs Xcode builds."""
     for catalog in root.glob("*/*.xcstrings"):
         data = json.loads(catalog.read_text())
         for entry in data["strings"].values():
             translations = entry["localizations"]
             translations.setdefault("de", translations["en"])
+            translations.setdefault("es", translations["en"])
         output = root / "build/LocalizedCatalogs" / catalog.relative_to(root)
         text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
         if not output.exists() or output.read_text() != text:

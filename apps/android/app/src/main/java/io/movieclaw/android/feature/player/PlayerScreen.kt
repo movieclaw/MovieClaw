@@ -125,6 +125,7 @@ import io.movieclaw.android.core.designsystem.Success
 import io.movieclaw.android.core.designsystem.TextMuted
 import io.movieclaw.android.core.playback.PlaybackSessionHolder
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import io.movieclaw.core.model.generated.PlaybackDecisionView
 import io.movieclaw.core.playback.Phase
 import io.movieclaw.core.playback.PlaybackController
@@ -213,7 +214,7 @@ fun PlayerScreen(onExit: () -> Unit, vm: PlayerViewModel = hiltViewModel()) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (val s = state) {
             PlaybackSessionHolder.State.Idle -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("播放已结束", style = McType.footnote, color = TextMuted)
+                Text(MobileStrings.libPlayerPlaybackEnded(), style = McType.footnote, color = TextMuted)
             }
             PlaybackSessionHolder.State.Opening -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent)
@@ -546,7 +547,7 @@ private fun PlayingSurface(
                     onHoldStart = {
                         holdSpeed = true
                         controller.beginHoldSpeed(HOLD_SPEED)
-                        localNotice = "${HOLD_SPEED.toInt()}× 快进中"
+                        localNotice = MobileStrings.libPlayerHoldFastForward(HOLD_SPEED.toInt())
                     },
                     onHoldEnd = {
                         if (holdSpeed) {
@@ -578,7 +579,7 @@ private fun PlayingSurface(
                 if (buffered in 0..1_000) {
                     holdSpeed = false
                     controller.endHoldSpeed()
-                    localNotice = "缓冲跟不上,已退出倍速"
+                    localNotice = MobileStrings.libPlayerHoldSpeedBufferExit()
                     break
                 }
             }
@@ -737,8 +738,8 @@ private fun PlayingSurface(
                 controller.expireSkipNotice(skipNotice.id)
             }
             val action: Pair<String, () -> Unit>? = when (skipNotice.kind) {
-                SkipNotice.Kind.Skipped -> "撤回" to controller::undoAutoSkip
-                SkipNotice.Kind.Learned -> "不用" to controller::declineIntroAutoSkip
+                SkipNotice.Kind.Skipped -> MobileStrings.libPlayerUndoSkip() to controller::undoAutoSkip
+                SkipNotice.Kind.Learned -> MobileStrings.libPlayerDeclineAutoSkip() to controller::declineIntroAutoSkip
                 SkipNotice.Kind.Forgot -> null
             }
             Row(
@@ -818,7 +819,7 @@ private fun PlayingSurface(
                     .padding(start = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassRoundButton(Icons.Rounded.Lock, "锁屏") {
+                GlassRoundButton(Icons.Rounded.Lock, MobileStrings.libPlayerLockControls()) {
                     locked = true
                     lockHint = true
                 }
@@ -837,7 +838,7 @@ private fun PlayingSurface(
                         Modifier.fillMaxSize().padding(start = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GlassRoundButton(Icons.Rounded.LockOpen, "解锁") {
+                        GlassRoundButton(Icons.Rounded.LockOpen, MobileStrings.libPlayerUnlockControls()) {
                             locked = false
                             lockHint = false
                             chromeVisible = true
@@ -861,7 +862,7 @@ private fun PlayingSurface(
                     IconButton(onClick = onExit) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "退出横屏",
+                            contentDescription = MobileStrings.libPlayerExitLandscape(),
                             tint = Color.White,
                         )
                     }
@@ -879,7 +880,7 @@ private fun PlayingSurface(
                     }
                     // ⋮：画质 / 倍速 / 播放诊断，从右侧滑出（PlayerSettingsPanel）
                     IconButton(onClick = { settingsOpen = true; controller.noteUserActivity() }, modifier = Modifier.testTag("player-more")) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "更多", tint = Color.White)
+                        Icon(Icons.Rounded.MoreVert, contentDescription = MobileStrings.libCommonMore(), tint = Color.White)
                     }
                     IconButton(onClick = {
                         val aspect = if (state.videoWidth > 0 && state.videoHeight > 0) {
@@ -894,7 +895,7 @@ private fun PlayingSurface(
                                 .build()
                         )
                     }) {
-                        Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "画中画", tint = Color.White)
+                        Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = MobileStrings.libPlayerPip(), tint = Color.White)
                     }
                     decision?.let { TierChip(it) }
                 }
@@ -920,7 +921,7 @@ private fun PlayingSurface(
                         tracks = {
                             TrackMenuButton(
                                 icon = Icons.Rounded.GraphicEq,
-                                label = "音轨",
+                                label = MobileStrings.libPlayerAudio(),
                                 options = state.audioOptions.map { TrackItem(it.ref, it.label, it.unavailableReason) },
                                 selectedRef = state.currentAudio,
                                 includeOff = false,
@@ -929,7 +930,7 @@ private fun PlayingSurface(
                             )
                             TrackMenuButton(
                                 icon = Icons.Rounded.ClosedCaption,
-                                label = "字幕",
+                                label = MobileStrings.libPlayerSubtitles(),
                                 options = state.subtitles.options.map { TrackItem(it.ref, it.label) } +
                                     state.subtitles.unavailable.map { TrackItem(it.ref, it.label, it.reason) },
                                 selectedRef = state.selectedSubtitle,
@@ -1126,7 +1127,7 @@ private fun PlayingSurface(
         when {
             state.infoError != null -> FailedPane(state.infoError!!, null, onRetry = null, onBack = onExit)
             state.phase == Phase.Error -> FailedPane(
-                message = state.errorMessage ?: "无法播放",
+                message = state.errorMessage ?: MobileStrings.libPlayerCannotPlay(),
                 suggestion = state.errorSuggestion,
                 onRetry = controller::retry,
                 onBack = onExit,
@@ -1142,7 +1143,7 @@ private fun PlayingSurface(
                         granting = true
                         scope.launch {
                             runCatching { controller.grantConsent() }
-                                .onFailure { grantError = it.message ?: "开启失败，请重试" }
+                                .onFailure { grantError = it.message ?: MobileStrings.libPlayerConsentEnableFailed() }
                             granting = false
                         }
                     },
@@ -1171,13 +1172,13 @@ internal fun PlayerCenterControls(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(36.dp),
     ) {
-        CenterGlassButton(Icons.Rounded.Replay10, "后退 10 秒", 56.dp, 30.dp, onSeekBack)
+        CenterGlassButton(Icons.Rounded.Replay10, MobileStrings.libPlayerSeekBack10(), 56.dp, 30.dp, onSeekBack)
         CenterGlassButton(
             if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            if (playing) "暂停" else "播放",
+            if (playing) MobileStrings.libCommonPause() else MobileStrings.libCommonPlay(),
             72.dp, 40.dp, onToggle,
         )
-        CenterGlassButton(Icons.Rounded.Forward10, "前进 10 秒", 56.dp, 30.dp, onSeekForward)
+        CenterGlassButton(Icons.Rounded.Forward10, MobileStrings.libPlayerSeekForward10(), 56.dp, 30.dp, onSeekForward)
     }
 }
 
@@ -1234,10 +1235,10 @@ internal fun PlayerBottomControls(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                    Text("选集", style = McType.subSemibold, color = Color.White)
+                    Text(MobileStrings.libPlayerEpisodes(), style = McType.subSemibold, color = Color.White)
                 }
                 IconButton(onClick = onNext, enabled = hasNext, modifier = Modifier.testTag("player-next-episode")) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一集",
+                    Icon(Icons.Rounded.SkipNext, contentDescription = MobileStrings.libPlayerNextEpisode(),
                         tint = Color.White.copy(alpha = if (hasNext) 1f else 0.35f))
                 }
             }
@@ -1311,13 +1312,13 @@ private fun UpNextCard(
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (leftSec != null) "即将播放 · $leftSec 秒" else "即将播放",
+                    if (leftSec != null) MobileStrings.libPlayerUpNextCountdown(leftSec) else MobileStrings.libPlayerUpNext(),
                     style = TextStyle(fontSize = 11.sp, fontFeatureSettings = "tnum"),
                     color = Color.White.copy(alpha = 0.5f),
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "第 $episodeNumber 集",
+                    MobileStrings.libPlayerEpisodeNumber(episodeNumber),
                     style = McType.caption,
                     color = Color.White.copy(alpha = 0.7f),
                 )
@@ -1370,7 +1371,7 @@ private fun UpNextCard(
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(15.dp))
-                Text("立即播放", style = McType.caption, fontWeight = FontWeight.SemiBold, color = Color.Black)
+                Text(MobileStrings.libPlayerPlayNow(), style = McType.caption, fontWeight = FontWeight.SemiBold, color = Color.Black)
             }
         }
     }
@@ -1395,14 +1396,13 @@ private fun QualityOfferCard(
             .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(22.dp))
             .padding(16.dp),
     ) {
-        Text("网速跟不上当前画质", style = McType.subheadlineSemibold, color = Color.White)
+        Text(MobileStrings.libPlayerSlowNetworkTitle(), style = McType.subheadlineSemibold, color = Color.White)
         Spacer(Modifier.height(6.dp))
         Text(
-            buildString {
-                if (measuredText.isNotEmpty() && requiredText.isNotEmpty()) {
-                    append("实测约 $measuredText,这一版需要约 $requiredText。")
-                }
-                append("可以暂停攒一会缓冲再看,或改用 ${offer.maxHeight}p(服务端转码,画质会降低)。")
+            if (measuredText.isNotEmpty() && requiredText.isNotEmpty()) {
+                MobileStrings.libPlayerSlowNetworkWithSpeed(measuredText, requiredText, offer.maxHeight)
+            } else {
+                MobileStrings.libPlayerSlowNetworkNoSpeed(offer.maxHeight)
             },
             style = McType.footnote,
             color = Color.White.copy(alpha = 0.75f),
@@ -1411,7 +1411,7 @@ private fun QualityOfferCard(
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = onKeep, modifier = Modifier.weight(1f)) {
-                Text("继续当前画质", style = McType.footnote, color = Color.White.copy(alpha = 0.85f))
+                Text(MobileStrings.libPlayerKeepCurrentQuality(), style = McType.footnote, color = Color.White.copy(alpha = 0.85f))
             }
             Button(
                 onClick = onAccept,
@@ -1419,7 +1419,7 @@ private fun QualityOfferCard(
                 colors = ButtonDefaults.buttonColors(containerColor = AccentStrong, contentColor = Color(0xFF0A0E12)),
                 modifier = Modifier.weight(1f),
             ) {
-                Text("改用 ${offer.maxHeight}p", style = McType.footnote)
+                Text(MobileStrings.libPlayerSwitchToQuality(offer.maxHeight), style = McType.footnote)
             }
         }
     }
@@ -1454,7 +1454,7 @@ private fun TrackMenuButton(
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             if (includeOff) {
                 DropdownMenuItem(
-                    text = { TrackRow("关闭字幕", selectedRef == null || selectedRef == "off") },
+                    text = { TrackRow(MobileStrings.libPlayerSubtitlesOff(), selectedRef == null || selectedRef == "off") },
                     onClick = { onSelect("off"); expanded = false },
                 )
             }
@@ -1486,7 +1486,7 @@ private fun TrackMenuButton(
             if (burnRef != null && burnAction != null) {
                 androidx.compose.material3.HorizontalDivider(color = io.movieclaw.android.core.designsystem.LineColor)
                 DropdownMenuItem(
-                    text = { Text(if (burnedRef == burnRef) "取消压制并关闭字幕" else "此字幕需服务端转码才能显示（较慢、画质略降）") },
+                    text = { Text(if (burnedRef == burnRef) MobileStrings.libPlayerUnburnAndTurnOff() else MobileStrings.libPlayerBurnPrompt()) },
                     onClick = {
                         if (burnedRef == burnRef) onUnburn?.invoke() else burnAction(burnRef)
                         expanded = false
@@ -1503,9 +1503,9 @@ private fun TrackMenuButton(
 }
 
 /**
- * 菜单里的一行轨：左侧固定列宽的对勾标"当前用的是这条"（iOS `PlayerMenuRow` 同款）。
+ * 菜单里的一行轨：左侧固定列宽的对勾标"当前用的是这条"（iOS `PlayerMenuRow` 同款）。 <!-- i18n-ignore -->
  * 之前只把选中的字改成浅灰蓝（#CDD6E6）——和正文的白（#F3F5F9）几乎看不出差别，
- * 用户反馈"选中后再打开面板不知道选了哪个"。
+ * 用户反馈"选中后再打开面板不知道选了哪个"。 <!-- i18n-ignore -->
  */
 @Composable
 private fun TrackRow(label: String, active: Boolean) {
@@ -1541,41 +1541,44 @@ private fun SubtitleStyleEditor(
     Column(Modifier.width(268.dp).padding(horizontal = 12.dp, vertical = 4.dp)) {
         if (!subtitleActive) {
             Text(
-                "选一条字幕后这些样式才生效",
+                MobileStrings.libPlayerSubtitleStyleInactiveHint(),
                 style = McType.caption2,
                 color = io.movieclaw.android.core.designsystem.TextFaint,
                 modifier = Modifier.padding(bottom = 4.dp),
             )
         }
         SubStepRow(
-            label = "时间轴",
-            value = (if (style.offsetSeconds > 0) "+" else "") + String.format(java.util.Locale.US, "%.1f 秒", style.offsetSeconds),
+            label = MobileStrings.libPlayerSubtitleTiming(),
+            value = MobileStrings.libPlayerSubtitleSignedOffset(
+                if (style.offsetSeconds > 0) "+" else "",
+                style.offsetSeconds,
+            ),
             onMinus = { onChange { it.copy(offsetSeconds = io.movieclaw.android.core.playback.SubtitleStyle.clampOffset(it.offsetSeconds - io.movieclaw.android.core.playback.SubtitleStyle.OFFSET_STEP)) } },
             onPlus = { onChange { it.copy(offsetSeconds = io.movieclaw.android.core.playback.SubtitleStyle.clampOffset(it.offsetSeconds + io.movieclaw.android.core.playback.SubtitleStyle.OFFSET_STEP)) } },
         )
         if (timingFixed) {
             Text(
-                "这条内封字幕由播放器直接解出，时间轴调整对它不生效",
+                MobileStrings.libPlayerSubtitleTimingFixedHint(),
                 style = McType.caption2,
                 color = io.movieclaw.android.core.designsystem.TextFaint,
                 modifier = Modifier.padding(bottom = 4.dp),
             )
         }
         SubStepRow(
-            label = "字号",
+            label = MobileStrings.libPlayerSubtitleFontSize(),
             value = String.format(java.util.Locale.US, "%.1f", style.fontPercent),
             onMinus = { onChange { it.copy(fontPercent = io.movieclaw.android.core.playback.SubtitleStyle.clampFont(it.fontPercent - io.movieclaw.android.core.playback.SubtitleStyle.FONT_STEP)) } },
             onPlus = { onChange { it.copy(fontPercent = io.movieclaw.android.core.playback.SubtitleStyle.clampFont(it.fontPercent + io.movieclaw.android.core.playback.SubtitleStyle.FONT_STEP)) } },
         )
         SubStepRow(
             // iOS 只写"位置"，但那个 8% 是「距画面底边」的意思，不写清用户会问"为什么不是 0"
-            label = "位置（距底）",
+            label = MobileStrings.libPlayerSubtitlePositionBottom(),
             value = "${style.bottomPercent.toInt()}%",
             onMinus = { onChange { it.copy(bottomPercent = io.movieclaw.android.core.playback.SubtitleStyle.clampPosition(it.bottomPercent - io.movieclaw.android.core.playback.SubtitleStyle.POSITION_STEP)) } },
             onPlus = { onChange { it.copy(bottomPercent = io.movieclaw.android.core.playback.SubtitleStyle.clampPosition(it.bottomPercent + io.movieclaw.android.core.playback.SubtitleStyle.POSITION_STEP)) } },
         )
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("背景", style = McType.subheadline, color = Color.White.copy(alpha = 0.75f))
+            Text(MobileStrings.libPlayerSubtitleBackground(), style = McType.subheadline, color = Color.White.copy(alpha = 0.75f))
             Spacer(Modifier.weight(1f))
             androidx.compose.material3.Switch(
                 checked = style.background,
@@ -1587,7 +1590,7 @@ private fun SubtitleStyleEditor(
             )
         }
         Text(
-            "样式存本机，切换播放器也保留",
+            MobileStrings.libPlayerSubtitleStyleSavedLocally(),
             style = McType.caption2,
             color = Color.White.copy(alpha = 0.4f),
         )
@@ -1599,7 +1602,7 @@ private fun SubStepRow(label: String, value: String, onMinus: () -> Unit, onPlus
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = McType.subheadline, color = Color.White.copy(alpha = 0.65f))
         Spacer(Modifier.weight(1f))
-        SubStepButton(icon = "minus", description = "${label}减", onClick = onMinus)
+        SubStepButton(icon = "minus", description = MobileStrings.libPlayerStepDecrease(label), onClick = onMinus)
         Text(
             value,
             style = McType.subheadline,
@@ -1607,7 +1610,7 @@ private fun SubStepRow(label: String, value: String, onMinus: () -> Unit, onPlus
             modifier = Modifier.width(72.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        SubStepButton(icon = "plus", description = "${label}加", onClick = onPlus)
+        SubStepButton(icon = "plus", description = MobileStrings.libPlayerStepIncrease(label), onClick = onPlus)
     }
 }
 
@@ -1628,19 +1631,21 @@ private fun TierChip(decision: PlaybackDecisionView) {
     // 档位名照 iOS 的 tierLabels：**档 1 换壳直通、档 2 换壳+转音轨都不是"转码"**。
     // 旧版把所有非 0 档一律写成"转码"，用户看到的"全都在转码"有一大半是这么来的
     // （视频根本没重编，只是换了容器 / 转了一路音轨），也会把该不该转的排查方向带偏。
-    val label = buildString {
-        when (tier) {
-            0 -> append("原画直出")
-            1 -> append("换壳直通")
-            2 -> append("换壳 · 转音轨")
-            3 -> append("硬件转码")
-            4 -> append("软件转码")
-            else -> append("档 $tier")
-        }
-        if (tier >= 3) decision.video?.height?.let { append(" · ${it}p") }
-        if (decision.video?.toneMap == true) append(" · 色调映射")
-        decision.video?.burnSubtitle?.let { append(" · 字幕压制") }
-    }
+    val label = buildList {
+        add(
+            when (tier) {
+                0 -> MobileStrings.libPlayerTierDirect()
+                1 -> MobileStrings.libPlayerTierRemux()
+                2 -> MobileStrings.libPlayerTierAudioTranscode()
+                3 -> MobileStrings.libPlayerTierHwTranscode()
+                4 -> MobileStrings.libPlayerTierSwTranscode()
+                else -> MobileStrings.libPlayerTierOther(tier)
+            }
+        )
+        if (tier >= 3) decision.video?.height?.let { add("${it}p") }
+        if (decision.video?.toneMap == true) add(MobileStrings.libPlayerTierToneMap())
+        decision.video?.burnSubtitle?.let { add(MobileStrings.libPlayerTierBurnSubtitle()) }
+    }.joinToString(" · ")
     val direct = tier <= 1
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1662,7 +1667,7 @@ private fun TierChip(decision: PlaybackDecisionView) {
 private fun ConsentPane(reason: String, costHint: String?, canGrant: Boolean, onGrant: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("需要开启软件转码") },
+        title = { Text(MobileStrings.libPlayerConsentTitle()) },
         text = {
             Column {
                 Text(reason, style = McType.footnote, lineHeight = 20.sp)
@@ -1678,9 +1683,9 @@ private fun ConsentPane(reason: String, costHint: String?, canGrant: Boolean, on
                 // 访客（分享观看）没有设置权，只能看说明
                 enabled = canGrant,
                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF0A0E12)),
-            ) { Text("开启并播放") }
+            ) { Text(MobileStrings.libPlayerConsentEnableAndPlay()) }
         },
-        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(MobileStrings.libCommonCancel()) } },
     )
 }
 
@@ -1688,7 +1693,7 @@ private fun ConsentPane(reason: String, costHint: String?, canGrant: Boolean, on
 private fun FailedPane(message: String, suggestion: String?, onRetry: (() -> Unit)?, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         GlassCard {
-            Text("无法播放", style = McType.headline, color = Color.White)
+            Text(MobileStrings.libPlayerCannotPlay(), style = McType.headline, color = Color.White)
             Spacer(Modifier.height(8.dp))
             Text(message, style = McType.footnote, color = Color.White.copy(alpha = 0.75f), lineHeight = 20.sp)
             if (!suggestion.isNullOrEmpty()) {
@@ -1698,8 +1703,8 @@ private fun FailedPane(message: String, suggestion: String?, onRetry: (() -> Uni
             Spacer(Modifier.height(14.dp))
             Row {
                 // 重试：从刚才的位置接着放（引擎按失败处置重新开会话）
-                onRetry?.let { retry -> TextButton(onClick = retry) { Text("重试", color = Accent) } }
-                TextButton(onClick = onBack) { Text("返回", color = Accent) }
+                onRetry?.let { retry -> TextButton(onClick = retry) { Text(MobileStrings.libCommonRetry(), color = Accent) } }
+                TextButton(onClick = onBack) { Text(MobileStrings.libCommonBack(), color = Accent) }
             }
         }
     }

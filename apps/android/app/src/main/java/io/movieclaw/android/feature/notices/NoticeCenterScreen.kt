@@ -59,6 +59,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -149,16 +150,16 @@ fun NoticeCenterScreen(onBack: () -> Unit, vm: NoticeCenterViewModel = hiltViewM
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
             McNavButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
+                contentDescription = MobileStrings.shellBack(),
                 onClick = onBack,
             )
-            Text("通知中心", style = McType.headline)
+            Text(MobileStrings.shellNoticesTitle(), style = McType.headline)
             Spacer(Modifier.weight(1f))
             if ((state as? Loadable.Ready)?.value?.isNotEmpty() == true) {
                 TextButton(onClick = vm::dismissAll) {
                     Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("全部忽略", fontSize = 12.sp, color = Accent)
+                    Text(MobileStrings.shellNoticesDismissAll(), fontSize = 12.sp, color = Accent)
                 }
             }
         }
@@ -170,9 +171,9 @@ fun NoticeCenterScreen(onBack: () -> Unit, vm: NoticeCenterViewModel = hiltViewM
             is Loadable.Ready -> if (s.value.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("没有需要处理的问题", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(MobileStrings.shellNoticesEmptyTitle(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
-                        Text("订阅失败、上游不可达等运行时异常会出现在这里", fontSize = 11.5.sp, color = TextFaint)
+                        Text(MobileStrings.shellNoticesEmptySubtitle(), fontSize = 11.5.sp, color = TextFaint)
                     }
                 }
             } else {
@@ -228,7 +229,7 @@ private fun NoticeCard(notice: Notice, onDismiss: () -> Unit) {
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onDismiss) {
-                Text("忽略", fontSize = 12.sp, color = Accent)
+                Text(MobileStrings.shellNoticesDismiss(), fontSize = 12.sp, color = Accent)
             }
         }
     }

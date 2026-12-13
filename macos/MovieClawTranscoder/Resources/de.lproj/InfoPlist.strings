@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "MovieClaw Transcoder";
+"CFBundleName" = "MovieClaw Transcoder";
+"NSLocalNetworkUsageDescription" = "Wird verwendet, um die Adresse deines movieclaw-Servers im lokalen Netzwerk zu suchen, damit du sie nicht manuell eingeben musst. Du kannst die Adresse auch direkt eingeben.";

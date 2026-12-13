@@ -16,6 +16,7 @@ import io.movieclaw.android.core.network.EventStream
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -142,7 +143,7 @@ class ActivityViewModel @Inject constructor(
                     _ui.update {
                         it.copy(
                             analyzingKey = null,
-                            notice = McNotice(friendlyMessage(e).ifBlank { "无法发起 AI 分析" }, FeedbackTone.Error),
+                            notice = McNotice(friendlyMessage(e).ifBlank { MobileStrings.exploreActivityHandoffFailed() }, FeedbackTone.Error),
                         )
                     }
                 }
@@ -156,7 +157,7 @@ class ActivityViewModel @Inject constructor(
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).replaceDownloadTask(downloaderId, task.infoHash) }
                 .onSuccess {
-                    _ui.update { it.copy(notice = McNotice("已开始寻找同品质替代源；旧任务保留到新源有真实进度")) }
+                    _ui.update { it.copy(notice = McNotice(MobileStrings.exploreActivityReplaceStartedNotice())) }
                     loadSnapshot()
                 }
                 .onFailure { e -> _ui.update { it.copy(notice = McNotice(friendlyMessage(e), FeedbackTone.Error)) } }
@@ -179,7 +180,7 @@ class ActivityViewModel @Inject constructor(
             }
                 .onSuccess { report ->
                     _ui.update {
-                        it.copy(notice = McNotice(report.summary.ifBlank { "洗版已开始，进展在「追踪明细」里跟进" }))
+                        it.copy(notice = McNotice(report.summary.ifBlank { MobileStrings.exploreActivityUpgradeStartedNotice() }))
                     }
                 }
                 .onFailure { e -> _ui.update { it.copy(notice = McNotice(friendlyMessage(e), FeedbackTone.Error)) } }
@@ -202,7 +203,7 @@ class ActivityViewModel @Inject constructor(
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).dismissAllJobs() }
                 .onSuccess {
-                    _ui.update { it.copy(notice = McNotice("已忽略全部失败任务")) }
+                    _ui.update { it.copy(notice = McNotice(MobileStrings.exploreActivityDismissedAllNotice())) }
                     loadSnapshot()
                 }
                 .onFailure { e -> _ui.update { it.copy(notice = McNotice(friendlyMessage(e), FeedbackTone.Error)) } }
@@ -254,7 +255,7 @@ class ActivityViewModel @Inject constructor(
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).deleteDownloadTask(downloaderId, task.infoHash, deleteFiles = false) }
                 .onSuccess {
-                    _ui.update { it.copy(notice = McNotice("已删除下载任务")) }
+                    _ui.update { it.copy(notice = McNotice(MobileStrings.exploreActivityDeletedTaskNotice())) }
                     loadSnapshot()
                 }
                 .onFailure { e -> _ui.update { it.copy(notice = McNotice(friendlyMessage(e), FeedbackTone.Error)) } }
@@ -367,7 +368,7 @@ class ActivityViewModel @Inject constructor(
         viewModelScope.launch {
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).endPlaybackSession(session.deviceId).dataOrThrow() }
-                .onSuccess { _ui.update { it.copy(notice = McNotice("已结束 ${session.deviceName} 的播放", FeedbackTone.Success)) } }
+                .onSuccess { _ui.update { it.copy(notice = McNotice(MobileStrings.exploreActivityEndedSessionNotice(session.deviceName), FeedbackTone.Success)) } }
                 .onFailure { e -> _ui.update { it.copy(notice = McNotice(friendlyMessage(e), FeedbackTone.Error)) } }
         }
     }
@@ -377,7 +378,7 @@ class ActivityViewModel @Inject constructor(
         viewModelScope.launch {
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).revokePlaybackDevice(session.deviceId).dataOrThrow() }
-                .onSuccess { _ui.update { it.copy(notice = McNotice("已注销 ${session.deviceName}，该设备需重新登录", FeedbackTone.Success)) } }
+                .onSuccess { _ui.update { it.copy(notice = McNotice(MobileStrings.exploreActivityRevokedDeviceNotice(session.deviceName), FeedbackTone.Success)) } }
                 .onFailure { e -> _ui.update { it.copy(notice = McNotice(friendlyMessage(e), FeedbackTone.Error)) } }
         }
     }

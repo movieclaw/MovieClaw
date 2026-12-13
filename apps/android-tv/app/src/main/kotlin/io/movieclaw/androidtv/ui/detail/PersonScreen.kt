@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.LocalSession
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.PersonCreditView
 import io.movieclaw.core.model.generated.PersonView
 import io.movieclaw.core.network.ApiException
@@ -154,19 +155,18 @@ fun PersonScreen(route: Route.Person) {
                 when {
                     failure == PersonState.Failure.Missing -> StateView(
                         McIcons.PersonCard,
-                        "库内没有这位影人的作品",
+                        TvStrings.personMissingTitle(),
                         Modifier.focusRequester(stateFocus).focusGroup(),
-                        message = "可能是这位影人参演的片都已从库里移除；也可能这个库是早前扫描的——影人档案随入库刮削一并建立，" +
-                            "在手机或网页上对这个库执行一次「刷新元数据」即可补齐。",
-                        action = "返回",
+                        message = TvStrings.personMissingBody(),
+                        action = TvStrings.commonBack(),
                         height = 640.pt,
                     ) { router.pop() }
                     failure == PersonState.Failure.Error -> StateView(
                         McIcons.WarningOutline,
-                        "未能加载影人档案",
+                        TvStrings.personErrorTitle(),
                         Modifier.focusRequester(stateFocus).focusGroup(),
-                        message = "请稍后重试；若持续失败，请查看系统日志。",
-                        action = "重试",
+                        message = TvStrings.personErrorBody(),
+                        action = TvStrings.commonRetry(),
                         height = 640.pt,
                     ) { scope.launch { state.load() } }
                     person == null -> Box(Modifier.fillMaxWidth().padding(top = 120.pt), contentAlignment = Alignment.Center) { Spinner() }
@@ -240,7 +240,7 @@ private fun Credits(
 ) {
     val parts = PersonLogic.sections(person)
     if (parts.isEmpty()) {
-        StateView(McIcons.Film, "库内还没有这位影人的作品", height = 500.pt)
+        StateView(McIcons.Film, TvStrings.personEmptyCredits(), height = 500.pt)
         return
     }
     parts.forEach { part ->
@@ -248,7 +248,7 @@ private fun Credits(
             if (parts.size > 1) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.pt)) {
                     Text(part.title, style = McType.size(32, FontWeight.SemiBold), modifier = Modifier.alignByBaseline())
-                    Text("${part.credits.size} 部", style = McType.Callout, color = McColors.Secondary, modifier = Modifier.alignByBaseline())
+                    Text(TvStrings.commonItemCount(part.credits.size), style = McType.Callout, color = McColors.Secondary, modifier = Modifier.alignByBaseline())
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(WallLayout.ROW_SPACING.pt)) {
@@ -267,7 +267,7 @@ private fun Credits(
                                 widthPt = WallLayout.POSTER_WIDTH,
                                 subtitle = credit.year?.toString(),
                                 caption = CaptionMode.Hidden,
-                                badge = if (credit.mediaItemId == fromItem) "本片" else null,
+                                badge = if (credit.mediaItemId == fromItem) TvStrings.detailCurrentTitleBadge() else null,
                                 focusDetail = PersonLogic.focusDetail(credit),
                             )
                         }

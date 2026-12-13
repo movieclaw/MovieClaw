@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,14 +47,19 @@ import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.BuildConfig
 import io.movieclaw.androidtv.LocalGraph
 import io.movieclaw.androidtv.LocalSession
+import io.movieclaw.androidtv.i18n.TvLocale
+import io.movieclaw.androidtv.i18n.TvStrings
+import io.movieclaw.core.i18n.AppLocale
 import io.movieclaw.core.network.ServerAddress
 import io.movieclaw.androidtv.core.session.NeedsPasswordException
 import io.movieclaw.androidtv.core.session.SavedAccount
+import io.movieclaw.androidtv.ui.components.LanguagePickerDialog
 import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.components.glass
 import io.movieclaw.androidtv.ui.shell.LocalRouter
 import io.movieclaw.androidtv.ui.shell.MainTab
 import io.movieclaw.androidtv.ui.shell.Route
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
 import io.movieclaw.androidtv.ui.theme.McColors
 import io.movieclaw.androidtv.ui.theme.McMetrics
 import io.movieclaw.androidtv.ui.theme.McType
@@ -93,10 +99,14 @@ fun AccountsScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var addingAccount by remember { mutableStateOf(false) }
     var confirmingLogout by remember { mutableStateOf(false) }
+    var pickingLanguage by remember { mutableStateOf(false) }
+    val activeLocale = LocalAppLocale.current
+    val currentLocalePref by TvLocale.preferenceFlow.collectAsState()
     // 从关于页回来时焦点回到「关于」上
     var returnToAbout by rememberSaveable { mutableStateOf(false) }
     val currentFocus = remember { FocusRequester() }
     val aboutFocus = remember { FocusRequester() }
+    val languageFocus = remember { FocusRequester() }
     val redirecting = remember { booleanArrayOf(false) }
 
     InitialFocus(if (returnToAbout) aboutFocus else currentFocus)
@@ -115,7 +125,7 @@ fun AccountsScreen() {
                 throw e
             } catch (e: NeedsPasswordException) {
                 // 这个账号的登录失效了：到「添加账号」里重新登录
-                error = "「${saved.account.nickname}」的登录已失效，请在「添加账号」里重新登录"
+                error = TvStrings.accountsReloginInAddAccount(saved.account.nickname)
             } catch (e: Exception) {
                 error = e.message
             }
@@ -141,7 +151,7 @@ fun AccountsScreen() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(70.pt, Alignment.CenterVertically),
         ) {
-            Text("谁在看？", style = welcomeSerif(72))
+            Text(TvStrings.accountsWhoIsWatching(), style = welcomeSerif(72))
             // 放得下就居中摆一排；账号太多才横向滚动
             LazyRow(
                 Modifier.fillMaxWidth().enterAt(currentFocus),
@@ -157,13 +167,23 @@ fun AccountsScreen() {
                         modifier = if (saved.id == currentId) Modifier.focusRequester(currentFocus) else Modifier,
                     )
                 }
-                item(key = "add") { AddAccountTile({ addingAccount = true }) }
+                item(key = "add") {
+                    AddAccountTile(
+                        onClick = { addingAccount = true },
+                        modifier = if (accounts.none { it.id == currentId }) Modifier.focusRequester(currentFocus) else Modifier,
+                    )
+                }
             }
             error?.let { Text(it, style = McType.Body, color = McColors.Danger) }
             // 次要操作：小一号、靠下；从头像往下进这一行先落在「关于」上（「退出登录」手一滑就点到了）
-            Row(Modifier.enterAt(aboutFocus), horizontalArrangement = Arrangement.spacedBy(30.pt)) {
+            val languageSummary = if (currentLocalePref == AppLocale.AUTO) {
+                TvStrings.languageFollowSystem(activeLocale)
+            } else {
+                AppLocale.autonym(currentLocalePref)
+            }
+            Row(Modifier.enterAt(aboutFocus), horizontalArrangement = Arrangement.spacedBy(24.pt)) {
                 WelcomeButton(
-                    "关于",
+                    TvStrings.accountsAbout(),
                     onClick = {
                         returnToAbout = true
                         router.push(Route.About)
@@ -172,29 +192,41 @@ fun AccountsScreen() {
                     style = McType.Callout,
                     modifier = Modifier.focusRequester(aboutFocus),
                 )
-                // 设置只有这一项，就放在这一行（电视上没有单独的设置页）
                 WelcomeButton(
-                    if (graph.autoPreview) "自动播放预告：开" else "自动播放预告：关",
+                    TvStrings.accountsLanguageButton(languageSummary, activeLocale),
+                    onClick = { pickingLanguage = true },
+                    icon = McIcons.Globe,
+                    style = McType.Callout,
+                    modifier = Modifier.focusRequester(languageFocus).testTag("accounts_language_button"),
+                )
+                WelcomeButton(
+                    if (graph.autoPreview) TvStrings.accountsAutoPreviewOn() else TvStrings.accountsAutoPreviewOff(),
                     onClick = { graph.saveAutoPreview(!graph.autoPreview) },
                     icon = McIcons.PlayPauseCircle,
                     style = McType.Callout,
                 )
                 if (graph.showForceHdmiPassthrough) {
                     WelcomeButton(
-                        if (graph.forceHdmiPassthrough) "强制 HDMI 透传：开" else "强制 HDMI 透传：关",
+                        if (graph.forceHdmiPassthrough) TvStrings.accountsForceHdmiPassthroughOn() else TvStrings.accountsForceHdmiPassthroughOff(),
                         onClick = { graph.saveForceHdmiPassthrough(!graph.forceHdmiPassthrough) },
                         icon = McIcons.Audio,
                         style = McType.Callout,
                     )
                 }
                 WelcomeButton(
-                    "检查更新",
+                    TvStrings.accountsCheckUpdate(),
                     onClick = { graph.appUpdate.checkNow(session) },
                     icon = McIcons.Info,
                     style = McType.Callout,
                 )
-                WelcomeButton("退出登录", onClick = { confirmingLogout = true }, icon = McIcons.Logout, style = McType.Callout, destructive = true)
+                WelcomeButton(TvStrings.accountsLogout(), onClick = { confirmingLogout = true }, icon = McIcons.Logout, style = McType.Callout, destructive = true)
             }
+        }
+        if (pickingLanguage) {
+            LanguagePickerDialog(
+                onDismiss = { pickingLanguage = false },
+                returnFocus = languageFocus,
+            )
         }
     }
 
@@ -207,7 +239,7 @@ fun AccountsScreen() {
                 // 比页面活得久：退出后主界面整棵重建，注销请求不能跟着页面一起被取消
                 graph.appScope.launch {
                     // 退出后人还在 App 里，很容易以为没退成：明确说出现在换成了谁
-                    model.logout()?.let { showNotice(context, "已退出「${session.session.nickname}」，已切换到「${it.nickname}」") }
+                    model.logout()?.let { showNotice(context, TvStrings.accountsLoggedOutAndSwitched(session.session.nickname, it.nickname)) }
                 }
             },
             onCancel = { confirmingLogout = false },
@@ -249,16 +281,16 @@ private fun LogoutAlert(nickname: String, onConfirm: () -> Unit, onCancel: () ->
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(24.pt),
             ) {
-                Text("退出登录？", style = McType.Title3.copy(fontWeight = FontWeight.SemiBold))
+                Text(TvStrings.accountsLogoutConfirmTitle(), style = McType.Title3.copy(fontWeight = FontWeight.SemiBold))
                 Text(
-                    "「$nickname」在这台电视上的登录会在服务器上一并注销。同一台服务器上还有别的账号时会自动切过去。",
+                    TvStrings.accountsLogoutConfirmBody(nickname),
                     style = McType.Callout,
                     color = McColors.Secondary,
                     textAlign = TextAlign.Center,
                 )
                 Column(Modifier.padding(top = 12.pt), verticalArrangement = Arrangement.spacedBy(20.pt), horizontalAlignment = Alignment.CenterHorizontally) {
-                    WelcomeButton("退出", onClick = onConfirm, destructive = true, modifier = Modifier.widthIn(min = 500.pt))
-                    WelcomeButton("取消", onClick = onCancel, modifier = Modifier.widthIn(min = 500.pt).focusRequester(cancel))
+                    WelcomeButton(TvStrings.accountsLogoutConfirmAction(), onClick = onConfirm, destructive = true, modifier = Modifier.widthIn(min = 500.pt))
+                    WelcomeButton(TvStrings.commonCancel(), onClick = onCancel, modifier = Modifier.widthIn(min = 500.pt).focusRequester(cancel))
                 }
             }
         }
@@ -285,20 +317,18 @@ fun AboutScreen() {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.pt)) {
             Text("MovieClaw", style = McType.Title)
-            Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", style = McType.Callout, color = McColors.Secondary)
+            Text(TvStrings.aboutVersion(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE), style = McType.Callout, color = McColors.Secondary)
             Text(
-                "MovieClaw 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。" +
-                    "项目主页：github.com/movieclaw/movieclaw",
+                TvStrings.aboutDescription(),
                 style = McType.Callout,
                 color = McColors.Secondary,
                 modifier = Modifier.widthIn(max = 1300.pt),
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(20.pt)) {
-            Text("开源组件", style = McType.Title3.copy(fontWeight = FontWeight.SemiBold))
+            Text(TvStrings.aboutOpenSourceTitle(), style = McType.Title3.copy(fontWeight = FontWeight.SemiBold))
             Text(
-                "播放使用 AndroidX Media3（ExoPlayer），与下方各组件一样按各自的开源许可随 App 分发；" +
-                    "你可以按各自的许可获取源码、修改并替换。选中组件可查看源码地址与许可全文。",
+                TvStrings.aboutOpenSourceBody(),
                 style = McType.Callout,
                 color = McColors.Secondary,
                 modifier = Modifier.widthIn(max = 1300.pt),
@@ -310,7 +340,7 @@ fun AboutScreen() {
                         pair.forEachIndexed { column, component ->
                             ComponentCell(
                                 component,
-                                onClick = { router.push(Route.License(component.name)) },
+                                onClick = { router.push(Route.License(component.id)) },
                                 modifier = Modifier.weight(1f).then(if (row == 0 && column == 0) Modifier.focusRequester(first) else Modifier),
                             )
                         }
@@ -320,9 +350,9 @@ fun AboutScreen() {
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.pt)) {
-            Text("数据来源", style = McType.Title3.copy(fontWeight = FontWeight.SemiBold))
+            Text(TvStrings.aboutDataSourceTitle(), style = McType.Title3.copy(fontWeight = FontWeight.SemiBold))
             Text(
-                "影视资料与图片由你的服务器从 TMDB（themoviedb.org）等来源获取。本产品使用 TMDB API，但未经 TMDB 认可或认证。",
+                TvStrings.aboutDataSourceBody(),
                 style = McType.Callout,
                 color = McColors.Secondary,
             )
@@ -360,11 +390,12 @@ private fun ComponentCell(component: OpenSourceComponent, onClick: () -> Unit, m
 @Composable
 fun LicenseScreen(componentName: String) {
     val context = LocalContext.current
-    val component = remember(componentName) { OpenSourceComponent.named(componentName) }
-    val texts = remember(componentName) {
+    val activeLocale = LocalAppLocale.current
+    val component = remember(componentName, activeLocale) { OpenSourceComponent.named(componentName) }
+    val texts = remember(componentName, activeLocale) {
         component?.licenseFiles.orEmpty().map { file ->
             runCatching { context.assets.open("licenses/$file.txt").bufferedReader().use { it.readText() } }
-                .getOrElse { "（许可全文缺失：$file.txt）" }
+                .getOrElse { TvStrings.aboutLicenseMissing(file, activeLocale) }
         }
     }
     val first = remember { FocusRequester() }
@@ -377,8 +408,8 @@ fun LicenseScreen(componentName: String) {
             .padding(start = McMetrics.Edge, end = McMetrics.Edge, top = McMetrics.PushedTop + 40.pt, bottom = 40.pt),
         verticalArrangement = Arrangement.spacedBy(30.pt),
     ) {
-        Text(componentName, style = McType.Title2.copy(fontWeight = FontWeight.Bold))
-        Text("源码：${component?.source.orEmpty()}", style = McType.Callout, color = McColors.Secondary)
+        Text(component?.name ?: componentName, style = McType.Title2.copy(fontWeight = FontWeight.Bold))
+        Text(TvStrings.aboutSourceUrl(component?.source.orEmpty(), activeLocale), style = McType.Callout, color = McColors.Secondary)
         texts.forEachIndexed { fileIndex, text ->
             // 同一份文件的各块紧挨着排，读起来还是连续的一篇
             Column {

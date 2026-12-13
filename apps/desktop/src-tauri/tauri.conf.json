@@ -41,7 +41,9 @@
       "nsis": {
         "languages": [
           "SimpChinese",
-          "English"
+          "English",
+          "German",
+          "SpanishInternational"
         ],
         "installMode": "currentUser"
       },

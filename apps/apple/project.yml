@@ -89,6 +89,7 @@ targetTemplates:
           - zh-Hant
           - en
           - de
+          - es
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.entertainment
@@ -156,6 +157,7 @@ targets:
           - zh-Hant
           - en
           - de
+          - es
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -382,6 +384,7 @@ targets:
           - zh-Hant
           - en
           - de
+          - es
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}

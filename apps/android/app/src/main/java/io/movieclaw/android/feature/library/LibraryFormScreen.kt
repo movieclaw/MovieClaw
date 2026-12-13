@@ -76,6 +76,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -124,7 +125,7 @@ class LibraryFormViewModel @Inject constructor(
 
     /** `GET /fs/browse`：目录选择器逐级下钻（与 iOS `SettingsBDirectoryPicker` 同一个只读接口）；失败抛给 UI 提示 */
     suspend fun browse(path: String?): FsBrowseView {
-        val origin = origin ?: throw IllegalStateException("尚未连接服务器")
+        val origin = origin ?: throw IllegalStateException(MobileStrings.libCommonServerNotConnected())
         return apiFactory.forOrigin(origin).fsBrowse(path).dataOrThrow()
     }
 
@@ -143,7 +144,7 @@ class LibraryFormViewModel @Inject constructor(
             runCatching {
                 // 列表接口里就有这个库的完整档案（rootPaths / 开关 / 可见范围）
                 api.libraries().dataOrThrow().firstOrNull { it.id == libraryId }
-                    ?: throw IllegalStateException("找不到要编辑的媒体库")
+                    ?: throw IllegalStateException(MobileStrings.libFormLibraryNotFound())
             }.onSuccess { lib ->
                 _ui.update { it.copy(loading = false, members = members, original = lib) }
                 // 可刮削的库还要全局刮削配置（覆盖卡片的「跟随全局」与自定义起点）
@@ -269,7 +270,7 @@ fun LibraryFormScreen(
     ) {
         McTopBar(
             variant = McTopBarVariant.Sub,
-            title = if (vm.isEdit) "编辑媒体库" else "创建媒体库",
+            title = if (vm.isEdit) MobileStrings.libFormEditTitle() else MobileStrings.libFormCreateTitle(),
             onBack = { onBack(false) },
         )
         Column(
@@ -283,7 +284,7 @@ fun LibraryFormScreen(
                 Spacer(Modifier.height(8.dp))
             }
 
-            SectionLabel("名称")
+            SectionLabel(MobileStrings.libFormNameLabel())
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -296,34 +297,38 @@ fun LibraryFormScreen(
             )
 
             if (!vm.isEdit) {
-                SectionLabel("内容形态")
+                SectionLabel(MobileStrings.libFormContentKindLabel())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
-                        "movie" to "电影",
-                        "tv" to "剧集",
-                        "video" to "其他视频",
+                        "movie" to MobileStrings.libMediaKindMovie(),
+                        "tv" to MobileStrings.libMediaKindTv(),
+                        "video" to MobileStrings.libMediaKindOtherVideo(),
                     ).forEach { (value, label) ->
                         FormChip(label, on = kind == value) { kind = value }
                     }
                 }
-                SectionLabel("身份来源")
+                SectionLabel(MobileStrings.libFormIdentitySourceLabel())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
-                        "tmdb" to "TMDB（电影 / 剧集刮削）",
-                        "local" to "本地（NFO 为准）",
+                        "tmdb" to MobileStrings.libFormSourceTmdb(),
+                        "local" to MobileStrings.libFormSourceLocal(),
                     ).forEach { (value, label) ->
                         FormChip(label, on = source == value) { source = value }
                     }
                 }
             } else if (original != null) {
-                SectionLabel("内容形态")
+                SectionLabel(MobileStrings.libFormContentKindLabel())
                 Text(
-                    "${if (original.kind == "movie") "电影" else if (original.kind == "tv") "剧集" else "其他视频"} · 创建后不可改",
+                    MobileStrings.libFormKindImmutable(
+                        if (original.kind == "movie") MobileStrings.libMediaKindMovie()
+                        else if (original.kind == "tv") MobileStrings.libMediaKindTv()
+                        else MobileStrings.libMediaKindOtherVideo()
+                    ),
                     style = McType.footnote, color = TextFaint,
                 )
             }
 
-            SectionLabel("根目录（第一个为主根，新内容落在这里）")
+            SectionLabel(MobileStrings.libFormRootsLabel())
             // 行内不是输入框而是「浏览点选」（iOS ManageRootsEditor）：点路径从该路径开始重选，
             // 确认后原位替换；第一条挂「主根」签，其余可一键设为主根（提到列表首位）
             roots.forEachIndexed { index, root ->
@@ -350,7 +355,7 @@ fun LibraryFormScreen(
                     Spacer(Modifier.width(8.dp))
                     if (index == 0) {
                         Text(
-                            "主根", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Accent,
+                            MobileStrings.libFormPrimaryRoot(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Accent,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(Accent.copy(alpha = 0.15f))
@@ -358,7 +363,7 @@ fun LibraryFormScreen(
                         )
                     } else {
                         Text(
-                            "设为主根",
+                            MobileStrings.libFormSetPrimaryRoot(),
                             style = McType.caption, color = TextMuted,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -368,7 +373,7 @@ fun LibraryFormScreen(
                     }
                     Spacer(Modifier.width(2.dp))
                     Icon(
-                        Icons.Rounded.Close, contentDescription = "移除 $root",
+                        Icons.Rounded.Close, contentDescription = MobileStrings.libFormRemoveRoot(root),
                         tint = TextFaint,
                         modifier = Modifier
                             .size(26.dp)
@@ -379,7 +384,7 @@ fun LibraryFormScreen(
                 }
             }
             Text(
-                if (roots.isEmpty()) "＋ 浏览服务器目录并添加" else "＋ 添加目录",
+                if (roots.isEmpty()) MobileStrings.libFormBrowseAndAddRoot() else MobileStrings.libFormAddRoot(),
                 style = McType.footnote, color = Accent,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -388,7 +393,7 @@ fun LibraryFormScreen(
             )
             if (roots.isEmpty()) {
                 Text(
-                    "还没有根目录：媒体库至少要有一条根目录才能扫描出内容。",
+                    MobileStrings.libFormEmptyRootsHint(),
                     style = McType.caption, color = TextFaint,
                     modifier = Modifier.padding(top = 2.dp),
                 )
@@ -412,49 +417,49 @@ fun LibraryFormScreen(
                 )
             }
 
-            SectionLabel("内容")
+            SectionLabel(MobileStrings.libFormContentSection())
             FormSwitch(
-                title = "生成缩略图",
-                subtitle = "缺图时从视频抓帧；网络挂载库抓帧等于全量下载，可关",
+                title = MobileStrings.libFormThumbsTitle(),
+                subtitle = MobileStrings.libFormThumbsSubtitle(),
                 checked = thumbs,
                 onChange = { thumbs = it },
             )
             FormSwitch(
-                title = "生成章节",
-                subtitle = "详情页章节横排与图廊章节图；后台低优先级作业",
+                title = MobileStrings.libFormChaptersTitle(),
+                subtitle = MobileStrings.libFormChaptersSubtitle(),
                 checked = chapters,
                 onChange = { chapters = it },
             )
             FormSwitch(
-                title = "识别片头片尾",
-                subtitle = "只对剧集库起作用；播放时给「跳过片头」与「下一集」",
+                title = MobileStrings.libFormSkipIntroTitle(),
+                subtitle = MobileStrings.libFormSkipIntroSubtitle(),
                 checked = skipIntro,
                 enabled = kind == "tv",
                 onChange = { skipIntro = it },
             )
             FormSwitch(
-                title = "按作品系列自动生成合集",
-                subtitle = "《哈利·波特》这种；关掉后已有系列补齐不联网刮削",
+                title = MobileStrings.libFormSeriesCollectionsTitle(),
+                subtitle = MobileStrings.libFormSeriesCollectionsSubtitle(),
                 checked = seriesCollections,
                 onChange = { seriesCollections = it },
             )
             FormSwitch(
-                title = "在首页展示",
-                subtitle = "关掉后不参与首页「最近添加」等汇总",
+                title = MobileStrings.libFormShowOnHomeTitle(),
+                subtitle = MobileStrings.libFormShowOnHomeSubtitle(),
                 checked = !excludeHome,
                 onChange = { excludeHome = !it },
             )
             FormSwitch(
-                title = "实时监控目录变化",
-                subtitle = "SMB/NFS 网络挂载建议关闭，靠定期对账发现新文件",
+                title = MobileStrings.libFormRealtimeWatchTitle(),
+                subtitle = MobileStrings.libFormRealtimeWatchSubtitle(),
                 checked = realtimeWatch,
                 onChange = { realtimeWatch = it },
             )
 
-            SectionLabel("可见范围")
+            SectionLabel(MobileStrings.libFormAccessScopeLabel())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FormChip("全部成员", on = accessEveryone) { accessEveryone = true }
-                FormChip("指定成员", on = !accessEveryone) { accessEveryone = false }
+                FormChip(MobileStrings.libFormAllMembers(), on = accessEveryone) { accessEveryone = true }
+                FormChip(MobileStrings.libManageSelectedMembers(), on = !accessEveryone) { accessEveryone = false }
             }
             if (!accessEveryone) {
                 Spacer(Modifier.height(8.dp))
@@ -488,7 +493,7 @@ fun LibraryFormScreen(
                     }
                 }
                 if (ui.members.isEmpty()) {
-                    Text("成员清单拉取失败，保存后到网页端再调可见范围。", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.libFormMembersLoadFailedHint(), style = McType.caption, color = TextFaint)
                 }
             }
 
@@ -538,7 +543,7 @@ fun LibraryFormScreen(
                     CircularProgressIndicator(color = Color(0xFF141821), modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(if (vm.isEdit) "保存" else "创建", style = McType.bodySemibold)
+                Text(if (vm.isEdit) MobileStrings.libCommonSave() else MobileStrings.libCommonCreate(), style = McType.bodySemibold)
             }
             Spacer(Modifier.height(28.dp))
         }

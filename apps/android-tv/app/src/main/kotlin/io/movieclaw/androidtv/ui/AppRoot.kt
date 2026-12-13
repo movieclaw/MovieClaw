@@ -24,6 +24,7 @@ import io.movieclaw.androidtv.LocalSession
 import io.movieclaw.androidtv.core.session.AppModel
 import io.movieclaw.androidtv.ui.components.LocalServer
 import io.movieclaw.androidtv.ui.shell.MainShell
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
 import io.movieclaw.androidtv.ui.theme.McColors
 import io.movieclaw.androidtv.ui.theme.McTheme
 import io.movieclaw.androidtv.ui.welcome.WelcomeRoot
@@ -73,7 +74,7 @@ fun AppRoot(graph: AppGraph, args: LaunchArgs) {
                         }
                         current is AppModel.Phase.Launching ->
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
-                        else -> WelcomeRoot(current)
+                        else -> key(LocalAppLocale.current) { WelcomeRoot(current) }
                     }
                 }
             }

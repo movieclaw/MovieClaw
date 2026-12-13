@@ -14,6 +14,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.playbackMediaClient
 import io.movieclaw.android.core.session.SessionRepository
 import io.movieclaw.android.core.session.TokenVault
+import io.movieclaw.android.i18n.MobileStrings
 import io.movieclaw.core.network.ClientIdentity
 import io.movieclaw.core.network.ServerAddress
 import io.movieclaw.core.playback.MemberBackend
@@ -105,13 +106,13 @@ class PlaybackSessionHolder @Inject constructor(
         val origin = sessionRepository.ui.value.origin
         if (origin == null) {
             replace(null)
-            _state.value = State.Failed("尚未连接服务器")
+            _state.value = State.Failed(MobileStrings.coreNetNoServer())
             return
         }
         val owner = sessionRepository.requestIdentity(origin)
         val channel = runCatching { apiFactory.corePlaybackForIdentity(origin, owner) }.getOrElse {
             replace(null)
-            _state.value = State.Failed(it.message ?: "无效的服务器地址")
+            _state.value = State.Failed(it.message ?: MobileStrings.coreNetInvalidOrigin())
             return
         }
         begin(owner) {
@@ -132,7 +133,7 @@ class PlaybackSessionHolder @Inject constructor(
     fun openGuest(origin: String, slug: String, target: PlayTarget) {
         val channel = runCatching { apiFactory.coreGuestPlayback(origin) }.getOrElse {
             replace(null)
-            _state.value = State.Failed(it.message ?: "无效的服务器地址")
+            _state.value = State.Failed(it.message ?: MobileStrings.coreNetInvalidOrigin())
             return
         }
         begin(owner = null) {

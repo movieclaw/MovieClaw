@@ -31,8 +31,9 @@ import { defineConfig } from 'wxt';
  */
 export default defineConfig({
   manifest: ({ browser }) => ({
-    name: 'MovieClaw',
-    description: '读取当前站点的 Cookie 并同步到 MovieClaw 主程序，用于站点模拟访问。',
+    default_locale: 'en',
+    name: '__MSG_extName__',
+    description: '__MSG_extDescription__',
     ...(browser === 'firefox'
       ? {
           browser_specific_settings: {

@@ -1,0 +1,30 @@
+{
+  "binding": {
+    "disabled": "Kanal-Plugin „{channel}“ ist deaktiviert",
+    "callbackUnavailable": "Plugin-Callbacks sind deaktiviert. Kanäle, die Nachrichten per Callback empfangen, sind nicht verfügbar",
+    "callbackReused": "Die bestehende Callback-URL wird weiterverwendet. In den Plattform-Einstellungen ist keine Änderung nötig. Auf der Plugin-Seite kannst du eine neue URL generieren",
+    "callbackAbsolute": "Füge diese URL in die Callback- oder Nachrichtenempfangs-Einstellungen der Plattform ein. Die vollständige URL wird nur während dieser Verknüpfung angezeigt",
+    "callbackRelative": "Keine externe Adresse konfiguriert. Trage sie unter „Einstellungen → App-Einstellungen“ ein und stelle sie diesem Pfad voran",
+    "validationFailed": "{channel} konnte nicht überprüft werden: {error}",
+    "linked": "{channel} ist verknüpft",
+    "expired": "Der Kopplungscode ist abgelaufen. Starte die Verknüpfung erneut",
+    "closed": "Das Kanal-Plugin wurde deaktiviert",
+    "missingResult": "Das Ergebnis der Verknüpfung fehlt. Starte erneut",
+    "failed": "Verknüpfung fehlgeschlagen: {error}",
+    "pairing": "Sende den Kopplungscode {code} in einem privaten Chat auf {channel} an @{name}",
+    "callbackPairing": "Hinterlege zuerst die Callback-URL in {channel} und sende dann den Kopplungscode {code} auf {channel} an „{name}“",
+    "tooManyAttempts": "Zu viele falsche Kopplungscodes. Diese Anfrage ist ungültig. Starte die Verknüpfung erneut",
+    "lost": "Der Verknüpfungsstatus ist verloren gegangen. Starte erneut",
+    "started": "Verknüpft. Der Kanal läuft",
+    "testMessage": "📣 Dies ist eine Testbenachrichtigung von MovieClaw. Wenn du sie erhalten hast, funktioniert der Kanal!",
+    "missing": "Diese Verknüpfungsanfrage existiert nicht oder ist abgelaufen"
+  },
+  "pairing": {
+    "tooManyAttempts": "Zu viele falsche Kopplungscodes – diese Verknüpfung wurde abgebrochen. Starte in den Einstellungen eine neue Verknüpfung.",
+    "wrongCode": "Der Kopplungscode ist falsch. Sende den 6-stelligen Code aus den Einstellungen, um die Verknüpfung abzuschließen.",
+    "success": "Verknüpfung abgeschlossen! Ich bin der MovieClaw-Assistent – schreib mir einfach, wenn ich etwas für dich erledigen soll."
+  },
+  "accounts": {
+    "credentialsExpired": "Zugangsdaten abgelaufen; bitte erneut verknüpfen"
+  }
+}

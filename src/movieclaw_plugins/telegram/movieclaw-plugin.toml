@@ -1,13 +1,13 @@
 [plugin]
 id = "telegram-channel"
 title = "Telegram 通道"
-title_localized = { en = "Telegram channel" }
+title_localized = { en = "Telegram channel", de = "Telegram-Kanal", es = "Canal de Telegram" }
 version = "1.1.0"
 entry = "telegram_channel"
 runtime = "process"
 sdk = "^1.2"
 description = "接入你用 @BotFather 创建的 bot：私聊对话 AI 助手、接收推送"
-description_localized = { en = "Connect a bot created with @BotFather for private conversations with the AI assistant and push notifications." }
+description_localized = { en = "Connect a bot created with @BotFather for private conversations with the AI assistant and push notifications.", de = "Verbinde einen mit @BotFather erstellten Bot für private Unterhaltungen mit dem KI-Assistenten und Push-Benachrichtigungen.", es = "Conecta un bot creado con @BotFather para conversar en privado con el asistente de IA y recibir notificaciones." }
 
 [requires]
 "im-channels" = "^1.2"

@@ -24,6 +24,8 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
 import io.movieclaw.android.feature.activity.jobTypeLabel
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.android.i18n.PhoneLocale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 
@@ -150,16 +152,14 @@ object Notifier {
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         listOf(
-            Triple(CH_DOWNLOAD, "下载", "下载完成或失败"),
-            Triple(CH_ARRIVAL, "入库", "整理完成、新内容进库"),
-            Triple(CH_SUBSCRIPTION, "订阅更新", "今天有可看的"),
-            Triple(CH_TASK, "系统与任务", "后台任务的提醒"),
+            Triple(CH_DOWNLOAD, MobileStrings.coreNotifyChDownloadName(), MobileStrings.coreNotifyChDownloadDesc()),
+            Triple(CH_ARRIVAL, MobileStrings.coreNotifyChArrivalName(), MobileStrings.coreNotifyChArrivalDesc()),
+            Triple(CH_SUBSCRIPTION, MobileStrings.coreNotifyChSubscriptionName(), MobileStrings.coreNotifyChSubscriptionDesc()),
+            Triple(CH_TASK, MobileStrings.coreNotifyChTaskName(), MobileStrings.coreNotifyChTaskDesc()),
         ).forEach { (id, name, desc) ->
-            if (manager.getNotificationChannel(id) == null) {
-                manager.createNotificationChannel(
-                    NotificationChannel(id, name, NotificationManager.IMPORTANCE_DEFAULT).apply { description = desc },
-                )
-            }
+            manager.createNotificationChannel(
+                NotificationChannel(id, name, NotificationManager.IMPORTANCE_DEFAULT).apply { description = desc },
+            )
         }
     }
 
@@ -223,6 +223,7 @@ object NotifyScheduler {
 /** 差分检查：只在「上一次没有、这一次有了」时发通知；首次运行只落基线，不轰炸 */
 class NotifyWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        PhoneLocale.init(applicationContext)
         val prefs = NotifyPrefs(applicationContext)
         val settings = prefs.read()
         if (!settings.enabled) return Result.success()
@@ -268,8 +269,12 @@ class NotifyWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
                     val was = before.downloads[task.id]
                     val terminal = task.state == "completed" || task.state == "error" || task.state == "missing"
                     if (was != null && was != task.state && terminal) {
-                        val title = if (task.state == "completed") "下载完成" else "下载失败"
-                        val text = task.mediaTitle ?: task.name ?: "下载任务"
+                        val title = if (task.state == "completed") {
+                            MobileStrings.coreNotifyDownloadCompleted()
+                        } else {
+                            MobileStrings.coreNotifyDownloadFailed()
+                        }
+                        val text = task.mediaTitle ?: task.name ?: MobileStrings.coreNotifyDownloadTaskFallback()
                         Notifier.post(
                             applicationContext,
                             ("dl:" + task.id).hashCode(),
@@ -294,8 +299,8 @@ class NotifyWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
                             applicationContext,
                             ("job:" + job.id).hashCode(),
                             Notifier.CH_TASK,
-                            if (job.status == "failed") "后台任务失败" else "后台任务需要处理",
-                            text.ifBlank { "在活动页查看详情" },
+                            if (job.status == "failed") MobileStrings.coreNotifyJobFailed() else MobileStrings.coreNotifyJobNeedsAction(),
+                            text.ifBlank { MobileStrings.coreNotifyViewInActivity() },
                             Notifier.TAB_ACTIVITY,
                         )
                     }
@@ -304,24 +309,26 @@ class NotifyWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
             if (settings.arrival) {
                 (now.recent - before.recent).take(3).forEach { key ->
                     val id = key.substringBefore(':').toLongOrNull() ?: return@forEach
-                    val title = recent.firstOrNull { it.subscriptionId == id }?.media?.title ?: "新内容入库"
+                    val title = recent.firstOrNull { it.subscriptionId == id }?.media?.title
+                        ?: MobileStrings.coreNotifyNewArrivalFallback()
                     Notifier.post(
                         applicationContext,
                         ("arr:" + key).hashCode(),
                         Notifier.CH_ARRIVAL,
-                        "已入库", title, Notifier.TAB_ACTIVITY, route = routeFor(id),
+                        MobileStrings.coreNotifyImportedTitle(), title, Notifier.TAB_ACTIVITY, route = routeFor(id),
                     )
                 }
             }
             if (settings.subscription) {
                 (now.arrivals - before.arrivals).take(3).forEach { key ->
                     val id = key.substringBefore(':').toLongOrNull() ?: return@forEach
-                    val title = arrivals.firstOrNull { it.subscriptionId == id }?.mediaTitle ?: "今天更新"
+                    val title = arrivals.firstOrNull { it.subscriptionId == id }?.mediaTitle
+                        ?: MobileStrings.coreNotifyUpdatedTodayFallback()
                     Notifier.post(
                         applicationContext,
                         ("today:" + key).hashCode(),
                         Notifier.CH_SUBSCRIPTION,
-                        "今天有可看的", title, Notifier.TAB_SUBSCRIPTIONS, route = routeFor(id),
+                        MobileStrings.coreNotifyReadyTodayTitle(), title, Notifier.TAB_SUBSCRIPTIONS, route = routeFor(id),
                     )
                 }
             }

@@ -1,5 +1,6 @@
 package io.movieclaw.core.playback
 
+import io.movieclaw.core.i18n.CoreStrings
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -17,12 +18,13 @@ interface PrefsStore {
 /** 画质档（对应 Web `lib/player/quality.ts`）。语义是**上限**：源不超所选档就照常直通 */
 data class QualityOption(val maxHeight: Int?, val label: String, val hint: String) {
     companion object {
-        val ALL = listOf(
-            QualityOption(null, "原画", "不限画质：能直通就播原文件，放不了时按原分辨率转码"),
-            QualityOption(1080, "1080p", "约 6 Mbps"),
-            QualityOption(720, "720p", "约 3 Mbps，网络一般时选它"),
-            QualityOption(480, "480p", "约 1.5 Mbps，弱网救急"),
-        )
+        val ALL: List<QualityOption>
+            get() = listOf(
+                QualityOption(null, CoreStrings.playbackQualityOriginal(), CoreStrings.playbackQualityOriginalHint()),
+                QualityOption(1080, "1080p", CoreStrings.playbackQualityFullHdHint()),
+                QualityOption(720, "720p", CoreStrings.playbackQualityHdHint()),
+                QualityOption(480, "480p", CoreStrings.playbackQualitySdHint()),
+            )
     }
 }
 
@@ -75,7 +77,7 @@ object PlaybackSpeeds {
     val ALL = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
     /** 「正常」/「1.25×」 */
-    fun label(speed: Float): String = if (speed == 1f) "正常" else short(speed)
+    fun label(speed: Float): String = if (speed == 1f) CoreStrings.playbackSpeedNormal() else short(speed)
 
     /** 「1×」「1.25×」：时间旁的角标、开播提示用 */
     fun short(speed: Float): String = "%.2f".format(java.util.Locale.ROOT, speed).trimEnd('0').trimEnd('.') + "×"
@@ -133,12 +135,13 @@ object RememberedChoices {
         val parts = mutableListOf<String>()
         if (quality != null) {
             // 画质按网络环境分开记：点明是哪个环境下的选择，回到家看到原画不会以为记忆失灵
-            parts += network.label?.let { "画质 ${quality}p（$it）" } ?: "画质 ${quality}p"
+            parts += network.label?.let { CoreStrings.playbackRememberedQualityWithNetwork(quality, it) }
+                ?: CoreStrings.playbackRememberedQuality(quality)
         }
-        audio?.let { parts += "音轨 $it" }
-        subtitle?.let { parts += "字幕 $it" }
-        speed?.let { parts += "倍速 ${PlaybackSpeeds.short(it)}" }
-        return if (parts.isEmpty()) null else "已沿用上次的选择：" + parts.joinToString("，")
+        audio?.let { parts += CoreStrings.playbackRememberedAudio(it) }
+        subtitle?.let { parts += CoreStrings.playbackRememberedSubtitle(it) }
+        speed?.let { parts += CoreStrings.playbackRememberedSpeed(PlaybackSpeeds.short(it)) }
+        return if (parts.isEmpty()) null else CoreStrings.playbackRememberedPrefix(parts.joinToString(CoreStrings.playbackRememberedJoiner()))
     }
 
     /** 菜单标签（「日语 · AC3 · 5.1」）在提示里只留语言；同语言有好几条时留全称才分得清 */

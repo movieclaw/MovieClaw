@@ -4,7 +4,7 @@ use url::Url;
 
 fn server_ai_settings_url(server: &str) -> Result<String, String> {
     validate_http_url(server)?;
-    let mut url = Url::parse(server).map_err(|_| "服务器地址无效")?;
+    let mut url = Url::parse(server).map_err(|_| crate::i18n::tr("connect.invalid_server_url_short").to_owned())?;
     let path = format!("{}/settings/llm", url.path().trim_end_matches('/'));
     url.set_path(&path);
     url.set_query(None);
@@ -15,7 +15,7 @@ fn server_ai_settings_url(server: &str) -> Result<String, String> {
 #[tauri::command]
 pub fn open_server_ai_settings() -> Result<(), String> {
     let target = server_ai_settings_url(&get_server_url()?)?;
-    open::that(target).map_err(|e| format!("打开浏览器失败: {e}"))
+    open::that(target).map_err(|e| crate::i18n::tr_arg("connect.open_browser_failed", e))
 }
 
 // Catalog pages may open server configuration or public metadata/trailer pages.
@@ -31,14 +31,14 @@ fn catalog_link_allowed(server: &str, target: &str) -> Result<Url, String> {
         ["themoviedb.org", "douban.com", "youtube.com", "youtu.be"].iter()
             .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
     });
-    if !server_page && !public_page { return Err("此链接不是支持的服务器配置或影视资料页面".into()); }
+    if !server_page && !public_page { return Err(crate::i18n::tr("connect.unsupported_catalog_link").into()); }
     Ok(url)
 }
 
 #[tauri::command]
 pub fn open_catalog_link(url: String) -> Result<(), String> {
     let target = catalog_link_allowed(&get_server_url()?, &url)?;
-    open::that(target.as_str()).map_err(|e| format!("打开浏览器失败: {e}"))
+    open::that(target.as_str()).map_err(|e| crate::i18n::tr_arg("connect.open_browser_failed", e))
 }
 
 #[cfg(test)]
@@ -94,14 +94,14 @@ fn config_path() -> PathBuf {
 }
 
 pub(crate) fn validate_http_url(value: &str) -> Result<Url, String> {
-    let url = Url::parse(value).map_err(|_| "无效的服务器地址")?;
+    let url = Url::parse(value).map_err(|_| crate::i18n::tr("connect.invalid_server_address").to_owned())?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
     {
-        return Err("地址必须是 HTTP(S)，且不能包含用户名、密码或片段".into());
+        return Err(crate::i18n::tr("connect.url_must_be_https_clean").into());
     }
     Ok(url)
 }
@@ -125,7 +125,7 @@ pub(crate) fn server_namespace(base: &Url) -> String {
 fn normalize_server_url(value: &str) -> Result<String, String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Err("URL 不能为空".into());
+        return Err(crate::i18n::tr("connect.url_empty").into());
     }
     let candidate = if trimmed.contains("://") {
         trimmed.to_owned()
@@ -134,7 +134,7 @@ fn normalize_server_url(value: &str) -> Result<String, String> {
     };
     let url = validate_http_url(&candidate)?;
     if url.query().is_some() {
-        return Err("服务器地址不能包含查询参数".into());
+        return Err(crate::i18n::tr("connect.url_no_query").into());
     }
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
@@ -143,7 +143,7 @@ fn normalize_server_url(value: &str) -> Result<String, String> {
 pub fn save_server_url(url: String) -> Result<ConnectResult, String> {
     let normalized = normalize_server_url(&url)?;
     crate::native_auth::change_server(|| {
-        fs::write(config_path(), &normalized).map_err(|e| format!("写入配置失败: {e}"))
+        fs::write(config_path(), &normalized).map_err(|e| crate::i18n::tr_arg("connect.write_config_failed", e))
     })?;
     Ok(ConnectResult {
         ok: true,
@@ -164,7 +164,7 @@ pub(crate) fn read_server_url_unlocked() -> Result<String, String> {
     match fs::read_to_string(config_path()) {
         Ok(s) => normalize_server_url(s.trim_start_matches('\u{FEFF}')),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("读取服务器配置失败: {e}")),
+        Err(e) => Err(crate::i18n::tr_arg("connect.read_config_failed", e)),
     }
 }
 
@@ -173,13 +173,13 @@ pub fn clear_server_url() -> Result<ConnectResult, String> {
     crate::native_auth::change_server(|| {
         let path = config_path();
         if path.exists() {
-            fs::remove_file(path).map_err(|e| format!("删除配置失败: {e}"))?;
+            fs::remove_file(path).map_err(|e| crate::i18n::tr_arg("connect.delete_config_failed", e))?;
         }
         Ok(())
     })?;
     Ok(ConnectResult {
         ok: true,
-        message: "已断开服务器".into(),
+        message: crate::i18n::tr("connect.server_disconnected").into(),
     })
 }
 
@@ -188,21 +188,23 @@ pub async fn probe_server(url: String) -> Result<ConnectResult, String> {
     let normalized = normalize_server_url(&url)?;
     let response = reqwest::Client::new()
         .get(format!("{normalized}/api/v1/health"))
+        .header("Accept-Language", crate::i18n::active_locale().as_tag())
+        .header("X-MovieClaw-Timezone", crate::i18n::active_timezone())
         .timeout(std::time::Duration::from_secs(5))
         .send()
         .await;
     let result = match response {
         Ok(resp) if resp.status().is_success() => ConnectResult {
             ok: true,
-            message: "连接成功".into(),
+            message: crate::i18n::tr("connect.probe_ok").into(),
         },
         Ok(resp) => ConnectResult {
             ok: false,
-            message: format!("服务返回 {}", resp.status()),
+            message: crate::i18n::tr_arg("connect.probe_http_status", resp.status()),
         },
         Err(e) => ConnectResult {
             ok: false,
-            message: format!("无法连接: {e}"),
+            message: crate::i18n::tr_arg("connect.probe_unreachable", e),
         },
     };
     Ok(result)

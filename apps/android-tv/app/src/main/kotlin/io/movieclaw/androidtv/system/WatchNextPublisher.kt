@@ -6,6 +6,8 @@ import android.net.Uri
 import android.util.Log
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
+import io.movieclaw.androidtv.i18n.TvStrings
+import io.movieclaw.core.i18n.AppLocale
 import io.movieclaw.core.model.generated.UpNextItemView
 import io.movieclaw.core.network.ImageUrls
 import io.movieclaw.core.network.ServerAddress
@@ -30,7 +32,8 @@ class WatchNextPublisher(private val context: Context, private val http: OkHttpC
     @SuppressLint("RestrictedApi")
     suspend fun publish(items: List<UpNextItemView>, server: ServerAddress, token: String) = withContext(Dispatchers.IO) {
         val picked = items.take(LIMIT)
-        val fingerprint = (listOf(server.toString()) + picked.map { "${it.mediaItemId}-${it.seasonNumber}-${it.episodeNumber}-${it.progressPercent}" }).hashCode()
+        val locale = AppLocale.current
+        val fingerprint = (listOf(server.toString(), locale) + picked.map { "${it.mediaItemId}-${it.seasonNumber}-${it.episodeNumber}-${it.progressPercent}" }).hashCode()
         if (fingerprint == lastFingerprint) return@withContext
         lastFingerprint = fingerprint
         try {
@@ -51,7 +54,7 @@ class WatchNextPublisher(private val context: Context, private val http: OkHttpC
                     .setTitle(item.title)
                     .apply {
                         if (episode) {
-                            setEpisodeTitle(item.episodeTitle ?: "第 ${item.episodeNumber} 集")
+                            setEpisodeTitle(item.episodeTitle ?: TvStrings.commonEpisodeNumber(item.episodeNumber, locale))
                             setSeasonNumber(item.seasonNumber.toInt())
                             setEpisodeNumber(item.episodeNumber.toInt())
                         }
@@ -81,7 +84,7 @@ class WatchNextPublisher(private val context: Context, private val http: OkHttpC
                             .put("title", item.title)
                             .put(
                                 "subtitle",
-                                if (item.kind == "tv") (item.episodeTitle ?: "第 ${item.episodeNumber} 集") else "",
+                                if (item.kind == "tv") (item.episodeTitle ?: TvStrings.commonEpisodeNumber(item.episodeNumber, locale)) else "",
                             )
                             .put("image", name),
                     )
@@ -90,7 +93,7 @@ class WatchNextPublisher(private val context: Context, private val http: OkHttpC
             }
         } catch (e: Exception) {
             // 不是每台电视都有 TvProvider（部分国产 ROM 阉掉了）：发不了就算了
-            Log.w(TAG, "继续观看发布失败", e)
+            Log.w(TAG, "继续观看发布失败", e) // i18n-ignore
         }
     }
 

@@ -5,7 +5,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.theme.McColors
+import io.movieclaw.core.i18n.AppLocale
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.core.model.generated.MediaBrief
 import io.movieclaw.core.model.generated.PrepareView
@@ -121,14 +123,14 @@ internal data class AirSide(val value: String, val caption: String?, val color: 
 /** 入口条的内容：今天 / 下次更新哪一集 + 本季节奏，右边入库时刻或还有几天 */
 internal class AirSummary(episodes: List<EpisodeView>, schedule: SeasonAirScheduleView) {
     val next: AirDay? = AirSchedule.days(episodes, schedule).firstOrNull { !it.past }
-    val tag: String? = next?.let { if (it.today) "今天" else AirSchedule.weekday(it.date) }
+    val tag: String? = next?.let { if (it.today) TvStrings.airToday() else AirSchedule.weekday(it.date) }
     val headline: String? = next?.let { day ->
         val range = AirSchedule.rangeLabel(day.episodes)
-        if (day.finale) "$range 大结局" else "${range}更新"
+        if (day.finale) TvStrings.airHeadlineFinale(range) else TvStrings.airHeadlineUpdate(range)
     }
     val meta: String = listOfNotNull(
         AirSchedule.cadence(schedule.weekdays),
-        AirSchedule.counts(episodes, schedule).upcoming.takeIf { it > 0 }?.let { "还剩 $it 集" },
+        AirSchedule.counts(episodes, schedule).upcoming.takeIf { it > 0 }?.let { TvStrings.airRemainingEpisodes(it) },
         AirSchedule.finale(schedule),
     ).joinToString(" · ")
     val side: AirSide? = next?.let { side(it, schedule) }
@@ -136,12 +138,12 @@ internal class AirSummary(episodes: List<EpisodeView>, schedule: SeasonAirSchedu
     private fun side(day: AirDay, schedule: SeasonAirScheduleView): AirSide? {
         if (!day.today) {
             val date = AirSchedule.shortDate(day.date)
-            val caption = schedule.region?.let { "$date（${AirSchedule.regionName(it)}）" } ?: date
+            val caption = schedule.region?.let { TvStrings.airDateWithRegion(date, AirSchedule.regionName(it)) } ?: date
             return AirSide(AirSchedule.relative(day.date, schedule), caption, McColors.Text)
         }
-        if (day.episodes.all { it.owned }) return AirSide("已入库", null, McColors.Success)
+        if (day.episodes.all { it.owned }) return AirSide(TvStrings.airInLibrary(), null, McColors.Success)
         AirSchedule.expectedAt(day.episodes, schedule)?.let { at ->
-            return AirSide(AirSchedule.expectedTime(at), "预计入库", McColors.Info, large = AirSchedule.isToday(at))
+            return AirSide(AirSchedule.expectedTime(at), TvStrings.airExpectedArrivalLabel(), McColors.Info, large = AirSchedule.isToday(at))
         }
         return AirSchedule.arrival(day.episodes, schedule)?.let { (text, color) -> AirSide(text, null, color) }
     }
@@ -156,18 +158,27 @@ internal class AirPastSummary(past: List<AirDay>, schedule: SeasonAirScheduleVie
     val allOwned: Boolean = owned == all.size
     val aired: String = when {
         past.isEmpty() -> ""
-        past.size == 1 -> "已播出 · ${AirSchedule.shortDate(past[0].date)}"
-        else -> "已播出 · ${AirSchedule.shortDate(past.first().date)}–${AirSchedule.shortDate(past.last().date)}"
+        past.size == 1 -> TvStrings.airAiredSingle(AirSchedule.shortDate(past[0].date))
+        else -> TvStrings.airAiredRange(AirSchedule.shortDate(past.first().date), AirSchedule.shortDate(past.last().date))
     }
 }
 
 internal object AirSchedule {
-    private val WEEKDAYS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
     private val ISO_TIME = Regex("""^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$""")
 
-    fun shortDate(day: AirDate): String = "${day.month}月${day.day}日"
+    fun shortDate(day: AirDate): String = TvStrings.airShortDate(day.month, day.day)
 
-    fun weekday(day: AirDate): String = WEEKDAYS[day.weekday]
+    fun weekdayName(index: Int): String = when (index) {
+        0 -> TvStrings.airWeekdayMon()
+        1 -> TvStrings.airWeekdayTue()
+        2 -> TvStrings.airWeekdayWed()
+        3 -> TvStrings.airWeekdayThu()
+        4 -> TvStrings.airWeekdayFri()
+        5 -> TvStrings.airWeekdaySat()
+        else -> TvStrings.airWeekdaySun()
+    }
+
+    fun weekday(day: AirDate): String = weekdayName(day.weekday)
 
     fun tone(episode: EpisodeView, schedule: SeasonAirScheduleView): AirTone {
         if (episode.owned) return AirTone.Owned
@@ -234,9 +245,9 @@ internal object AirSchedule {
 
     /** 日程分组标题：本周 / 下周 / 之后（再往后按周分，周更剧就成了一行一个标题） */
     fun groupTitle(group: Int): String = when (group) {
-        0 -> "本周"
-        1 -> "下周"
-        else -> "之后"
+        0 -> TvStrings.airGroupThisWeek()
+        1 -> TvStrings.airGroupNextWeek()
+        else -> TvStrings.airGroupLater()
     }
 
     /** 一组播出日摊成日程的行：按需插「本周 / 下周 / 之后」标题和停更说明 */
@@ -261,39 +272,39 @@ internal object AirSchedule {
         val numbers = episodes.map { it.episodeNumber }.sorted()
         val from = numbers.firstOrNull() ?: return ""
         val to = numbers.last()
-        return if (from == to) "第 $from 集" else "第 $from–$to 集"
+        return if (from == to) TvStrings.commonEpisodeNumber(from) else TvStrings.airEpisodeRange(from, to)
     }
 
-    fun regionName(code: String): String = Locale("", code).getDisplayCountry(Locale.SIMPLIFIED_CHINESE).ifBlank { code }
+    fun regionName(code: String): String = Locale("", code).getDisplayCountry(AppLocale.javaLocale()).ifBlank { code }
 
     /** 「每天 / 每周四 / 周一至周四 / 周二、周五」更新 */
     fun cadence(weekdays: List<Long>): String? {
         val days = weekdays.distinct().sorted().map { it.toInt() }
         if (days.isEmpty()) return null
-        val names = days.map { WEEKDAYS[it] }
+        val names = days.map(::weekdayName)
         return when {
-            days.size == 7 -> "每天更新"
-            days.size == 1 -> "每${names[0]}更新"
-            days.zipWithNext().all { (a, b) -> b == a + 1 } -> "${names.first()}至${names.last()}更新"
-            else -> names.joinToString("、") + "更新"
+            days.size == 7 -> TvStrings.airCadenceDaily()
+            days.size == 1 -> TvStrings.airCadenceWeekly(names[0])
+            days.zipWithNext().all { (a, b) -> b == a + 1 } -> TvStrings.airCadenceSpan(names.first(), names.last())
+            else -> TvStrings.airCadenceList(names.joinToString(AppLocale.listSeparator))
         }
     }
 
     fun finale(schedule: SeasonAirScheduleView): String? {
         val last = AirDate.parse(schedule.lastAirDate) ?: return null
-        return if (last == AirDate.parse(schedule.today)) "今天完结" else "${shortDate(last)} 完结"
+        return if (last == AirDate.parse(schedule.today)) TvStrings.airFinaleToday() else TvStrings.airFinaleOnDate(shortDate(last))
     }
 
     /** 「明天 / 6 天后」 */
     fun relative(day: AirDate, schedule: SeasonAirScheduleView): String {
         val offset = day.epochDay - (AirDate.parse(schedule.today)?.epochDay ?: day.epochDay)
-        return if (offset == 1) "明天" else "$offset 天后"
+        return if (offset == 1) TvStrings.airTomorrow() else TvStrings.airInDays(offset)
     }
 
     fun missingText(numbers: List<Long>): String? = when (numbers.size) {
         0 -> null
-        1 -> "缺第 ${numbers[0]} 集"
-        else -> "缺 ${numbers.size} 集"
+        1 -> TvStrings.airMissingOne(numbers[0])
+        else -> TvStrings.airMissingMany(numbers.size)
     }
 
     /** 这一天的集里哪些是缺集 */
@@ -322,7 +333,7 @@ internal object AirSchedule {
     /** 「补第 7 集 / 补 3 集」 */
     fun findTitle(schedule: SeasonAirScheduleView): String {
         val ids = schedule.missingEpisodes
-        return if (ids.size == 1) "补第 ${ids[0]} 集" else "补 ${ids.size} 集"
+        return if (ids.size == 1) TvStrings.airFindOne(ids[0]) else TvStrings.airFindMany(ids.size)
     }
 
     /**
@@ -333,21 +344,21 @@ internal object AirSchedule {
         val skipped = next.epochDay - previous.epochDay - 1
         if (skipped <= 0) return null
         if ((1..skipped).none { previous.plusDays(it).weekday.toLong() in weekdays }) return null
-        if (skipped >= 7) return "停更 $skipped 天"
+        if (skipped >= 7) return TvStrings.airHiatusDays(skipped)
         val first = weekday(previous.plusDays(1))
-        return if (skipped == 1) "${first}不更新" else "${first}至${weekday(next.plusDays(-1))}不更新"
+        return if (skipped == 1) TvStrings.airNoEpisodeDay(first) else TvStrings.airNoEpisodeSpan(first, weekday(next.plusDays(-1)))
     }
 
     /** 一组同日播出的集在订阅里走到哪了（日程「今天」行右侧） */
     fun arrival(episodes: List<EpisodeView>, schedule: SeasonAirScheduleView): Pair<String, Color>? {
-        expectedAt(episodes, schedule)?.let { return "预计 ${expectedTime(it)} 入库" to McColors.Info }
+        expectedAt(episodes, schedule)?.let { return TvStrings.airArrivalExpectedAt(expectedTime(it)) to McColors.Info }
         val pending = episodes.filterNot { it.owned }.map { it.episodeNumber }.toSet()
-        if (pending.isEmpty()) return "已入库，可以看了" to McColors.Success
-        if (schedule.subscriptionId == null) return "未订阅" to McColors.TextMuted
+        if (pending.isEmpty()) return TvStrings.airArrivalReady() to McColors.Success
+        if (schedule.subscriptionId == null) return TvStrings.airArrivalUnsubscribed() to McColors.TextMuted
         val arrivals = schedule.arrivals.filter { it.episodeNumber in pending }
-        if (arrivals.any { it.stage == "organizing" }) return "整理中" to McColors.Info
-        if (arrivals.any { it.stage == "downloading" }) return "下载中" to McColors.Info
-        return if (arrivals.isEmpty()) null else "等待资源" to McColors.TextMuted
+        if (arrivals.any { it.stage == "organizing" }) return TvStrings.airArrivalOrganizing() to McColors.Info
+        if (arrivals.any { it.stage == "downloading" }) return TvStrings.airArrivalDownloading() to McColors.Info
+        return if (arrivals.isEmpty()) null else TvStrings.airArrivalWaiting() to McColors.TextMuted
     }
 
     /** 还没入库、也不在下载 / 整理中的那几集最早的预计入库时刻 */
@@ -388,7 +399,7 @@ internal object AirSchedule {
         val value = localCalendar(iso) ?: return ""
         val clock = "%02d:%02d".format(Locale.US, value.get(Calendar.HOUR_OF_DAY), value.get(Calendar.MINUTE))
         if (isToday(iso, now)) return clock
-        return "${value.get(Calendar.MONTH) + 1}月${value.get(Calendar.DAY_OF_MONTH)}日 $clock"
+        return "${TvStrings.airShortDate(value.get(Calendar.MONTH) + 1, value.get(Calendar.DAY_OF_MONTH))} $clock"
     }
 }
 
@@ -406,12 +417,12 @@ internal data class QuickSubscribe(
     /** 「第 1 季、第 2 季」；超过三季写「已选 5 季」；一季都没选写「仅追新集」 */
     val scope: String
         get() = when {
-            seasons.isEmpty() -> "仅追新集"
-            seasons.size > 3 -> "已选 ${seasons.size} 季"
-            else -> seasons.joinToString("、") { if (it == 0L) "特别篇" else "第 $it 季" }
+            seasons.isEmpty() -> TvStrings.airScopeNewOnly()
+            seasons.size > 3 -> TvStrings.airScopeSelectedSeasons(seasons.size)
+            else -> seasons.joinToString(AppLocale.listSeparator) { if (it == 0L) TvStrings.commonSpecials() else TvStrings.commonSeasonNumber(it) }
         }
 
-    val scopeNote: String get() = if (followFuture) "自动追踪新集和新季" else "仅收录所选季"
+    val scopeNote: String get() = if (followFuture) TvStrings.airScopeNoteFuture() else TvStrings.airScopeNoteSelected()
 
     /** 服务端解析好的整句：「优先 4K WEB-DL」「最多等 1 天 · 达标后停止洗版」「英语 · 只下带中文字幕的」 */
     val quality: List<String> get() = listOfNotNull(smart?.qualityLabel, smart?.waitLabel, smart?.subtitleLine)
@@ -471,12 +482,12 @@ internal class AirScheduleActions(private val api: McApi) {
         searching = true
         return try {
             val result = api.subscriptionsSearchMissingResources(id)
-            message = AirMessage("${result.resetCount} 个缺口已重新排队，正在搜索", false)
+            message = AirMessage(TvStrings.airRequeuedMissing(result.resetCount), false)
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            message = AirMessage(e.message ?: "操作失败，请稍后重试", true)
+            message = AirMessage(e.message ?: TvStrings.airActionFailed(), true)
             false
         } finally {
             searching = false
@@ -494,18 +505,18 @@ internal class AirScheduleActions(private val api: McApi) {
             val smart = prepared.smart
             val draft = QuickSubscribe.of(prepared)
             when {
-                prepared.existingSubscriptionId != null -> message = AirMessage("该剧集已在订阅中，movieclaw 正在持续追踪资源。", false)
+                prepared.existingSubscriptionId != null -> message = AirMessage(TvStrings.airAlreadySubscribed(), false)
                 smart != null && !smart.configured ->
-                    message = AirMessage(if (smart.canEdit) "首次订阅要先在手机或网页上完成智能设置" else "请管理员先完成智能设置，或选择规则模式。", true)
+                    message = AirMessage(if (smart.canEdit) TvStrings.airSmartNeedsSetupSelf() else TvStrings.airSmartNeedsSetupAdmin(), true)
                 draft != null -> stage = AirSubscribeStage.Confirming(draft)
-                else -> message = AirMessage("TMDB 未收录该条目，暂时无法订阅。", true)
+                else -> message = AirMessage(TvStrings.airNotOnTmdb(), true)
             }
         } catch (e: CancellationException) {
             stage = AirSubscribeStage.Idle
             throw e
         } catch (e: Exception) {
             stage = AirSubscribeStage.Idle
-            message = AirMessage(e.message ?: "预检失败，请稍后重试", true)
+            message = AirMessage(e.message ?: TvStrings.airPrecheckFailed(), true)
         }
     }
 
@@ -521,7 +532,7 @@ internal class AirScheduleActions(private val api: McApi) {
         return try {
             api.subscriptionsCreate(draft.payload(libraryId))
             stage = AirSubscribeStage.Idle
-            message = AirMessage("该剧集已在订阅中，movieclaw 正在持续追踪资源。", false)
+            message = AirMessage(TvStrings.airAlreadySubscribed(), false)
             true
         } catch (e: CancellationException) {
             stage = AirSubscribeStage.Confirming(draft)
@@ -544,7 +555,7 @@ internal class AirScheduleActions(private val api: McApi) {
                 }
             }
             stage = AirSubscribeStage.Confirming(next)
-            message = AirMessage(e.message ?: "订阅失败，请稍后重试", true)
+            message = AirMessage(e.message ?: TvStrings.airSubscribeFailed(), true)
             false
         }
     }

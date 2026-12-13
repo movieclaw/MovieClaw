@@ -277,16 +277,18 @@ final class SourceReadProxy: @unchecked Sendable {
         var blocksFetched = 0
     }
 
-    enum ProxyError: Error, CustomStringConvertible {
+    enum ProxyError: Error, LocalizedError, CustomStringConvertible {
         case listenerFailed(String)
         case stopped
 
         var description: String {
             switch self {
-            case let .listenerFailed(message): return "取源代理无法监听本机端口：\(message)"
-            case .stopped: return "取源代理已停止"
+            case let .listenerFailed(message): return I18n.sourceProxyListenFailed(message)
+            case .stopped: return I18n.tr(.sourceProxyStopped)
             }
         }
+
+        var errorDescription: String? { description }
     }
 
     let jobID: String
@@ -370,7 +372,7 @@ final class SourceReadProxy: @unchecked Sendable {
             lock.lock()
             if stopped || started || startContinuation != nil {
                 lock.unlock()
-                continuation.resume(throwing: stopped ? ProxyError.stopped : ProxyError.listenerFailed("重复启动"))
+                continuation.resume(throwing: stopped ? ProxyError.stopped : ProxyError.listenerFailed(I18n.tr(.proxyDuplicateStart)))
                 return
             }
             startContinuation = continuation
@@ -401,8 +403,8 @@ final class SourceReadProxy: @unchecked Sendable {
         if summary.requests > 0 {
             let fetchedMB = Double(summary.blocksFetched * SourceBlockCache.blockSize) / 1_048_576
             AppLogger.shared.info(
-                "取源代理收尾：job=\(jobID) 请求 \(summary.requests) 次，交给 ffmpeg \(summary.blocksServed) 块，" +
-                    String(format: "向 NAS 取了 %.1f MB", fetchedMB)
+                "取源代理收尾：job=\(jobID) 请求 \(summary.requests) 次，交给 ffmpeg \(summary.blocksServed) 块，" + // i18n-ignore
+                    String(format: "向 NAS 取了 %.1f MB", fetchedMB) // i18n-ignore
             )
         }
     }
@@ -428,7 +430,7 @@ final class SourceReadProxy: @unchecked Sendable {
             startContinuation = nil
             lock.unlock()
             guard let port = listener.port else {
-                continuation?.resume(throwing: ProxyError.listenerFailed("系统未分配监听端口"))
+                continuation?.resume(throwing: ProxyError.listenerFailed(I18n.tr(.proxyNoPortAssigned)))
                 return
             }
             continuation?.resume(returning: URL(string: "http://127.0.0.1:\(port.rawValue)")!)
@@ -640,14 +642,14 @@ private final class SourceConnection: @unchecked Sendable {
         }
         proxy.record { $0.requests += 1 }
         let began = Date()
-        var outcome = "完成"
+        var outcome = "完成" // i18n-ignore
         defer {
             if proxy.logRequests {
-                let offset = request.rangeStart.map { String(format: "%.1f MB", Double($0) / 1_048_576) } ?? "整个"
+                let offset = request.rangeStart.map { String(format: "%.1f MB", Double($0) / 1_048_576) } ?? "整个" // i18n-ignore
                 AppLogger.shared.info(
-                    "取源请求：job=\(proxy.jobID) 起点=\(offset) 送出=\(trace.sentBytes / 1024) KB " +
-                        "用时=\(Int(Date().timeIntervalSince(began) * 1000)) ms 等网络=\(trace.waitedMS) ms（\(trace.waits) 次）" +
-                        " 命中=\(trace.hits) 块 预取=\(trace.prefetches) 次 结束=\(outcome)"
+                    "取源请求：job=\(proxy.jobID) 起点=\(offset) 送出=\(trace.sentBytes / 1024) KB " + // i18n-ignore
+                        "用时=\(Int(Date().timeIntervalSince(began) * 1000)) ms 等网络=\(trace.waitedMS) ms（\(trace.waits) 次）" + // i18n-ignore
+                        " 命中=\(trace.hits) 块 预取=\(trace.prefetches) 次 结束=\(outcome)" // i18n-ignore
                 )
             }
         }
@@ -672,13 +674,13 @@ private final class SourceConnection: @unchecked Sendable {
             )
         } catch is ClientGone {
             // ffmpeg 跳读走了（关了连接），正常情况
-            outcome = "对方断开"
+            outcome = "对方断开" // i18n-ignore
         } catch is CancellationError {
-            outcome = "对方断开"
+            outcome = "对方断开" // i18n-ignore
         } catch {
-            outcome = "出错"
+            outcome = "出错" // i18n-ignore
             // 响应头还没发就回 502；已经在送了就直接断开，ffmpeg 按断线续读从断点重新要
-            AppLogger.shared.warning("取源代理向 NAS 取数失败：\(error.localizedDescription)")
+            AppLogger.shared.warning("取源代理向 NAS 取数失败：\(error.localizedDescription)") // i18n-ignore
             try? await respond(status: 502, reason: "Bad Gateway")
         }
     }

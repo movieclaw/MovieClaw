@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import kotlin.random.Random
 import kotlinx.coroutines.delay
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 小幕（iOS `AgentCompanion` 的对应物）：趴在输入框右上角的月夜小猫。
@@ -46,14 +47,23 @@ enum class AgentCompanionState(
     val row: Int,
     /** 每帧时长；working 比其它动作慢一档（iOS 同款 300ms / 160ms） */
     val frameMs: Long,
-    val label: String,
 ) {
-    Idle(0, 160, "小幕，安静陪伴"),
-    Attentive(1, 160, "小幕，正在听你说"),
-    Departing(2, 160, "小幕，出发了"),
-    Working(3, 300, "小幕，正在处理任务"),
-    Complete(4, 160, "小幕，任务已完成"),
-    Failed(5, 160, "小幕，任务遇到了问题"),
+    Idle(0, 160),
+    Attentive(1, 160),
+    Departing(2, 160),
+    Working(3, 300),
+    Complete(4, 160),
+    Failed(5, 160);
+
+    val label: String
+        get() = when (this) {
+            Idle -> MobileStrings.exploreAgentCompanionIdle()
+            Attentive -> MobileStrings.exploreAgentCompanionAttentive()
+            Departing -> MobileStrings.exploreAgentCompanionDeparting()
+            Working -> MobileStrings.exploreAgentCompanionWorking()
+            Complete -> MobileStrings.exploreAgentCompanionComplete()
+            Failed -> MobileStrings.exploreAgentCompanionFailed()
+        }
 }
 
 /** iOS `AgentCompanionState.resolve`：不可用→idle；在下→working；出错→failed；跑完→complete */

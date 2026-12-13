@@ -10,7 +10,19 @@ nonisolated final class LocalizationTests: XCTestCase {
         XCTAssertEqual(AppLanguage.normalize("de"), "de")
         XCTAssertEqual(AppLanguage.normalize("de-AT"), "de")
         XCTAssertEqual(AppLanguage.normalize("DE_de"), "de")
+        XCTAssertEqual(AppLanguage.normalize("es"), "es")
+        XCTAssertEqual(AppLanguage.normalize("es-419"), "es")
+        XCTAssertEqual(AppLanguage.normalize("ES_es"), "es")
         XCTAssertEqual(AppLanguage.normalize("ja"), "en")
+    }
+
+    func testGermanAndSpanishFormatting() {
+        let de = Locale(identifier: "de_DE")
+        let es = Locale(identifier: "es_ES")
+        XCTAssertEqual(AppFormatting.number(12345, locale: de), "12.345")
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        XCTAssertTrue(AppFormatting.relative(now.addingTimeInterval(-180), now: now, locale: de).contains("3"))
+        XCTAssertTrue(AppFormatting.relative(now.addingTimeInterval(-180), now: now, locale: es).contains("3"))
     }
 
     func testEnglishFormatting() {

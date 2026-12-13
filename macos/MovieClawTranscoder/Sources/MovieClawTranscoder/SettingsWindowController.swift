@@ -57,6 +57,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// （用户在「转码」页选了 Jellyfin-ffmpeg，但还没下载过）。
     var onManageFFmpeg: ((Bool) -> Void)?
     var onCancelFFmpeg: (() -> Void)?
+    var onChangeLanguage: ((AppLanguagePreference) -> Void)?
     var onOpenLog: (() -> Void)?
     var onCopyDiagnostics: (() -> Void)?
     /// 窗口关掉了（AppMain 据此把整个控制器丢掉）。
@@ -142,6 +143,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         render()
     }
 
+    func changeLanguage(_ preference: AppLanguagePreference) {
+        onChangeLanguage?(preference)
+    }
+
+    func reloadForLanguageChange() {
+        if onboarding != nil {
+            showOnboarding()
+            render()
+        } else if let tabs {
+            let current = SettingsTab(rawValue: tabs.selectedTabViewItemIndex) ?? .connection
+            showTabs(select: current)
+        }
+    }
+
     private func render() {
         onboarding?.render(state)
         panes.forEach { $0.render(state) }
@@ -162,7 +177,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         guard let window else { return }
         window.toolbar = nil
-        window.title = "连接到 movieclaw"
+        window.title = I18n.tr(.onboardingWindowTitle)
         // 透明标题栏，内容从红绿灯下方开始：引导每一步只讲一件事，不需要工具栏
         controller.titlebarInset = window.adoptGlassTitlebar()
         window.contentViewController = controller
@@ -195,6 +210,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.tabs = tabs
 
         guard let window else { return }
+        window.toolbar = nil
         window.styleMask.remove(.fullSizeContentView)
         window.titlebarAppearsTransparent = false
         window.titleVisibility = .visible
@@ -217,11 +233,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let busy = state.status?.activeJobs ?? 0
         if restartsWorker, busy > 0 {
             let alert = NSAlert()
-            alert.messageText = "正在转码，现在应用会中断任务"
-            alert.informativeText = "这项改动要重启转码服务才能生效，手上的 \(busy) 个任务会被中断。"
+            alert.messageText = I18n.tr(.alertBusyRestartTitle)
+            alert.informativeText = I18n.alertBusyRestartDetail(busy: busy)
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "立即应用")
-            alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: I18n.tr(.alertApplyNow))
+            alert.addButton(withTitle: I18n.tr(.commonCancel)).keyEquivalent = "\u{1b}"
             guard await runSheet(alert) == .alertFirstButtonReturn else {
                 render()
                 return false
@@ -246,16 +262,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// 稳态下唯一的「推倒重来」：在服务端注销（尽力而为）、清掉地址与令牌，回到引导第一步。
     func confirmAndClear() async {
         let alert = NSAlert()
-        alert.messageText = "断开并重新配置？"
-        alert.informativeText = "这会在服务端注销这台 Mac 的授权，并删除本机保存的地址，需要重新配对才能继续转码。"
-            + "服务器暂时连不上时只清本机，之后可以到网页「设置 → 设备」里注销它。"
+        alert.messageText = I18n.tr(.alertDisconnectReconfigureTitle)
+        alert.informativeText = I18n.tr(.alertDisconnectReconfigureDetail)
         alert.alertStyle = .warning
         // 破坏性动作标红，并把「取消」设为默认回车项——HIG：确认框里
         // 回车应当落在安全的那一侧，别让手快的人一路回车删掉配置
-        let destructive = alert.addButton(withTitle: "断开")
+        let destructive = alert.addButton(withTitle: I18n.tr(.alertDisconnectButton))
         destructive.hasDestructiveAction = true
         destructive.keyEquivalent = ""
-        alert.addButton(withTitle: "取消").keyEquivalent = "\r"
+        alert.addButton(withTitle: I18n.tr(.commonCancel)).keyEquivalent = "\r"
         guard await runSheet(alert) == .alertFirstButtonReturn else { return }
         do {
             try await onClear?()
@@ -287,12 +302,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// 只是通知一声、不需要等结果的提示。
-    func showError(_ message: String, title: String = "无法继续") {
+    func showError(_ message: String, title: String? = nil) {
         let alert = NSAlert()
-        alert.messageText = title
+        alert.messageText = title ?? I18n.tr(.alertCannotContinue)
         alert.informativeText = message
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: I18n.tr(.commonOK))
         guard let window, window.isVisible else {
             alert.runModal()
             return

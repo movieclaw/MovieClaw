@@ -76,6 +76,8 @@ import io.movieclaw.android.core.offline.OfflineFormat
 import io.movieclaw.android.core.offline.OfflineQueue
 import io.movieclaw.android.core.offline.OfflineUnit
 import io.movieclaw.android.core.offline.OfflineUnitStatus
+import io.movieclaw.android.i18n.LocalAppLocale
+import io.movieclaw.android.i18n.MobileStrings
 
 // 下载入口与删除入口的共用部件（docs/design/offline-download.md §5、§8；iOS `OfflineDownloadViews` / `OfflineLocalFileRow`）。
 // 删除一律二次确认，写明释放多少空间、「观看进度会保留」；离线时也能删（只动手机）。
@@ -91,7 +93,8 @@ fun rememberOffline(): OfflineEntry {
 @Composable
 fun deviceName(): String {
     val context = LocalContext.current
-    return remember { OfflineFormat.deviceName(context) }
+    val locale = LocalAppLocale.current
+    return remember(context, locale) { OfflineFormat.deviceName(context) }
 }
 
 /** 下载进度环（同 App Store 的下载环）：知道总量画进度，不知道（准备中）转圈 */
@@ -149,7 +152,7 @@ fun OfflineDownloadStatusBar(
     } else {
         OfflineUnitStatus.short(unit)
     }
-    val text = if (unit.state == OfflineUnit.State.failed && !unit.waitingForTranscode) "$status，点按重试" else status
+    val text = if (unit.state == OfflineUnit.State.failed && !unit.waitingForTranscode) MobileStrings.subsOfflineStatusTapToRetry(status) else status
     Row(
         modifier
             .fillMaxWidth()
@@ -196,23 +199,23 @@ fun OfflineDownloadControl(
         OfflineDownloadStatusBar(unit, speeds[unit.fileId], ahead = OfflineQueue.ahead(unit.fileId, queue), waitingForWiFi = waitingForWiFi) { menu = true }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (unit.state != OfflineUnit.State.done && OfflineQueue.canPrioritize(unit.fileId, queue)) {
-                DropdownMenuItem(text = { Text("优先下载") }, onClick = { menu = false; downloader.prioritize(listOf(unit.fileId)) })
+                DropdownMenuItem(text = { Text(MobileStrings.subsOfflinePrioritizeDownload()) }, onClick = { menu = false; downloader.prioritize(listOf(unit.fileId)) })
             }
             when (unit.state) {
                 OfflineUnit.State.queued, OfflineUnit.State.downloading ->
-                    DropdownMenuItem(text = { Text("暂停") }, onClick = { menu = false; downloader.pause(unit.fileId) })
+                    DropdownMenuItem(text = { Text(MobileStrings.subsCommonPause()) }, onClick = { menu = false; downloader.pause(unit.fileId) })
                 OfflineUnit.State.paused ->
-                    DropdownMenuItem(text = { Text("继续下载") }, onClick = { menu = false; downloader.resume(unit.fileId) })
+                    DropdownMenuItem(text = { Text(MobileStrings.subsOfflineResumeDownload()) }, onClick = { menu = false; downloader.resume(unit.fileId) })
                 OfflineUnit.State.failed -> if (!unit.waitingForTranscode) {
-                    DropdownMenuItem(text = { Text("重试") }, onClick = { menu = false; downloader.resume(unit.fileId) })
+                    DropdownMenuItem(text = { Text(MobileStrings.subsCommonRetry()) }, onClick = { menu = false; downloader.resume(unit.fileId) })
                 }
                 OfflineUnit.State.done -> onChangeQuality?.let { change ->
-                    DropdownMenuItem(text = { Text("改下其他画质") }, onClick = { menu = false; change(unit.fileId) })
+                    DropdownMenuItem(text = { Text(MobileStrings.subsOfflineChangeQuality()) }, onClick = { menu = false; change(unit.fileId) })
                 }
                 else -> Unit
             }
             DropdownMenuItem(
-                text = { Text(if (unit.state == OfflineUnit.State.done) "删除下载" else "取消下载", color = Danger) },
+                text = { Text(if (unit.state == OfflineUnit.State.done) MobileStrings.subsOfflineDeleteDownload() else MobileStrings.subsOfflineCancelDownload(), color = Danger) },
                 onClick = { menu = false; confirm = true },
             )
         }
@@ -220,9 +223,9 @@ fun OfflineDownloadControl(
     if (confirm) {
         val device = deviceName()
         OfflineConfirmDialog(
-            title = if (unit.state == OfflineUnit.State.done) "删除这份下载？" else "取消下载？",
-            message = "只删${device}上的副本，观看进度会保留。",
-            action = if (unit.state == OfflineUnit.State.done) "删除下载（${McFormat.bytes(unit.receivedBytes)}）" else "取消下载",
+            title = if (unit.state == OfflineUnit.State.done) MobileStrings.subsOfflineConfirmDeleteThisTitle() else MobileStrings.subsOfflineConfirmCancelTitle(),
+            message = MobileStrings.subsOfflineOnlyLocalCopyDeleted(device),
+            action = if (unit.state == OfflineUnit.State.done) MobileStrings.subsOfflineDeleteDownloadWithSize(McFormat.bytes(unit.receivedBytes)) else MobileStrings.subsOfflineCancelDownload(),
             onDismiss = { confirm = false },
             onConfirm = { downloader.delete(unit.fileId) },
         )
@@ -244,7 +247,7 @@ fun OfflineConfirmDialog(title: String, message: String, action: String, onDismi
                 Text(action, color = Danger, style = McType.subheadlineSemibold)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("保留", color = TextPrimary) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(MobileStrings.subsOfflineKeep(), color = TextPrimary) } },
     )
 }
 
@@ -297,8 +300,8 @@ fun OfflineDownloadedBadge(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Icon(Icons.Rounded.ArrowDownward, contentDescription = "已下载", tint = Success, modifier = Modifier.size(10.dp))
-        Text("已下载", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        Icon(Icons.Rounded.ArrowDownward, contentDescription = MobileStrings.subsOfflineDownloaded(), tint = Success, modifier = Modifier.size(10.dp))
+        Text(MobileStrings.subsOfflineDownloaded(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
     }
 }
 
@@ -317,7 +320,7 @@ fun BoxScope.OfflineJustFinished(playable: Boolean) {
     }
     AnimatedVisibility(show, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)) {
         Text(
-            "下载完成", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+            MobileStrings.subsCommonDownloadComplete(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
             modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Success.copy(alpha = 0.9f)).padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }
@@ -363,9 +366,9 @@ fun OfflineLocalFileRow(
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (canChangeQuality) {
-                        DropdownMenuItem(text = { Text("改下其他画质") }, onClick = { menu = false; onChangeQuality() })
+                        DropdownMenuItem(text = { Text(MobileStrings.subsOfflineChangeQuality()) }, onClick = { menu = false; onChangeQuality() })
                     }
-                    DropdownMenuItem(text = { Text("从${device}删除", color = Danger) }, onClick = { menu = false; confirm = true })
+                    DropdownMenuItem(text = { Text(MobileStrings.subsOfflineDeleteFromDevice(device), color = Danger) }, onClick = { menu = false; confirm = true })
                 }
             }
             Spacer(Modifier.width(8.dp))
@@ -375,11 +378,11 @@ fun OfflineLocalFileRow(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Icon(Icons.Rounded.PhoneAndroid, null, tint = Success, modifier = Modifier.size(11.dp))
-                Text("本机", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Success)
+                Text(MobileStrings.subsOfflineThisDevice(), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Success)
             }
             Spacer(Modifier.width(4.dp))
             androidx.compose.material3.IconButton(onClick = { confirm = true }, modifier = Modifier.size(36.dp).testTag("local-file-delete-${unit.fileId}")) {
-                Icon(Icons.Rounded.Delete, contentDescription = "从${device}删除", tint = TextFaint, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Delete, contentDescription = MobileStrings.subsOfflineDeleteFromDevice(device), tint = TextFaint, modifier = Modifier.size(18.dp))
             }
         }
         if (expanded) {
@@ -387,11 +390,11 @@ fun OfflineLocalFileRow(
             val downloaded = unit.completedAt?.let { java.time.Instant.ofEpochMilli(it).toString() }
                 ?.let { "${McFormat.dateTime(it)} · ${McFormat.relative(it)}" } ?: "—"
             val rows = buildList {
-                add("保存位置" to "本机（$device · MovieClaw 下载）")
-                add("下载时间" to downloaded)
-                add("来源" to if (original) "从服务器下载 · 原画" else "服务器转码 · ${unit.profileLabel}")
-                add("文件尺寸" to McFormat.bytes(unit.receivedBytes))
-                if (original && source != null) addAll(specRows(source)) else if (!original) add("画面规格" to unit.profileLabel)
+                add(MobileStrings.subsOfflineFileLocationLabel() to MobileStrings.subsOfflineFileLocationValue(device))
+                add(MobileStrings.subsOfflineDownloadedTimeLabel() to downloaded)
+                add(MobileStrings.subsOfflineSourceLabel() to if (original) MobileStrings.subsOfflineSourceOriginalValue() else MobileStrings.subsOfflineSourceTranscodedValue(unit.profileLabel))
+                add(MobileStrings.subsOfflineFileSizeLabel() to McFormat.bytes(unit.receivedBytes))
+                if (original && source != null) addAll(specRows(source)) else if (!original) add(MobileStrings.subsOfflineVideoSpecLabel() to unit.profileLabel)
             }
             Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 rows.forEach { (label, value) ->
@@ -406,9 +409,9 @@ fun OfflineLocalFileRow(
     }
     if (confirm) {
         OfflineConfirmDialog(
-            title = "删除${device}上的这份副本？",
-            message = "立即删除，不进回收站。删除后没网时就不能播放了，要离线看得重新下载；观看进度会保留。",
-            action = "删除（释放 ${McFormat.bytes(unit.receivedBytes)}）",
+            title = MobileStrings.subsOfflineConfirmDeleteCopyOnDevice(device),
+            message = MobileStrings.subsOfflineDeleteImmediateMessage(),
+            action = MobileStrings.subsOfflineDeleteAndFree(McFormat.bytes(unit.receivedBytes)),
             onDismiss = { confirm = false },
             onConfirm = { offline.downloader().delete(unit.fileId) },
         )
@@ -438,13 +441,13 @@ fun OfflineLogoutPrompt(everywhere: Boolean, onProceed: () -> Unit) {
         textContentColor = TextMuted,
         title = {
             Text(
-                if (everywhere) "同时删除这台${device}上的全部下载？" else "同时删除本机下载的 ${items.size} 部（${McFormat.bytes(store.totalBytes)}）？",
+                if (everywhere) MobileStrings.subsOfflineLogoutDeleteAllOnDeviceTitle(device) else MobileStrings.subsOfflineLogoutDeleteCountTitle(items.size, McFormat.bytes(store.totalBytes)),
                 style = McType.title3,
             )
         },
         text = {
             Text(
-                if (everywhere) "共用设备交还前建议删除。不删的话，重新登录对应账号还能接着看。" else "不删的话，下次登录这个账号还能接着看。",
+                if (everywhere) MobileStrings.subsOfflineLogoutSharedDeviceHint() else MobileStrings.subsOfflineLogoutKeepAccountHint(),
                 style = McType.footnote, color = TextMuted, lineHeight = 20.sp,
             )
         },
@@ -454,8 +457,8 @@ fun OfflineLogoutPrompt(everywhere: Boolean, onProceed: () -> Unit) {
                 if (everywhere) owners.forEach { io.movieclaw.android.core.offline.OfflineOwners.remove(it) }
                 else store.owner?.let { io.movieclaw.android.core.offline.OfflineOwners.remove(it) }
                 onProceed()
-            }) { Text(if (everywhere) "全部删除" else "删除下载", color = Danger, style = McType.subheadlineSemibold) }
+            }) { Text(if (everywhere) MobileStrings.subsOfflineDeleteAll() else MobileStrings.subsOfflineDeleteDownload(), color = Danger, style = McType.subheadlineSemibold) }
         },
-        dismissButton = { TextButton(onClick = onProceed) { Text("保留", color = TextPrimary) } },
+        dismissButton = { TextButton(onClick = onProceed) { Text(MobileStrings.subsOfflineKeep(), color = TextPrimary) } },
     )
 }

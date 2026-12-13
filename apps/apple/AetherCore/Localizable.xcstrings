@@ -28,6 +28,12 @@
             "state": "translated",
             "value": "Route %@"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ruta %@"
+          }
         }
       }
     },
@@ -58,6 +64,12 @@
             "state": "translated",
             "value": "Container %@"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contenedor %@"
+          }
         }
       }
     },
@@ -84,6 +96,12 @@
           }
         },
         "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video %@"
+          }
+        },
+        "es": {
           "stringUnit": {
             "state": "translated",
             "value": "Video %@"
@@ -118,6 +136,12 @@
             "state": "translated",
             "value": "Bild %@"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imagen %@"
+          }
         }
       }
     },
@@ -144,6 +168,12 @@
           }
         },
         "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio %@"
+          }
+        },
+        "es": {
           "stringUnit": {
             "state": "translated",
             "value": "Audio %@"
@@ -178,6 +208,12 @@
             "state": "translated",
             "value": "Audiospur %@"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entrega de audio %@"
+          }
         }
       }
     },
@@ -204,6 +240,12 @@
           }
         },
         "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dolby Vision"
+          }
+        },
+        "es": {
           "stringUnit": {
             "state": "translated",
             "value": "Dolby Vision"
@@ -238,6 +280,12 @@
             "state": "translated",
             "value": " · Quelle DV P%lld"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Fuente DV P%lld"
+          }
         }
       }
     },
@@ -267,6 +315,12 @@
           "stringUnit": {
             "state": "translated",
             "value": " (in 8.1 umgewandelt)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (convertido a 8.1)"
           }
         }
       }
@@ -298,6 +352,12 @@
             "state": "translated",
             "value": "Lokaler Remux → AVPlayer"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remux local → AVPlayer"
+          }
         }
       }
     },
@@ -327,6 +387,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lokale Software-Dekodierung → Systemanzeige"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decodificación local por software → Capa de visualización del sistema"
           }
         }
       }
@@ -358,6 +424,12 @@
             "state": "translated",
             "value": "Direkte AVPlayer-Verbindung"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conexión directa con AVPlayer"
+          }
         }
       }
     },
@@ -387,6 +459,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nur Audio"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo audio"
           }
         }
       }
@@ -418,6 +496,12 @@
             "state": "translated",
             "value": "Nicht geladen"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin cargar"
+          }
         }
       }
     },
@@ -447,6 +531,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stream-Kopie"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copia directa"
           }
         }
       }
@@ -478,6 +568,12 @@
             "state": "translated",
             "value": "Lokal dekodiert und neu kodiert"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decodificación y recodificación local"
+          }
         }
       }
     },
@@ -507,6 +603,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lokal dekodiert"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decodificación local"
           }
         }
       }
@@ -538,6 +640,12 @@
             "state": "translated",
             "value": "Wiedergabe über den Systemplayer"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gestionado por el reproductor del sistema"
+          }
         }
       }
     },
@@ -568,6 +676,12 @@
             "state": "translated",
             "value": "Keine Audiospur in der Quelle"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La fuente no tiene pista de audio"
+          }
         }
       }
     },
@@ -597,6 +711,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Keine Ausgabe verfügbar (stumm)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salida no disponible (silenciado)"
           }
         }
       }

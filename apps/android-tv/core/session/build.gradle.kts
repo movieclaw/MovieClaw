@@ -15,6 +15,7 @@ android {
 }
 
 dependencies {
+    api(project(":core:i18n"))
     api(project(":core:network"))
     implementation(shared.kotlinx.coroutines.android)
     testImplementation(shared.junit)

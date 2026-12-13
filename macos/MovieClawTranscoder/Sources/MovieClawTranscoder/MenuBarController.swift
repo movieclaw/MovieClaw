@@ -56,7 +56,7 @@ final class MenuBarController: NSObject {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         statusItem.button?.image = MenuBarIcon.statusItemImage()
-        statusItem.button?.toolTip = "MovieClaw 转码器"
+        statusItem.button?.toolTip = I18n.tr(.appName)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePanel)
         // 和系统菜单一样按下即弹出，而不是松开才弹
@@ -78,6 +78,15 @@ final class MenuBarController: NSObject {
 
     func update(ffmpeg: FFmpegMenuState) {
         self.ffmpeg = ffmpeg
+    }
+
+    func refreshLanguage() {
+        statusItem.button?.image = MenuBarIcon.statusItemImage(badge: badge)
+        let model = currentModel()
+        statusItem.button?.toolTip = I18n.menuBarTooltip(stateTitle: model.presentation.title)
+        guard let panel, panel.isVisible, let panelView else { return }
+        panelView.refreshLanguage(with: model)
+        panel.fitToContent()
     }
 
     // MARK: - 刷新
@@ -106,7 +115,7 @@ final class MenuBarController: NSObject {
             badge = model.badge
             statusItem.button?.image = MenuBarIcon.statusItemImage(badge: badge)
         }
-        statusItem.button?.toolTip = "MovieClaw 转码器：\(model.presentation.title)"
+        statusItem.button?.toolTip = I18n.menuBarTooltip(stateTitle: model.presentation.title)
         // 面板收着时根本不存在；下次打开时会用最新状态重建
         guard let panel, panel.isVisible, let panelView else { return }
         panelView.apply(model)
@@ -202,10 +211,10 @@ final class MenuBarController: NSObject {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let connected = status.map { $0.state != .stopped && $0.state != .error } ?? false
-        menu.addItem(item(connected ? "断开连接" : "连接", symbol: connected ? "stop.circle" : "play.circle") { [weak self] in
+        menu.addItem(item(I18n.tr(connected ? .menuDisconnect : .menuConnect), symbol: connected ? "stop.circle" : "play.circle") { [weak self] in
             self?.onConnect?()
         })
-        let reconnect = item("立即重连", symbol: "arrow.clockwise") { [weak self] in self?.onReconnect?() }
+        let reconnect = item(I18n.tr(.menuReconnectNow), symbol: "arrow.clockwise") { [weak self] in self?.onReconnect?() }
         reconnect.isEnabled = status != nil && status?.state != .stopped
         menu.addItem(reconnect)
         menu.addItem(.separator())
@@ -216,11 +225,11 @@ final class MenuBarController: NSObject {
         ffmpegItem.isEnabled = ffmpeg.isEnabled
         menu.addItem(ffmpegItem)
         menu.addItem(.separator())
-        menu.addItem(item("打开日志", symbol: "doc.text.magnifyingglass") { [weak self] in
+        menu.addItem(item(I18n.tr(.menuOpenLog), symbol: "doc.text.magnifyingglass") { [weak self] in
             self?.panel?.dismiss()
             self?.onOpenLog?()
         })
-        menu.addItem(item("复制诊断信息", symbol: "doc.on.clipboard") { [weak self] in self?.onCopyDiagnostics?() })
+        menu.addItem(item(I18n.tr(.menuCopyDiagnostics), symbol: "doc.on.clipboard") { [weak self] in self?.onCopyDiagnostics?() })
         // 菜单左上角落在按钮左下角稍下一点（按钮坐标系是否翻转要分开算）
         let y = button.isFlipped ? button.bounds.maxY + 4 : button.bounds.minY - 4
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: button)

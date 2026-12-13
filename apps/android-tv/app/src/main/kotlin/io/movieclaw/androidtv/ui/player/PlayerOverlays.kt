@@ -44,6 +44,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.core.model.generated.PlaybackDecisionView
@@ -97,7 +98,7 @@ fun NoticeCapsule(text: String) {
 fun PausedTitle(title: String, episodeLabel: String?, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.pt)) {
         Text(
-            "已暂停",
+            TvStrings.playerPausedBadge(),
             style = McType.Caption.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 4.ptSp),
             color = Color.White.copy(alpha = 0.6f),
         )
@@ -148,7 +149,7 @@ fun SkipNoticeView(notice: SkipNotice, onUndo: () -> Unit, modifier: Modifier = 
             ) {
                 Text(notice.text, style = McType.Headline)
                 Text(
-                    "撤回",
+                    TvStrings.playerUndoSkip(),
                     style = McType.Callout.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.Black,
                     modifier = Modifier.background(Color.White, RoundedCornerShape(50)).padding(horizontal = 16.pt, vertical = 4.pt),
@@ -194,11 +195,11 @@ fun UpNextCard(episode: EpisodeView, countdown: Double?, onClick: () -> Unit, mo
             )
             Column(Modifier.width(300.pt), verticalArrangement = Arrangement.spacedBy(8.pt)) {
                 Text(
-                    if (countdown == null) "下一集" else "即将播放",
+                    if (countdown == null) TvStrings.homeNextEpisodeBadge() else TvStrings.playerUpNext(),
                     style = McType.Caption.copy(fontWeight = FontWeight.SemiBold),
                     color = McColors.Secondary,
                 )
-                Text("第 ${episode.episodeNumber} 集", style = McType.Headline)
+                Text(TvStrings.commonEpisodeNumber(episode.episodeNumber), style = McType.Headline)
                 val name = episodeTitle(episode.name)
                 if (name != null) {
                     Text(name, style = McType.Callout, color = McColors.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -226,21 +227,21 @@ fun QualityOfferCard(
     modifier: Modifier = Modifier,
     buttonModifier: Modifier = Modifier,
 ) {
-    val measured = PlayerFormat.bandwidth(offer.measuredBps) ?: "很慢"
-    val required = PlayerFormat.bandwidth(offer.requiredBps) ?: "更快"
+    val measured = PlayerFormat.bandwidth(offer.measuredBps) ?: TvStrings.playerSpeedVerySlow()
+    val required = PlayerFormat.bandwidth(offer.requiredBps) ?: TvStrings.playerSpeedFaster()
     Column(
         modifier.width(640.pt).glassPanel(RoundedCornerShape(32.pt)).padding(32.pt),
         verticalArrangement = Arrangement.spacedBy(18.pt),
     ) {
-        Text("网速跟不上当前画质", style = McType.Headline)
+        Text(TvStrings.playerSlowNetworkTitle(), style = McType.Headline)
         Text(
-            "实测约 $measured，这一版需要约 $required。可以暂停攒一会缓冲再看，或改用 ${offer.maxHeight}p（服务端转码，画质会降低）。",
+            TvStrings.playerSlowNetworkBody(measured, required, offer.maxHeight),
             style = McType.Callout,
             color = McColors.Secondary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(20.pt)) {
-            PlayerButton("改用 ${offer.maxHeight}p", onAccept, buttonModifier.focusRequester(acceptFocus))
-            PlayerButton("继续当前画质", onDismiss, buttonModifier)
+            PlayerButton(TvStrings.playerSwitchToQuality(offer.maxHeight), onAccept, buttonModifier.focusRequester(acceptFocus))
+            PlayerButton(TvStrings.playerKeepCurrentQuality(), onDismiss, buttonModifier)
         }
     }
 }
@@ -281,14 +282,14 @@ fun ConsentDialog(decision: PlaybackDecisionView, grant: suspend () -> Unit, can
     var error by remember { mutableStateOf<String?>(null) }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 1000.pt), verticalArrangement = Arrangement.spacedBy(24.pt)) {
-            Text("这部片需要软件转码才能播放", style = McType.Title3.copy(fontWeight = FontWeight.SemiBold))
-            Labeled("原因", decision.reason)
-            decision.costHint?.let { Labeled("代价", it) }
+            Text(TvStrings.playerConsentTitle(), style = McType.Title3.copy(fontWeight = FontWeight.SemiBold))
+            Labeled(TvStrings.playerConsentReason(), decision.reason)
+            decision.costHint?.let { Labeled(TvStrings.playerConsentCost(), it) }
             error?.let { Text(it, style = McType.Callout, color = McColors.Danger) }
             val selfEnable = decision.canSelfEnable == true
             if (!selfEnable) {
                 Text(
-                    "当前未开启软件转码。请联系管理员开启（管理员播放此类影片时会收到开启询问）。",
+                    TvStrings.playerConsentAdminRequired(),
                     style = McType.Callout,
                     color = McColors.Secondary,
                 )
@@ -296,7 +297,7 @@ fun ConsentDialog(decision: PlaybackDecisionView, grant: suspend () -> Unit, can
             Row(Modifier.padding(top = 10.pt), horizontalArrangement = Arrangement.spacedBy(30.pt)) {
                 if (selfEnable) {
                     PlayerButton(
-                        if (saving) "正在开启…" else "开启并播放",
+                        if (saving) TvStrings.playerConsentEnabling() else TvStrings.playerConsentEnableAndPlay(),
                         onClick = {
                             if (saving) return@PlayerButton
                             saving = true
@@ -305,16 +306,16 @@ fun ConsentDialog(decision: PlaybackDecisionView, grant: suspend () -> Unit, can
                                 try {
                                     grant()
                                 } catch (e: Exception) {
-                                    error = e.message ?: "开启失败"
+                                    error = e.message ?: TvStrings.playerConsentEnableFailed()
                                     saving = false
                                 }
                             }
                         },
                         modifier = Modifier.focusRequester(primaryFocus),
                     )
-                    PlayerButton("取消", cancel)
+                    PlayerButton(TvStrings.commonCancel(), cancel)
                 } else {
-                    PlayerButton("知道了", cancel, Modifier.focusRequester(primaryFocus))
+                    PlayerButton(TvStrings.playerConsentGotIt(), cancel, Modifier.focusRequester(primaryFocus))
                 }
             }
         }
@@ -386,10 +387,10 @@ fun EpisodeActions(
         horizontalArrangement = Arrangement.spacedBy(24.pt),
     ) {
         if (episodic) {
-            if (next != null) ActionButton(McIcons.SkipForward, "下一集", onNext)
-            ActionButton(McIcons.Episodes, "选集", onEpisodes)
+            if (next != null) ActionButton(McIcons.SkipForward, TvStrings.homeNextEpisodeBadge(), onNext)
+            ActionButton(McIcons.Episodes, TvStrings.playerEpisodesAction(), onEpisodes)
         }
-        ActionButton(McIcons.Info, if (diagnosticsOpen) "关闭诊断" else "播放诊断", onDiagnostics)
+        ActionButton(McIcons.Info, if (diagnosticsOpen) TvStrings.playerCloseDiagnostics() else TvStrings.playerDiagnosticsTitle(), onDiagnostics)
     }
 }
 

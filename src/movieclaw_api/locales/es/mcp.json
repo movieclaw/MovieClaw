@@ -1,0 +1,12 @@
+{
+  "check": {
+    "endpointDisabled": "Este endpoint está desactivado. Los clientes externos recibirán HTTP 404.",
+    "externalUrlMissing": "Aún no se ha configurado una dirección de acceso externo. El endpoint solo tiene una ruta relativa, por lo que los clientes externos no pueden conectarse.",
+    "servicesMissing": "Algunos servicios configurados ya no existen en esta versión y se han ignorado.",
+    "handshakeOk": "El saludo de protocolo y las definiciones de herramientas funcionan correctamente",
+    "probeFailed": "Falló la llamada a la herramienta {tool}",
+    "allOk": "El protocolo, las definiciones de herramientas y las llamadas funcionan correctamente",
+    "failed": "No se pudo completar la autocomprobación: {detail}",
+    "globalDisabled": "MCP está desactivado globalmente. Todos los endpoints devuelven HTTP 404 a los clientes externos."
+  }
+}

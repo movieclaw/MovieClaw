@@ -57,7 +57,7 @@ struct ChunkedBodyParser {
                     return .complete(body)
                 }
                 if buffer.count > Self.maxChunkLineBytes {
-                    return .invalid("chunked body 的 trailer 过长")
+                    return .invalid(I18n.tr(.chunkedTrailerTooLong))
                 }
                 return .incomplete
             }
@@ -69,7 +69,7 @@ struct ChunkedBodyParser {
                 let chunk = Data(buffer.prefix(remaining))
                 buffer.removeFirst(remaining)
                 guard Data(buffer.prefix(2)) == Self.crlf else {
-                    return .invalid("chunked body 缺少结束换行")
+                    return .invalid(I18n.tr(.chunkedMissingTerminator))
                 }
                 buffer.removeFirst(2)
                 guard chunk.count <= maxBodyBytes - body.count else {
@@ -82,7 +82,7 @@ struct ChunkedBodyParser {
 
             guard let lineRange = buffer.range(of: Self.crlf) else {
                 if buffer.count > Self.maxChunkLineBytes {
-                    return .invalid("chunked body 的块大小行过长")
+                    return .invalid(I18n.tr(.chunkedSizeLineTooLong))
                 }
                 return .incomplete
             }
@@ -93,7 +93,7 @@ struct ChunkedBodyParser {
                 .first
                 .map(String.init) ?? ""
             guard let size = Int(sizeText, radix: 16), size >= 0 else {
-                return .invalid("chunked body 的块大小无效")
+                return .invalid(I18n.tr(.chunkedInvalidSize))
             }
             if size == 0 {
                 awaitingTrailers = true
@@ -145,9 +145,9 @@ final class ArtifactUploadProxy: @unchecked Sendable {
         var description: String {
             switch self {
             case .stopped:
-                return "上传代理已停止"
+                return I18n.tr(.uploadProxyStopped)
             case let .listenerFailed(message):
-                return "上传代理启动失败：\(message)"
+                return I18n.uploadProxyStartFailed(message)
             }
         }
 
@@ -292,7 +292,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
             }
             if started || startContinuation != nil {
                 lock.unlock()
-                continuation.resume(throwing: ProxyError.listenerFailed("重复启动"))
+                continuation.resume(throwing: ProxyError.listenerFailed(I18n.tr(.proxyDuplicateStart)))
                 return
             }
             startContinuation = continuation
@@ -371,7 +371,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
         // stopped，再在这里 invalidate，之后任何上传都会被 sendUpload 挡掉。
         uploadSession.invalidateAndCancel()
         continuation?.resume(throwing: ProxyError.stopped)
-        AppLogger.shared.info("任务上传代理已停止：job=\(jobID)")
+        AppLogger.shared.info("任务上传代理已停止：job=\(jobID)") // i18n-ignore
     }
 
     /// 等待 ffmpeg 已经关闭的 PUT 请求完成，避免进程先退出、Worker 先 stop
@@ -386,7 +386,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
 
             let now = DispatchTime.now().uptimeNanoseconds
             if now >= deadline {
-                let message = "产物上传等待超时：job=\(jobID)"
+                let message = I18n.uploadDrainTimeout(jobID: jobID)
                 rememberFailure(message)
                 AppLogger.shared.warning(message)
                 return
@@ -422,7 +422,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
         )
         if !result.succeeded {
             AppLogger.shared.warning(
-                "进度列表补传失败（不影响播放）：job=\(jobID) status=\(result.statusCode)"
+                "进度列表补传失败（不影响播放）：job=\(jobID) status=\(result.statusCode)" // i18n-ignore
             )
         }
     }
@@ -447,9 +447,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
     /// 转完，任务却注定交不出这种产物。记失败、写日志并通知任务立即失败，让终态
     /// 带着原因回到 NAS——此前这里只回 404，两边日志一个字都没有。
     fileprivate func rejectArtifact(_ filename: String) {
-        let message =
-            "产物文件名不在 Worker 白名单内，已拒收：name=\(filename)" +
-            "（NAS 可能比本 Worker 新，请把 MovieClaw 转码器更新到与服务端相同的版本）"
+        let message = I18n.uploadRejectedNotWhitelisted(filename: filename)
         lock.lock()
         let first = !rejectionReported
         rejectionReported = true
@@ -472,7 +470,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
         switch state {
         case .ready:
             guard let port = listener.port else {
-                failStart("系统未分配监听端口")
+                failStart(I18n.tr(.proxyNoPortAssigned))
                 return
             }
             lock.lock()
@@ -483,7 +481,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
             guard let continuation else { return }
             let url = URL(string: "http://127.0.0.1:\(port)")!
             continuation.resume(returning: url)
-            AppLogger.shared.info("任务启用内存上传代理：job=\(jobID) endpoint=127.0.0.1:\(port)")
+            AppLogger.shared.info("任务启用内存上传代理：job=\(jobID) endpoint=127.0.0.1:\(port)") // i18n-ignore
         case let .failed(error):
             failStart(String(describing: error))
         case .cancelled:
@@ -565,15 +563,15 @@ final class ArtifactUploadProxy: @unchecked Sendable {
         reportFailure: Bool = true
     ) async -> UploadResult {
         guard let remoteURL = remoteURL(filename: filename, query: query) else {
-            let message = "NAS 产物地址无效"
-            rememberFailure("产物上传失败：name=\(filename) reason=\(message)")
+            let message = I18n.tr(.uploadInvalidArtifactURL)
+            rememberFailure(I18n.uploadInvalidURLFailure(filename: filename, reason: message))
             return UploadResult(statusCode: 400, message: message, attempts: 1)
         }
 
         let session = uploadSession
 
         var lastStatus = 502
-        var lastMessage = "无法连接 NAS"
+        var lastMessage = I18n.tr(.uploadCannotConnectNAS)
         for attempt in 1...Self.maxUploadAttempts {
             do {
                 var request = URLRequest(url: remoteURL)
@@ -587,7 +585,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
                 let response = try await sendUpload(request, on: session)
                 guard let httpResponse = response as? HTTPURLResponse else {
                     lastStatus = 502
-                    lastMessage = "NAS 返回了无效 HTTP 响应"
+                    lastMessage = I18n.tr(.uploadInvalidHTTPResponse)
                     if attempt < Self.maxUploadAttempts {
                         await retryDelay(after: attempt, filename: filename, reason: lastMessage)
                         continue
@@ -598,13 +596,13 @@ final class ArtifactUploadProxy: @unchecked Sendable {
                 if (200..<300).contains(httpResponse.statusCode) {
                     if attempt > 1 {
                         AppLogger.shared.info(
-                            "产物上传重试成功：job=\(jobID) name=\(filename) bytes=\(data.count) attempts=\(attempt)"
+                            "产物上传重试成功：job=\(jobID) name=\(filename) bytes=\(data.count) attempts=\(attempt)" // i18n-ignore
                         )
                     }
                     return UploadResult(statusCode: httpResponse.statusCode, message: nil, attempts: attempt)
                 }
 
-                lastMessage = "NAS 返回 HTTP \(httpResponse.statusCode)"
+                lastMessage = I18n.uploadNASReturnedHTTP(httpResponse.statusCode)
                 guard Self.retryableStatusCodes.contains(httpResponse.statusCode),
                       attempt < Self.maxUploadAttempts
                 else {
@@ -613,12 +611,12 @@ final class ArtifactUploadProxy: @unchecked Sendable {
                 await retryDelay(after: attempt, filename: filename, reason: lastMessage)
             } catch {
                 if Task.isCancelled {
-                    return UploadResult(statusCode: 499, message: "上传任务已取消", attempts: attempt)
+                    return UploadResult(statusCode: 499, message: I18n.tr(.uploadCancelled), attempts: attempt)
                 }
                 // 代理已停机（seek 触发的 job.stop）：会话没了，重试再多次也
                 // 没有出口，更不该把这轮已被主动放弃的产物记成上传失败。
                 if case ProxyError.stopped = error {
-                    return UploadResult(statusCode: 499, message: "上传代理已停止", attempts: attempt)
+                    return UploadResult(statusCode: 499, message: I18n.tr(.uploadProxyStopped), attempts: attempt)
                 }
                 lastStatus = 502
                 lastMessage = LogSanitizer.redact(error.localizedDescription)
@@ -628,9 +626,13 @@ final class ArtifactUploadProxy: @unchecked Sendable {
             }
         }
 
-        let failure =
-            "产物上传失败：name=\(filename) bytes=\(data.count) " +
-            "attempts=\(Self.maxUploadAttempts) status=\(lastStatus) reason=\(lastMessage)"
+        let failure = I18n.uploadExhaustedFailure(
+            filename: filename,
+            bytes: data.count,
+            attempts: Self.maxUploadAttempts,
+            status: lastStatus,
+            reason: lastMessage
+        )
         AppLogger.shared.error("\(failure) job=\(jobID)")
         // live.m3u8 只是收尾补传的诊断产物（见 flushDeferredPlaylist 的约定）：它传
         // 不上去既不算任务失败，也不必让 NAS 补片。此前这里一律记失败，一次收尾时的
@@ -726,7 +728,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
         // 指数退避：第 1~4 次失败后分别等 0.5 / 1 / 2 / 4 秒（理由见 maxUploadAttempts）
         let delay = UInt64(250_000_000) << UInt64(min(attempt, 5))
         AppLogger.shared.warning(
-            "产物上传将重试：job=\(jobID) name=\(filename) next_attempt=\(attempt + 1)/\(Self.maxUploadAttempts) delay_ms=\(delay / 1_000_000) reason=\(reason)"
+            "产物上传将重试：job=\(jobID) name=\(filename) next_attempt=\(attempt + 1)/\(Self.maxUploadAttempts) delay_ms=\(delay / 1_000_000) reason=\(reason)" // i18n-ignore
         )
         do {
             try await Task.sleep(nanoseconds: delay)
@@ -780,7 +782,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
             connection.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
                 if case let .failed(error) = state, !self.stopped, !self.bodyComplete {
-                    self.abort("回环连接失败：\(error)")
+                    self.abort(I18n.uploadLoopbackFailed("\(error)"))
                 }
             }
             connection.start(queue: queue)
@@ -825,11 +827,11 @@ final class ArtifactUploadProxy: @unchecked Sendable {
                     return
                 }
                 if let error {
-                    self.abort("接收产物时连接失败：\(error)")
+                    self.abort(I18n.uploadReceiveFailed("\(error)"))
                     return
                 }
                 if isComplete {
-                    self.abort("客户端在产物接收完成前关闭连接")
+                    self.abort(I18n.tr(.uploadClientClosedEarly))
                     return
                 }
                 self.receive()
@@ -958,7 +960,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
                 }
             case .chunked:
                 guard var parser = chunkedParser else {
-                    abort("chunked body 解析器未初始化")
+                    abort(I18n.tr(.chunkedParserNotInitialized))
                     return
                 }
                 let result = parser.append(data)
@@ -1041,7 +1043,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
             guard !stopped, !responseSent else { return }
             let name = filename ?? "unknown"
             AppLogger.shared.warning(
-                "本地上传代理收到不完整产物：job=\(proxy?.jobID ?? "unknown") name=\(name) received_bytes=\(body.count) reason=\(message)"
+                "本地上传代理收到不完整产物：job=\(proxy?.jobID ?? "unknown") name=\(name) received_bytes=\(body.count) reason=\(message)" // i18n-ignore
             )
             respond(status: 499, reason: "Client Closed Request")
         }
@@ -1053,7 +1055,7 @@ final class ArtifactUploadProxy: @unchecked Sendable {
                 .replacingOccurrences(of: "\n", with: " ")
             if status >= 400 {
                 proxy?.rememberFailure(
-                    "产物上传代理拒绝：name=\(filename ?? "unknown") HTTP \(status) \(safeReason)"
+                    I18n.uploadProxyRejected(filename: filename ?? "unknown", status: status, reason: safeReason)
                 )
             }
             sendRaw(
@@ -1182,7 +1184,7 @@ final class ProgressiveUpload: @unchecked Sendable {
                     } else if !Task.isCancelled {
                         segment.fallback = true
                         AppLogger.shared.warning(
-                            "分片分块回传失败，转完后整段重传：job=\(proxy.jobID) name=\(segment.name) " +
+                            "分片分块回传失败，转完后整段重传：job=\(proxy.jobID) name=\(segment.name) " + // i18n-ignore
                             "part=\(segment.nextPart) status=\(result.statusCode)"
                         )
                     }

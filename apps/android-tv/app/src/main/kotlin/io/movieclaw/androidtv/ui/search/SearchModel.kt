@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.LibrarySearchHit
 import io.movieclaw.core.model.generated.LibrarySearchPerson
 import io.movieclaw.core.model.generated.LibrarySearchSuggestion
@@ -96,7 +97,7 @@ class SearchModel(private val api: McApi) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (generation == request) failed = e.message ?: "搜索失败"
+                if (generation == request) failed = e.message ?: TvStrings.searchFailed()
             } finally {
                 if (generation == request) searching = false
             }
@@ -119,7 +120,7 @@ class SearchModel(private val api: McApi) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (generation == request) failed = e.message ?: "搜索失败"
+                if (generation == request) failed = e.message ?: TvStrings.searchFailed()
             } finally {
                 if (generation == request) loadingMore = false
             }

@@ -1,5 +1,7 @@
 package io.movieclaw.core.playback
 
+import io.movieclaw.core.i18n.CoreStrings
+
 // 看门狗与重试预算：阈值逐一照搬 Apple 端 Shared/Player/PlaybackWatchdogs.swift（它们又照搬 Web lib/player/*）。
 
 /**
@@ -115,11 +117,11 @@ class StallWatch {
         const val NUDGE_STEP_MS = 100L
 
         fun reason(verdict: Verdict, deadLimit: Int): String {
-            if (verdict == Verdict.DecodeStalled) return "播放停滞超过 $DECODE_STALL_SECONDS 秒，这一档的码流播放器吃不下"
+            if (verdict == Verdict.DecodeStalled) return CoreStrings.playbackWatchdogDecodeStalled(DECODE_STALL_SECONDS)
             return if (deadLimit < SERVER_DEAD_SECONDS) {
-                "连续 $deadLimit 秒没有收到数据——连接可能中断了"
+                CoreStrings.playbackWatchdogDirectDead(deadLimit)
             } else {
-                "连续 $deadLimit 秒没有收到服务端的数据——转码可能中断了"
+                CoreStrings.playbackWatchdogServerDead(deadLimit)
             }
         }
     }

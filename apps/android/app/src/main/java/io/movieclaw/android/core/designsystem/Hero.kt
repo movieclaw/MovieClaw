@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.unit.sp
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /** Hero 轮播的一屏数据 */
 data class HeroSlide(
@@ -66,7 +67,7 @@ data class HeroSlide(
     val genres: String? = null,
     val synopsis: String? = null,
     /** 右下动作按钮（订阅影片 / 已订阅） */
-    val actionLabel: String = "订阅影片",
+    val actionLabel: String = MobileStrings.coreHeroSubscribeAction(),
     val subscribed: Boolean = false,
 )
 
@@ -77,7 +78,7 @@ const val HERO_INTERVAL_MS = 8000
  * 沉浸式 Hero 轮播 —— 实测（apps/web components/immersive-hero.tsx）：
  *   · 背景整幅剧照，高 520（= 屏宽的 1.333），**图片带遮罩**
  *     `#000 0% → #000 56% → rgba(0,0,0,.6) 80% → transparent 100%`，
- *     让标题/简介所在的区域自己淡出（文字不是"压在图上"，是"图让开了"）；
+ *     让标题/简介所在的区域自己淡出（文字不是「压在图上」，是「图让开了」）；
  *   · 同一遮罩也罩住那层 `transparent 36% → 黑 50%` 的压暗渐变 —— 两者必须同遮罩，
  *     否则底边会留一道 50% 黑的断差（这是实测踩过的坑）；
  *   · 图片另做 1.1 倍过扫（实测 img 盒 418×572 @ (-19,-26) = 380×520 × 1.1）；

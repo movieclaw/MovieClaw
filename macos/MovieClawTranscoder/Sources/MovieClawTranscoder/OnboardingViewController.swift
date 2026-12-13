@@ -43,12 +43,16 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
     private var didAutoDiscover = false
 
     // 常驻控件：每一步只切换可见性，输入框焦点和内容不会因为重建而丢
-    private let stepIndicator = StepIndicator(titles: ["连接", "批准", "完成"])
+    private let stepIndicator = StepIndicator(titles: [
+        I18n.tr(.onboardingStepConnect),
+        I18n.tr(.onboardingStepApprove),
+        I18n.tr(.onboardingStepDone),
+    ])
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = PanelText.wrapping("", size: 13, lines: 4, width: contentWidth, color: .secondaryLabelColor)
     private let findView = NSStackView()
     private let serverList = NSStackView()
-    private let rescanButton = NSButton(title: "重新查找", target: nil, action: nil)
+    private let rescanButton = NSButton(title: I18n.tr(.onboardingRescan), target: nil, action: nil)
     private let addressField = NSTextField()
     private let nameField = NSTextField()
     private let pairingView = NSStackView()
@@ -140,7 +144,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
     }
 
     private func buildFindView() {
-        let heading = SettingsStyle.groupLabel("局域网中的 movieclaw")
+        let heading = SettingsStyle.groupLabel(I18n.tr(.onboardingLANHeading))
         rescanButton.target = self
         rescanButton.action = #selector(rescan)
         rescanButton.isBordered = false
@@ -157,13 +161,13 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
         addressField.placeholderString = "http://10.1.1.5:3000"
         addressField.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         addressField.delegate = self
-        addressField.setAccessibilityLabel("movieclaw 地址")
-        let addressGroup = SectionView(title: "或者手动填写地址", rows: [SettingsStyle.row("地址", trailing: addressField)])
+        addressField.setAccessibilityLabel(I18n.tr(.onboardingAddressAccessibility))
+        let addressGroup = SectionView(title: I18n.tr(.onboardingManualSection), rows: [SettingsStyle.row(I18n.tr(.onboardingAddressRow), trailing: addressField)])
 
         nameField.delegate = self
-        nameField.setAccessibilityLabel("这台 Mac 的名称")
-        let nameGroup = SectionView(title: "这台 Mac", rows: [SettingsStyle.row("名称", trailing: nameField)])
-        nameGroup.note = "会显示在网页的设备列表和播放活动里。"
+        nameField.setAccessibilityLabel(I18n.tr(.onboardingMacNameAccessibility))
+        let nameGroup = SectionView(title: I18n.tr(.connectionThisMacSection), rows: [SettingsStyle.row(I18n.tr(.connectionName), trailing: nameField)])
+        nameGroup.note = I18n.tr(.onboardingNameNote)
 
         for view in [headingRow, serverList, addressGroup, nameGroup] {
             findView.addArrangedSubview(view)
@@ -180,7 +184,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
     }
 
     private func buildPairingView() {
-        let caption = PanelText.label("在网页上核对这个配对码", size: 12, color: .secondaryLabelColor)
+        let caption = PanelText.label(I18n.tr(.onboardingVerifyCodeCaption), size: 12, color: .secondaryLabelColor)
         // 等宽 + 加大字号 + 拉开字距：配对码要在屏幕和网页之间用眼睛核对，
         // 0/O、1/l 分不清会直接让人对不上
         codeLabel.font = .monospacedSystemFont(ofSize: 34, weight: .semibold)
@@ -205,7 +209,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
         waiting.spacing = 8
 
         let note = SettingsStyle.footnote(
-            "配对码本身不是密钥，即使被别人看到也拿不到任何权限；批准后连接密钥直接存进这台 Mac 的钥匙串。",
+            I18n.tr(.onboardingPairingFootnote),
             width: Self.contentWidth
         )
         for view in [card, waiting, note] {
@@ -222,7 +226,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
         doneTitle.font = .systemFont(ofSize: 15, weight: .semibold)
         doneTitle.alignment = .center
         let detail = PanelText.wrapping(
-            "之后打开 App 会自动连接，不需要再来这里。点菜单栏图标可以随时看转码状态。",
+            I18n.tr(.onboardingDoneDetail),
             size: 12, lines: 3, width: Self.contentWidth, color: .secondaryLabelColor, alignment: .center
         )
         for view in [tile, doneTitle, detail] {
@@ -258,14 +262,13 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
         switch step {
         case .find, .connecting:
             stepIndicator.current = 0
-            titleLabel.stringValue = "连接到 movieclaw"
-            subtitleLabel.stringValue = "选择局域网里找到的 movieclaw，或者手动填写地址。"
-                + "转码要来回传输大量视频分片，内网直连最快也最稳。"
+            titleLabel.stringValue = I18n.tr(.onboardingWindowTitle)
+            subtitleLabel.stringValue = I18n.tr(.onboardingFindSubtitle)
             findView.isHidden = false
             renderServerList()
-            primaryButton.title = "连接并配对"
+            primaryButton.title = I18n.tr(.onboardingConnectAndPairButton)
             if step == .connecting {
-                primaryButton.title = "正在连接…"
+                primaryButton.title = I18n.tr(.onboardingConnectingButton)
                 primaryButton.isEnabled = false
                 busySpinner.startAnimation(nil)
                 addressField.isEnabled = false
@@ -273,23 +276,26 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
             }
         case let .pairing(grant):
             stepIndicator.current = 1
-            titleLabel.stringValue = "在网页上批准这台 Mac"
+            titleLabel.stringValue = I18n.tr(.onboardingApproveTitle)
             // 成员如今也能打开批准页（批准自己的命令行），但转码器只有管理员能批准：
             // 这里说清楚，免得成员照做后在网页上碰壁
-            subtitleLabel.stringValue = "浏览器已打开批准页。用管理员账号核对下面的配对码并批准（转码器只能由管理员批准）。"
+            subtitleLabel.stringValue = I18n.tr(.onboardingApproveSubtitle)
             pairingView.isHidden = false
             codeLabel.attributedStringValue = Self.trackedCode(grant.userCode)
-            codeLink.title = "打开批准页面（\(Self.displayHost(grant.verificationURI))）"
+            codeLink.title = I18n.onboardingOpenApprovalPage(host: Self.displayHost(grant.verificationURI))
             secondaryButton.isHidden = false
-            secondaryButton.title = "返回"
+            secondaryButton.title = I18n.tr(.commonBack)
             primaryButton.isHidden = true
         case .done:
             stepIndicator.current = 2
-            titleLabel.stringValue = "一切就绪"
-            subtitleLabel.stringValue = "这台 Mac 已经可以为 movieclaw 转码了。"
+            titleLabel.stringValue = I18n.tr(.onboardingDoneHeading)
+            subtitleLabel.stringValue = I18n.tr(.onboardingDoneSubtitle)
             doneView.isHidden = false
-            doneTitle.stringValue = "\(state.snapshot.workerID) 已连接到 \(DisplayText.host(of: state.snapshot.nasURL) ?? "movieclaw")"
-            primaryButton.title = "完成"
+            doneTitle.stringValue = I18n.onboardingConnectedTo(
+                workerID: state.snapshot.workerID,
+                host: DisplayText.host(of: state.snapshot.nasURL) ?? "movieclaw"
+            )
+            primaryButton.title = I18n.tr(.commonDone)
         }
 
         // ffmpeg 状态条：最后一步总是显示（装没装好是用户最后要确认的事）；
@@ -319,7 +325,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
             spinner.style = .spinning
             spinner.controlSize = .small
             spinner.startAnimation(nil)
-            let row = NSStackView(views: [spinner, PanelText.label("正在局域网中查找…", size: 12.5, color: .secondaryLabelColor)])
+            let row = NSStackView(views: [spinner, PanelText.label(I18n.tr(.onboardingDiscovering), size: 12.5, color: .secondaryLabelColor)])
             row.orientation = .horizontal
             row.spacing = 8
             let card = RoundedFillView(fill: .neutral)
@@ -328,7 +334,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
         } else if discovered.isEmpty {
             let card = RoundedFillView(fill: .neutral)
             let text = PanelText.wrapping(
-                "没有找到。跨网段、开了 VPN，或 Docker 部署没有映射 UDP 7359 时都会找不到，直接在下面填地址即可。",
+                I18n.tr(.onboardingNotFound),
                 size: 12, lines: 4, width: Self.contentWidth - 28, color: .secondaryLabelColor
             )
             card.pin(text, padding: 12, insetX: 14)
@@ -473,7 +479,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
         failure = nil
         let address = addressField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !address.isEmpty else {
-            failure = "先选一台 movieclaw，或者手动填写地址。"
+            failure = I18n.tr(.onboardingEmptyAddressError)
             render(state)
             return
         }
@@ -498,8 +504,10 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
         do {
             _ = try await pairing.verifyConnection()
         } catch {
-            failure = "连不上 \(DisplayText.host(of: address) ?? address)：\(error.localizedDescription)\n"
-                + "确认地址填写正确、movieclaw 正在运行，然后重试。"
+            failure = I18n.onboardingCannotConnectError(
+                host: DisplayText.host(of: address) ?? address,
+                reason: error.localizedDescription
+            )
             transition(to: .find)
             return
         }
@@ -541,7 +549,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
                 interval += 1
             case let .granted(token, clientName):
                 try onPaired?(token)
-                AppLogger.shared.info("已完成配对：\(clientName.isEmpty ? grant.userCode : clientName)")
+                AppLogger.shared.info("已完成配对：\(clientName.isEmpty ? grant.userCode : clientName)") // i18n-ignore
                 transition(to: .done)
                 return
             case let .finished(reason):
@@ -550,7 +558,7 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
                 return
             }
         }
-        failure = "配对超时：有效期内没有等到批准，请重新发起。"
+        failure = I18n.tr(.onboardingTimeoutError)
         transition(to: .find)
     }
 
@@ -562,11 +570,12 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
                 guard let self else { return }
                 let left = Int(deadline.timeIntervalSinceNow)
                 guard left > 0 else {
-                    self.waitingLabel.stringValue = "配对码已过期"
+                    self.waitingLabel.stringValue = I18n.tr(.onboardingCodeExpired)
                     return
                 }
-                self.waitingLabel.stringValue = String(
-                    format: "等待批准 · %d 分 %02d 秒后过期", left / 60, left % 60
+                self.waitingLabel.stringValue = I18n.onboardingWaitingApproval(
+                    minutes: left / 60,
+                    seconds: left % 60
                 )
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
@@ -575,12 +584,11 @@ final class OnboardingViewController: NSViewController, NSTextFieldDelegate {
 
     private func confirmInsecureHTTP() async -> Bool {
         let alert = NSAlert()
-        alert.messageText = "确认使用内网 HTTP？"
-        alert.informativeText = "HTTP 只适合可信内网：源视频、转码分片和控制消息都不会加密。"
-            + "请确认这个地址没有暴露到公网或不可信网络。"
+        alert.messageText = I18n.tr(.onboardingInsecureHTTPTitle)
+        alert.informativeText = I18n.tr(.onboardingInsecureHTTPDetail)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "继续使用 HTTP")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: I18n.tr(.onboardingContinueHTTPButton))
+        alert.addButton(withTitle: I18n.tr(.commonCancel))
         guard let settings else { return alert.runModal() == .alertFirstButtonReturn }
         return await settings.runSheet(alert) == .alertFirstButtonReturn
     }
@@ -697,7 +705,7 @@ private final class ServerChoiceView: RoundedFillView {
         row.spacing = 12
         pin(row, padding: 11, insetX: 14)
         setAccessibilityRole(.radioButton)
-        setAccessibilityLabel("\(server.displayName)，\(server.address)")
+        setAccessibilityLabel("\(server.displayName), \(server.address)")
         setAccessibilityValue(selected ? 1 : 0)
     }
 

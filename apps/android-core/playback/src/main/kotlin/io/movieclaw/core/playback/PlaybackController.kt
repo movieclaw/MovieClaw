@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.MediaSession
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.core.model.generated.PlaybackAutoSkipView
 import io.movieclaw.core.model.generated.PlaybackBlurayView
@@ -221,7 +222,7 @@ class PlaybackController(
                     .build(),
             )
             .build()
-    }.onFailure { Log.w(TAG, "系统媒体会话建不起来", it) }.getOrNull()
+    }.onFailure { Log.w(TAG, "系统媒体会话建不起来", it) }.getOrNull() // i18n-ignore
 
     // ---- 单元与会话 ----
 
@@ -400,23 +401,33 @@ class PlaybackController(
     private fun engineReading(): EngineReading {
         val counters = runCatching { exo.videoDecoderCounters?.also { it.ensureUpdated() } }.getOrNull()
         val details = buildList {
-            add("通路 " + if (playsOriginalFile) "原文件直连" else "服务端 HLS 流")
-            engineFacts.videoDecoder?.let { add("视频 $it（${if (isSoftwareDecoder(it)) "软解" else "硬解"}）") }
+            add(if (playsOriginalFile) CoreStrings.diagEngineRouteOriginal() else CoreStrings.diagEngineRouteHls())
+            engineFacts.videoDecoder?.let {
+                add(if (isSoftwareDecoder(it)) CoreStrings.diagEngineVideoSoft(it) else CoreStrings.diagEngineVideoHard(it))
+            }
             when (engineFacts.videoRange) {
-                "dolbyvision" -> "杜比视界"
+                "dolbyvision" -> CoreStrings.diagEngineDolbyVision()
                 "hdr10" -> "HDR10"
                 "hlg" -> "HLG"
                 "sdr" -> "SDR"
                 else -> null
-            }?.let { range -> add("画面 $range" + (engineFacts.videoFormat?.takeIf { it.width > 0 }?.let { " · ${it.width}×${it.height}" } ?: "")) }
-            engineFacts.audioDecoder?.let { add("音频 $it") }
+            }?.let { range ->
+                val spec = range + (engineFacts.videoFormat?.takeIf { it.width > 0 }?.let { " · ${it.width}×${it.height}" } ?: "")
+                add(CoreStrings.diagEnginePicture(spec))
+            }
+            engineFacts.audioDecoder?.let { add(CoreStrings.diagEngineAudioDecoder(it)) }
             engineFacts.audioOutputEncoding?.let { encoding ->
                 add(
-                    "音频交付 " + if (engineFacts.audioPassthrough) {
-                        val suffix = if (passthroughGate != null) " · 强制 HDMI 透传" else ""
-                        "原样直通（${EngineFacts.encodingName(encoding).uppercase(java.util.Locale.ROOT)}$suffix）"
+                    if (engineFacts.audioPassthrough) {
+                        val encName = EngineFacts.encodingName(encoding).uppercase(java.util.Locale.ROOT)
+                        if (passthroughGate != null) {
+                            CoreStrings.diagEngineAudioPassthroughForced(encName)
+                        } else {
+                            CoreStrings.diagEngineAudioPassthrough(encName)
+                        }
                     } else {
-                        "本机解码为 PCM" + (engineFacts.audioOutputChannels?.let { " $it 声道" } ?: "")
+                        val ch = engineFacts.audioOutputChannels
+                        if (ch != null) CoreStrings.diagEngineAudioPcmChannels(ch) else CoreStrings.diagEngineAudioPcm()
                     },
                 )
             }
@@ -426,10 +437,10 @@ class PlaybackController(
                 forcedRequested = forceHdmiPassthrough,
                 fallbackTriggered = passthroughGate?.hasRejections == true,
             )?.let(::add)
-            if (engineFacts.audioTunneling) add("隧道播放")
+            if (engineFacts.audioTunneling) add(CoreStrings.diagEngineTunneling())
         }
         return EngineReading(
-            engine = "ExoPlayer（Media3）",
+            engine = CoreStrings.diagEngineName(),
             details = details,
             droppedFrames = counters?.droppedBufferCount?.toLong(),
             totalFrames = counters?.let { (it.renderedOutputBufferCount + it.droppedBufferCount + it.skippedOutputBufferCount).toLong() },
@@ -471,7 +482,7 @@ class PlaybackController(
             throw e
         } catch (e: Exception) {
             // 条目信息拿不到几乎必然意味着会话也开不了（同一套可见性判据）：整页换成原因 +「返回」，停掉正在起的播放
-            set { copy(infoError = e.message ?: "打不开这部片") }
+            set { copy(infoError = e.message ?: CoreStrings.playbackErrorCannotOpen()) }
             attempt += 1
             startJob?.cancel()
             exo.pause()
@@ -762,7 +773,7 @@ class PlaybackController(
     /** 去后端要一个能播的地址。[next]：Deciding（新请求）/ SessionStarting（换会话）/ Degrading（降档） */
     private fun request(startMs: Long?, next: Phase, reselect: Boolean = false) {
         record?.mark("session_request")
-        record?.event("request", "开会话（${next.name}${startMs?.let { " @${it / 1000}s" } ?: ""}）")
+        record?.event("request", CoreStrings.recordRequest(next.name + (startMs?.let { " @${it / 1000}s" } ?: "")))
         attempt += 1
         failureInFlight = false
         val myAttempt = attempt
@@ -778,7 +789,7 @@ class PlaybackController(
                 val opened = source.open(unit, startMs)
                 if (myAttempt != attempt || closed) return@launch
                 if (opened != null) {
-                    record?.event("local", "放本机副本")
+                    record?.event("local", CoreStrings.recordLocal())
                     // 同一单元里重开（拖到缓冲外、换字幕、断流重开）：沿用这次播放的观看记录
                     localViewing = localViewing ?: opened.viewing
                     handleSession(opened.session, startMs)
@@ -843,16 +854,16 @@ class PlaybackController(
                 val wait = reconnectBackoff.nextDelayMs()
                 if (wait != null) {
                     // 断流后重开时服务端暂时连不上：即使还没出过首帧，也隔几秒自动再试
-                    record?.beginReconnect("开会话失败：${e.message}")
+                    record?.beginReconnect(CoreStrings.recordSessionOpenFailed(e.message.toString()))
                     log("reconnect-retry", "reason" to str(e.message), "delay_s" to JsonPrimitive(wait / 1000))
-                    flash("连接中断，正在重连…")
+                    flash(CoreStrings.playbackFlashReconnecting())
                     delay(wait)
                     if (myAttempt != attempt || closed) return
                     request(s.positionMs, Phase.SessionStarting, reselect = true)
                     return
                 }
             }
-            fail(e.message ?: "打不开这部片", null, if (transient) "network" else "server")
+            fail(e.message ?: CoreStrings.playbackErrorCannotOpen(), null, if (transient) "network" else "server")
             return
         }
         if (myAttempt != attempt || closed) {
@@ -869,13 +880,13 @@ class PlaybackController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "取蓝光剪辑清单失败", e)
+                Log.w(TAG, "取蓝光剪辑清单失败", e) // i18n-ignore
                 null
             }
             if (myAttempt != attempt || closed) return
             if (view == null || view.clips.isEmpty()) {
                 opened.sessionId?.let { sid -> scope.launch { runCatching { backend.stopSession(sid) } } }
-                nativeFallback("取不到蓝光原盘的剪辑清单")
+                nativeFallback(CoreStrings.playbackFallbackBlurayPlaylistMissing())
                 return
             }
             view
@@ -911,15 +922,15 @@ class PlaybackController(
                     if (dropped?.kind == "pgs") {
                         subtitleTouched = true
                         set { copy(selectedSubtitle = null) }
-                        flash("图形字幕需要服务端转码压制，当前未开启软件转码，已关闭字幕")
+                        flash(CoreStrings.playbackFlashPgsSoftwareOff())
                     }
                     request(s.positionMs, Phase.SessionStarting)
                     return
                 }
                 if (consentGranted) {
                     fail(
-                        "软件转码开关已保存，但服务端仍在请求开启确认",
-                        "开关可能没有生效（例如服务端刚重启）。请退出重试；若反复出现，请查看服务端日志排查。",
+                        CoreStrings.playbackErrorConsentNotApplied(),
+                        CoreStrings.playbackErrorConsentNotAppliedHint(),
                     )
                     return
                 }
@@ -933,7 +944,7 @@ class PlaybackController(
             }
             else -> consentGranted = false
         }
-        val fileId = decision.fileId ?: return fail("服务端没有给出可播放的文件", null)
+        val fileId = decision.fileId ?: return fail(CoreStrings.playbackErrorNoPlayableFile(), null)
 
         // 旧会话（换轨 / 换画质 / 降档之前那条）：新会话已就位，释放它
         activeSessionId?.takeIf { it != opened.sessionId }?.let { old -> scope.launch { runCatching { backend.stopSession(old) } } }
@@ -953,7 +964,7 @@ class PlaybackController(
             // 服务端流吃不带字幕组的 stream_url：文字字幕由叠加层画（时间轴按文件时间，会话相对列表也对得上）
             activeSessionId = opened.sessionId
             opened.streamUrl?.let(server::resolve)
-        } ?: return fail("服务端没有给出播放地址", null)
+        } ?: return fail(CoreStrings.playbackErrorNoStreamUrl(), null)
 
         playsOriginalFile = original
         playsBlurayClips = original && bluray != null
@@ -1000,7 +1011,7 @@ class PlaybackController(
             )
         }
         applyAutoSkip(opened.autoSkip)
-        Log.i(TAG, "起播 item=${unit.mediaItemId} 档=${decision.tier} ${if (original) "原文件直连" else "服务端流"} start=${opened.startMs}")
+        Log.i(TAG, "起播 item=${unit.mediaItemId} 档=${decision.tier} ${if (original) "原文件直连" else "服务端流"} start=${opened.startMs}") // i18n-ignore
 
         // 起播音轨：直连原文件时服务端计划里的那条一律落下（Exo 读到轨后显式选它，已经选中就不动）。
         // 不能因为它恰好是容器默认轨就交给 Exo 自己挑：Exo 按系统语言挑轨，英文系统上放的是英语轨，菜单却勾着计划里的国语
@@ -1032,14 +1043,14 @@ class PlaybackController(
         engineFacts.reset()
         val discSource = if (playsBlurayClips && bluray != null) {
             BluRaySource.build(bluray, item, dataSource) { path -> server.resolve(path)?.toString() }
-                ?: return fail("蓝光原盘的剪辑地址无效", null)
+                ?: return fail(CoreStrings.playbackErrorInvalidBlurayClipUrl(), null)
         } else {
             null
         }
         EngineLog.add(
             "player",
-            "装载 ${if (discSource != null) "蓝光剪辑 ${bluray?.clips?.size} 段" else if (original) "原文件" else "服务端流"} " +
-                "档 ${decision.tier} 起点 ${position / 1000}s",
+            "装载 ${if (discSource != null) "蓝光剪辑 ${bluray?.clips?.size} 段" else if (original) "原文件" else "服务端流"} " + // i18n-ignore
+                "档 ${decision.tier} 起点 ${position / 1000}s", // i18n-ignore
         )
         if (discSource != null) {
             exo.setMediaSource(discSource, (position - originMs).coerceAtLeast(0))
@@ -1064,7 +1075,7 @@ class PlaybackController(
             requestedBurnSubtitle = null
             set { copy(selectedSubtitle = null) }
             applySubtitle()
-            flash("图形字幕需要服务端转码才能显示，请在菜单中确认")
+            flash(CoreStrings.playbackFlashPgsNeedsBurnConfirm())
         }
     }
 
@@ -1101,8 +1112,8 @@ class PlaybackController(
 
     private fun fail(message: String, suggestion: String?, category: String = "unknown") {
         recoveringFromStreamDrop = false
-        Log.w(TAG, "播放出错：$message｜${suggestion ?: "-"}")
-        EngineLog.add("player", "错误页：$message")
+        Log.w(TAG, "播放出错：$message｜${suggestion ?: "-"}") // i18n-ignore
+        EngineLog.add("player", "错误页：$message") // i18n-ignore
         record?.noteError(message, category, recordStage)
         exo.pause()
         session = null
@@ -1110,15 +1121,15 @@ class PlaybackController(
     }
 
     private fun failSourceMissing() = fail(
-        "服务器上找不到这个文件", "文件可能被移动、删除，或存放它的磁盘没有挂上。检查后点「重试」。", "source_missing",
+        CoreStrings.playbackErrorSourceMissing(), CoreStrings.playbackErrorSourceMissingHint(), "source_missing",
     )
 
     /** 本机放不了原文件：本单元改走服务端 HLS */
     private fun nativeFallback(reason: String) {
         nativeFailed = true
-        record?.noteFallback("改走服务端流：$reason")
+        record?.noteFallback(CoreStrings.recordFallbackToServer(reason))
         log("engine-fallback", "from" to str("exo"), "reason" to str(reason), "media_item_id" to JsonPrimitive(unit.mediaItemId))
-        flash("本机解不了这个文件，改由服务端转换后播放")
+        flash(CoreStrings.playbackFlashNativeFallback())
         request(s.positionMs, Phase.SessionStarting)
     }
 
@@ -1145,9 +1156,9 @@ class PlaybackController(
 
     /** 同意弹窗「开启并播放」：写入全局开关后重新决策。失败抛出，弹窗显示原因 */
     suspend fun grantConsent() {
-        val saved = backend.enableSoftwareTranscode() ?: throw IllegalStateException("分享观看不能开启软件转码，请联系分享者")
+        val saved = backend.enableSoftwareTranscode() ?: throw IllegalStateException(CoreStrings.playbackErrorGuestCannotEnableSoftware())
         // 保存接口回显的是落库后的取值：不是 true 说明开关根本没生效，不能假装成功
-        if (!saved) throw IllegalStateException("软件转码开关保存后未生效，请重试或查看服务端日志")
+        if (!saved) throw IllegalStateException(CoreStrings.playbackErrorSoftwareSaveNotEffective())
         consentGranted = true
         record?.endUserWait()
         request(s.positionMs, Phase.Deciding)
@@ -1205,7 +1216,11 @@ class PlaybackController(
             failedDecoder = failingDecoder(error)
             val status = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             val cause = FailurePolicy.classify(error.errorCode, status, playsOriginalFile)
-            val reason = "播放失败：${error.errorCodeName}" + (status?.let { "（HTTP $it）" } ?: "")
+            val reason = if (status != null) {
+                CoreStrings.playbackErrorPlayerCodeHttp(error.errorCodeName, status)
+            } else {
+                CoreStrings.playbackErrorPlayerCode(error.errorCodeName)
+            }
             Log.w(TAG, reason, error)
             engineReportedFailure(reason, cause)
         }
@@ -1268,7 +1283,7 @@ class PlaybackController(
             val buffered = exo.bufferedPosition - exo.currentPosition
             if (s.speed > 1f && !holdSpeedActive && seekStartedAt == null && buffered < 1_000) {
                 selectSpeed(1f)
-                flash("缓冲跟不上，已回到正常速度")
+                flash(CoreStrings.playbackFlashSpeedReverted())
             }
         }
     }
@@ -1324,7 +1339,7 @@ class PlaybackController(
             when (verdict) {
                 SourceProbe.Verdict.Reachable -> engineFailed(reason, cause)
                 SourceProbe.Verdict.Missing -> engineFailed(reason, FailureCause.SourceMissing)
-                is SourceProbe.Verdict.Unreachable -> engineFailed("取不到片源（${verdict.why}）：$reason", FailureCause.Network)
+                is SourceProbe.Verdict.Unreachable -> engineFailed(CoreStrings.playbackErrorSourceUnreachable(verdict.why, reason), FailureCause.Network)
             }
         }
     }
@@ -1335,10 +1350,10 @@ class PlaybackController(
         if (exo.mediaItemCount == 0) return false
         val (isSinkError, mime) = HdmiPassthrough.failedPassthroughMime(error, engineFacts.audioFormat?.sampleMimeType)
         if (!isSinkError || !gate.reject(mime)) return false
-        val detail = "强制 HDMI 透传初始化失败（${mime ?: "unknown"}），回退本机 PCM 解码：${EngineFacts.chain(error)}"
+        val detail = "强制 HDMI 透传初始化失败（${mime ?: "unknown"}），回退本机 PCM 解码：${EngineFacts.chain(error)}" // i18n-ignore: developer log
         Log.w(TAG, detail, error)
         EngineLog.add("audio", detail)
-        flash("当前音频格式不支持透传，已改用本机解码")
+        flash(CoreStrings.playbackForcedPassthroughFallback())
         val resumeStreamMs = (s.positionMs - originMs).coerceAtLeast(0L)
         exo.seekTo(resumeStreamMs)
         exo.prepare()
@@ -1365,14 +1380,14 @@ class PlaybackController(
                 nativeRetryAllowed = playsOriginalFile && cause == FailureCause.Decode && nativeRetries.allowRetry(SystemClock.elapsedRealtime()),
             ),
         )
-        Log.w(TAG, "失败处置 cause=$cause original=$playsOriginalFile → $response｜$reason")
+        Log.w(TAG, "失败处置 cause=$cause original=$playsOriginalFile → $response｜$reason") // i18n-ignore
         // 仅最终解码失败才拉黑；普通播放失败即使重试耗尽，也不能全局禁用解码器
         val decodeGaveUp = response == FailurePolicy.Response.FallbackToServerStream ||
             (response == FailurePolicy.Response.StepDownTier && playsOriginalFile)
         if (decodeGaveUp && cause == FailureCause.DecodeFinal) {
             failedDecoder?.let { (name, mime) -> denylist.deny(name, mime, reason) }
         }
-        EngineLog.add("player", "失败处置 $cause → $response：$reason")
+        EngineLog.add("player", "失败处置 $cause → $response：$reason") // i18n-ignore
         if (response != FailurePolicy.Response.FailSourceMissing && response != FailurePolicy.Response.FailNetwork) {
             record?.noteEngineFailure(reason, cause.name)
         }
@@ -1393,7 +1408,7 @@ class PlaybackController(
             }
             FailurePolicy.Response.RetryNative -> {
                 log("native-retry", "reason" to str(reason))
-                flash("播放出了点问题，正在原位重开")
+                flash(CoreStrings.playbackFlashRestartingInPlace())
                 request(s.positionMs, Phase.SessionStarting)
             }
             FailurePolicy.Response.FailSourceMissing -> {
@@ -1402,7 +1417,7 @@ class PlaybackController(
             }
             FailurePolicy.Response.FailNetwork -> {
                 log("network-restart-exhausted", "reason" to str(reason))
-                fail("连接中断，重连了几次都没成功（$reason）", "检查网络后点「重试」，会从刚才的位置接着放。", "network")
+                fail(CoreStrings.playbackErrorReconnectExhausted(reason), CoreStrings.playbackErrorReconnectExhaustedHint(), "network")
             }
             FailurePolicy.Response.FallbackToServerStream -> nativeFallback(reason)
             FailurePolicy.Response.StepDownTier -> {
@@ -1427,10 +1442,10 @@ class PlaybackController(
         this.session = null
         val online = if (damaged) local?.damaged(unit, fileId) == true else local?.canUseServer() == true
         if (online) {
-            flash(if (damaged) "本机副本打不开，改从服务器播放" else "本机播放不流畅，改从服务器播放")
+            flash(if (damaged) CoreStrings.playbackFlashLocalDamagedFallback() else CoreStrings.playbackFlashLocalStutterFallback())
             request(s.positionMs, Phase.SessionStarting)
         } else {
-            fail("本机副本打不开（$reason）", "这份下载可能已损坏，联网后在详情页删除并重新下载。", "local_file")
+            fail(CoreStrings.playbackErrorLocalCannotOpen(reason), CoreStrings.playbackErrorLocalCannotOpenHint(), "local_file")
         }
     }
 
@@ -1438,9 +1453,9 @@ class PlaybackController(
     private fun awaitSourceThenReconnect(probe: String) {
         failureInFlight = true
         val myAttempt = attempt
-        record?.beginReconnect("直连片源断了")
+        record?.beginReconnect(CoreStrings.recordDirectSourceDropped())
         set { copy(phase = Phase.SessionStarting) }
-        flash("连接中断，正在重连…")
+        flash(CoreStrings.playbackFlashReconnecting())
         scope.launch {
             val backoff = ReconnectBackoff()
             while (true) {
@@ -1461,7 +1476,7 @@ class PlaybackController(
                         if (wait == null) {
                             failureInFlight = false
                             log("network-restart-exhausted", "reason" to str(verdict.why))
-                            fail("连接中断，重连了几次都没成功（${verdict.why}）", "检查网络后点「重试」，会从刚才的位置接着放。", "network")
+                            fail(CoreStrings.playbackErrorReconnectExhausted(verdict.why), CoreStrings.playbackErrorReconnectExhaustedHint(), "network")
                             return@launch
                         }
                         delay(wait)
@@ -1478,9 +1493,9 @@ class PlaybackController(
         failedTiers.add(tier)
         if (failureCount + 1 >= 2) (0L until 4L).forEach { failedTiers.add(it) }
         failureCount += 1
-        record?.noteFallback("档 $tier 放不了：$reason")
+        record?.noteFallback(CoreStrings.recordTierFailed(tier, reason))
         if (tier >= 4) {
-            fail(reason, "可以换一个版本重试；若反复出现，把出错的时间告诉管理员——服务器上留有这次播放的诊断记录。", "decode")
+            fail(reason, CoreStrings.playbackErrorAllTiersExhaustedHint(), "decode")
             return
         }
         request(s.positionMs, Phase.Degrading)
@@ -1507,11 +1522,11 @@ class PlaybackController(
         val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         if (video.isNotEmpty() && video.none { it.isSupported(true) }) {
-            engineReportedFailure("本机没有能解这路视频的解码器", FailureCause.DecodeFinal)
+            engineReportedFailure(CoreStrings.playbackErrorNoVideoDecoder(), FailureCause.DecodeFinal)
             return
         }
         if (audio.isNotEmpty() && audio.none { it.isSupported(true) }) {
-            engineReportedFailure("本机没有能解这路音频的解码器", FailureCause.DecodeFinal)
+            engineReportedFailure(CoreStrings.playbackErrorNoAudioDecoder(), FailureCause.DecodeFinal)
             return
         }
         if (playsOriginalFile) {
@@ -1818,7 +1833,7 @@ class PlaybackController(
                 request(s.positionMs, Phase.SessionStarting)
             } else {
                 applySubtitle()
-                flash("此字幕需服务端转码才能显示，请在菜单中确认")
+                flash(CoreStrings.playbackFlashSubtitleNeedsBurnConfirm())
             }
             return
         }
@@ -1872,7 +1887,7 @@ class PlaybackController(
                 set { copy(selectedSubtitle = null) }
                 requestedSubtitle = "off"
                 applySubtitle()
-                flash("此字幕当前无法服务端转码显示")
+                flash(CoreStrings.playbackFlashSubtitleBurnUnavailable())
                 return@launch
             }
             requestedSubtitle = option.ref
@@ -2075,7 +2090,7 @@ class PlaybackController(
         if (!state.endedByAdmin || s.phase == Phase.Error || closed) return
         exo.pause()
         leaveUnit()
-        fail("管理员已结束本次播放", "稍后可以重新开始播放；观看进度已经保存。")
+        fail(CoreStrings.playbackErrorEndedByAdmin(), CoreStrings.playbackErrorEndedByAdminHint())
     }
 
     // ======================================================================
@@ -2239,7 +2254,7 @@ class PlaybackController(
         val ratio = frameDrops.sample(dropped, total) ?: return
         if (ratio >= FrameDropTracker.RATIO) {
             frameDrops.reset()
-            val reason = "直通播放持续掉帧（${Math.round(ratio * 100)}%），正在换转码重试"
+            val reason = CoreStrings.playbackErrorPassthroughDroppingFrames(Math.round(ratio * 100))
             val session = session
             if (localViewing != null && session != null) {
                 // 本机副本放得卡不是文件坏了：在线换服务器转码接着放，离线没有别的路可走、接着放
@@ -2320,7 +2335,7 @@ class PlaybackController(
         ) {
             subtitle = s.selectedSubtitle?.let { ref ->
                 s.subtitles.options.firstOrNull { it.ref == ref }?.let { RememberedChoices.shortLabel(it.label, s.subtitles.options.map { o -> o.label }) }
-            } ?: "关闭"
+            } ?: CoreStrings.playbackSubtitleOff()
         }
         return RememberedChoices.notice(qualityLimit, network, audio, subtitle, s.speed.takeIf { speedFromMemory })
     }
@@ -2358,7 +2373,7 @@ class PlaybackController(
 
     private fun beginRecord(origin: String) {
         record = PlaybackRecord(unit, origin, SystemClock.elapsedRealtime(), SystemClock::elapsedRealtime, lab)
-        EngineLog.add("player", "开始播放 ${unit.mediaItemId}/${unit.season}/${unit.episode}（$origin）")
+        EngineLog.add("player", "开始播放 ${unit.mediaItemId}/${unit.season}/${unit.episode}（$origin）") // i18n-ignore
     }
 
     private fun endRecord(forceOutcome: String? = null) {
@@ -2384,7 +2399,7 @@ class PlaybackController(
         r.device = if (denied.isEmpty()) {
             deviceFacts.snapshot
         } else {
-            JsonObject(deviceFacts.snapshot + ("denied_decoders" to JsonObject(denied.mapValues { JsonPrimitive("${it.value.mime}：${it.value.reason}") })))
+            JsonObject(deviceFacts.snapshot + ("denied_decoders" to JsonObject(denied.mapValues { JsonPrimitive("${it.value.mime}：${it.value.reason}") }))) // i18n-ignore
         }
         val context = JsonObject(
             mapOf(

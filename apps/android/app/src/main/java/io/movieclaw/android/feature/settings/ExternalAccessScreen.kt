@@ -49,6 +49,7 @@ import io.movieclaw.android.core.model.AppConfig
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,7 +90,7 @@ class ExternalAccessViewModel @Inject constructor(
             _ui.update { it.copy(loading = true, error = null) }
             runCatching { apiFactory.forOrigin(o).appConfigShow().dataOrThrow() }
                 .onSuccess { c -> _ui.update { it.copy(loading = false, config = c) } }
-                .onFailure { e -> _ui.update { it.copy(loading = false, error = e.message ?: "读取失败") } }
+                .onFailure { e -> _ui.update { it.copy(loading = false, error = e.message ?: MobileStrings.setaCommonReadFailed()) } }
         }
     }
 
@@ -106,11 +107,11 @@ class ExternalAccessViewModel @Inject constructor(
             }
                 .onSuccess { c ->
                     _ui.update { it.copy(saving = false, config = c) }
-                    feedback.success("外部访问地址已保存")
+                    feedback.success(MobileStrings.setaExtUrlSaved())
                 }
                 .onFailure { e ->
                     _ui.update { it.copy(saving = false) }
-                    feedback.error(e.message ?: "保存失败")
+                    feedback.error(e.message ?: MobileStrings.setaCommonSaveFailed())
                 }
         }
     }
@@ -128,11 +129,11 @@ class ExternalAccessViewModel @Inject constructor(
             }
                 .onSuccess { c ->
                     _ui.update { it.copy(saving = false, config = c) }
-                    feedback.success("端口已保存，应用正在重启使其生效")
+                    feedback.success(MobileStrings.setaExtPortSavedRestarting())
                 }
                 .onFailure { e ->
                     _ui.update { it.copy(saving = false) }
-                    feedback.error(e.message ?: "保存失败")
+                    feedback.error(e.message ?: MobileStrings.setaCommonSaveFailed())
                 }
         }
     }
@@ -150,7 +151,7 @@ fun ExternalAccessScreen(onBack: () -> Unit, vm: ExternalAccessViewModel = hiltV
     var newPort by remember { mutableStateOf<Int?>(null) }
 
     Column(Modifier.fillMaxSize().background(io.movieclaw.android.core.designsystem.Bg)) {
-        SettingsHeader(title = "外部访问", onBack = onBack)
+        SettingsHeader(title = MobileStrings.setaExtTitle(), onBack = onBack)
         when {
             ui.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TextMuted)
@@ -165,9 +166,10 @@ fun ExternalAccessScreen(onBack: () -> Unit, vm: ExternalAccessViewModel = hiltV
                     .padding(horizontal = 16.dp),
             ) {
                 Spacer(Modifier.height(10.dp))
-                if (newPort != null) {
+                val changedPort = newPort
+                if (changedPort != null) {
                     GlassCard(Modifier.fillMaxWidth()) {
-                        Text("对外端口已改为 $newPort", style = McType.sub, color = TextPrimary)
+                        Text(MobileStrings.setaExtPortChanged(changedPort), style = McType.sub, color = TextPrimary)
                         Spacer(Modifier.height(4.dp))
                         Text(
                             portUrl(ui.config.webPort),
@@ -176,8 +178,7 @@ fun ExternalAccessScreen(onBack: () -> Unit, vm: ExternalAccessViewModel = hiltV
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "当前连接地址可能已失效。Docker bridge 部署需将端口映射的容器侧端口改为 $newPort 并重建容器。" +
-                                "重启后请在登录页的「更换服务器」中填写新地址。",
+                            MobileStrings.setaExtPortChangedHint(changedPort),
                             style = McType.caption2,
                             color = TextFaint,
                             lineHeight = 16.sp,
@@ -187,15 +188,15 @@ fun ExternalAccessScreen(onBack: () -> Unit, vm: ExternalAccessViewModel = hiltV
                 } else {
                     GlassCard(Modifier.fillMaxWidth()) {
                         ExternalNavRow(
-                            "外部访问地址",
-                            ui.config.externalUrl.takeIf { it.isNotBlank() } ?: "未设置",
+                            MobileStrings.setaExtUrlTitle(),
+                            ui.config.externalUrl.takeIf { it.isNotBlank() } ?: MobileStrings.setaCommonNotSet(),
                         ) { editor = ExternalEditor.Url }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.05f)))
-                        ExternalNavRow("对外端口", "${ui.config.webPort}") { editor = ExternalEditor.Port }
+                        ExternalNavRow(MobileStrings.setaExtPortTitle(), "${ui.config.webPort}") { editor = ExternalEditor.Port }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "用于通知跳转、AI 回复链接与对外回调。保存后立即生效。",
+                        MobileStrings.setaExtSummaryHint(),
                         style = McType.caption2,
                         color = TextFaint,
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -268,12 +269,12 @@ private fun UrlSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("外部访问地址", style = McType.title3, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) }
+                Text(MobileStrings.setaExtUrlTitle(), style = McType.title3, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
                 TextButton(
                     enabled = valid && !saving && draft.trim() != current,
                     onClick = { onSave(draft.trim()) },
-                ) { Text("保存", color = if (valid && !saving) Accent else TextFaint) }
+                ) { Text(MobileStrings.setaCommonSave(), color = if (valid && !saving) Accent else TextFaint) }
             }
             Spacer(Modifier.height(10.dp))
             SettingsTextField(
@@ -283,16 +284,16 @@ private fun UrlSheet(
             )
             if (draft.isNotBlank() && !valid) {
                 Spacer(Modifier.height(6.dp))
-                Text("请输入完整的 http(s) 地址。", style = McType.caption2, color = Warning)
+                Text(MobileStrings.setaExtUrlInvalid(), style = McType.caption2, color = Warning)
             }
             Spacer(Modifier.height(8.dp))
             TextButton(
                 onClick = { draft = currentUrl.trimEnd('/') },
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-            ) { Text("使用当前服务器地址", style = McType.caption, color = Accent) }
+            ) { Text(MobileStrings.setaExtUseCurrentServer(), style = McType.caption, color = Accent) }
             Spacer(Modifier.height(8.dp))
             Text(
-                "填写可从外部访问的完整 http(s) 地址；经反向代理访问时填写代理后的地址。留空可清除设置。",
+                MobileStrings.setaExtUrlHint(),
                 style = McType.caption2, color = TextFaint, lineHeight = 16.sp,
             )
             Spacer(Modifier.height(20.dp))
@@ -322,17 +323,17 @@ private fun PortSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("对外端口", style = McType.title3, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) }
+                Text(MobileStrings.setaExtPortTitle(), style = McType.title3, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
                 TextButton(
                     enabled = canSave,
                     onClick = { port?.let { confirm = it to false } },
-                ) { Text("继续", color = if (canSave) Accent else TextFaint) }
+                ) { Text(MobileStrings.setaCommonContinueBtn(), color = if (canSave) Accent else TextFaint) }
             }
             Spacer(Modifier.height(10.dp))
             if (!config.webPortConfigurable) {
                 Text(
-                    "当前部署由外部进程提供入口，请在启动命令或反向代理中修改端口。",
+                    MobileStrings.setaExtPortExternalHint(),
                     style = McType.caption, color = Warning, lineHeight = 16.sp,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -345,21 +346,21 @@ private fun PortSheet(
                 )
                 if (draft.isNotEmpty() && port == null) {
                     Spacer(Modifier.height(6.dp))
-                    Text("请输入 1–65535 的整数。", style = McType.caption2, color = Warning)
+                    Text(MobileStrings.setaExtPortInvalid(), style = McType.caption2, color = Warning)
                 }
             }
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("当前端口", style = McType.sub, color = TextPrimary, modifier = Modifier.weight(1f))
+                Text(MobileStrings.setaExtCurrentPort(), style = McType.sub, color = TextPrimary, modifier = Modifier.weight(1f))
                 Text("${config.webPort}", style = McType.sub, color = TextMuted)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("来源", style = McType.sub, color = TextPrimary, modifier = Modifier.weight(1f))
+                Text(MobileStrings.setaExtSource(), style = McType.sub, color = TextPrimary, modifier = Modifier.weight(1f))
                 Text(
                     when (config.webPortSource) {
-                        "setting" -> "应用内设置"
-                        "env" -> "环境变量"
-                        else -> "默认"
+                        "setting" -> MobileStrings.setaExtSourceSetting()
+                        "env" -> MobileStrings.setaExtSourceEnv()
+                        else -> MobileStrings.setaCommonDefaultLabel()
                     },
                     style = McType.sub,
                     color = TextMuted,
@@ -370,18 +371,18 @@ private fun PortSheet(
                 TextButton(
                     onClick = { confirm = config.webPortDefault to true },
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                ) { Text("恢复默认端口（${config.webPortDefault}）", style = McType.caption, color = Accent) }
+                ) { Text(MobileStrings.setaExtRestoreDefaultPort(config.webPortDefault), style = McType.caption, color = Accent) }
             }
             config.webPortRejected?.let { rejected ->
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "端口 $rejected 无法绑定，已回落到 ${config.webPort}。",
+                    MobileStrings.setaExtPortFallback(rejected, config.webPort),
                     style = McType.caption2, color = Warning,
                 )
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "有效范围 1–65535。修改后服务器将全量重启；如果使用 Docker bridge，通常只需调整宿主侧端口映射。",
+                MobileStrings.setaExtPortRangeHint(),
                 style = McType.caption2, color = TextFaint, lineHeight = 16.sp,
             )
             Spacer(Modifier.height(20.dp))
@@ -391,19 +392,17 @@ private fun PortSheet(
     confirm?.let { (target, restore) ->
         val seenPort = vm.origin?.let { runCatching { java.net.URI(it).port }.getOrNull() } ?: 0
         val mapping = if (seenPort > 0 && seenPort != config.webPort) {
-            "当前通过端口 $seenPort 访问，服务器监听 ${config.webPort}，中间存在端口映射或反向代理。"
+            MobileStrings.setaExtMappingNote(seenPort, config.webPort)
         } else ""
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirm = null },
             containerColor = Color(0xFF15161A),
             titleContentColor = TextPrimary,
             textContentColor = TextMuted,
-            title = { Text("确认修改端口并重启？", style = McType.title3) },
+            title = { Text(MobileStrings.setaExtConfirmPortTitle(), style = McType.title3) },
             text = {
                 Text(
-                    "服务器将重启并监听端口 $target，当前地址可能失效。$mapping" +
-                        "Docker bridge 部署必须同步修改 compose 中 ports 的容器侧端口并重建容器；" +
-                        "反向代理必须调整目标端口。只想改变访问端口时，可直接调整映射或反向代理。",
+                    MobileStrings.setaExtConfirmPortMessage(target, mapping),
                     style = McType.footnote,
                     color = TextMuted,
                     lineHeight = 20.sp,
@@ -415,10 +414,10 @@ private fun PortSheet(
                     onDismiss()
                     vm.savePort(if (restore) 0 else target)
                     onSaved(if (restore) config.webPortDefault else target)
-                }) { Text("修改并重启", color = Danger) }
+                }) { Text(MobileStrings.setaExtChangeAndRestart(), color = Danger) }
             },
             dismissButton = {
-                TextButton(onClick = { confirm = null }) { Text("取消", color = TextPrimary) }
+                TextButton(onClick = { confirm = null }) { Text(MobileStrings.setaCommonCancel(), color = TextPrimary) }
             },
         )
     }
@@ -436,9 +435,9 @@ internal fun validExternalUrl(value: String): Boolean {
 /** 端口变化后的新地址预览（iOS `portURL`）：换掉当前 origin 的端口 */
 private fun portUrl(port: Int): String {
     val origin = io.movieclaw.android.core.network.ServerRoutes.baseFor(null).orEmpty()
-    if (origin.isEmpty()) return "端口 $port"
+    if (origin.isEmpty()) return MobileStrings.setaExtPortLabel(port)
     return runCatching {
         val uri = java.net.URI(origin)
         java.net.URI(uri.scheme, uri.userInfo, uri.host, port, uri.path, uri.query, uri.fragment).toString()
-    }.getOrDefault("端口 $port")
+    }.getOrDefault(MobileStrings.setaExtPortLabel(port))
 }

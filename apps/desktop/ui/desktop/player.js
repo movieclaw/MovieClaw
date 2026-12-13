@@ -1,4 +1,5 @@
 // MovieClaw Desktop — 内置 HTML5 播放器（HLS.js + Video）
+const playerTr = (key, params) => (globalThis.MovieClawI18n || window.MovieClawI18n).t(key, params);
 
 // ===== 自定义 HLS Loader：走 Rust proxy_api 代理，绕过 CORS + 自动携带 Cookie =====
 // HLS.js 自定义 loader 接口：constructor / load / abort / destroy
@@ -54,7 +55,7 @@ ProxyHlsLoader.prototype.load = function (context, config, callbacks) {
       const grant = await window.__TAURI__.core.invoke('grant_media_stream', { url: playbackMediaUrl(context.url) });
       streamId = grant.streamId;
       if (!alive()) return;
-      if (!grant.url || !streamId) throw new Error('媒体代理未返回有效地址');
+      if (!grant.url || !streamId) throw new Error(playerTr('player.proxyInvalidUrl'));
       this.streamId = streamId;
       timer = setTimeout(() => {
         if (!alive()) return;
@@ -101,7 +102,7 @@ ProxyHlsLoader.prototype.load = function (context, config, callbacks) {
       if (!alive()) return;
       stats.loading.end = performance.now();
       this.loading = false;
-      callbacks.onError({ code: 0, text: error.message || '媒体代理请求失败' }, stats, context, null);
+      callbacks.onError({ code: 0, text: error.message || playerTr('player.proxyRequestFailed') }, stats, context, null);
     } finally {
       clearTimeout(timer);
       if (streamId) await window.__TAURI__.core.invoke('release_media_stream', { streamId }).catch(() => {});
@@ -399,10 +400,10 @@ function createStallWatch() {
       return 'ok';
     },
     reason(verdict, deadLimit) {
-      if (verdict === 'decodeStalled') return `播放停滞超过 ${DECODE_STALL_S} 秒，这一档的码流播放器吃不下`;
+      if (verdict === 'decodeStalled') return playerTr('player.watchdog.decodeStalled', { seconds: DECODE_STALL_S });
       return deadLimit < SERVER_DEAD_S
-        ? `连续 ${deadLimit} 秒没有收到数据——连接可能中断了`
-        : `连续 ${deadLimit} 秒没有收到服务端的数据——转码可能中断了`;
+        ? playerTr('player.watchdog.directDead', { seconds: deadLimit })
+        : playerTr('player.watchdog.transcodeDead', { seconds: deadLimit });
     },
   };
 }
@@ -700,10 +701,10 @@ const Player = {
       const loading = document.getElementById('playerLoading');
       // 首帧前解不了（浏览器不认该格式/编码）→ 走 failed_tiers 降档回路换转码
       if (typeof App !== 'undefined' && App.onPlaybackContentFailed) {
-        App.onPlaybackContentFailed('无法解码该视频格式');
+        App.onPlaybackContentFailed(playerTr('player.decodeUnsupported'));
         return;
       }
-      if (text) text.textContent = '播放失败: 无法解码该视频格式';
+      if (text) text.textContent = playerTr('player.failedDecodeUnsupported');
       if (loading) loading.hidden = false;
     });
 
@@ -1017,36 +1018,62 @@ const Player = {
     const native = this.mpvState?.properties || {};
     const n = this._net || {};
     const mbps = (bps) => (bps ? (bps / 1e6).toFixed(bps >= 1e7 ? 0 : 1) + ' Mbps' : null);
-    const TIER = { 0: '原文件直出', 1: '换壳直通', 2: '换壳 + 转音轨', 3: '硬件转码', 4: '软件转码' };
+    const TIER = {
+      0: playerTr('player.diag.tier0'),
+      1: playerTr('player.diag.tier1'),
+      2: playerTr('player.diag.tier2'),
+      3: playerTr('player.diag.tier3'),
+      4: playerTr('player.diag.tier4'),
+    };
     const HW = { videotoolbox: 'VideoToolbox', vaapi: 'VAAPI', qsv: 'Intel QSV', nvenc: 'NVENC' };
-    const READY = ['无媒体', '元数据', '可播放', '可播放且有数据', '可持续播放'];
-    const NETST = ['空闲', '加载中', '已加载', '无资源'];
+    const READY = [
+      playerTr('player.diag.ready0'),
+      playerTr('player.diag.ready1'),
+      playerTr('player.diag.ready2'),
+      playerTr('player.diag.ready3'),
+      playerTr('player.diag.ready4'),
+    ];
+    const NETST = [
+      playerTr('player.diag.net0'),
+      playerTr('player.diag.net1'),
+      playerTr('player.diag.net2'),
+      playerTr('player.diag.net3'),
+    ];
     const sec = (title, lines) => `<div class="player-info-sec"><div class="sec-title">${title}</div>${lines.filter(Boolean).join('')}</div>`;
-    const srcLine = (t) => (t ? `<div class="src">${playerText(t)}</div>` : '');
-    const actLine = (t, alert) => (t ? `<div class="act${alert ? ' alert' : ''}">${playerText(t)}</div>` : '');
+    const srcLine = (line) => (line ? `<div class="src">${playerText(line)}</div>` : '');
+    const actLine = (line, alert) => (line ? `<div class="act${alert ? ' alert' : ''}">${playerText(line)}</div>` : '');
 
     // —— 流媒体：源容器 → 处理方式 ——
-    const container = (src.container || d.container || '未知').toUpperCase();
-    const streamTarget = d.tier === 0 ? '原文件直出' : `HLS · fMP4（${TIER[d.tier] ?? '未知档位'}）`;
+    const container = (src.container || d.container || playerTr('common.unknown')).toUpperCase();
+    const streamTarget = d.tier === 0
+      ? playerTr('player.diag.tier0')
+      : playerTr('player.diag.hlsTarget', { tier: TIER[d.tier] ?? playerTr('player.diag.unknownTier') });
 
     // —— 视频：源规格 → 这次怎么处理的 ——
     const fps = src.frame_rate ? `${Number(src.frame_rate.toFixed(3))} fps` : null;
     const videoSrc = [src.resolution, src.video_codec && src.video_codec.toUpperCase(), src.hdr, fps].filter(Boolean).join(' · ');
     let videoAction = null;
     if (d.video) {
-      videoAction = d.video.action === 'copy' ? '直通'
-        : `转码（${(d.video.codec || 'h264').toUpperCase()}${d.video.height ? ` ${d.video.height}p` : ''} · ${s.hw_backend ? (HW[s.hw_backend] || s.hw_backend) : '软件'}${d.video.tone_map ? ' · HDR 转 SDR' : ''}${d.video.bitrate_cap_bps ? ` · 按线路限 ${mbps(d.video.bitrate_cap_bps)}` : ''}）`;
+      videoAction = d.video.action === 'copy'
+        ? playerTr('player.diag.passthrough')
+        : playerTr('player.diag.transcodeSpec', {
+            spec: [
+              `${(d.video.codec || 'h264').toUpperCase()}${d.video.height ? ` ${d.video.height}p` : ''}`,
+              s.hw_backend ? (HW[s.hw_backend] || s.hw_backend) : playerTr('player.diag.software'),
+              d.video.tone_map ? playerTr('player.diag.toneMap') : null,
+              d.video.bitrate_cap_bps ? playerTr('player.diag.bitrateCap', { rate: mbps(d.video.bitrate_cap_bps) }) : null,
+            ].filter(Boolean).join(' · '),
+          });
     }
     // 实测行：输出分辨率 + 掉帧（掉帧率 >2% 标红：能解但解不动，该降档了）
     let perfLine = null;
     let dropAlert = false;
     if (v && v.videoWidth) {
-      const bits = [`输出 ${v.videoWidth}×${v.videoHeight}`];
+      const bits = [playerTr('player.diag.outputSize', { w: v.videoWidth, h: v.videoHeight })];
       try {
         const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
         if (q) {
-          // 标准属性名是 droppedVideoFrames（droppedFrames 不存在，会渲染成 undefined）
-          bits.push(`掉帧 ${q.droppedVideoFrames ?? 0} / ${q.totalVideoFrames ?? 0}`);
+          bits.push(playerTr('player.diag.droppedTotal', { dropped: q.droppedVideoFrames ?? 0, total: q.totalVideoFrames ?? 0 }));
           dropAlert = (q.totalVideoFrames ?? 0) > 0 && (q.droppedVideoFrames ?? 0) / q.totalVideoFrames > 0.02;
         }
       } catch (_) { /* 环境无 playback quality API 时只报分辨率 */ }
@@ -1056,25 +1083,30 @@ const Player = {
     if (this.isMpv()) {
       const out = native['video-out-params'] || {};
       const hw = native['hwdec-current'] || 'no';
-      perfLine = [out.w && out.h ? `输出 ${out.w}×${out.h}` : null,
-        `实际解码 ${hw === 'no' ? '软件' : hw}`, `掉帧 ${(Number(native['frame-drop-count']) || 0) + (Number(native['decoder-frame-drop-count']) || 0)}`,
-        this.context?.__hardwareDecode !== false && hw === 'no' ? '硬解未启用或已回退' : null,
-        `渲染目标 ${[native['video-target-params']?.primaries, native['video-target-params']?.gamma].filter(Boolean).join(' / ') || '未知'}`,
-        this.sessionData?.source?.hdr && native['video-target-params']?.gamma && !['pq', 'hlg'].includes(native['video-target-params'].gamma) ? 'HDR 转 SDR' : null,
-        '显示器最终输出需实测'].filter(Boolean).join(' · ');
+      perfLine = [
+        out.w && out.h ? playerTr('player.diag.outputSize', { w: out.w, h: out.h }) : null,
+        playerTr('player.diag.actualDecoder', { hw: hw === 'no' ? playerTr('player.diag.software') : hw }),
+        playerTr('player.diag.droppedCount', { count: (Number(native['frame-drop-count']) || 0) + (Number(native['decoder-frame-drop-count']) || 0) }),
+        this.context?.__hardwareDecode !== false && hw === 'no' ? playerTr('player.diag.hwFallback') : null,
+        playerTr('player.diag.renderTarget', { target: [native['video-target-params']?.primaries, native['video-target-params']?.gamma].filter(Boolean).join(' / ') || playerTr('common.unknown') }),
+        this.sessionData?.source?.hdr && native['video-target-params']?.gamma && !['pq', 'hlg'].includes(native['video-target-params'].gamma) ? playerTr('player.diag.toneMap') : null,
+        playerTr('player.diag.displayNote'),
+      ].filter(Boolean).join(' · ');
       dropAlert = this.context?.__hardwareDecode !== false && hw === 'no';
     }
 
     // —— 音频：这次放的那条轨 → 处理 ——
-    const activeTrack = (d.audio_tracks || []).find((t) => t.ref === (this.currentAudioRef || d.audio?.track_ref));
+    const activeTrack = (d.audio_tracks || []).find((track) => track.ref === (this.currentAudioRef || d.audio?.track_ref));
     const audioSrc = activeTrack
-      ? [activeTrack.language, activeTrack.codec && activeTrack.codec.toUpperCase(), activeTrack.channels ? `${activeTrack.channels} 声道` : null]
-          .filter(Boolean).join(' ') + (activeTrack.is_default ? '（默认）' : '')
+      ? [activeTrack.language, activeTrack.codec && activeTrack.codec.toUpperCase(), activeTrack.channels ? playerTr('units.channels', { count: activeTrack.channels }) : null]
+          .filter(Boolean).join(' ') + (activeTrack.is_default ? playerTr('player.diag.defaultSuffix') : '')
       : null;
     let audioAction = null;
     if (d.audio) {
-      audioAction = d.audio.action === 'copy' ? '直通'
-        : `转码（${(d.audio.codec || 'aac').toUpperCase()}${d.audio.channels ? ` ${d.audio.channels} 声道` : ''}${d.audio.downmix ? ' · 已降混' : ''}）`;
+      const audioCodecCh = `${(d.audio.codec || 'aac').toUpperCase()}${d.audio.channels ? ' ' + playerTr('units.channels', { count: d.audio.channels }) : ''}`;
+      audioAction = d.audio.action === 'copy'
+        ? playerTr('player.diag.passthrough')
+        : playerTr('player.diag.transcodeSpec', { spec: [audioCodecCh, d.audio.downmix ? playerTr('player.diag.downmixed') : null].filter(Boolean).join(' · ') });
     }
 
     // —— 传输：此刻的实测读数 ——
@@ -1084,7 +1116,7 @@ const Player = {
       const recent = n.frags.filter((f) => performance.now() - f.at < 30000);
       if (recent.length) peak = Math.max(...recent.map((f) => f.bps));
     }
-    trans.push(['↓ ' + (this.formatNetSpeed(n.bps) || '—'), peak ? `带宽峰值 ${this.formatNetSpeed(peak)}` : null].filter(Boolean).join(' · '));
+    trans.push(['↓ ' + (this.formatNetSpeed(n.bps) || '—'), peak ? playerTr('player.diag.peakBandwidth', { speed: this.formatNetSpeed(peak) }) : null].filter(Boolean).join(' · '));
     let ahead = 0;
     if (v) {
       for (let i = 0; i < v.buffered.length; i++) {
@@ -1093,32 +1125,38 @@ const Player = {
           break;
         }
       }
-      trans.push(`缓冲 ${ahead.toFixed(1)} 秒 · 播放头 ${v.currentTime.toFixed(1)} 秒${isFinite(v.duration) && v.duration > 0 ? ` / ${v.duration.toFixed(0)} 秒` : ''}`);
+      trans.push(isFinite(v.duration) && v.duration > 0
+        ? playerTr('player.diag.bufferPlayheadDuration', { ahead: ahead.toFixed(1), pos: v.currentTime.toFixed(1), dur: v.duration.toFixed(0) })
+        : playerTr('player.diag.bufferPlayhead', { ahead: ahead.toFixed(1), pos: v.currentTime.toFixed(1) }));
     }
     const hls = this.hls;
     if (hls && hls.levels && hls.currentLevel >= 0 && hls.levels[hls.currentLevel]) {
       const lv = hls.levels[hls.currentLevel];
-      // 服务端 fMP4 playlist 不带 RESOLUTION/BANDWIDTH（实测 attrs 为空）：有元数据才报，
-      // 单档又没元数据时整行省略——分辨率在「输出」行、处理方式在视频节已经摆了
       const bits = [lv.height ? `${lv.height}p` : null, lv.bitrate ? mbps(lv.bitrate) : null].filter(Boolean);
       if (bits.length || hls.levels.length > 1) {
-        trans.push(`档位 ${[...bits, hls.levels.length > 1 ? `${hls.levels.length} 档可选` : null].filter(Boolean).join(' · ')}`);
+        trans.push(playerTr('player.diag.levelLine', {
+          info: [...bits, hls.levels.length > 1 ? playerTr('player.diag.levelsAvailable', { count: hls.levels.length }) : null].filter(Boolean).join(' · '),
+        }));
       }
-      if (lv.details) trans.push(`播放列表 ${lv.details.live ? '直播流（边播边给）' : '点播（VOD）'}`);
+      if (lv.details) trans.push(lv.details.live ? playerTr('player.diag.playlistLive') : playerTr('player.diag.playlistVod'));
     }
     if (this.isMpv()) {
-      trans.push(`缓冲 ${(Number(native['demuxer-cache-duration']) || 0).toFixed(1)} 秒 · 播放头 ${this.engPos().toFixed(1)} 秒${this.engDuration() > 0 ? ` / ${this.engDuration().toFixed(0)} 秒` : ''}`);
-      trans.push(`IPC ${native.ipc_connected ? '已连接' : '连接中'} · ${this.engPaused() ? '已暂停' : this._buffering ? '缓冲中' : '播放中'}`);
+      const mpvAhead = (Number(native['demuxer-cache-duration']) || 0).toFixed(1);
+      const mpvPos = this.engPos().toFixed(1);
+      trans.push(this.engDuration() > 0
+        ? playerTr('player.diag.bufferPlayheadDuration', { ahead: mpvAhead, pos: mpvPos, dur: this.engDuration().toFixed(0) })
+        : playerTr('player.diag.bufferPlayhead', { ahead: mpvAhead, pos: mpvPos }));
+      trans.push(`IPC ${native.ipc_connected ? playerTr('player.diag.ipcConnected') : playerTr('player.diag.ipcConnecting')} · ${this.engPaused() ? playerTr('player.diag.statePaused') : this._buffering ? playerTr('player.diag.stateBuffering') : playerTr('player.diag.statePlaying')}`);
     }
-    if (v) trans.push(`${READY[v.readyState] ?? `readyState ${v.readyState}`} · ${NETST[v.networkState] ?? `networkState ${v.networkState}`} · ${v.paused ? '已暂停' : v.seeking ? '定位中' : '播放中'}`);
-    trans.push(`会话 ${s.session_id || '无（直出）'}`);
+    if (v) trans.push(`${READY[v.readyState] ?? `readyState ${v.readyState}`} · ${NETST[v.networkState] ?? `networkState ${v.networkState}`} · ${v.paused ? playerTr('player.diag.statePaused') : v.seeking ? playerTr('player.diag.stateSeeking') : playerTr('player.diag.statePlaying')}`);
+    trans.push(playerTr('player.diag.sessionLine', { id: s.session_id || playerTr('player.diag.sessionDirect') }));
 
     body.innerHTML = [
-      sec('流媒体', [srcLine([container, mbps(src.bit_rate)].filter(Boolean).join(' · ')), actLine(streamTarget),
-        d.degraded_from != null ? actLine('上一档播放失败，自动降档而来', true) : '']),
-      sec('视频', [srcLine(videoSrc), actLine(videoAction), perfLine ? `<div class="act${dropAlert ? ' alert' : ''}">${playerText(perfLine)}</div>` : '']),
-      sec('音频', [srcLine(audioSrc), actLine(audioAction)]),
-      sec('传输', trans.map((t) => `<div>${playerText(t)}</div>`)),
+      sec(playerTr('player.diag.secStream'), [srcLine([container, mbps(src.bit_rate)].filter(Boolean).join(' · ')), actLine(streamTarget),
+        d.degraded_from != null ? actLine(playerTr('player.diag.degradedNote'), true) : '']),
+      sec(playerTr('player.diag.secVideo'), [srcLine(videoSrc), actLine(videoAction), perfLine ? `<div class="act${dropAlert ? ' alert' : ''}">${playerText(perfLine)}</div>` : '']),
+      sec(playerTr('player.diag.secAudio'), [srcLine(audioSrc), actLine(audioAction)]),
+      sec(playerTr('player.diag.secTransport'), trans.map((line) => `<div>${playerText(line)}</div>`)),
     ].join('');
 
     const reasonEl = document.getElementById('playerInfoReason');
@@ -1130,13 +1168,15 @@ const Player = {
   // 语言代码 → 中文名（同 Web lib/language-labels.ts）；und/空没有名字，由调用方兜底
   _langLabel(code) {
     if (!code || code === 'und') return null;
-    const names = {
-      chs: '简体中文', cht: '繁体中文', chi: '中文', zho: '中文', cmn: '中文',
-      yue: '粤语', eng: '英语', jpn: '日语', kor: '韩语', fre: '法语', fra: '法语',
-      ger: '德语', deu: '德语', spa: '西班牙语', rus: '俄语', ita: '意大利语',
-      por: '葡萄牙语', tha: '泰语', hin: '印地语',
+    const keyMap = {
+      chs: 'chs', cht: 'cht', chi: 'zh', zho: 'zh', cmn: 'zh', zh: 'zh',
+      yue: 'yue', eng: 'eng', en: 'eng', jpn: 'jpn', ja: 'jpn', kor: 'kor', ko: 'kor',
+      fre: 'fre', fra: 'fre', fr: 'fre', ger: 'ger', deu: 'ger', de: 'ger',
+      spa: 'spa', es: 'spa', rus: 'rus', ru: 'rus', ita: 'ita', it: 'ita',
+      por: 'por', pt: 'por', tha: 'tha', th: 'tha', hin: 'hin', hi: 'hin',
     };
-    return names[String(code).toLowerCase()] || code;
+    const key = keyMap[String(code).toLowerCase()];
+    return key ? playerTr('languages.' + key) : code;
   },
 
   // 轨道标签拆成主标题 + 一行小字（标签是「语言 · 编码 · 声道」）。同 macOS MacTrackText.split
@@ -1160,9 +1200,9 @@ const Player = {
     const buckets = { chinese: [], english: [], other: [] };
     for (const o of options) buckets[this.subtitleLangKind(o.language)].push(o);
     return [
-      { id: 'zh', title: '中文', options: buckets.chinese },
-      { id: 'en', title: '英语', options: buckets.english },
-      { id: 'other', title: '其他语言', options: buckets.other },
+      { id: 'zh', title: playerTr('languages.zh'), options: buckets.chinese },
+      { id: 'en', title: playerTr('languages.eng'), options: buckets.english },
+      { id: 'other', title: playerTr('languages.other'), options: buckets.other },
     ].filter((g) => g.options.length > 0);
   },
 
@@ -1174,34 +1214,45 @@ const Player = {
   _refLabel(ref) {
     if (ref && String(ref).startsWith('external:')) return String(ref).slice(9);
     const n = this._embeddedIndex(ref);
-    return n == null ? '未知语言' : '内封轨 ' + (n + 1);
+    return n == null ? playerTr('languages.unknown') : playerTr('player.tracks.embeddedTrack', { index: n + 1 });
   },
 
   subtitleTrackLabel(plan) {
     const title = String(plan.title == null ? '' : plan.title).trim();
     const name = title || this._langLabel(plan.language) || this._refLabel(plan.track_ref);
-    return name + ' · ' + ({ vtt: '文本', ass: '特效', pgs: '图形' }[plan.kind] || plan.kind);
+    const kinds = {
+      vtt: playerTr('player.tracks.kindText'),
+      ass: playerTr('player.tracks.kindAss'),
+      pgs: playerTr('player.tracks.kindPgs'),
+    };
+    return name + ' · ' + (kinds[plan.kind] || plan.kind);
   },
 
   subtitleDisplayTitle(plan) {
     const title = String(plan.title == null ? '' : plan.title).trim();
     if (title) return title;
     const n = this._embeddedIndex(plan.track_ref);
-    if (n != null) return '内封轨 ' + (n + 1);
+    if (n != null) return playerTr('player.tracks.embeddedTrack', { index: n + 1 });
     if (String(plan.track_ref || '').startsWith('external:')) return String(plan.track_ref).slice(9);
     return this.subtitleTrackLabel(plan);
   },
 
   subtitleDetail(plan) {
-    const formats = { vtt: 'WebVTT', ass: 'ASS', pgs: 'PGS 图形', text: '文本' };
-    const parts = [this._langLabel(plan.language) || '未知语言', formats[plan.kind] || plan.kind];
+    const formats = {
+      vtt: 'WebVTT',
+      ass: 'ASS',
+      pgs: playerTr('player.tracks.formatPgs'),
+      text: playerTr('player.tracks.kindText'),
+    };
+    const parts = [this._langLabel(plan.language) || playerTr('languages.unknown'), formats[plan.kind] || plan.kind];
     const n = this._embeddedIndex(plan.track_ref);
     const displayTitle = this.subtitleDisplayTitle(plan);
-    if (n != null) parts.push(displayTitle === '内封轨 ' + (n + 1) ? '内封' : '内封轨 ' + (n + 1));
-    else if (String(plan.track_ref || '').startsWith('external:')) parts.push('外挂');
-    if (plan.is_ai) parts.push('AI 翻译');
-    if (plan.is_default) parts.push('默认');
-    if (plan.is_forced) parts.push('强制');
+    const embeddedTrackTitle = n != null ? playerTr('player.tracks.embeddedTrack', { index: n + 1 }) : '';
+    if (n != null) parts.push(displayTitle === embeddedTrackTitle ? playerTr('player.tracks.embedded') : embeddedTrackTitle);
+    else if (String(plan.track_ref || '').startsWith('external:')) parts.push(playerTr('player.tracks.external'));
+    if (plan.is_ai) parts.push(playerTr('player.tracks.aiTranslated'));
+    if (plan.is_default) parts.push(playerTr('common.default'));
+    if (plan.is_forced) parts.push(playerTr('player.tracks.forced'));
     return parts.join(' · ');
   },
 
@@ -1216,11 +1267,11 @@ const Player = {
       const label = this.subtitleTrackLabel(p);
       const native = this.isMpv() && this.mpvTracks.subtitles.find(t => t.ref === p.track_ref);
       if (index >= urls.length && !native) {
-        unavailable.push({ index, ref: p.track_ref, label, reason: '服务端没有给出这条轨的地址' });
+        unavailable.push({ index, ref: p.track_ref, label, reason: playerTr('player.tracks.noTrackUrl') });
         return;
       }
       if (!['vtt', 'ass', 'pgs'].includes(p.kind) && !native) {
-        unavailable.push({ index, ref: p.track_ref, label, reason: '暂不支持的字幕格式：' + p.kind });
+        unavailable.push({ index, ref: p.track_ref, label, reason: playerTr('player.tracks.unsupportedSubFormat', { kind: p.kind }) });
         return;
       }
       options.push({
@@ -1230,7 +1281,7 @@ const Player = {
     });
     const sourceCodecs = this.sessionData?.source?.subtitle_codecs || [];
     if (sourceCodecs.some(codec => ['dvd_subtitle', 'vobsub'].includes(String(codec).toLowerCase()))) {
-      unavailable.push({ index: null, ref: null, label: 'DVD 位图字幕', reason: '此播放路径暂不支持 DVD 位图字幕，可使用外挂文本字幕' });
+      unavailable.push({ index: null, ref: null, label: playerTr('player.tracks.dvdBitmapLabel'), reason: playerTr('player.tracks.dvdBitmapReason') });
     }
     return { options, unavailable };
   },
@@ -1240,23 +1291,23 @@ const Player = {
     const tracks = (this.sessionData && this.sessionData.decision && this.sessionData.decision.audio_tracks) || [];
     if (tracks.length < 2) return [];
     const unrec = (c) => { const s = String(c == null ? '' : c).toLowerCase(); return !s || s === 'none' || s === 'unknown'; };
-    const anyRecognized = tracks.some((t) => !unrec(t.codec));
-    return tracks.map((t) => ({
-      ref: t.ref,
-      language: t.language,
-      label: this.audioLabel(t),
-      is_default: !!t.is_default,
-      unavailableReason: this.isMpv() && this.playsOriginalFile && this._nativeTrackInit && !this.mpvTracks.audio.some(native => native.ref === t.ref) ? '播放器没有载入这条音轨' : anyRecognized && unrec(t.codec)
-        ? '音频编码无法识别（常见于菁彩声 Audio Vivid），没有可用的解码器' : null,
+    const anyRecognized = tracks.some((track) => !unrec(track.codec));
+    return tracks.map((track) => ({
+      ref: track.ref,
+      language: track.language,
+      label: this.audioLabel(track),
+      is_default: !!track.is_default,
+      unavailableReason: this.isMpv() && this.playsOriginalFile && this._nativeTrackInit && !this.mpvTracks.audio.some(native => native.ref === track.ref) ? playerTr('player.tracks.audioNotLoaded') : anyRecognized && unrec(track.codec)
+        ? playerTr('player.tracks.audioCodecUnrecognized') : null,
     }));
   },
 
-  audioLabel(t) {
-    const name = this._langLabel(t.language)
-      || (String(t.ref || '').startsWith('embedded:') ? '音轨 ' + String(t.ref).slice(9) : '未知音轨');
+  audioLabel(track) {
+    const name = this._langLabel(track.language)
+      || (String(track.ref || '').startsWith('embedded:') ? playerTr('player.tracks.audioNumber', { index: String(track.ref).slice(9) }) : playerTr('player.tracks.unknownAudio'));
     const rest = [];
-    if (t.codec) rest.push(String(t.codec).toUpperCase());
-    if (t.channels > 0) rest.push({ 1: '单声道', 2: '立体声', 6: '5.1', 8: '7.1' }[t.channels] || (t.channels + ' 声道'));
+    if (track.codec) rest.push(String(track.codec).toUpperCase());
+    if (track.channels > 0) rest.push({ 1: playerTr('player.tracks.mono'), 2: playerTr('player.tracks.stereo'), 6: '5.1', 8: '7.1' }[track.channels] || playerTr('units.channels', { count: track.channels }));
     return rest.length ? [name].concat(rest).join(' · ') : name;
   },
 
@@ -1276,7 +1327,7 @@ const Player = {
       const sel = this.selectedSubtitle;
       let html = `
         <div class="player-settings-item ${sel === null ? 'active' : ''}" data-sub-index="-1" data-player-action="subtitle">
-          <span class="item-label">关闭字幕</span>
+          <span class="item-label">${playerText(playerTr('player.tracks.subOff'))}</span>
           ${check}
         </div>
       `;
@@ -1293,7 +1344,7 @@ const Player = {
         `).join('');
       }
       if (unavailable.length) {
-        html += '<div class="player-settings-group">暂时放不了</div>';
+        html += `<div class="player-settings-group">${playerText(playerTr('player.tracks.unavailableGroup'))}</div>`;
         html += unavailable.map((u) => `
           <div class="player-settings-item stacked disabled" data-sub-index="${u.index}">
             <div class="item-text">
@@ -1305,12 +1356,12 @@ const Player = {
         `).join('');
       }
       if (!options.length && !unavailable.length) {
-        html += '<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.4);font-size:13px">无可用字幕</div>';
+        html += `<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.4);font-size:13px">${playerText(playerTr('player.tracks.noSubtitles'))}</div>`;
       }
       // 字幕延迟调整
       html += `
         <div class="player-settings-item" style="cursor:default">
-          <span class="item-label">字幕延迟</span>
+          <span class="item-label">${playerText(playerTr('player.tracks.subtitleDelay'))}</span>
           <div class="subtitle-offset-controls">
             <button class="offset-btn" ${decision.video?.burn_subtitle ? 'disabled' : ''} data-player-action="offset" data-offset="-0.5">-0.5s</button>
             <span class="offset-value" id="subOffsetValue">${currentOffset > 0 ? '+' : ''}${currentOffset.toFixed(1)}s</span>
@@ -1318,23 +1369,23 @@ const Player = {
           </div>
         </div>
       `;
-      html += `<div class="player-settings-item"><span class="item-label">字幕大小</span><div class="subtitle-offset-controls">
+      html += `<div class="player-settings-item"><span class="item-label">${playerText(playerTr('player.tracks.subtitleSize'))}</span><div class="subtitle-offset-controls">
         <button class="offset-btn" ${decision.video?.burn_subtitle ? 'disabled' : ''} data-player-action="scale" data-scale="-0.1">−</button>
         <span>${Math.round(this.subtitleFontScale * 100)}%</span>
         <button class="offset-btn" ${decision.video?.burn_subtitle ? 'disabled' : ''} data-player-action="scale" data-scale="0.1">+</button></div></div>`;
-      if (decision.video?.burn_subtitle) html += '<div class="player-settings-group">字幕已压制进画面；大小与延迟不可在播放端调整。</div>';
+      if (decision.video?.burn_subtitle) html += `<div class="player-settings-group">${playerText(playerTr('player.tracks.burnedSubtitleNote'))}</div>`;
       content.innerHTML = html;
     }
 
     else if (tabName === 'audio') {
       const tracks = this.audioTracks();
       const currentRef = this.currentAudioRef ?? decision.audio?.track_ref ?? null;
-      let html = tracks.map(t => {
-        const parts = this.trackTextSplit(t.label);
-        const detail = [parts.detail, t.is_default ? '默认' : null, t.unavailableReason].filter(Boolean).join(' · ');
-        const active = t.ref === currentRef || (currentRef == null && t.is_default);
+      let html = tracks.map(track => {
+        const parts = this.trackTextSplit(track.label);
+        const detail = [parts.detail, track.is_default ? playerTr('common.default') : null, track.unavailableReason].filter(Boolean).join(' · ');
+        const active = track.ref === currentRef || (currentRef == null && track.is_default);
         return `
-          <div class="player-settings-item stacked ${active ? 'active' : ''}${t.unavailableReason ? ' disabled' : ''}"${t.unavailableReason ? '' : ` data-player-action="audio" data-audio-ref="${playerText(t.ref)}"`}>
+          <div class="player-settings-item stacked ${active ? 'active' : ''}${track.unavailableReason ? ' disabled' : ''}"${track.unavailableReason ? '' : ` data-player-action="audio" data-audio-ref="${playerText(track.ref)}"`}>
             <div class="item-text">
               <span class="item-label">${playerText(parts.title)}</span>
               ${detail ? `<span class="item-info">${playerText(detail)}</span>` : ''}
@@ -1343,7 +1394,7 @@ const Player = {
           </div>
         `;
       }).join('');
-      if (!tracks.length) html = '<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.4);font-size:13px">无可用音轨</div>';
+      if (!tracks.length) html = `<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.4);font-size:13px">${playerText(playerTr('player.tracks.noAudio'))}</div>`;
       content.innerHTML = html;
     }
 
@@ -1352,10 +1403,11 @@ const Player = {
       const video = decision.video || {};
       const tier = decision.tier;
       const currentQuality = this.currentQuality || 0; // 0=原画
+      const sourceInfo = [source.resolution, source.video_codec || '', source.hdr || ''].join(' · ');
       const html = `
         <div class="player-settings-item ${currentQuality === 0 ? 'active' : ''}" data-player-action="quality" data-quality="0">
-          <span class="item-label">原画</span>
-          <span class="item-info">不压缩</span>
+          <span class="item-label">${playerText(playerTr('player.quality.original'))}</span>
+          <span class="item-info">${playerText(playerTr('player.quality.uncompressed'))}</span>
           <svg class="item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 12 11 14 15 10"/></svg>
         </div>
         <div class="player-settings-item ${currentQuality === 1080 ? 'active' : ''}" data-player-action="quality" data-quality="1080">
@@ -1374,11 +1426,11 @@ const Player = {
           <svg class="item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 12 11 14 15 10"/></svg>
         </div>
         <div style="padding:12px 16px;border-top:1px solid rgba(255,255,255,0.06)">
-          <div style="font-size:11px;color:rgba(255,255,255,0.35);margin-bottom:8px">当前画质信息</div>
-          ${source.resolution ? `<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-bottom:4px">源：${playerText(source.resolution)} · ${playerText(source.video_codec || '')} · ${playerText(source.hdr || '')}</div>` : ''}
-          ${video.height ? `<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-bottom:4px">输出：${playerText(video.height)}p${video.action === 'copy' ? ' (直通)' : ' (转码)'}</div>` : ''}
-          ${tier != null ? `<div style="font-size:12px;color:rgba(255,255,255,0.6)">档位：${playerText(tier)}</div>` : ''}
-          ${source.bit_rate ? `<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-top:4px">码率：${(source.bit_rate / 1000000).toFixed(1)} Mbps</div>` : ''}
+          <div style="font-size:11px;color:rgba(255,255,255,0.35);margin-bottom:8px">${playerText(playerTr('player.quality.currentHeading'))}</div>
+          ${source.resolution ? `<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-bottom:4px">${playerText(playerTr('player.quality.sourceLine', { info: sourceInfo }))}</div>` : ''}
+          ${video.height ? `<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-bottom:4px">${playerText(playerTr(video.action === 'copy' ? 'player.quality.outputDirect' : 'player.quality.outputTranscode', { height: video.height }))}</div>` : ''}
+          ${tier != null ? `<div style="font-size:12px;color:rgba(255,255,255,0.6)">${playerText(playerTr('player.quality.tierLine', { tier }))}</div>` : ''}
+          ${source.bit_rate ? `<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-top:4px">${playerText(playerTr('player.quality.bitrateLine', { mbps: (source.bit_rate / 1000000).toFixed(1) }))}</div>` : ''}
         </div>
       `;
       content.innerHTML = html;
@@ -1389,17 +1441,17 @@ const Player = {
       const current = this.engRate();
       content.innerHTML = speeds.map(s => `
         <div class="player-settings-item ${s === current ? 'active' : ''}" data-player-action="speed" data-speed="${s}">
-          <span class="item-label">${s}x${s === 1 ? ' (正常)' : ''}</span>
+          <span class="item-label">${s}x${s === 1 ? playerText(playerTr('player.speed.normalSuffix')) : ''}</span>
           <svg class="item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 12 11 14 15 10"/></svg>
         </div>
       `).join('');
     }
     else if (tabName === 'frame') {
-      content.innerHTML = `<div class="player-settings-group">全屏画幅</div>` + [
-        ['contain', '保持原比例', '完整显示画面，可能保留黑边'],
-        ['cover', '填满屏幕', '等比例放大，裁掉边缘；仅在全屏时生效'],
+      content.innerHTML = `<div class="player-settings-group">${playerText(playerTr('player.frame.heading'))}</div>` + [
+        ['contain', playerTr('player.frame.containLabel'), playerTr('player.frame.containDesc')],
+        ['cover', playerTr('player.frame.coverLabel'), playerTr('player.frame.coverDesc')],
       ].map(([mode, label, detail]) => `<button type="button" class="player-settings-item stacked ${this.fullscreenFit === mode ? 'active' : ''}" data-player-action="frame" data-fit="${mode}" aria-pressed="${this.fullscreenFit === mode}">
-        <span class="item-text"><span class="item-label">${label}</span><span class="item-info">${detail}</span></span>${check}</button>`).join('');
+        <span class="item-text"><span class="item-label">${playerText(label)}</span><span class="item-info">${playerText(detail)}</span></span>${check}</button>`).join('');
     }
     // Server metadata is text/data only. Do not embed track refs in executable attributes.
     for (const row of content.querySelectorAll('[data-player-action]')) {
@@ -1435,10 +1487,10 @@ const Player = {
         if (remember) this.context.__subtitleTouched = true;
         return App.restartPlaybackAt(Math.floor(this.engPos() * 1000));
       }
-      if (plan && !track && burned !== ref) { this.controlError('这条字幕尚未被播放器载入'); return false; }
+      if (plan && !track && burned !== ref) { this.controlError(playerTr('player.error.subNotLoaded')); return false; }
       const result = await this.mpvCmd(['set_property', 'sid', burned === ref ? 'no' : track?.id ?? 'no']);
       if (generation !== this.generation || selection !== this._subtitleSelectionSeq) return false;
-      if (!result) { this.controlError('字幕切换失败，请重试'); return false; }
+      if (!result) { this.controlError(playerTr('player.error.subSwitchFailed')); return false; }
       if (this.mpvState) this.mpvState.sid = burned === ref ? 'no' : track?.id ?? 'no';
       if (burned !== ref) await this.mpvCmd(['set_property', 'sub-delay', this.subtitleOffset - (track?.external ? this.originMs / 1000 : 0)]);
       if (generation !== this.generation) return false;
@@ -1455,7 +1507,7 @@ const Player = {
       if (plan?.kind === 'ass') {
         await this.initJassub(this.sessionData?.subtitle_urls, this.sessionData, index, selection);
         if (generation !== this.generation || selection !== this._subtitleSelectionSeq) return false;
-        if (!this.jassub) { this.controlError('ASS 字幕渲染器未能启动'); return false; }
+        if (!this.jassub) { this.controlError(playerTr('player.error.assInitFailed')); return false; }
       } else if (plan?.kind === 'vtt') {
         const track = this._subtitleElements?.get(ref)?.track || this.video?.textTracks[index];
         if (track) { this.applyCueStyle(track); track.mode = 'showing'; }
@@ -1547,8 +1599,8 @@ const Player = {
     if (!this.context || !this.audioTracks().some(t => t.ref === ref && !t.unavailableReason)) return false;
     const generation = this.generation;
     if (this.isMpv() && this.playsOriginalFile) {
-      const track = this.mpvTracks.audio.find(t => t.ref === ref);
-      if (!track || !await this.mpvCmd(['set_property', 'aid', track.id])) { this.controlError('音轨切换失败，请重试'); return false; }
+      const track = this.mpvTracks.audio.find(item => item.ref === ref);
+      if (!track || !await this.mpvCmd(['set_property', 'aid', track.id])) { this.controlError(playerTr('player.error.audioSwitchFailed')); return false; }
       if (generation !== this.generation) return false;
       this.mpvState.aid = track.id;
       this.currentAudioRef = ref;
@@ -1652,7 +1704,7 @@ const Player = {
     this._outroOffered = false;
     this.showControls();
     const pip = document.getElementById('btnPip');
-    if (pip) { pip.hidden = engine !== 'mpv' && !document.pictureInPictureEnabled; pip.title = '画中画'; pip.setAttribute('aria-pressed', 'false'); }
+    if (pip) { pip.hidden = engine !== 'mpv' && !document.pictureInPictureEnabled; pip.title = playerTr('player.pip'); pip.setAttribute('aria-pressed', 'false'); }
     this._reportedStart = false;
     this._ended = false;
     this._everPlayed = false;
@@ -1696,7 +1748,7 @@ const Player = {
       if (event === 'progress') return Promise.resolve(false);
       const index = queue.findIndex(job => job.event === 'progress');
       const discarded = queue.splice(index >= 0 ? index : 0, 1)[0];
-      discarded?.reject(new Error('进度队列已满，旧上报已丢弃'));
+      discarded?.reject(new Error(playerTr('player.progressQueueFull')));
     }
     const job = { event, snapshot };
     job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
@@ -1716,7 +1768,7 @@ const Player = {
             const s = job.snapshot;
             const identity = s.identity;
             if (identity && (identity.server !== API.baseUrl || identity.account !== (App.session?.username || '') ||
-              identity.epoch !== API.contextEpoch)) throw new Error('播放上下文已更换，取消旧进度上报');
+              identity.epoch !== API.contextEpoch)) throw new Error(playerTr('player.contextChangedCancelProgress'));
             try {
               await API.reportProgress(s.mediaItemId, job.event, s.positionMs, s.durationMs,
                 s.seasonNumber, s.episodeNumber, s.extras, { timeoutMs: 3000, cancelable: true });
@@ -1753,8 +1805,16 @@ const Player = {
     this.currentSkipIndex = index;
     if (btn) {
       btn.hidden = index < 0;
-      if (index >= 0) btn.textContent = ({ intro: '跳过片头', outro: '跳过片尾', ad: '跳过广告',
-        preview: '跳过预告', other: '跳过此段' })[this.currentSegments[index].type] || '跳过此段';
+      if (index >= 0) {
+        const skipMap = {
+          intro: playerTr('player.skip.intro'),
+          outro: playerTr('player.skip.outro'),
+          ad: playerTr('player.skip.ad'),
+          preview: playerTr('player.skip.preview'),
+          other: playerTr('player.skip.other'),
+        };
+        btn.textContent = skipMap[this.currentSegments[index].type] || playerTr('player.skip.other');
+      }
     }
     if (!this._outroOffered && this.currentSegments.some(seg => seg.type === 'outro' && seg.to_end && curMs >= seg.start_ms)) {
       this._outroOffered = true;
@@ -1871,7 +1931,7 @@ const Player = {
     this.currentTitle = title || 'MovieClaw';
     if (titleEl) titleEl.textContent = this.currentTitle;
     if (loading) loading.hidden = false;
-    if (loadingText) loadingText.textContent = '正在加载...';
+    if (loadingText) loadingText.textContent = playerTr('common.currentlyLoadingDots');
 
     view.hidden = false;
     this.adoptSession(title, sessionData || {}, context, 'html5');
@@ -1943,16 +2003,16 @@ const Player = {
             return;
           }
           if (data.type === Hls.ErrorTypes?.NETWORK_ERROR && typeof App !== 'undefined') {
-            App.onPlaybackNetworkDead(details || '视频连接中断', { kind: 'network', status: data.response?.code || data.networkDetails?.status });
+            App.onPlaybackNetworkDead(details || playerTr('player.videoDisconnected'), { kind: 'network', status: data.response?.code || data.networkDetails?.status });
           } else if (typeof App !== 'undefined') {
-            App.onPlaybackContentFailed(details || 'HLS 流加载错误', { kind: 'decode', status: data.response?.code || data.networkDetails?.status });
+            App.onPlaybackContentFailed(details || playerTr('player.hlsLoadError'), { kind: 'decode', status: data.response?.code || data.networkDetails?.status });
           }
         }
       });
     } else {
       // MP4 / WebM 等原生格式
       this.mediaCapability(streamUrl, generation).then(url => { if (alive()) this.video.src = url; })
-        .catch(error => { if (alive()) App.onPlaybackNetworkDead(error.message || '视频取流失败'); });
+        .catch(error => { if (alive()) App.onPlaybackNetworkDead(error.message || playerTr('player.streamFetchFailed')); });
       this.video.addEventListener('loadedmetadata', () => {
         if (!alive()) return;
         if (startMs) this.video.currentTime = startMs / 1000;
@@ -1967,11 +2027,11 @@ const Player = {
       if (!alive()) return;
       if (this._everPlayed || (this.video && this.video.readyState >= 2)) return;
       const lt = loadingText ? loadingText.textContent : '';
-      if (lt && lt.startsWith('播放失败')) return; // 已有明确错误，不覆盖
+      if (lt && lt.startsWith(playerTr('player.failedPrefix'))) return; // 已有明确错误，不覆盖
       if (typeof App !== 'undefined' && App.onPlaybackContentFailed) {
-        App.onPlaybackContentFailed('视频数据加载超时');
+        App.onPlaybackContentFailed(playerTr('player.dataLoadTimeout'));
       } else if (loadingText) {
-        loadingText.textContent = '播放失败: 视频数据加载超时，请稍后重试';
+        loadingText.textContent = playerTr('player.failedDataLoadTimeout');
         if (loading) loading.hidden = false;
       }
     }, 35000);
@@ -1981,7 +2041,7 @@ const Player = {
       if (plan.kind !== 'vtt' || !subtitles?.[i]) return;
       const track = document.createElement('track');
       track.kind = 'subtitles'; track.srclang = plan.language || 'und';
-      track.label = plan.title || '字幕 ' + (i + 1);
+      track.label = plan.title || playerTr('player.tracks.subtitleFallbackLabel', { index: i + 1 });
       this._subtitleElements.set(plan.track_ref, track);
       track.addEventListener('load', () => {
         if (!alive()) return;
@@ -1991,9 +2051,9 @@ const Player = {
       this.video.appendChild(track);
       this.mediaCapability(subtitles[i], generation).then(url => {
         if (alive()) track.src = url;
-      }).catch(() => { if (alive()) this.controlError('字幕加载失败，可重新选择字幕轨'); });
+      }).catch(() => { if (alive()) this.controlError(playerTr('player.error.subLoadFailed')); });
     });
-    this.initializeTracks().catch(error => { if (alive()) this.controlError(error.message || '字幕初始化失败'); });
+    this.initializeTracks().catch(error => { if (alive()) this.controlError(error.message || playerTr('player.error.subInitFailed')); });
 
     this.showControls();
     this.autoHideControls();
@@ -2273,7 +2333,7 @@ const Player = {
         if (!alive() || !result) return;
         const settingsBefore = JSON.stringify([this.mpvTracks, this.currentAudioRef, this.selectedSubtitle, this.mpvState.speed]);
         const v = result.properties || {}, status = result.status;
-        if (v.ipc_error && !this._ended) { App.onPlaybackContentFailed('本机播放器控制连接失败', { kind: 'decode' }); return; }
+        if (v.ipc_error && !this._ended) { App.onPlaybackContentFailed(playerTr('player.nativeIpcFailed'), { kind: 'decode' }); return; }
         this.mpvState.properties = v;
         if (typeof v['time-pos'] === 'number') this.mpvState.time = v['time-pos'];
         if (typeof v.duration === 'number') this.mpvState.duration = v.duration;
@@ -2323,7 +2383,7 @@ const Player = {
         if (v['eof-reached'] === true || v.end_file?.reason === 'eof' || status?.running === false && this._everPlayed && status.exit_code === 0) {
           this.reportPlaybackEnd();
         } else if ((status?.running === false || v.end_file?.reason === 'error') && !this._ended) {
-          App.onPlaybackContentFailed('本机播放器意外退出', { kind: 'decode' });
+          App.onPlaybackContentFailed(playerTr('player.nativeExited'), { kind: 'decode' });
         }
       } finally { pending = false; }
     };
@@ -2331,7 +2391,7 @@ const Player = {
     this.mpvPollTimer = setInterval(tick, 500);
     this.startNetMeter();
     this._stuckTimer = setTimeout(() => {
-      if (alive() && !this._everPlayed) App.onPlaybackContentFailed('本机播放器加载超时', { kind: 'decode' });
+      if (alive() && !this._everPlayed) App.onPlaybackContentFailed(playerTr('player.nativeLoadTimeout'), { kind: 'decode' });
     }, 35000);
     this.startWatchdogs();
   },
@@ -2471,7 +2531,7 @@ const Player = {
         this._frameDrops.reset();
         const pct = Math.round(ratio * 100);
         if (typeof App !== 'undefined' && App.onPlaybackContentFailed) {
-          App.onPlaybackContentFailed(`直通播放持续掉帧（${pct}%），正在换转码重试`);
+          App.onPlaybackContentFailed(playerTr('player.frameDropFallback', { pct }));
         }
         return;
       }
@@ -2532,11 +2592,11 @@ const Player = {
       document.getElementById('playerView')?.appendChild(card);
     }
     card.innerHTML = `
-      <div class="quality-offer-title">网速跟不上当前画质</div>
-      <div class="quality-offer-body">实测约 ${meas}，这一版需要约 ${req}。可以暂停攒一会缓冲再看，或改用 ${offer.maxHeight}p（服务端转码，画质会降低）。</div>
+      <div class="quality-offer-title">${playerText(playerTr('player.qualityOffer.title'))}</div>
+      <div class="quality-offer-body">${playerText(playerTr('player.qualityOffer.body', { measured: meas, required: req, height: offer.maxHeight }))}</div>
       <div class="quality-offer-actions">
-        <button class="btn-secondary" id="btnKeepQuality">继续当前画质</button>
-        <button class="btn-play" id="btnAcceptQuality">改用 ${offer.maxHeight}p</button>
+        <button class="btn-secondary" id="btnKeepQuality">${playerText(playerTr('player.qualityOffer.keep'))}</button>
+        <button class="btn-play" id="btnAcceptQuality">${playerText(playerTr('player.qualityOffer.switch', { height: offer.maxHeight }))}</button>
       </div>
     `;
     document.getElementById('btnAcceptQuality')?.addEventListener('click', () => this.acceptQualityOffer());
@@ -2611,10 +2671,10 @@ const Player = {
     this.hidePlayerDialog();
     const card = document.createElement('div');
     card.className = 'player-dialog consent';
-    const t = document.createElement('div');
-    t.className = 'player-dialog-title';
-    t.textContent = '这部片需要软件转码才能播放';
-    card.appendChild(t);
+    const titleEl = document.createElement('div');
+    titleEl.className = 'player-dialog-title';
+    titleEl.textContent = playerTr('player.swConsent.title');
+    card.appendChild(titleEl);
 
     const field = (label, text) => {
       const wrap = document.createElement('div');
@@ -2627,8 +2687,8 @@ const Player = {
       wrap.append(l, v);
       return wrap;
     };
-    card.appendChild(field('原因', decision.reason || ''));
-    if (decision.cost_hint) card.appendChild(field('代价', decision.cost_hint));
+    card.appendChild(field(playerTr('player.swConsent.reason'), decision.reason || ''));
+    if (decision.cost_hint) card.appendChild(field(playerTr('player.swConsent.cost'), decision.cost_hint));
 
     // 开关存不下去时把原因留在框里（macOS 的 error 状态）
     const errEl = document.createElement('div');
@@ -2639,7 +2699,7 @@ const Player = {
     if (decision.can_self_enable !== true) {
       const hint = document.createElement('div');
       hint.className = 'player-dialog-hint';
-      hint.textContent = '当前未开启软件转码。请联系管理员开启（管理员播放此类影片时会收到开启询问）。';
+      hint.textContent = playerTr('player.swConsent.contactAdmin');
       card.appendChild(hint);
     }
 
@@ -2647,7 +2707,7 @@ const Player = {
     actions.className = 'player-dialog-actions';
     if (decision.can_self_enable !== true) {
       // 非超管改不了开关：只有「知道了」，等于退出
-      actions.appendChild(this._dialogButton('知道了', true, () => this.close()));
+      actions.appendChild(this._dialogButton(playerTr('player.swConsent.gotIt'), true, () => this.close()));
       card.appendChild(actions);
       this._mountDialog(card, () => this.close(), null);
       return;
@@ -2658,7 +2718,7 @@ const Player = {
       saving = true;
       errEl.hidden = true;
       primaryBtn.disabled = true;
-      primaryBtn.textContent = '正在开启…';
+      primaryBtn.textContent = playerTr('player.swConsent.enabling');
       try {
         await App.grantConsent();
         // 成功会重新起播，起播链里的 Player.close() 自己把对话框收掉
@@ -2667,11 +2727,11 @@ const Player = {
         errEl.hidden = false;
         saving = false;
         primaryBtn.disabled = false;
-        primaryBtn.textContent = '开启并播放';
+        primaryBtn.textContent = playerTr('player.swConsent.enableAndPlay');
       }
     };
-    actions.appendChild(this._dialogButton('取消', false, () => this.close()));
-    const primaryBtn = this._dialogButton('开启并播放', true, grant);
+    actions.appendChild(this._dialogButton(playerTr('common.cancel'), false, () => this.close()));
+    const primaryBtn = this._dialogButton(playerTr('player.swConsent.enableAndPlay'), true, grant);
     actions.appendChild(primaryBtn);
     card.appendChild(actions);
     this._mountDialog(card, grant, () => this.close());
@@ -2764,7 +2824,7 @@ const Player = {
     const fill = this.isFullscreen() && mode === 'cover';
     if (this.isMpv()) {
       const result = await this.mpvCmd(['set_property', 'panscan', fill ? 1 : 0]);
-      if (!result) { this.controlError('无法调整画幅，请重试'); return false; }
+      if (!result) { this.controlError(playerTr('player.error.frameAdjustFailed')); return false; }
     } else if (this.video) this.video.style.objectFit = fill ? 'cover' : 'contain';
     return true;
   },
@@ -2809,7 +2869,7 @@ const Player = {
         requestAnimationFrame(() => this.syncEmbeddedPlayerRect());
       });
       this._nativeFullscreenTask = task;
-      return task.catch(() => { if (generation === this.generation) this.controlError('无法切换窗口全屏'); });
+      return task.catch(() => { if (generation === this.generation) this.controlError(playerTr('player.error.fullscreenFailed')); });
     }
     if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
     return view.requestFullscreen().catch(() => {});
@@ -2841,10 +2901,10 @@ const Player = {
         if (this._nativeFullscreenState) this._nativeFullscreenState.active = this._nativeFullscreen;
         document.getElementById('playerView')?.classList.toggle('native-pip', this.nativePip);
         const button = document.getElementById('btnPip');
-        if (button) { button.title = this.nativePip ? '恢复播放器窗口 (Esc)' : '画中画'; button.setAttribute('aria-pressed', String(this.nativePip)); }
+        if (button) { button.title = this.nativePip ? playerTr('player.restorePipShortcut') : playerTr('player.pip'); button.setAttribute('aria-pressed', String(this.nativePip)); }
         await this.applyFullscreenFit();
         this._mpvRectSig = null; this.syncEmbeddedPlayerRect();
-      } catch (_) { if (generation === this.generation) this.controlError('无法切换画中画，请重试'); }
+      } catch (_) { if (generation === this.generation) this.controlError(playerTr('player.error.pipFailed')); }
       finally { this._pipPending = false; }
       return;
     }
@@ -2948,7 +3008,7 @@ const Player = {
       remEl.textContent = dur > 0
         ? (this.showsTotal ? this.formatTime(dur) : '-' + this.formatTime(Math.max(0, dur - cur)))
         : '--:--';
-      remEl.title = this.showsTotal ? '显示剩余时间' : '显示总时长';
+      remEl.title = this.showsTotal ? playerTr('player.showRemainingTime') : playerTr('player.showTotalDuration');
     }
   },
 
@@ -2974,10 +3034,10 @@ const Player = {
     const slider = document.getElementById('volumeSlider');
     if (slider) {
       slider.value = String(volume);
-      slider.setAttribute('aria-valuetext', isMuted ? '静音' : `${percent}%`);
+      slider.setAttribute('aria-valuetext', isMuted ? playerTr('player.muted') : `${percent}%`);
     }
     const label = document.getElementById('playerVolumeValue');
-    if (label) label.textContent = isMuted ? '静音' : `${percent}%`;
+    if (label) label.textContent = isMuted ? playerTr('player.muted') : `${percent}%`;
   },
 
   beginAttempt(context) {
@@ -3110,9 +3170,9 @@ const Player = {
     const grant = await window.__TAURI__.core.invoke('grant_media_stream', { url: playbackMediaUrl(url) });
     if (generation !== this.generation) {
       await window.__TAURI__.core.invoke('release_media_stream', { streamId: grant.streamId }).catch(() => {});
-      throw new DOMException('播放已更换', 'AbortError');
+      throw new DOMException(playerTr('player.playbackReplaced'), 'AbortError');
     }
-    if (!grant.url || !grant.streamId) throw new Error('媒体代理未返回有效地址');
+    if (!grant.url || !grant.streamId) throw new Error(playerTr('player.proxyInvalidUrl'));
     (this._mediaGrants ||= new Set()).add(grant.streamId);
     return grant.url;
   },
@@ -3159,11 +3219,11 @@ const Player = {
 
   // ===== JASSUB ASS 字幕渲染 =====
   async initJassub(subtitles, sessionData, index, selection) {
-    if (!subtitles?.[index] || typeof JASSUB === 'undefined') throw new Error('ASS 字幕渲染器不可用');
+    if (!subtitles?.[index] || typeof JASSUB === 'undefined') throw new Error(playerTr('player.error.assUnavailable'));
     const generation = this.generation;
     const response = await API.rawFetch('/__stream__?url=' + encodeURIComponent(playbackMediaUrl(subtitles[index])),
       { signal: this._trickplayAbort?.signal });
-    if (!response.ok) throw new Error('ASS 字幕读取失败（HTTP ' + response.status + '）');
+    if (!response.ok) throw new Error(playerTr('player.error.assFetchHttp', { status: response.status }));
     const content = await response.text();
     if (generation !== this.generation || selection !== this._subtitleSelectionSeq) return;
     if (this.jassub) this.jassub.setTrack(content);
@@ -3236,7 +3296,7 @@ const Player = {
       if (this.sessionId !== sid) return;
       API.sessionPing(sid).catch((error) => {
         if (this.sessionId === sid && error.status === 404 && typeof App !== 'undefined') {
-          App.onPlaybackNetworkDead('播放会话已失效，正在重连');
+          App.onPlaybackNetworkDead(playerTr('player.sessionExpiredReconnect'));
         }
       });
     }, 30000);
@@ -3252,7 +3312,7 @@ const Player = {
     const position = this.engPos();
     const duration = this.engDuration();
     if (duration > 0 && duration - position > 5) {
-      if (typeof App !== 'undefined') App.onPlaybackNetworkDead('视频提前结束，正在恢复播放');
+      if (typeof App !== 'undefined') App.onPlaybackNetworkDead(playerTr('player.prematureEndRecover'));
       return;
     }
     this._ended = true;
@@ -3291,7 +3351,25 @@ const Player = {
     if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     return `${m}:${String(s).padStart(2, '0')}`;
   },
+
+  refreshI18n() {
+    const pip = document.getElementById('btnPip');
+    if (pip) pip.title = this.nativePip ? playerTr('player.restorePipShortcut') : playerTr('player.pip');
+    const remEl = document.getElementById('playerRemaining');
+    if (remEl) remEl.title = this.showsTotal ? playerTr('player.showRemainingTime') : playerTr('player.showTotalDuration');
+    if (this.activeEngine) {
+      this.updateVolumeIcon();
+      this.checkSegments();
+      if (!document.getElementById('playerInfoPanel')?.hidden) this._renderInfoPanel();
+      if (document.getElementById('playerSettingsPanel') && !document.getElementById('playerSettingsPanel').hidden) {
+        this.renderSettingsTab(this._settingsTab || 'subtitles');
+      }
+      if (this._qualityOffer) this.showQualityOffer(this._qualityOffer);
+    }
+  },
 };
+
+(globalThis.MovieClawI18n || window.MovieClawI18n)?.onChange(() => Player.refreshI18n());
 
 // DOM 加载后初始化
 document.addEventListener('DOMContentLoaded', () => Player.init());

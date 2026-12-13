@@ -49,6 +49,7 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import io.movieclaw.androidtv.LocalGraph
 import io.movieclaw.androidtv.LocalSession
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.ui.detail.PageStates
@@ -56,6 +57,7 @@ import io.movieclaw.androidtv.ui.detail.PillButton
 import io.movieclaw.androidtv.ui.detail.attempt
 import io.movieclaw.androidtv.ui.detail.tryFocus
 import io.movieclaw.androidtv.ui.shell.WallSource
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
 import io.movieclaw.androidtv.ui.theme.McMetrics
 import io.movieclaw.androidtv.ui.theme.McType
 import io.movieclaw.androidtv.ui.theme.pt
@@ -141,7 +143,8 @@ fun LibraryWallScreen(libraryId: Long, actor: String? = null) {
 
     val picks = state.picks
     val filter = WallFilters.of(picks, unwatched, unfinished, state.actor)
-    val queryKey = "${sort.sort}-${sort.reversed}-$filter"
+    val activeLocale = LocalAppLocale.current
+    val queryKey = "${sort.sort}-${sort.reversed}-$filter-$activeLocale"
 
     suspend fun reload() {
         val query = WallLogic.libraryQuery(libraryId, sort, filter)
@@ -178,7 +181,10 @@ fun LibraryWallScreen(libraryId: Long, actor: String? = null) {
     val total = facets?.total ?: if (filter.isEmpty) pager.count else null
     val emptyActions = if (!filter.isEmpty && pager.items?.isEmpty() == true) {
         state.relax.map { suggestion ->
-            WallAction("${suggestion.dim}:${suggestion.value}", "去掉“${WallFilters.relaxLabel(suggestion)}”可看 ${suggestion.count} 部") {
+            WallAction(
+                "${suggestion.dim}:${suggestion.value}",
+                TvStrings.wallRelaxSuggestion(WallFilters.relaxLabel(suggestion), suggestion.count),
+            ) {
                 if (suggestion.dim == "watch") {
                     unfinished = false
                     store.putString("$key.unfinished", "false")
@@ -190,7 +196,7 @@ fun LibraryWallScreen(libraryId: Long, actor: String? = null) {
                     store.putString("$key.unwatched", u.toString())
                 }
             }
-        } + WallAction("clear", "清除全部条件") {
+        } + WallAction("clear", TvStrings.wallClearAllConditions()) {
             state.picks = WallPicks()
             state.actor = null
             unfinished = false
@@ -203,7 +209,7 @@ fun LibraryWallScreen(libraryId: Long, actor: String? = null) {
     }
 
     PosterWall(
-        title = pager.title ?: "媒体库",
+        title = pager.title ?: TvStrings.wallLibraryDefaultTitle(),
         pager = pager,
         retry = { reload() },
         subtitle = WallFilters.summary(conditions, total),
@@ -211,8 +217,8 @@ fun LibraryWallScreen(libraryId: Long, actor: String? = null) {
         total = total,
         index = state.index,
         positionTitle = if (sort.sort == "added_at") ({ WallFilters.addedMonth(it.added) }) else null,
-        emptyTitle = if (filter.isEmpty) "这个库里还没有内容" else "没有符合条件的影片",
-        emptyMessage = if (filter.isEmpty) null else "「${conditions.joinToString(" · ")}」下没有影片，换一个条件试试",
+        emptyTitle = if (filter.isEmpty) TvStrings.wallLibraryEmpty() else TvStrings.wallNoMatchingItems(),
+        emptyMessage = if (filter.isEmpty) null else TvStrings.wallNoMatchingItemsHint(conditions.joinToString(" · ")),
         emptyActions = emptyActions,
         accessory = { enabled ->
             WallMenuButton(WallLogic.sortButtonLabel(sort.sort), enabled, Modifier.focusRequester(buttonFocus).testTag("wall-menu-button")) { menuOpen = true }
@@ -284,9 +290,9 @@ fun CollectionWallScreen(collectionId: Long, name: String) {
         title = name,
         pager = pager,
         retry = { reload() },
-        emptyTitle = "合集里还没有内容",
+        emptyTitle = TvStrings.wallCollectionEmpty(),
         accessory = { enabled ->
-            WallMenuButton("排序 · ${WallLogic.collectionLabel(sort.sort)}", enabled, Modifier.focusRequester(buttonFocus)) { menuOpen = true }
+            WallMenuButton(TvStrings.wallSortButton(WallLogic.collectionLabel(sort.sort)), enabled, Modifier.focusRequester(buttonFocus)) { menuOpen = true }
         },
         overlay = {
             if (menuOpen) {
@@ -336,22 +342,22 @@ fun RowWallScreen(title: String, source: WallSource) {
         title = title,
         pager = pager,
         retry = { reload() },
-        subtitle = total?.let { "$it 部" },
+        subtitle = total?.let { TvStrings.commonItemCount(it) },
         fallbackLibrary = (source as? WallSource.Library)?.id,
         total = total,
         accessory = { enabled ->
             if (query.w != null) {
-                WallMenuButton("清除观看筛选", enabled, Modifier) { cleared = true }
+                WallMenuButton(TvStrings.wallClearWatchFilter(), enabled, Modifier) { cleared = true }
             }
         },
         emptyTitle = when (query.w) {
-            null -> "这里还没有内容"
-            "unfinished" -> "没有未看完的作品"
-            "seen" -> "没有看过的作品"
-            else -> "没有未看的作品"
+            null -> TvStrings.wallEmptyDefault()
+            "unfinished" -> TvStrings.wallNoUnfinishedItems()
+            "seen" -> TvStrings.wallNoSeenItems()
+            else -> TvStrings.wallNoUnwatchedItems()
         },
-        emptyMessage = if (query.w != null) "当前观看筛选下没有作品，清除筛选即可查看全部。" else null,
-        emptyActions = if (query.w != null) listOf(WallAction("clear-watch", "清除观看筛选") { cleared = true }) else emptyList(),
+        emptyMessage = if (query.w != null) TvStrings.wallWatchFilterEmptyHint() else null,
+        emptyActions = if (query.w != null) listOf(WallAction("clear-watch", TvStrings.wallClearWatchFilter()) { cleared = true }) else emptyList(),
     )
 }
 
@@ -370,7 +376,15 @@ private fun WallMenuButton(text: String, enabled: Boolean, modifier: Modifier, o
 }
 
 /** 媒体库墙的二级菜单 */
-private enum class FacetMenu(val title: String) { Genre("类型"), Decade("年代"), Quality("画质") }
+private enum class FacetMenu {
+    Genre, Decade, Quality;
+    val title: String
+        get() = when (this) {
+            Genre -> TvStrings.wallGenreFallback()
+            Decade -> TvStrings.wallDecadeFacet()
+            Quality -> TvStrings.wallQualityFacet()
+        }
+}
 
 /**
  * 「排序与筛选」菜单（tvOS 的系统 Menu）：排序（当前档打勾）、「只看没看过的」，「筛选」一节里类型 / 年代 / 画质三个二级菜单
@@ -409,7 +423,7 @@ private fun BoxScope.LibraryMenu(
         FacetMenu.Quality -> qualities
     }
     fun selectedLabel(menu: FacetMenu): String {
-        val value = selected(menu) ?: return "全部"
+        val value = selected(menu) ?: return TvStrings.commonAll()
         if (menu == FacetMenu.Quality) return WallFilters.qualityLabel(value, facets)
         return options(menu)?.firstOrNull { it.value == value }?.label ?: if (menu == FacetMenu.Decade) WallFilters.decadeLabel(value) else value
     }
@@ -443,16 +457,16 @@ private fun BoxScope.LibraryMenu(
                 }
             }
             MenuDivider()
-            MenuRow("未看完", checked = unfinished, enabled = open == null) { onToggleUnfinished() }
-            MenuRow("只看没看过的", checked = unwatched, enabled = open == null) {
+            MenuRow(TvStrings.commonUnfinishedShort(), checked = unfinished, enabled = open == null) { onToggleUnfinished() }
+            MenuRow(TvStrings.wallUnwatchedOnly(), checked = unwatched, enabled = open == null) {
                 onToggleUnwatched()
                 onDismiss()
             }
             MenuDivider()
-            MenuSection("筛选")
+            MenuSection(TvStrings.wallFilterSection())
             // 演员不是菜单里的一维（只由详情页演员卡带进来），这里只给一条摘掉它的路
             if (actor != null) {
-                MenuRow("移除演员：$actor", icon = McIcons.ClearCircle, enabled = open == null, modifier = Modifier.testTag("menu:actor")) {
+                MenuRow(TvStrings.wallRemoveActor(actor), icon = McIcons.ClearCircle, enabled = open == null, modifier = Modifier.testTag("menu:actor")) {
                     onClearActor()
                     onDismiss()
                 }
@@ -471,7 +485,7 @@ private fun BoxScope.LibraryMenu(
                 ) { open = menu }
             }
             if (!picks.isEmpty || actor != null) {
-                MenuRow("清除筛选", icon = McIcons.ClearCircle, enabled = open == null) {
+                MenuRow(TvStrings.wallClearFilters(), icon = McIcons.ClearCircle, enabled = open == null) {
                     onPicks(WallPicks())
                     onClearActor()
                     onDismiss()
@@ -480,15 +494,15 @@ private fun BoxScope.LibraryMenu(
         },
         subContent = { menu, first ->
             val current = selected(menu)
-            MenuRow("全部", checked = current == null, modifier = Modifier.focusRequester(first)) { pick(menu, null) }
+            MenuRow(TvStrings.commonAll(), checked = current == null, modifier = Modifier.focusRequester(first)) { pick(menu, null) }
             val list = options(menu)
             if (list == null) {
-                MenuRow("正在统计…", enabled = false) {}
+                MenuRow(TvStrings.wallCounting(), enabled = false) {}
             } else {
                 list.forEach { option ->
                     MenuRow(
                         option.label,
-                        subtitle = "${option.count} 部",
+                        subtitle = TvStrings.commonItemCount(option.count),
                         checked = current == option.value,
                         enabled = option.count > 0 || current == option.value,
                         modifier = Modifier.testTag("option:${option.value}"),

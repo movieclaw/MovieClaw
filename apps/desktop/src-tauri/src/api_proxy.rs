@@ -71,12 +71,12 @@ fn save_cookies(store: &CookieStore) -> Result<(), String> {
     // The temporary file also prevents a terminated write from corrupting the jar.
     let temp = path.with_extension("tmp");
     let protected = crate::credential_vault::protect_disk(&json)?;
-    std::fs::write(&temp, protected).map_err(|e| format!("保存登录状态失败: {e}"))?;
+    std::fs::write(&temp, protected).map_err(|e| crate::i18n::tr_arg("proxy.save_session_failed", e))?;
     #[cfg(windows)]
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| e.to_string())?;
     }
-    std::fs::rename(temp, path).map_err(|e| format!("保存登录状态失败: {e}"))
+    std::fs::rename(temp, path).map_err(|e| crate::i18n::tr_arg("proxy.save_session_failed", e))
 }
 
 fn cookie_header_for(store: &CookieStore, base: &Url, url: &Url) -> Option<String> {
@@ -229,12 +229,12 @@ fn register_request(
     let id = request_id
         .unwrap_or_else(|| format!("rust-{}", NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)));
     if id.is_empty() || id.len() > 128 {
-        return Err("无效的请求标识".into());
+        return Err(crate::i18n::tr("proxy.invalid_request_id").into());
     }
     let token = CancellationToken::new();
     let mut requests = REQUESTS.lock().unwrap();
     if requests.contains_key(&id) {
-        return Err("请求标识正在使用".into());
+        return Err(crate::i18n::tr("proxy.request_id_in_use").into());
     }
     requests.insert(
         id.clone(),
@@ -293,7 +293,7 @@ fn resolve_request(server: &str, path: &str) -> Result<(Url, ResponseKind), Stri
         let target = url::form_urlencoded::parse(query.as_bytes())
             .find(|(name, _)| name == "url")
             .map(|(_, value)| value.into_owned())
-            .ok_or("缺少资源地址")?;
+            .ok_or_else(|| crate::i18n::tr("proxy.missing_resource_url").to_owned())?;
         let full = if target.starts_with("http://") || target.starts_with("https://") {
             target
         } else {
@@ -313,7 +313,7 @@ fn resolve_request(server: &str, path: &str) -> Result<(Url, ResponseKind), Stri
         )
     } else {
         if !path.starts_with('/') || path.starts_with("//") {
-            return Err("API 路径必须以 / 开头".into());
+            return Err(crate::i18n::tr("proxy.path_must_start_with_slash").into());
         }
         (
             format!("{}/api/v1{path}", server.trim_end_matches('/')),
@@ -345,12 +345,12 @@ pub async fn proxy_api(
     })?;
     tokio::select! {
         biased;
-        _ = cancellation.cancelled() => Err("请求已取消".into()),
-        _ = context.cancellation.cancelled() => Err("服务器或账号已更改".into()),
+        _ = cancellation.cancelled() => Err(crate::i18n::tr("proxy.request_cancelled").into()),
+        _ = context.cancellation.cancelled() => Err(crate::i18n::tr("proxy.context_changed").into()),
         result = tokio::time::timeout(
             Duration::from_secs(if matches!(kind, ResponseKind::Api) { 30 } else { 90 }),
             fetch(&CLIENT, url, base, method, body, headers.unwrap_or_default(), kind, identity, Some(context.generation))
-        ) => result.map_err(|_| "请求超时".to_owned())?,
+        ) => result.map_err(|_| crate::i18n::tr("proxy.request_timeout").to_owned())?,
     }
 }
 
@@ -367,9 +367,9 @@ pub(crate) async fn cookie_api(
     let (_registration, cancellation) = register_request(None, context_generation)?;
     tokio::select! {
         biased;
-        _ = cancellation.cancelled() => Err("请求已取消".into()),
-        _ = context_cancellation.cancelled() => Err("服务器或账号已更改".into()),
-        result = tokio::time::timeout(Duration::from_secs(30), fetch(&CLIENT, url, base, method.to_owned(), body, HashMap::new(), kind, None, Some(context_generation))) => result.map_err(|_| "请求超时".to_owned())?,
+        _ = cancellation.cancelled() => Err(crate::i18n::tr("proxy.request_cancelled").into()),
+        _ = context_cancellation.cancelled() => Err(crate::i18n::tr("proxy.context_changed").into()),
+        result = tokio::time::timeout(Duration::from_secs(30), fetch(&CLIENT, url, base, method.to_owned(), body, HashMap::new(), kind, None, Some(context_generation))) => result.map_err(|_| crate::i18n::tr("proxy.request_timeout").to_owned())?,
     }
 }
 
@@ -384,12 +384,12 @@ async fn fetch(
     identity: Option<crate::native_auth::Identity>,
     context_generation: Option<u64>,
 ) -> Result<ProxyResponse, String> {
-    let mut method = Method::from_bytes(method.as_bytes()).map_err(|_| "无效的请求方法")?;
+    let mut method = Method::from_bytes(method.as_bytes()).map_err(|_| crate::i18n::tr("proxy.invalid_method").to_owned())?;
     if !matches!(
         method.as_str(),
         "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
     ) {
-        return Err("不支持的请求方法".into());
+        return Err(crate::i18n::tr("proxy.unsupported_method").into());
     }
     let mut body = body;
     let timeout = if matches!(kind, ResponseKind::Api) {
@@ -402,7 +402,7 @@ async fn fetch(
             .as_ref()
             .is_some_and(|v| v.generation != crate::native_auth::generation())
         {
-            return Err("服务器或账号已更改".into());
+            return Err(crate::i18n::tr("proxy.context_changed").into());
         }
         let mut req = client
             .request(method.clone(), url.clone())
@@ -411,24 +411,46 @@ async fn fetch(
         if matches!(kind, ResponseKind::Api) {
             req = req.header(header::ACCEPT, "application/json");
         }
+        let mut has_accept_language = false;
+        let mut has_timezone = false;
         for (name, value) in &headers {
             // Browser callers cannot inject another account's credentials or alter
-            // routing. Range and conditional requests pass through unchanged.
+            // routing. Range, conditional, locale, and timezone headers pass through.
+            let lower = name.to_ascii_lowercase();
             if !matches!(
-                name.to_ascii_lowercase().as_str(),
+                lower.as_str(),
                 "accept"
+                    | "accept-language"
                     | "content-type"
                     | "range"
                     | "if-range"
                     | "if-none-match"
                     | "if-modified-since"
                     | "cache-control"
+                    | "x-movieclaw-timezone"
             ) {
-                return Err(format!("不允许的请求头: {name}"));
+                return Err(crate::i18n::tr_arg("proxy.disallowed_header", name));
+            }
+            if lower == "accept-language" {
+                has_accept_language = true;
+            } else if lower == "x-movieclaw-timezone" {
+                has_timezone = true;
             }
             req = req.header(name, value);
         }
         if crate::connect::url_in_server_scope(&credential_base, &url) {
+            if !has_accept_language {
+                req = req.header(
+                    header::ACCEPT_LANGUAGE,
+                    crate::i18n::active_locale().as_tag(),
+                );
+            }
+            if !has_timezone {
+                let tz = crate::i18n::active_timezone();
+                if !tz.is_empty() {
+                    req = req.header("X-MovieClaw-Timezone", tz);
+                }
+            }
             if let Some(identity) = &identity {
                 req = req.bearer_auth(&identity.token);
             } else {
@@ -455,7 +477,7 @@ async fn fetch(
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(value.clone());
         }
-        let mut response = req.send().await.map_err(|e| format!("请求失败: {e}"))?;
+        let mut response = req.send().await.map_err(|e| crate::i18n::tr_arg("proxy.request_failed", e))?;
         let status = response.status().as_u16();
         if status == 401 && crate::connect::url_in_server_scope(&credential_base, &url) {
             if let Some(identity) = &identity {
@@ -478,17 +500,17 @@ async fn fetch(
                 .and_then(|v| v.to_str().ok())
             {
                 if hop == 5 {
-                    return Err("重定向次数过多".into());
+                    return Err(crate::i18n::tr("proxy.too_many_redirects").into());
                 }
-                let next = url.join(location).map_err(|_| "无效的重定向地址")?;
+                let next = url.join(location).map_err(|_| crate::i18n::tr("proxy.invalid_redirect_url").to_owned())?;
                 crate::connect::validate_http_url(next.as_str())?;
                 if !crate::connect::url_in_server_scope(&credential_base, &next)
                     && !matches!(method, Method::GET | Method::HEAD)
                 {
-                    return Err("拒绝向另一服务器重定向请求正文".into());
+                    return Err(crate::i18n::tr("proxy.cross_origin_body_redirect_refused").into());
                 }
                 if url.scheme() == "https" && next.scheme() != "https" {
-                    return Err("拒绝 HTTPS 降级重定向".into());
+                    return Err(crate::i18n::tr("proxy.https_downgrade_refused").into());
                 }
                 if status == 303 || ((status == 301 || status == 302) && method == Method::POST) {
                     method = Method::GET;
@@ -523,10 +545,10 @@ async fn fetch(
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|e| format!("读取响应失败: {e}"))?
+            .map_err(|e| crate::i18n::tr_arg("proxy.read_response_failed", e))?
         {
             if bytes.len() + chunk.len() > limit {
-                return Err("响应超过大小限制".into());
+                return Err(crate::i18n::tr("proxy.response_too_large").into());
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -559,7 +581,7 @@ async fn fetch(
             headers: response_headers,
         });
     }
-    Err("重定向次数过多".into())
+    Err(crate::i18n::tr("proxy.too_many_redirects").into())
 }
 
 #[cfg(test)]
@@ -857,5 +879,74 @@ mod tests {
         assert_eq!(task.await.unwrap().err().as_deref(), Some("cancelled"));
         assert!(server.join().unwrap());
         assert!(!cancel_proxy_request("cancel-test".into()));
+    }
+
+    #[tokio::test]
+    async fn injects_and_allows_accept_language_and_timezone_headers() {
+        // 1. Auto-injects active AppLocale and X-MovieClaw-Timezone when not supplied.
+        let (url, handle) =
+            local_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        crate::i18n::with_test_locale_async(crate::i18n::AppLocale::De, async {
+            fetch(
+                &CLIENT,
+                url.clone(),
+                Url::parse(&url.origin().ascii_serialization()).unwrap(),
+                "GET".into(),
+                None,
+                HashMap::new(),
+                ResponseKind::Api,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+        let raw_auto = handle.join().unwrap().to_ascii_lowercase();
+        assert!(raw_auto.contains("accept-language: de\r\n"), "{raw_auto}");
+        assert!(raw_auto.contains("x-movieclaw-timezone: "), "{raw_auto}");
+
+        // 2. Allows caller-supplied Accept-Language and X-MovieClaw-Timezone without duplication.
+        let (url2, handle2) =
+            local_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        fetch(
+            &CLIENT,
+            url2.clone(),
+            Url::parse(&url2.origin().ascii_serialization()).unwrap(),
+            "GET".into(),
+            None,
+            HashMap::from([
+                ("Accept-Language".into(), "es".into()),
+                ("X-MovieClaw-Timezone".into(), "Europe/Madrid".into()),
+            ]),
+            ResponseKind::Api,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let raw_explicit = handle2.join().unwrap().to_ascii_lowercase();
+        assert_eq!(raw_explicit.matches("accept-language:").count(), 1, "{raw_explicit}");
+        assert!(raw_explicit.contains("accept-language: es\r\n"), "{raw_explicit}");
+        assert_eq!(raw_explicit.matches("x-movieclaw-timezone:").count(), 1, "{raw_explicit}");
+        assert!(raw_explicit.contains("x-movieclaw-timezone: europe/madrid\r\n"), "{raw_explicit}");
+
+        // 3. Still rejects unallowed credential/spoofing headers.
+        let denied = crate::i18n::with_test_locale_async(crate::i18n::AppLocale::En, async {
+            fetch(
+                &CLIENT,
+                url2.clone(),
+                Url::parse(&url2.origin().ascii_serialization()).unwrap(),
+                "GET".into(),
+                None,
+                HashMap::from([("Authorization".into(), "Bearer spoof".into())]),
+                ResponseKind::Api,
+                None,
+                None,
+            )
+            .await
+        })
+        .await;
+        assert!(denied.err().unwrap().contains("Disallowed request header"));
     }
 }

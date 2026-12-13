@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import PROTOCOL_VERSION, __version__
+from .i18n import localize_wire_reason, t
 from .job import Job
 from .probe import Capabilities
 from .telemetry import LoadSampler
@@ -53,26 +54,21 @@ def ws_url(server: str) -> str:
 def describe_rejection(error: BaseException) -> tuple[str, str | None]:
     """连接被拒的原因翻成给人看的话，并给出分类（``auth`` / ``remote_disabled`` / ``other``）。"""
     if isinstance(error, ServerClosed) and error.code == 1008:
-        return error.reason or "NAS 拒绝了连接", rejection_kind(error.reason)
+        kind = rejection_kind(error.reason)
+        reason = localize_wire_reason(error.reason, rejection=kind)
+        return reason or t("client.error.nas_rejected"), kind
     if isinstance(error, HandshakeRejected):
         status = error.status
         if status == 403:
             # 旧版服务端在 accept 之前就关连接，uvicorn 只回一个空的 403、理由丢了：
             # 凭证失效和开关没开分不出来，两种都得说
-            return (
-                "NAS 拒绝了连接（HTTP 403）：请确认网页「应用 → 远程转码」已经打开；"
-                "已经打开的话，说明这台电脑的授权已失效，请重新配对（--reset）",
-                "other",
-            )
+            return t("client.error.http_403"), "other"
         if status == 404:
-            return (
-                "NAS 上找不到远程转码接口（HTTP 404）：地址可能填错了，或 movieclaw 版本太旧",
-                "other",
-            )
+            return t("client.error.http_404"), "other"
         if status >= 500:
             # 后端重启（比如 NAS 正在更新）时反向代理回 502 / 503，等一下就好，照常退避
-            return f"NAS 暂时不可用（HTTP {status}），稍后自动重连", None
-        return f"NAS 拒绝了连接（HTTP {status}）", "other"
+            return t("client.error.http_5xx", status=status), None
+        return t("ws.error.handshake_rejected", status=status), "other"
     return str(error), None
 
 
@@ -165,9 +161,13 @@ class TranscoderClient:
                         accepted = True
                     self._handle(ws, message)
                 elif not accepted and time.monotonic() > handshake_deadline:
-                    raise OSError(f"{int(HANDSHAKE_TIMEOUT_S)} 秒内没有完成握手")
+                    raise OSError(
+                        t("client.error.handshake_timeout", seconds=int(HANDSHAKE_TIMEOUT_S))
+                    )
                 elif time.monotonic() - last_seen > SERVER_SILENCE_S:
-                    raise OSError(f"NAS 超过 {int(SERVER_SILENCE_S)} 秒没有任何响应，主动断开重连")
+                    raise OSError(
+                        t("client.error.server_silence", seconds=int(SERVER_SILENCE_S))
+                    )
         finally:
             self._ws = None
             # 断线后服务端已把这些任务判失败重派：本地立即收掉 ffmpeg 释放并发位——旧进程占着
@@ -214,9 +214,9 @@ class TranscoderClient:
             self._status("online", server=self.server, max_jobs=self.max_jobs)
         elif kind == "worker.config":
             if self._set_limit(message.get("max_jobs")):
-                self._log(f"并发上限同步为 {self.max_jobs}")
+                self._log(f"并发上限同步为 {self.max_jobs}")  # i18n-ignore
         elif kind == "worker.config.error":
-            self._log(f"并发设置未保存：{message.get('error')}")
+            self._log(f"并发设置未保存：{message.get('error')}")  # i18n-ignore
         elif kind == "job.start":
             self._start_job(ws, message)
         elif kind in ("job.stop", "job.pause", "job.resume"):
@@ -225,7 +225,7 @@ class TranscoderClient:
             pass  # 任何一条消息都算链路活着（上面的 last_seen），这两条没有别的事要做
         elif kind not in self._unknown_logged:
             self._unknown_logged.add(kind)
-            self._log(f"忽略未知控制消息：{kind}")
+            self._log(f"忽略未知控制消息：{kind}")  # i18n-ignore
 
     def _set_limit(self, value: object) -> bool:
         if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 4:
@@ -256,7 +256,7 @@ class TranscoderClient:
                         "type": "job.failed",
                         "job_id": job_id,
                         "attempt_id": attempt_id,
-                        "error": "Worker 并发已满",
+                        "error": t("client.error.max_jobs_reached"),
                     }
                 )
                 return
@@ -267,7 +267,7 @@ class TranscoderClient:
                 log=self._log,
             )
             self._jobs[job_id] = job
-        self._log(f"接单 {job_id[-6:]}：{job.display_name or '（未命名）'}")
+        self._log(f"接单 {job_id[-6:]}：{job.display_name or '（未命名）'}")  # i18n-ignore
         # 先报开始再起任务：任务瞬间失败时，事件顺序不会变成「结束」在「开始」之前
         self._status("job_started", job_id=job_id, name=job.display_name or "")
         job.start(self._job_exited)
@@ -286,7 +286,9 @@ class TranscoderClient:
         if kind == "job.stop":
             force = message.get("force") is True
             # force=True 是拖进度条重启（马上有新单接上），不当成故障
-            self._log(f"停止转码 {job_id[-6:]}" + ("（拖动进度，重启）" if force else ""))
+            self._log(  # i18n-ignore
+                f"停止转码 {job_id[-6:]}" + ("（拖动进度，重启）" if force else "")  # i18n-ignore
+            )
             if ended:
                 # 已经从任务表里摘掉：这里就是它的结束点（_job_exited 认身份会跳过）
                 self._status("job_ended", job_id=job_id)

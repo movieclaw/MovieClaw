@@ -3139,13 +3139,15 @@
       "sourceHash": "82f582d51e52912391c833bd745b944d94c4f6392f27896817334c5c6d1cb667",
       "parameters": [
         "count"
-      ]
+      ],
+      "pluralParameter": "count"
     },
     "activity.jobs.probed": {
       "sourceHash": "40681d6f0e2d72cb12eb5e90b7acc49f7288dd7ee9fc50e364c63aaa2ed99416",
       "parameters": [
         "count"
-      ]
+      ],
+      "pluralParameter": "count"
     },
     "activity.jobs.unidentified": {
       "sourceHash": "0c1c47811b8127045f91034e2ce8ad46894fc95d97fc66e5b12db54f8ea5a091",
@@ -3157,7 +3159,8 @@
       "sourceHash": "4da1cfef89525592fe28e22bf304ceb8ebcb648935cfed922ae70277dcbbce02",
       "parameters": [
         "count"
-      ]
+      ],
+      "pluralParameter": "count"
     },
     "activity.jobs.issues": {
       "sourceHash": "9b8261b25d494eedaa58a379fd5ad23754a029a5c1c63cf7df66ad1a9a40aa0d",

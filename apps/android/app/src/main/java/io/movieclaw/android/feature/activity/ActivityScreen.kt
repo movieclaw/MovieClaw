@@ -112,6 +112,7 @@ import io.movieclaw.android.core.model.JobView
 import kotlin.math.max
 import kotlin.math.roundToInt
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /** 活动中心:后台任务(jobs SSE 实时)+ 下载任务 + 播放监控 */
 @Composable
@@ -183,10 +184,10 @@ fun ActivityScreen(
                         // 有失败任务时标题右侧是「全部忽略」——那是这一屏唯一能一次清干净的动作
                         item {
                             SectionLabel(
-                                text = "需要处理 · ${activity.attentionTotal}",
+                                text = MobileStrings.exploreActivityAttentionSectionCount(activity.attentionTotal),
                                 trailing = activity.attentionJobs
                                     .takeIf { it.any { job -> job.status == "failed" } }
-                                    ?.let { "全部忽略" to { vm.dismissAllFailed() } },
+                                    ?.let { MobileStrings.exploreActivityDismissAll() to { vm.dismissAllFailed() } },
                                 // 就地动作（清干净这一屏），不是去下一页——照 iOS `chevron: false` 不带箭头
                                 trailingChevron = false,
                             )
@@ -213,11 +214,11 @@ fun ActivityScreen(
                                 title = job.subject ?: jobTypeLabel(job),
                                 subtitle = jobTypeLabel(job),
                                 reason = job.error?.message?.takeIf { it.isNotBlank() }
-                                    ?: job.progress.message.ifBlank { "任务失败" },
-                                meta = "第 ${job.attempt}/${job.maxAttempts} 次尝试",
+                                    ?: job.progress.message.ifBlank { MobileStrings.exploreActivityJobFailedFallback() },
+                                meta = MobileStrings.exploreActivityAttemptMeta(job.attempt, job.maxAttempts),
                                 onReplace = null,
                                 onDelete = { vm.dismissJob(job) },
-                                deleteLabel = "忽略",
+                                deleteLabel = MobileStrings.exploreActivityDismiss(),
                                 actions = jobCardActions(job, state.llmGate, vm, analyzingKey = state.analyzingKey),
                             )
                         }
@@ -232,13 +233,17 @@ fun ActivityScreen(
                         ) {
                             Box(Modifier.size(7.dp).clip(CircleShape).background(if (state.liveConnected) Ok else TextFaint))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (state.liveConnected) "任务流已连接" else "任务流连接中…", style = McType.sub, color = TextMuted)
+                            Text(
+                                if (state.liveConnected) MobileStrings.exploreActivityStreamConnected() else MobileStrings.exploreActivityStreamConnecting(),
+                                style = McType.sub,
+                                color = TextMuted,
+                            )
                         }
                     }
 
                     // 分区顺序照网页总览：需要处理 → 正在播放 → 正在下载 → 进行中（含刷流）
                     if (state.sessions.isNotEmpty()) {
-                        item { SectionLabel("正在播放 · ${state.sessions.size}") }
+                        item { SectionLabel(MobileStrings.exploreActivityPlayingSectionCount(state.sessions.size)) }
                         items(state.sessions, key = { "sess-${it.deviceId}" }) { session ->
                             PlaybackSessionCard(
                             session = session,
@@ -254,7 +259,7 @@ fun ActivityScreen(
                     }
                     // 「正在下载」是**设备在拉整文件**（播放器离线缓存），与下载器里的种子任务是两件事
                     if (state.fileDownloads.isNotEmpty()) {
-                        item { SectionLabel("正在下载 · ${state.fileDownloads.size}") }
+                        item { SectionLabel(MobileStrings.exploreActivityDownloadingSectionCount(state.fileDownloads.size)) }
                         items(state.fileDownloads, key = { "fdl-${it.deviceId}-${it.fileName}" }) { download ->
                             DeviceDownloadRow(download, origin)
                         }
@@ -264,8 +269,8 @@ fun ActivityScreen(
                     if (activity.activeTotal > 0) {
                         item {
                             SectionLabel(
-                                text = "进行中 · ${activity.activeTotal}",
-                                trailing = "查看全部" to { onOpenActivityDetail("active") },
+                                text = MobileStrings.exploreActivityActiveSectionCount(activity.activeTotal),
+                                trailing = MobileStrings.exploreActivitySeeAll() to { onOpenActivityDetail("active") },
                             )
                         }
                         items(activity.activeGroups.take(ACTIVE_LIMIT), key = { "act-grp-${it.key}" }) { group ->
@@ -286,8 +291,8 @@ fun ActivityScreen(
                     if (state.history.isNotEmpty()) {
                         item {
                             SectionLabel(
-                                text = "最近播放",
-                                trailing = "查看全部" to { onOpenActivityDetail("plays") },
+                                text = MobileStrings.exploreActivityNavPlays(),
+                                trailing = MobileStrings.exploreActivitySeeAll() to { onOpenActivityDetail("plays") },
                             )
                         }
                         items(state.history.take(RECENT_LIMIT), key = { "hist-${it.id}" }) { entry ->
@@ -299,8 +304,8 @@ fun ActivityScreen(
                     state.watchStats?.let { stats ->
                         item {
                             SectionLabel(
-                                text = "观看统计",
-                                trailing = "查看全部" to { onOpenActivityDetail("stats") },
+                                text = MobileStrings.exploreActivityNavStats(),
+                                trailing = MobileStrings.exploreActivitySeeAll() to { onOpenActivityDetail("stats") },
                             )
                         }
                         item { WatchStatsCard(stats) }
@@ -310,8 +315,8 @@ fun ActivityScreen(
                     if (activity.historyJobs.isNotEmpty()) {
                         item {
                             SectionLabel(
-                                text = "最近完成",
-                                trailing = "查看全部 ${activity.historyJobs.size} 个" to { onOpenActivityDetail("history") },
+                                text = MobileStrings.exploreActivityRecentFinished(),
+                                trailing = MobileStrings.exploreActivitySeeAllCount(activity.historyJobs.size) to { onOpenActivityDetail("history") },
                             )
                         }
                         items(activity.historyJobs.take(RECENT_LIMIT), key = { "fin-job-${it.id}" }) { job ->
@@ -352,7 +357,7 @@ fun ActivityScreen(
                             menuSession.delivery?.reason?.takeIf { it.isNotBlank() }?.let { reason ->
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
                                     Text(
-                                        "为什么是「" + (menuSession.delivery?.label ?: "") + "」",
+                                        MobileStrings.exploreActivityWhyDelivery(menuSession.delivery?.label.orEmpty()),
                                         fontSize = 11.sp,
                                         color = TextFaint,
                                     )
@@ -362,18 +367,18 @@ fun ActivityScreen(
                                 HorizontalDivider(color = LineColor)
                             }
                             menuSession.media.libraryId?.let { libId ->
-                                MenuRow("打开影片详情") {
+                                MenuRow(MobileStrings.exploreActivityOpenTitleDetails()) {
                                     menuFor = null
                                     onOpenItem(libId, menuSession.media.mediaItemId)
                                 }
                                 HorizontalDivider(color = LineColor)
                             }
-                            MenuRow("结束播放") {
+                            MenuRow(MobileStrings.exploreActivityEndPlayback()) {
                                 menuFor = null
                                 vm.endSession(menuSession)
                             }
                             if (menuSession.revocable) {
-                                MenuRow("注销此设备", tint = Danger) {
+                                MenuRow(MobileStrings.exploreActivityRevokeThisDevice(), tint = Danger) {
                                     menuFor = null
                                     revokePending = menuSession
                                 }
@@ -386,30 +391,27 @@ fun ActivityScreen(
         }
         if (revokePending != null) {
             val pending = revokePending!!
+            val deviceLabel = pending.deviceName.ifEmpty { pending.client.ifEmpty { pending.deviceId } }
             AlertDialog(
                 onDismissRequest = { revokePending = null },
-                title = { Text("注销这台设备？") },
+                title = { Text(MobileStrings.exploreActivityRevokeDeviceTitle()) },
                 text = {
-                    Text(
-                        "「" + (pending.deviceName.ifEmpty { pending.client.ifEmpty { pending.deviceId } })
-                            + "」的登录凭据会立刻失效，正在进行的播放与下载一并停止，该设备下次使用需要重新登录。\n\n" +
-                            "已看进度、收藏这些观看记录按账号保存，不会因为注销设备而丢失。",
-                    )
+                    Text(MobileStrings.exploreActivityRevokeDeviceBody(deviceLabel))
                 },
                 confirmButton = {
                     TextButton(onClick = { revokePending = null; vm.revokeDevice(pending) }) {
-                        Text("注销设备", color = Danger)
+                        Text(MobileStrings.exploreActivityRevokeDeviceConfirm(), color = Danger)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { revokePending = null }) { Text("取消") }
+                    TextButton(onClick = { revokePending = null }) { Text(MobileStrings.exploreCommonCancel()) }
                 },
             )
         }
         }
         McTopBar(
             variant = McTopBarVariant.Root,
-            title = "活动",
+            title = MobileStrings.exploreActivityNavTitle(),
             largeTitle = true,
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -598,7 +600,7 @@ private fun PlaybackSessionCard(
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        if (session.paused) "已暂停" else "播放中",
+                        if (session.paused) MobileStrings.exploreActivityPaused() else MobileStrings.exploreActivityPlaying(),
                         fontSize = 11.sp,
                         color = if (session.paused) TextMuted else Success,
                     )
@@ -607,7 +609,7 @@ private fun PlaybackSessionCard(
                     }
                     Spacer(Modifier.weight(1f))
                     if (session.playMethod == "remote") {
-                        Text("网盘直链", fontSize = 11.sp, color = TextFaint)
+                        Text(MobileStrings.exploreActivityCloudLink(), fontSize = 11.sp, color = TextFaint)
                     } else {
                         session.rateBytesPerSecond?.takeIf { it > 0 }?.let {
                             Text(McFormat.rate(it.toDouble()), fontSize = 11.sp, color = Info)
@@ -633,7 +635,7 @@ private fun PlaybackSessionCard(
                         Text(McFormat.clock(position), fontSize = 10.5.sp, color = TextFaint)
                         Spacer(Modifier.weight(1f))
                         session.durationMs?.takeIf { it > position }?.let {
-                            Text("还剩 " + McFormat.clock(it - position), fontSize = 10.5.sp, color = TextFaint)
+                            Text(MobileStrings.exploreActivityRemainingClock(McFormat.clock(it - position)), fontSize = 10.5.sp, color = TextFaint)
                         }
                     }
                 }
@@ -642,13 +644,32 @@ private fun PlaybackSessionCard(
     }
 }
 
+private enum class DeliveryKind {
+    DIRECT,
+    STREAM_COPY,
+    HARDWARE_TRANSCODE,
+    SOFTWARE_TRANSCODE,
+    REMOTE_TRANSCODE,
+}
+
+private val io.movieclaw.android.core.model.PlaybackDelivery.deliveryKind: DeliveryKind
+    get() = when {
+        mode == "direct" -> DeliveryKind.DIRECT
+        mode == "remux" || mode == "audio" -> DeliveryKind.STREAM_COPY
+        mode == "remote" || (executor != null && !executor.startsWith("NAS")) -> DeliveryKind.REMOTE_TRANSCODE
+        mode == "software" || executor?.contains("CPU") == true -> DeliveryKind.SOFTWARE_TRANSCODE
+        label == MobileStrings.exploreActivityDeliveryRemote() || label == "远程转码" -> DeliveryKind.REMOTE_TRANSCODE // i18n-ignore: legacy server label fallback
+        label == MobileStrings.exploreActivityDeliverySoftware() || label == "软件转码" -> DeliveryKind.SOFTWARE_TRANSCODE // i18n-ignore: legacy server label fallback
+        else -> DeliveryKind.HARDWARE_TRANSCODE
+    }
+
 /** 播放方式徽章的着色：按对服务器的负担递进（iOS deliveryColor 同口径）。 */
-private fun deliveryColor(delivery: io.movieclaw.android.core.model.PlaybackDelivery): Color = when {
-    delivery.mode == "direct" -> Ok
-    delivery.mode == "remux" || delivery.mode == "audio" -> Info
-    delivery.label == "远程转码" -> Color(0xFFB79CFF)
-    delivery.label == "软件转码" -> Danger
-    else -> Warning
+private fun deliveryColor(delivery: io.movieclaw.android.core.model.PlaybackDelivery): Color = when (delivery.deliveryKind) {
+    DeliveryKind.DIRECT -> Ok
+    DeliveryKind.STREAM_COPY -> Info
+    DeliveryKind.REMOTE_TRANSCODE -> Color(0xFFB79CFF)
+    DeliveryKind.SOFTWARE_TRANSCODE -> Danger
+    DeliveryKind.HARDWARE_TRANSCODE -> Warning
 }
 
 @Composable
@@ -683,15 +704,15 @@ private fun MenuRow(label: String, tint: Color = TextPrimary, onClick: () -> Uni
  * （`completed` 是「等待入库」而不是「已完成」——文件下完了，库还没认领它）。
  */
 private fun downloadStateLabel(task: DownloadTask): String = when (task.state) {
-    "downloading" -> "下载中"
-    "stalled" -> "等待连接"
-    "paused" -> "已暂停"
-    "queued" -> "排队中"
-    "checking" -> "校验中"
-    "completed" -> "等待入库"
-    "error" -> "下载异常"
-    "missing" -> "任务缺失"
-    else -> "状态未知"
+    "downloading" -> MobileStrings.exploreActivityDlStateDownloading()
+    "stalled" -> MobileStrings.exploreActivityDlStateStalled()
+    "paused" -> MobileStrings.exploreActivityDlStatePaused()
+    "queued" -> MobileStrings.exploreActivityDlStateQueued()
+    "checking" -> MobileStrings.exploreActivityDlStateChecking()
+    "completed" -> MobileStrings.exploreActivityDlStateCompleted()
+    "error" -> MobileStrings.exploreActivityDlStateError()
+    "missing" -> MobileStrings.exploreActivityDlStateMissing()
+    else -> MobileStrings.exploreActivityDlStateUnknown()
 }
 
 private fun downloadStateColor(task: DownloadTask): Color = when (task.state) {
@@ -704,15 +725,15 @@ private fun downloadStateColor(task: DownloadTask): Color = when (task.state) {
 
 /** 入库任务的状态文案，照网页 `INGEST_STATE_META` */
 private fun ingestStateLabel(job: JobView): String = when (job.status) {
-    "queued" -> "等待入库"
-    "running" -> "正在入库"
-    "retry_wait" -> "等待重试"
-    "cancelling" -> "正在停止"
-    "waiting" -> "等待条件"
-    "blocked", "failed" -> "入库待处理"
-    "succeeded" -> "入库完成"
-    "cancelled" -> "入库已取消"
-    else -> "入库中"
+    "queued" -> MobileStrings.exploreActivityIngestStateQueued()
+    "running" -> MobileStrings.exploreActivityIngestStateRunning()
+    "retry_wait" -> MobileStrings.exploreActivityIngestStateRetryWait()
+    "cancelling" -> MobileStrings.exploreActivityIngestStateCancelling()
+    "waiting" -> MobileStrings.exploreActivityIngestStateWaiting()
+    "blocked", "failed" -> MobileStrings.exploreActivityIngestStateBlocked()
+    "succeeded" -> MobileStrings.exploreActivityIngestStateSucceeded()
+    "cancelled" -> MobileStrings.exploreActivityIngestStateCancelled()
+    else -> MobileStrings.exploreActivityIngestStateFallback()
 }
 
 /**
@@ -749,7 +770,7 @@ internal fun ActiveDownloadRow(
             // rate() 自带「↓」与「/s」（以前再拼一遍，显示成「↓ ↓ 137.7 KB/s/s」）
             task.dlspeedBytes?.takeIf { it > 0 }?.let { add(McFormat.rate(it.toDouble())) }
             if (task.state == "downloading") {
-                task.etaSeconds?.takeIf { it > 0 }?.let { add("剩 " + McFormat.durationMinutes((it / 60).toInt())) }
+                task.etaSeconds?.takeIf { it > 0 }?.let { add(MobileStrings.exploreActivityRemainingEta(McFormat.durationMinutes((it / 60).toInt()))) }
             }
         }
     }
@@ -782,7 +803,7 @@ internal fun ActiveDownloadRow(
                 )
                 if (group.tasks.size > 1) {
                     Spacer(Modifier.width(6.dp))
-                    Text("${group.tasks.size} 个资源", fontSize = 10.5.sp, color = TextFaint)
+                    Text(MobileStrings.exploreActivityResourceCount(group.tasks.size), fontSize = 10.5.sp, color = TextFaint)
                 }
             }
             percent?.let {
@@ -858,7 +879,7 @@ private fun DeviceDownloadRow(download: ActiveFileDownload, origin: String?) {
                     )
                     if (download.connections > 1) {
                         Spacer(Modifier.width(8.dp))
-                        Text("${download.connections} 条连接", fontSize = 10.5.sp, color = TextFaint)
+                        Text(MobileStrings.exploreActivityConnectionCount(download.connections), fontSize = 10.5.sp, color = TextFaint)
                     }
                 }
                 if (media != null && download.fileName.isNotBlank()) {
@@ -947,13 +968,13 @@ internal fun JobCard(job: JobView, onCancel: () -> Unit, onRetry: () -> Unit, on
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     when (job.status) {
                         "running", "queued", "waiting" -> TextButton(onClick = onCancel) {
-                            Text("取消", fontSize = 11.5.sp, color = Danger)
+                            Text(MobileStrings.exploreCommonCancel(), fontSize = 11.5.sp, color = Danger)
                         }
                         "failed", "error", "cancelled", "canceled" -> {
-                            TextButton(onClick = onRetry) { Text("重试", fontSize = 11.5.sp, color = Accent) }
-                            TextButton(onClick = onDismiss) { Text("忽略", fontSize = 11.5.sp, color = TextFaint) }
+                            TextButton(onClick = onRetry) { Text(MobileStrings.exploreCommonRetry(), fontSize = 11.5.sp, color = Accent) }
+                            TextButton(onClick = onDismiss) { Text(MobileStrings.exploreActivityDismiss(), fontSize = 11.5.sp, color = TextFaint) }
                         }
-                        else -> TextButton(onClick = onDismiss) { Text("忽略", fontSize = 11.5.sp, color = TextFaint) }
+                        else -> TextButton(onClick = onDismiss) { Text(MobileStrings.exploreActivityDismiss(), fontSize = 11.5.sp, color = TextFaint) }
                     }
                 }
             }
@@ -963,7 +984,7 @@ internal fun JobCard(job: JobView, onCancel: () -> Unit, onRetry: () -> Unit, on
                 buildString {
                     append(activeJobStatus(job))
                     percent?.let { append(" · ").append(Math.round(it)).append("%") }
-                    if (job.attempt > 1) append(" · 第 ${job.attempt}/${job.maxAttempts} 次")
+                    if (job.attempt > 1) append(MobileStrings.exploreActivityAttemptInline(job.attempt, job.maxAttempts))
                 },
                 fontSize = 11.5.sp,
                 color = TextMuted,
@@ -1002,13 +1023,13 @@ private data class SummaryPart(val text: String, val alert: Boolean = false)
  */
 private fun activitySummaryParts(activity: TaskActivity, state: ActivityViewModel.UiState): List<SummaryPart> {
     val parts = buildList {
-        if (activity.attentionTotal > 0) add(SummaryPart("${activity.attentionTotal} 项需要处理", alert = true))
-        if (state.sessions.isNotEmpty()) add(SummaryPart("${state.sessions.size} 台设备在播放"))
-        if (state.fileDownloads.isNotEmpty()) add(SummaryPart("${state.fileDownloads.size} 台设备在下载"))
-        if (activity.activeTotal > 0) add(SummaryPart("${activity.activeTotal} 个任务进行中"))
+        if (activity.attentionTotal > 0) add(SummaryPart(MobileStrings.exploreActivitySummaryAttention(activity.attentionTotal), alert = true))
+        if (state.sessions.isNotEmpty()) add(SummaryPart(MobileStrings.exploreActivitySummaryPlaying(state.sessions.size)))
+        if (state.fileDownloads.isNotEmpty()) add(SummaryPart(MobileStrings.exploreActivitySummaryDownloading(state.fileDownloads.size)))
+        if (activity.activeTotal > 0) add(SummaryPart(MobileStrings.exploreActivitySummaryActive(activity.activeTotal)))
     }
-    if (parts.isEmpty()) return listOf(SummaryPart("一切正常"), SummaryPart("现在没有人在看"))
-    return if (state.sessions.isEmpty()) parts + SummaryPart("现在没有人在看") else parts
+    if (parts.isEmpty()) return listOf(SummaryPart(MobileStrings.exploreActivitySummaryHealthy()), SummaryPart(MobileStrings.exploreActivitySummaryNoOneWatching()))
+    return if (state.sessions.isEmpty()) parts + SummaryPart(MobileStrings.exploreActivitySummaryNoOneWatching()) else parts
 }
 
 @Composable
@@ -1053,17 +1074,17 @@ internal fun WatchStatsCard(stats: io.movieclaw.android.core.model.PlaybackWatch
 
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text("最近 7 天", style = McType.sub, color = TextMuted)
+                Text(MobileStrings.exploreActivityLast7Days(), style = McType.sub, color = TextMuted)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     if (hours > 0) {
                         Text("$hours", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                        Text("小时", style = McType.sub, color = TextMuted, modifier = Modifier.padding(bottom = 3.dp))
+                        Text(MobileStrings.exploreActivityHoursUnit(), style = McType.sub, color = TextMuted, modifier = Modifier.padding(bottom = 3.dp))
                     }
                     if (hours > 0 && minutes % 60 > 0) Spacer(Modifier.width(6.dp))
                     if (minutes % 60L > 0L || hours == 0L) {
                         Text("${minutes % 60}", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                        Text("分钟", style = McType.sub, color = TextMuted, modifier = Modifier.padding(bottom = 3.dp))
+                        Text(MobileStrings.exploreActivityMinutesUnit(), style = McType.sub, color = TextMuted, modifier = Modifier.padding(bottom = 3.dp))
                     }
                 }
             }
@@ -1111,12 +1132,12 @@ private fun weeklyDelta(stats: io.movieclaw.android.core.model.PlaybackWatchStat
     if (!stats.previousAvailable) return null to null
     val current = stats.current.watchedMs
     val previous = stats.previous.watchedMs
-    if (previous <= 0) return if (current > 0) "比前 7 天新增" to Success else null to null
+    if (previous <= 0) return if (current > 0) MobileStrings.exploreActivityWeeklyNew() to Success else null to null
     val ratio = (((current - previous).toDouble() / previous) * 100).roundToInt()
     return when {
-        ratio == 0 -> "与前 7 天持平" to TextFaint
-        ratio > 0 -> "比前 7 天 ↑ $ratio%" to Success
-        else -> "比前 7 天 ↓ ${-ratio}%" to TextMuted
+        ratio == 0 -> MobileStrings.exploreActivityWeeklyFlat() to TextFaint
+        ratio > 0 -> MobileStrings.exploreActivityWeeklyUp(ratio) to Success
+        else -> MobileStrings.exploreActivityWeeklyDown(-ratio) to TextMuted
     }
 }
 
@@ -1150,9 +1171,9 @@ internal fun HistoryRow(entry: io.movieclaw.android.core.model.PlaybackLogEntry,
         }
         Column(horizontalAlignment = Alignment.End) {
             if (entry.completed) {
-                Text("看完 ✓", fontSize = 13.sp, color = Success)
+                Text(MobileStrings.exploreActivityWatchedCheck(), fontSize = 13.sp, color = Success)
             } else {
-                entry.progressPercent?.let { Text("看到 $it%", fontSize = 13.sp, color = TextMuted) }
+                entry.progressPercent?.let { Text(MobileStrings.exploreActivityWatchProgress(it), fontSize = 13.sp, color = TextMuted) }
             }
             Text(McFormat.relativeFromNow(entry.startedAt).orEmpty(), fontSize = 11.sp, color = TextFaint)
         }
@@ -1164,17 +1185,24 @@ private fun humanDuration(ms: Long): String {
     val minutes = ms / 60_000
     val hours = minutes / 60L
     return when {
-        hours > 0 -> "$hours 小时 ${minutes % 60} 分"
-        minutes > 0 -> "$minutes 分"
-        else -> "不足 1 分"
+        hours > 0 -> MobileStrings.exploreActivityDurationHoursMinutes(hours, minutes % 60)
+        minutes > 0 -> MobileStrings.exploreActivityDurationMinutes(minutes)
+        else -> MobileStrings.exploreActivityDurationUnderMinute()
     }
 }
 
 /** ISO 时间 → 周几（HTML 柱图下方那排「日一二三四五六」） */
 private fun weekdayLabel(isoDate: String): String {
     val d = runCatching { java.time.LocalDate.parse(isoDate) }.getOrNull() ?: return ""
-    val names = arrayOf("一", "二", "三", "四", "五", "六", "日")
-    return names[d.dayOfWeek.value - 1]
+    return when (d.dayOfWeek.value) {
+        1 -> MobileStrings.exploreWeekdayMon()
+        2 -> MobileStrings.exploreWeekdayTue()
+        3 -> MobileStrings.exploreWeekdayWed()
+        4 -> MobileStrings.exploreWeekdayThu()
+        5 -> MobileStrings.exploreWeekdayFri()
+        6 -> MobileStrings.exploreWeekdaySat()
+        else -> MobileStrings.exploreWeekdaySun()
+    }
 }
 
 /**
@@ -1216,8 +1244,8 @@ internal fun jobCardActions(
                 "retry_job" -> add(
                     CardAction(
                         id = action.type,
-                        label = action.label.ifBlank { "重新执行" },
-                        busyLabel = "处理中…",
+                        label = action.label.ifBlank { MobileStrings.exploreActivityRunAgain() },
+                        busyLabel = MobileStrings.exploreActivityWorkingBusy(),
                         busy = false,
                         run = { vm.retryJob(job) },
                     ),
@@ -1226,8 +1254,8 @@ internal fun jobCardActions(
                     add(
                         CardAction(
                             id = action.type,
-                            label = action.label.ifBlank { "交给 Agent" },
-                            busyLabel = "处理中…",
+                            label = action.label.ifBlank { MobileStrings.exploreActivityAskAgent() },
+                            busyLabel = MobileStrings.exploreActivityWorkingBusy(),
                             busy = analyzeBusy,
                             run = { vm.analyzeJob(job) },
                         ),
@@ -1246,7 +1274,7 @@ internal fun AttentionCard(
     meta: String,
     onReplace: (() -> Unit)?,
     onDelete: (() -> Unit)?,
-    deleteLabel: String = "删除下载任务",
+    deleteLabel: String = MobileStrings.exploreActivityDeleteDownloadTask(),
     actions: List<CardAction> = emptyList(),
 ) {
     Column(
@@ -1264,7 +1292,7 @@ internal fun AttentionCard(
             Text(subtitle, fontSize = 12.sp, color = TextMuted, maxLines = 1)
         }
         Spacer(Modifier.height(8.dp))
-        Text("需要处理：$reason", fontSize = 12.5.sp, color = Danger.copy(alpha = 0.9f))
+        Text(MobileStrings.exploreActivityAttentionReason(reason), fontSize = 12.5.sp, color = Danger.copy(alpha = 0.9f))
         if (meta.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(meta, fontSize = 12.sp, color = TextFaint)
@@ -1274,7 +1302,7 @@ internal fun AttentionCard(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 onReplace?.let {
-                    Text("立即换种", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Accent, modifier = Modifier.clickable(onClick = it))
+                    Text(MobileStrings.exploreActivityReplaceNow(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Accent, modifier = Modifier.clickable(onClick = it))
                 }
                 actions.forEach { action ->
                     Text(
@@ -1332,8 +1360,8 @@ internal fun AttentionGroupCard(
                 Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     listOfNotNull(
-                        kind?.let { if (it == "tv") "剧集" else "电影" },
-                        "${tasks.size} 个下载资源",
+                        kind?.let { if (it == "tv") MobileStrings.exploreCommonKindTv() else MobileStrings.exploreCommonKindMovie() },
+                        MobileStrings.exploreActivityDownloadReleaseCount(tasks.size),
                     ).joinToString(" · "),
                     fontSize = 12.sp,
                     color = TextMuted,
@@ -1341,15 +1369,15 @@ internal fun AttentionGroupCard(
             }
         }
         tasks.forEach { task ->
-            val reason = task.contentMissingLabel()?.let { "种子里没有 $it，已退回重新寻找资源" }
+            val reason = task.contentMissingLabel()?.let { MobileStrings.exploreActivityContentMissingReason(it) }
                 ?: task.landingError ?: task.errorMessage
-                ?: if (task.state == "missing") "下载器里找不到这个任务" else "下载器报告异常"
+                ?: if (task.state == "missing") MobileStrings.exploreActivityMissingInDownloader() else MobileStrings.exploreActivityDownloaderReportedError()
             Spacer(Modifier.height(10.dp))
-            Text("需要处理：$reason", fontSize = 12.5.sp, color = Danger.copy(alpha = 0.9f))
+            Text(MobileStrings.exploreActivityAttentionReason(reason), fontSize = 12.5.sp, color = Danger.copy(alpha = 0.9f))
             // 覆盖与入库进度（逐集状态，分批入库时也说得清"覆盖 10 集、已入库 2 集"）
             task.unitSummary()?.let { (total, done) ->
                 Text(
-                    "覆盖 $total 集 · 已入库 $done",
+                    MobileStrings.exploreActivityUnitCoverageSummary(total, done),
                     fontSize = 12.sp,
                     color = TextMuted,
                 )
@@ -1368,7 +1396,7 @@ internal fun AttentionGroupCard(
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (task.canReplace && task.downloaderId != null) {
                     Text(
-                        "立即换种",
+                        MobileStrings.exploreActivityReplaceNow(),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Accent,
@@ -1378,7 +1406,7 @@ internal fun AttentionGroupCard(
                 // 洗版：这条任务挂在某个订阅下才有意义（接口是订阅级的洗一轮版）
                 task.subscriptions.firstOrNull()?.id?.takeIf { it > 0 }?.let { subId ->
                     Text(
-                        "洗版",
+                        MobileStrings.exploreActivityUpgrade(),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Warning,
@@ -1391,7 +1419,7 @@ internal fun AttentionGroupCard(
                 if (llmGate == LlmGate.CONFIGURED || llmGate == LlmGate.UNAVAILABLE) {
                     val busy = analyzingKey == task.infoHash
                     Text(
-                        if (busy) "正在整理上下文…" else "交给 AI 分析",
+                        if (busy) MobileStrings.exploreActivityPreparingContext() else MobileStrings.exploreActivityAskAi(),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (busy) TextMuted else Accent2,
@@ -1400,7 +1428,7 @@ internal fun AttentionGroupCard(
                 }
                 if (task.downloaderId != null) {
                     Text(
-                        "删除下载任务",
+                        MobileStrings.exploreActivityDeleteDownloadTask(),
                         fontSize = 13.sp,
                         color = TextMuted,
                         modifier = Modifier.clickable { onDelete(task) },

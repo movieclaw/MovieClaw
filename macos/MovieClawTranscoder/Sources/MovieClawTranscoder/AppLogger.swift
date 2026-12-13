@@ -47,8 +47,8 @@ final class AppLogger: @unchecked Sendable {
         NSSetUncaughtExceptionHandler { exception in
             let stack = exception.callStackSymbols.prefix(20).joined(separator: " | ")
             AppLogger.shared.error(
-                "未捕获异常导致进程退出：\(exception.name.rawValue) "
-                + "reason=\(exception.reason ?? "未知") stack=\(stack)"
+                "未捕获异常导致进程退出：\(exception.name.rawValue) " // i18n-ignore
+                + "reason=\(exception.reason ?? "未知") stack=\(stack)" // i18n-ignore
             )
         }
         installSignalBreadcrumb()
@@ -79,13 +79,13 @@ final class AppLogger: @unchecked Sendable {
                 let line: StaticString
                 switch received {
                 case SIGILL, SIGTRAP:
-                    line = "[CRASH] 进程被 SIGILL/SIGTRAP 终止（多为 Swift 的 fatalError、强解包 nil 或数组越界）：\n"
+                    line = "[CRASH] 进程被 SIGILL/SIGTRAP 终止（多为 Swift 的 fatalError、强解包 nil 或数组越界）：\n" // i18n-ignore
                 case SIGSEGV, SIGBUS:
-                    line = "[CRASH] 进程被 SIGSEGV/SIGBUS 终止（野指针或已释放对象）：\n"
+                    line = "[CRASH] 进程被 SIGSEGV/SIGBUS 终止（野指针或已释放对象）：\n" // i18n-ignore
                 case SIGFPE:
-                    line = "[CRASH] 进程被 SIGFPE 终止（除零或整数溢出）：\n"
+                    line = "[CRASH] 进程被 SIGFPE 终止（除零或整数溢出）：\n" // i18n-ignore
                 default:
-                    line = "[CRASH] 进程被 SIGABRT 终止（未捕获异常或 abort，详情见上一行 ERROR）：\n"
+                    line = "[CRASH] 进程被 SIGABRT 终止（未捕获异常或 abort，详情见上一行 ERROR）：\n" // i18n-ignore
                 }
                 line.withUTF8Buffer { buffer in
                     _ = Darwin.write(fd, buffer.baseAddress, buffer.count)

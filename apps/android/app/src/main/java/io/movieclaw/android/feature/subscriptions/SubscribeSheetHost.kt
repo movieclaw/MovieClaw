@@ -18,7 +18,7 @@ object SubscribeSheetHost {
 
     /**
      * 打开抽屉时先摆出来的内容（卡片上本来就有）。有了它，抽屉**立刻**显示标题/海报，
-     * 不必先转圈等 title-preview —— 剧集预检要枚举季与在库数，本来就更慢（用户反馈"点订阅有点慢"）。
+     * 不必先转圈等 title-preview —— 剧集预检要枚举季与在库数，本来就更慢（用户反馈「点订阅有点慢」）。
      */
     data class Seed(val title: String, val posterUrl: String?, val year: Int?, val kind: String?)
 
@@ -42,7 +42,7 @@ object SubscribeSheetHost {
      * 由宿主（AppNav）注册的「把这条从订阅索引里摘掉」。
      *
      * 取消订阅的 VM 拿不到索引单例（它由 AppNav 经 EntryPoint 取出），而**已知的改动**
-     * 比"重拉一次"更及时：实机日志显示 DELETE 刚成功时列表接口还返回着刚删掉的那条，
+     * 比「重拉一次」更及时：实机日志显示 DELETE 刚成功时列表接口还返回着刚删掉的那条，
      * 光重拉会把卡片画回「已订阅」。
      */
     var removeFromIndex: (Long) -> Unit = {}

@@ -10,6 +10,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import io.movieclaw.android.core.api.McApi
 import io.movieclaw.android.core.session.TokenVault
+import io.movieclaw.android.i18n.MobileStrings
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** 按服务器缓存 Retrofit 实例(多服务器各一个 baseUrl) */
@@ -33,8 +34,8 @@ class ApiFactory @Inject constructor(
 
     /** 基址变更必须重建 Retrofit，不复用旧代理路由。 */
     fun registerApiBase(origin: String, apiBase: String) {
-        val url = apiBase.toHttpUrlOrNull() ?: throw ApiException("INVALID_API_BASE", "无效的 API 地址")
-        require(sameOrigin(url, origin)) { "API 基址必须属于同一服务器" }
+        val url = apiBase.toHttpUrlOrNull() ?: throw ApiException("INVALID_API_BASE", MobileStrings.coreNetInvalidApiBase())
+        require(sameOrigin(url, origin)) { MobileStrings.coreNetApiBaseSameOrigin() }
         apiBaseOverrides[origin] = apiBase.trimEnd('/')
     }
 
@@ -74,7 +75,7 @@ class ApiFactory @Inject constructor(
 
     fun corePlaybackForIdentity(origin: String, identity: TokenVault.Identity?): CorePlayback {
         val normalized = ServerAddress.normalize(origin)
-            ?: throw ApiException("INVALID_ORIGIN", "无效的服务器地址:$origin")
+            ?: throw ApiException("INVALID_ORIGIN", MobileStrings.coreNetInvalidOriginDetail(origin))
         val http = identityClient(playbackClient, identity?.takeIf { ServerTrust.matches(normalized.origin.toHttpUrlOrNull()!!, it.origin) })
         return corePlayback(normalized, http)
     }
@@ -82,7 +83,7 @@ class ApiFactory @Inject constructor(
     /** 访客（分享页）：不带成员凭证，带分享解锁 Cookie */
     fun coreGuestPlayback(origin: String): CorePlayback {
         val normalized = ServerAddress.normalize(origin)
-            ?: throw ApiException("INVALID_ORIGIN", "无效的服务器地址:$origin")
+            ?: throw ApiException("INVALID_ORIGIN", MobileStrings.coreNetInvalidOriginDetail(origin))
         return corePlayback(normalized, guestPlaybackClient)
     }
 
@@ -90,14 +91,14 @@ class ApiFactory @Inject constructor(
         // 播放会话/进度跟着当前选中的入口（§4.7）：起播时按当前地址拼，不写死登录地址
         val base = (routedBases[normalized.origin]?.toString()
             ?: apiBaseOverrides[normalized.origin] ?: normalized.apiBase).toHttpUrlOrNull()
-            ?: throw ApiException("INVALID_ORIGIN", "无效的服务器地址:${normalized.origin}")
+            ?: throw ApiException("INVALID_ORIGIN", MobileStrings.coreNetInvalidOriginDetail(normalized.origin))
         return CorePlayback(io.movieclaw.core.network.generated.McApi(io.movieclaw.core.network.OkHttpTransport(base, http)),
             http, io.movieclaw.core.network.ServerAddress.parse(base.toString())!!)
     }
 
     private fun build(origin: String, client: OkHttpClient, cache: ConcurrentHashMap<String, Cached>, identity: TokenVault.Identity?): McApi {
         val normalized = ServerAddress.normalize(origin)
-            ?: throw ApiException("INVALID_ORIGIN", "无效的服务器地址:$origin")
+            ?: throw ApiException("INVALID_ORIGIN", MobileStrings.coreNetInvalidOriginDetail(origin))
         val binding = Binding(routedBases[normalized.origin]?.toString()
             ?: apiBaseOverrides[normalized.origin] ?: normalized.apiBase,
             identity?.takeIf { sameOrigin(normalized.origin.toHttpUrlOrNull()!!, it.origin) })

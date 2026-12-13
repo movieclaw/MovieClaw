@@ -24,6 +24,7 @@ enum CoreCommand: Codable, Equatable {
     /// 更新 ffmpeg 前暂停接单（手上的任务照常转完）。
     case setDraining(Bool)
     case setMaxJobs(Int)
+    case setLanguage(AppLanguagePreference)
     /// 睡眠唤醒、网络恢复：别等退避，立刻确认连接还活着。
     case reconnectNow
     /// 优雅退出：先跟 NAS 道别、停掉手上的 ffmpeg。
@@ -37,13 +38,15 @@ struct CoreConfiguration: Codable, Equatable {
     var workerID: String
     var ffmpegPath: String
     var maxJobs: Int
+    var language: AppLanguagePreference
 
-    init(_ configuration: WorkerConfiguration) {
+    init(_ configuration: WorkerConfiguration, language: AppLanguagePreference = I18n.preference) {
         nasURL = configuration.nasURL.absoluteString
         token = configuration.workerToken
         workerID = configuration.workerID
         ffmpegPath = configuration.ffmpegPath
         maxJobs = configuration.maxJobs
+        self.language = language
     }
 
     func workerConfiguration() throws -> WorkerConfiguration {

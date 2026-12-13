@@ -22,6 +22,7 @@ import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .i18n import t
 from .segmenter import FragmentOutput, FragmentSegmenter
 
 #: 这些状态值得重试：NAS 暂时忙、反向代理抖了一下、请求被中途取消
@@ -97,26 +98,27 @@ class ArtifactClient:
         status, reason = 0, ""
         for attempt in range(1, MAX_ATTEMPTS + 1):
             if self._cancelled():
-                return UploadResult(499, attempt, "上传已取消")
+                return UploadResult(499, attempt, t("uploader.error.cancelled"))
             try:
                 connection = self._connect()
                 connection.request("PUT", path, body=body, headers=headers)
                 response = connection.getresponse()
                 response.read()
                 status = response.status
-                reason = f"NAS 返回 HTTP {status}"
+                reason = t("uploader.error.nas_http", status=status)
                 if response.will_close:
                     self._drop()
             except (OSError, http.client.HTTPException) as exc:
                 self._drop()
-                status, reason = 502, f"连接 NAS 失败：{exc}"
+                status, reason = 502, t("uploader.error.connect_failed", error=exc)
             if 200 <= status < 300:
                 if attempt > 1:
-                    self._log(f"产物上传重试成功：{name} 第 {attempt} 次")
+                    self._log(f"产物上传重试成功：{name} 第 {attempt} 次")  # i18n-ignore
                 return UploadResult(status, attempt)
             if status not in RETRYABLE_STATUS or attempt == MAX_ATTEMPTS:
                 return UploadResult(status, attempt, reason)
-            self._log(f"产物上传将重试：{name} 第 {attempt}/{MAX_ATTEMPTS} 次失败（{reason}）")
+            tries = f"{attempt}/{MAX_ATTEMPTS}"
+            self._log(f"产物上传将重试：{name} 第 {tries} 次失败（{reason}）")  # i18n-ignore
             time.sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS)) - 1])
         return UploadResult(status, MAX_ATTEMPTS, reason)
 
@@ -232,8 +234,8 @@ class ProgressiveUploader:
             return
         if not self._cancelled.is_set():
             current.fallback = True
-            self._log(
-                f"分片分块回传失败，转完后整段重传：{current.name} "
+            self._log(  # i18n-ignore
+                f"分片分块回传失败，转完后整段重传：{current.name} "  # i18n-ignore
                 f"part={current.next_part} status={result.status}"
             )
 

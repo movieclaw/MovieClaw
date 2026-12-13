@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.ui.detail
 
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.core.model.generated.LibraryFileView
 import io.movieclaw.core.model.generated.LibraryItemDetailView
@@ -67,7 +68,7 @@ object DetailLogic {
             if (runtime != null && runtime > 0) facts += Formatters.runtime(runtime.toInt())
         } else {
             val seasons = detail.seasons.count { it > 0 }
-            if (seasons >= 2) facts += "共 $seasons 季"
+            if (seasons >= 2) facts += TvStrings.detailTotalSeasons(seasons)
         }
         return facts.joinToString(" · ")
     }
@@ -75,7 +76,7 @@ object DetailLogic {
     /** 主按钮上的「第 1 季第 3 集」；特别篇（第 0 季）写「特别篇第 2 集」；电影没有 */
     fun unitLabel(season: Long?, episode: Long?): String? {
         if (season == null || episode == null) return null
-        return if (season == 0L) "特别篇第 $episode 集" else "第 $season 季第 $episode 集"
+        return if (season == 0L) TvStrings.detailUnitSpecialEpisode(episode) else TvStrings.detailUnitSeasonEpisode(season, episode)
     }
 
     /**
@@ -84,7 +85,7 @@ object DetailLogic {
      */
     fun mainButtonLabel(canPlay: Boolean, positionMs: Long, played: Boolean, unit: String?): String {
         val resumable = canPlay && positionMs > 0
-        val verb = if (resumable) "继续" else if (played) "重新播放" else "播放"
+        val verb = if (resumable) TvStrings.detailVerbResume() else if (played) TvStrings.detailVerbReplay() else TvStrings.detailVerbPlay()
         val parts = listOfNotNull(verb, unit, if (resumable) Formatters.clock(positionMs / 1000.0) else null)
         return if (parts.size > 2) "${parts[0]} ${parts[1]} · ${parts[2]}" else parts.joinToString(" ")
     }
@@ -173,9 +174,9 @@ object DetailLogic {
 
     /** 首屏「版本」按钮文字：未手选时写「版本」，手选后补紧凑分辨率提示（无分辨率时写「版本 · 已选」） */
     fun versionButtonLabel(pickedFile: LibraryFileView?): String {
-        if (pickedFile == null) return "版本"
+        if (pickedFile == null) return TvStrings.detailVersion()
         val res = pickedFile.resolution?.trim()?.takeIf { it.isNotEmpty() }?.let(::formatVideoResolution)
-        return if (res != null) "版本 · $res" else "版本 · 已选"
+        return if (res != null) TvStrings.detailVersionSelectedRes(res) else TvStrings.detailVersionSelected()
     }
 
     /** 分集横排卡片点播时是否携带首屏已选版本：仅与首屏同一季同一集时沿用，跨集一律为 null */
@@ -194,8 +195,8 @@ object DetailLogic {
     /** 按钮上方的提示：剧集、这一集不能播，且一季都没有或这一季全缺 */
     fun noteLine(detail: LibraryItemDetailView, canPlay: Boolean, episodes: List<EpisodeView>): String? {
         if (canPlay || detail.kind != "tv") return null
-        if (detail.seasons.isEmpty()) return "这部剧还没有可播放的分集"
-        return if (episodes.all { !it.owned }) "这一集还没有片源，往下挑别的集" else null
+        if (detail.seasons.isEmpty()) return TvStrings.detailNoPlayableEpisodes()
+        return if (episodes.all { !it.owned }) TvStrings.detailEpisodeMissingPickAnother() else null
     }
 
     /** 首屏右下角的导演（结构化的优先，没有退回姓名）与前两位主演 */
@@ -208,12 +209,13 @@ object DetailLogic {
     /** 演职员：导演在前（结构化的优先，没有退回姓名、去重），演员跟着写「饰 X」 */
     fun castPeople(detail: LibraryItemDetailView): List<CastPerson> {
         val meta = detail.localMeta ?: return emptyList()
+        val directorRole = TvStrings.detailDirector()
         val directors = if (meta.directorCredits.isEmpty()) {
-            meta.directors.distinct().map { CastPerson(it, "导演", null, null) }
+            meta.directors.distinct().map { CastPerson(it, directorRole, null, null) }
         } else {
-            meta.directorCredits.map { CastPerson(it.name, "导演", it.thumbUrl, it.tmdbPersonId) }
+            meta.directorCredits.map { CastPerson(it.name, directorRole, it.thumbUrl, it.tmdbPersonId) }
         }
-        return directors + meta.actors.map { CastPerson(it.name, it.role?.let { role -> "饰 $role" }, it.thumbUrl, it.tmdbPersonId, actor = true) }
+        return directors + meta.actors.map { CastPerson(it.name, it.role?.let(TvStrings::detailCharacterAs), it.thumbUrl, it.tmdbPersonId, actor = true) }
     }
 
     /**
@@ -227,7 +229,7 @@ object DetailLogic {
     }
 
     /** 季的胶囊上的字 */
-    fun seasonLabel(number: Long): String = if (number == 0L) "特别篇" else "第 $number 季"
+    fun seasonLabel(number: Long): String = if (number == 0L) TvStrings.commonSpecials() else TvStrings.commonSeasonNumber(number)
 
     /**
      * 首屏下沿（918）到下半截的距离：剧集 82（露分集剧照上沿）；电影 20，露演职员一行的标题与竖版人物卡上沿约 60 点
@@ -241,7 +243,7 @@ object DetailLogic {
 
     /** 分集卡剧照左下的字：看了一半写「看到 m:ss」，否则片长 */
     fun episodeBandText(episode: EpisodeView, runtimeMinutes: Long?): String? = when {
-        episode.positionMs > 0 -> "看到 ${Formatters.clock(episode.positionMs / 1000.0)}"
+        episode.positionMs > 0 -> TvStrings.detailWatchedAtClock(Formatters.clock(episode.positionMs / 1000.0))
         runtimeMinutes != null && runtimeMinutes > 0 -> Formatters.runtime(runtimeMinutes.toInt())
         else -> null
     }
@@ -253,13 +255,13 @@ object PersonLogic {
 
     /** 参演在前、执导在后（接口已排好序，这里不再排）；空的段不出 */
     fun sections(person: PersonView): List<Section> = listOf(
-        Section("参演", person.credits.filter { it.department == "cast" }),
-        Section("执导", person.credits.filter { it.department == "director" }),
+        Section(TvStrings.personActedSection(), person.credits.filter { it.department == "cast" }),
+        Section(TvStrings.personDirectedSection(), person.credits.filter { it.department == "director" }),
     ).filter { it.credits.isNotEmpty() }
 
     /** 「库内 12 部 · 参演 10 · 执导 2」：只有一种身份时只写总数 */
     fun summary(person: PersonView): String {
-        val all = "库内 ${person.credits.map { it.mediaItemId }.toSet().size} 部"
+        val all = TvStrings.commonInLibraryCount(person.credits.map { it.mediaItemId }.toSet().size)
         val parts = sections(person)
         if (parts.size <= 1) return all
         return (listOf(all) + parts.map { "${it.title} ${it.credits.size}" }).joinToString(" · ")
@@ -268,12 +270,15 @@ object PersonLogic {
     /** 海报底部暗带那一行：「饰 柯布 · 2010」「导演 · 2010」（剧集写主创）；文件已删的补「片源已移除」 */
     fun focusDetail(credit: PersonCreditView): String {
         val role = if (credit.department == "director") {
-            if (credit.kind == "tv") "主创" else "导演"
+            if (credit.kind == "tv") TvStrings.detailCreator() else TvStrings.detailDirector()
         } else {
-            credit.character?.takeIf { it.isNotEmpty() }?.let { "饰 $it" }
+            credit.character?.takeIf { it.isNotEmpty() }?.let(TvStrings::detailCharacterAs)
         }
         val line = listOfNotNull(role, credit.year?.toString()).joinToString(" · ")
-        if (credit.libraryId == null) return if (line.isEmpty()) "片源已移除" else "$line · 片源已移除"
+        if (credit.libraryId == null) {
+            val removed = TvStrings.personSourceRemoved()
+            return if (line.isEmpty()) removed else "$line · $removed"
+        }
         return line.ifEmpty { credit.title }
     }
 }

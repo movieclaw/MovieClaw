@@ -53,6 +53,7 @@ import io.movieclaw.android.core.designsystem.TextFaint
 import io.movieclaw.android.core.designsystem.TextMuted
 import io.movieclaw.android.core.model.JobView
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 活动二级页（网页 `/activity?view=`）：进行中 / 已结束 / 最近播放 / 观看统计。
@@ -103,7 +104,7 @@ fun ActivityDetailScreen(
                     )
                     "plays" -> playsView(state, origin)
                     "stats" -> statsView(state, origin, vm)
-                    else -> item { EmptyNote("没有这个视角", "总览里有需要处理、正在播放、正在下载、进行中。") }
+                    else -> item { EmptyNote(MobileStrings.exploreActivityUnknownViewTitle(), MobileStrings.exploreActivityUnknownViewNote()) }
                 }
             }
         }
@@ -116,21 +117,21 @@ fun ActivityDetailScreen(
 }
 
 private fun pageTitle(view: String): String = when (view) {
-    "active" -> "进行中"
-    "history" -> "已结束"
-    "plays" -> "最近播放"
-    "stats" -> "观看统计"
-    else -> "活动"
+    "active" -> MobileStrings.exploreActivityNavActive()
+    "history" -> MobileStrings.exploreActivityNavHistory()
+    "plays" -> MobileStrings.exploreActivityNavPlays()
+    "stats" -> MobileStrings.exploreActivityNavStats()
+    else -> MobileStrings.exploreActivityNavTitle()
 }
 
 /* ---------------------------------------------------------------- 进行中 */
 
 private fun LazyListScope.activeView(activity: TaskActivity, vm: ActivityViewModel) {
     if (activity.activeTotal == 0) {
-        item { EmptyNote("当前没有进行中的任务", "新任务启动后会自动进入实时过程。") }
+        item { EmptyNote(MobileStrings.exploreActivityEmptyActiveTitle(), MobileStrings.exploreActivityEmptyActiveNote()) }
         return
     }
-    item { SectionLabel("现在 · ${activity.activeTotal}") }
+    item { SectionLabel(MobileStrings.exploreActivityNowCount(activity.activeTotal)) }
     items(activity.activeGroups, key = { "act-grp-${it.key}" }) { group ->
         ActiveDownloadRow(group, activity.ingestJobs) { }
     }
@@ -154,7 +155,7 @@ private fun LazyListScope.historyView(
 ) {
     val jobs = activity.historyJobs
     if (jobs.isEmpty()) {
-        item { EmptyNote("还没有历史记录", "完成、取消，以及被你忽略的后台作业都会保留在这里。") }
+        item { EmptyNote(MobileStrings.exploreActivityEmptyHistoryTitle(), MobileStrings.exploreActivityEmptyHistoryNote()) }
         return
     }
     groupHistoricalJobs(jobs).forEach { group ->
@@ -194,9 +195,9 @@ private fun HistoryDayHeader(label: String, count: Int, open: Boolean, onToggle:
     ) {
         Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextMuted)
         Spacer(Modifier.width(8.dp))
-        Text("$count 项", fontSize = 11.sp, color = TextFaint)
+        Text(MobileStrings.exploreActivityItemCount(count), fontSize = 11.sp, color = TextFaint)
         Spacer(Modifier.weight(1f))
-        Text(if (open) "收起" else "展开", fontSize = 11.sp, color = TextFaint)
+        Text(if (open) MobileStrings.exploreCommonCollapse() else MobileStrings.exploreCommonExpand(), fontSize = 11.sp, color = TextFaint)
     }
 }
 
@@ -248,8 +249,8 @@ private fun HistoryJobRow(
             }
         }
         val action: Pair<String, () -> Unit>? = when {
-            job.status == "failed" && job.isDismissed() -> "撤销忽略" to onUndismiss
-            job.status == "cancelled" && !job.isSystemCancelled() -> "重新执行" to onRetry
+            job.status == "failed" && job.isDismissed() -> MobileStrings.exploreActivityUndoDismiss() to onUndismiss
+            job.status == "cancelled" && !job.isSystemCancelled() -> MobileStrings.exploreActivityRunAgain() to onRetry
             else -> null
         }
         action?.let { (label, run) ->
@@ -273,10 +274,10 @@ private fun HistoryJobRow(
 
 private fun LazyListScope.playsView(state: ActivityViewModel.UiState, origin: String?) {
     if (state.history.isEmpty()) {
-        item { EmptyNote("还没有播放记录", "成员看过的每一场都会记在这里。") }
+        item { EmptyNote(MobileStrings.exploreActivityEmptyPlaysTitle(), MobileStrings.exploreActivityEmptyPlaysNote()) }
         return
     }
-    item { SectionLabel("最近播放 · ${state.history.size}") }
+    item { SectionLabel(MobileStrings.exploreActivityRecentPlaysCount(state.history.size)) }
     items(state.history, key = { "hist-${it.id}" }) { entry -> HistoryRow(entry, origin) }
 }
 
@@ -285,7 +286,7 @@ private fun LazyListScope.playsView(state: ActivityViewModel.UiState, origin: St
 private fun LazyListScope.statsView(state: ActivityViewModel.UiState, origin: String?, vm: ActivityViewModel) {
     val stats = state.watchStats
     if (stats == null) {
-        item { EmptyNote("看不到观看统计", "这个视图是管理员专属；非管理员账号看不到。") }
+        item { EmptyNote(MobileStrings.exploreActivityStatsUnavailableTitle(), MobileStrings.exploreActivityStatsUnavailableNote()) }
         return
     }
     item {
@@ -296,7 +297,7 @@ private fun LazyListScope.statsView(state: ActivityViewModel.UiState, origin: St
                 listOf(7, 30, 90).forEach { days ->
                     val selected = state.watchStatsDays == days
                     Text(
-                        "最近 $days 天",
+                        MobileStrings.exploreActivityLastDays(days),
                         fontSize = 12.5.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (selected) Color.White else TextMuted,
@@ -311,7 +312,7 @@ private fun LazyListScope.statsView(state: ActivityViewModel.UiState, origin: St
             Spacer(Modifier.height(8.dp))
             val drilled = stats.byMember.firstOrNull { it.memberId == state.watchStatsMemberId }?.memberName
             Text(
-                listOfNotNull("最近 ${state.watchStatsDays} 天", drilled ?: "全部成员").joinToString(" · "),
+                listOfNotNull(MobileStrings.exploreActivityLastDays(state.watchStatsDays), drilled ?: MobileStrings.exploreActivityAllMembers()).joinToString(" · "),
                 fontSize = 11.5.sp,
                 color = TextMuted,
             )

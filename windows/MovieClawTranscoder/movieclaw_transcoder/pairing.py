@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import __version__
+from .i18n import get_locale, t
 
 #: 到 NAS 的请求一律直连：系统环境里的 HTTP(S)_PROXY（科学上网的常驻代理最常见）会把内网流量
 #: 绕出去，实测把单连接吞吐压到 1.7 MB/s
@@ -46,7 +47,11 @@ def http_json(
 ) -> tuple[int, dict[str, Any] | None]:
     """发一个 JSON 请求，返回 (HTTP 状态码, 解析后的响应体)。非 2xx 也照常返回，不抛异常。"""
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    headers = {"Accept": "application/json", "User-Agent": f"MovieClawTranscoder/{__version__}"}
+    headers = {
+        "Accept": "application/json",
+        "Accept-Language": get_locale(),
+        "User-Agent": f"MovieClawTranscoder/{__version__}",
+    }
     if data is not None:
         headers["Content-Type"] = "application/json"
     if token:
@@ -69,13 +74,17 @@ def check_server(server: str) -> str | None:
     try:
         status, view = http_json("GET", f"{server}/api/v1/health", timeout=8.0)
     except (OSError, ValueError) as exc:
-        return f"连不上 {server}：{exc}"
+        return t("pairing.error.unreachable", server=server, error=exc)
     if status != 200 or not view:
-        return f"{server} 没有按预期应答（HTTP {status}），地址对吗？"
+        return t("pairing.error.unexpected_response", server=server, status=status)
     # /health 直接返回 HealthResponse，不套 {"data": …} 信封
     service = str(view.get("service") or "")
     if "movieclaw" not in service.lower():
-        return f"{server} 看起来不是 MovieClaw（service={service or '未知'}）"
+        return t(
+            "pairing.error.not_movieclaw",
+            server=server,
+            service=service or t("common.unknown"),
+        )
     return None
 
 
@@ -93,7 +102,13 @@ def request_pairing(server: str, name: str, installation_id: str) -> PairingRequ
     )
     data = (view or {}).get("data")
     if status != 200 or not isinstance(data, dict):
-        raise PairingError(f"发起配对失败（HTTP {status}）：{(view or {}).get('message', '')}")
+        raise PairingError(
+            t(
+                "pairing.error.request_failed",
+                status=status,
+                message=(view or {}).get("message", ""),
+            )
+        )
     return PairingRequest(
         user_code=str(data["user_code"]),
         device_code=str(data["device_code"]),
@@ -126,10 +141,12 @@ def wait_for_approval(
         if status == 429:
             interval = min(interval * 2, 30.0)
             continue
-        raise PairingError(str((view or {}).get("message") or f"配对失败（HTTP {status}）"))
+        raise PairingError(
+            str((view or {}).get("message") or t("pairing.error.failed_http", status=status))
+        )
     if cancelled():
-        raise PairingError("已取消配对")
-    raise PairingError("配对码已过期（5 分钟内没有批准），请重新运行")
+        raise PairingError(t("pairing.error.cancelled"))
+    raise PairingError(t("pairing.error.expired"))
 
 
 def revoke_credential(server: str, token: str) -> bool:

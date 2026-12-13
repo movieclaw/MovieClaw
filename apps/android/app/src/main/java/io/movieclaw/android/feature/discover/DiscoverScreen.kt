@@ -115,6 +115,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import io.movieclaw.android.core.designsystem.LocalPosterReveal
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 data class DiscoverRow(val section: DiscoverySection, val titles: List<DiscoveredTitle>)
 
@@ -223,7 +224,7 @@ class DiscoverViewModel @Inject constructor(
             if (!skipDebounce) kotlinx.coroutines.delay(300)
             val s = _ui.value
             val origin = origin ?: run {
-                _ui.update { it.copy(filteredLoading = false, filteredError = "尚未连接服务器") }
+                _ui.update { it.copy(filteredLoading = false, filteredError = MobileStrings.exploreDiscoverNotConnected()) }
                 return@launch
             }
             val seq = ++filteredSeq
@@ -315,7 +316,7 @@ class DiscoverViewModel @Inject constructor(
         viewModelScope.launch {
             val origin = origin
             if (origin == null) {
-                _ui.update { it.copy(loading = false, error = "尚未连接服务器") }
+                _ui.update { it.copy(loading = false, error = MobileStrings.exploreDiscoverNotConnected()) }
                 return@launch
             }
             _ui.update { it.copy(loading = true, error = null) }
@@ -550,7 +551,7 @@ fun DiscoverScreen(
                     radius = 18.dp,
                 )
                 Spacer(Modifier.height(20.dp))
-                PosterRowSkeleton("正在加载")
+                PosterRowSkeleton(MobileStrings.exploreDiscoverLoading())
                 Spacer(Modifier.height(20.dp))
                 PosterRowSkeleton(" ")
             }
@@ -568,7 +569,7 @@ fun DiscoverScreen(
                     SectionHeader(
                         title = row.section.title,
                         // iOS：行右侧是「查看完整榜单」（subheadline/600、textMuted），不是「全部」
-                        actionText = if (row.section.supportsFullListing) "查看完整榜单" else null,
+                        actionText = if (row.section.supportsFullListing) MobileStrings.exploreDiscoverViewFullList() else null,
                         onAction = if (row.section.supportsFullListing) {
                             { onOpenCollection(row.section.collectionRef, row.section.title) }
                         } else {
@@ -603,11 +604,11 @@ fun DiscoverScreen(
                                     // 未订阅 = 强调色 +「订阅影片/订阅剧集」（**在库但未订阅照样给订阅键**，
                                     // 卡片右上另有「在库」徽标）。两种状态的点击都打开订阅弹层。
                                     actionLabel = if (subscribed) {
-                                        "已订阅"
+                                        MobileStrings.exploreDiscoverSubscribed()
                                     } else if (state.mediaType == "tv") {
-                                        "订阅剧集"
+                                        MobileStrings.exploreDiscoverSubscribeSeries()
                                     } else {
-                                        "订阅影片"
+                                        MobileStrings.exploreDiscoverSubscribeMovie()
                                     },
                                     actionIcon = if (subscribed) Icons.Rounded.Check else Icons.Rounded.Add,
                                     actionNeutral = subscribed,
@@ -634,7 +635,7 @@ fun DiscoverScreen(
 
                 if (state.libraries.isNotEmpty()) {
                     Spacer(Modifier.height(20.dp))
-                    SectionHeader("我的资料库")
+                    SectionHeader(MobileStrings.exploreDiscoverMyLibraries())
                     Spacer(Modifier.height(11.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -649,10 +650,10 @@ fun DiscoverScreen(
                 if (state.rows.isEmpty()) {
                     Spacer(Modifier.height(20.dp))
                     GlassCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                        Text("发现页暂无板块", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(MobileStrings.exploreDiscoverEmptySectionsTitle(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "服务端未配置发现页板块(或未配置 TMDB)。可在服务器网页端「设置 → 发现页」检查。",
+                            MobileStrings.exploreDiscoverEmptySectionsHint(),
                             fontSize = 11.5.sp,
                             color = TextMuted,
                             lineHeight = 18.sp,
@@ -667,8 +668,8 @@ fun DiscoverScreen(
     // 顶栏：大标题 30/700 + 数据源小字(可弹) + 右侧「全部」胶囊(可弹)与搜索圆钮。
     McTopBar(
         variant = McTopBarVariant.Discover,
-        title = if (state.mediaType == "tv") "剧集" else "电影",
-        sourceLabel = if (state.source.equals("douban", ignoreCase = true)) "豆瓣" else "TMDB",
+        title = if (state.mediaType == "tv") MobileStrings.exploreDiscoverTitleTv() else MobileStrings.exploreDiscoverTitleMovie(),
+        sourceLabel = if (state.source.equals("douban", ignoreCase = true)) MobileStrings.exploreDiscoverSourceDouban() else "TMDB",
         onSourceClick = { showFilterMenu = false; chipDim = null; showSourceMenu = !showSourceMenu },
         // 宽屏外壳 hero 自带整窗顶部压暗，内容区雾层会从内容左缘开始，形成顶部竖线。
         mistStrength = if (io.movieclaw.android.core.designsystem.LocalCardMetrics.current.isWide) 0f else 0.5f,
@@ -707,7 +708,7 @@ fun DiscoverScreen(
         ) {
             McNavButton(
                 Icons.Rounded.Search,
-                contentDescription = "搜索",
+                contentDescription = MobileStrings.exploreCommonSearch(),
                 onClick = onOpenSearch,
             )
         }
@@ -792,15 +793,13 @@ fun DiscoverScreen(
 /**
  * DiscoveredTitle → 轮播一屏。
  *
- * [sub] 是这部作品的**真实订阅**（来自全站订阅索引）。以前这里用 `libraryStatus != null`
- * 判断，等于把"已入库"当成"已订阅"——库里已有的片哪怕从没订阅过也显示「已订阅 ·
- * 追踪中」（用户报的正是这个）。入库看 library_status，订阅只能看订阅本身。
+ * [sub] 是这部作品的**真实订阅**（来自全站订阅索引）。入库看 library_status，订阅只能看订阅本身。
  */
 private fun DiscoveredTitle.toHeroSlide(origin: String?, sub: SubscriptionView?) = HeroSlide(
     id = titleRef,
     backdropUrl = backdropUrl ?: posterUrl,
     origin = origin,
-    label = "今日精选 · " + if (mediaType == "tv") "剧集" else "电影",
+    label = if (mediaType == "tv") MobileStrings.exploreDiscoverFeaturedSeries() else MobileStrings.exploreDiscoverFeaturedMovie(),
     title = title,
     originalTitle = originalTitle.takeIf { it.isNotBlank() && it != title },
     rating = providerRating.takeIf { it > 0f },
@@ -810,11 +809,11 @@ private fun DiscoveredTitle.toHeroSlide(origin: String?, sub: SubscriptionView?)
     // 用户指定：电影「订阅影片」、剧集「订阅剧集」（iOS 本身统一叫「订阅影片」，此处按用户要求切换）；
     // 已订阅时显示真实状态（追踪中 / 已暂停 / 已收齐），与详情页说的是同一套词
     actionLabel = if (sub != null) {
-        "已订阅 · ${sub.statusLabel()}"
+        MobileStrings.exploreDiscoverSubscribedStatus(sub.statusLabel())
     } else if (mediaType == "tv") {
-        "订阅剧集"
+        MobileStrings.exploreDiscoverSubscribeSeries()
     } else {
-        "订阅影片"
+        MobileStrings.exploreDiscoverSubscribeMovie()
     },
     subscribed = sub != null,
 )
@@ -872,7 +871,7 @@ private fun MediaTypeSwitcher(current: String, onSelect: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        listOf("movie" to "电影", "tv" to "剧集").forEach { (id, label) ->
+        listOf("movie" to MobileStrings.exploreDiscoverTitleMovie(), "tv" to MobileStrings.exploreDiscoverTitleTv()).forEach { (id, label) ->
             Text(
                 label,
                 fontSize = 13.sp,
@@ -892,8 +891,8 @@ internal fun upNextSubtitle(item: UpNextItem): String {
     val remaining = ((item.durationMs - item.positionMs).coerceAtLeast(0)) / 60000
     return when {
         item.kind == "tv" && item.seasonNumber > 0 ->
-            "S%02dE%02d · 还剩 %d 分钟".format(item.seasonNumber, item.episodeNumber, remaining)
-        else -> "还剩 $remaining 分钟"
+            MobileStrings.exploreDiscoverUpNextEpisodeRemaining("S%02dE%02d".format(item.seasonNumber, item.episodeNumber), remaining)
+        else -> MobileStrings.exploreDiscoverUpNextRemaining(remaining)
     }
 }
 
@@ -912,7 +911,7 @@ private fun SearchBarHint(onClick: () -> Unit) {
     ) {
         Icon(Icons.Rounded.Search, contentDescription = null, tint = TextFaint, modifier = Modifier.size(17.dp))
         Spacer(Modifier.width(9.dp))
-        Text("搜索标题、种子、媒体库…", fontSize = 13.5.sp, color = TextFaint)
+        Text(MobileStrings.exploreDiscoverSearchHint(), fontSize = 13.5.sp, color = TextFaint)
     }
 }
 
@@ -931,18 +930,18 @@ private fun LibraryMiniCard(library: LibraryView, onClick: () -> Unit) {
         Text(kindLabel(library.kind), fontSize = 11.sp, color = TextFaint)
         if (!library.viewerAccess) {
             Spacer(Modifier.height(6.dp))
-            Text("仅管理权限", fontSize = 10.sp, color = Warning)
+            Text(MobileStrings.exploreDiscoverAdminOnlyAccess(), fontSize = 10.sp, color = Warning)
         }
     }
 }
 
 internal fun kindLabel(kind: String): String = when (kind) {
-    "movie" -> "电影库"
-    "tv" -> "剧集库"
-    else -> "其他"
+    "movie" -> MobileStrings.exploreDiscoverLibraryMovie()
+    "tv" -> MobileStrings.exploreDiscoverLibraryTv()
+    else -> MobileStrings.exploreCommonOther()
 }
 
-/** 海报卡元信息行:"2024 · 2 小时 8 分"(iOS 同款格式) */
+/** 海报卡元信息行（iOS 同款格式） */
 internal fun posterMeta(item: DiscoveredTitle): String = listOfNotNull(
     item.releaseYear?.toString(),
     item.extentLabel.takeIf { it.isNotEmpty() },

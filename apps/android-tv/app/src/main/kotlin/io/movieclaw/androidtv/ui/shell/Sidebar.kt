@@ -31,6 +31,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.LocalSession
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.theme.McColors
 import io.movieclaw.androidtv.ui.theme.McType
@@ -40,11 +41,11 @@ private data class TabItem(val tab: MainTab, val title: String, val icon: ImageV
 
 @Composable
 private fun tabItems(): List<TabItem> {
-    val nickname = LocalSession.current.session.nickname.ifEmpty { "账号" }
+    val nickname = LocalSession.current.session.nickname.ifEmpty { TvStrings.sidebarAccountFallback() }
     return listOf(
         TabItem(MainTab.Account, nickname, McIcons.Account),
-        TabItem(MainTab.Search, "搜索", McIcons.Search),
-        TabItem(MainTab.Home, "首页", McIcons.Home),
+        TabItem(MainTab.Search, TvStrings.sidebarSearch(), McIcons.Search),
+        TabItem(MainTab.Home, TvStrings.sidebarHome(), McIcons.Home),
     )
 }
 

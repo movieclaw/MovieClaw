@@ -28,6 +28,15 @@ from movieclaw_transcoder.config import (
     load_config,
     normalize_server,
 )
+from movieclaw_transcoder.i18n import (
+    get_locale,
+    localize_wire_reason,
+    normalize_language_preference,
+    t,
+)
+from movieclaw_transcoder.i18n import (
+    set_language as set_active_language,
+)
 from movieclaw_transcoder.pairing import (
     PairingError,
     check_server,
@@ -36,14 +45,27 @@ from movieclaw_transcoder.pairing import (
     wait_for_approval,
 )
 from movieclaw_transcoder.probe import Capabilities, FfmpegProblem, probe
+from movieclaw_transcoder.websocket import rejection_kind
 
 from . import autostart, ffmpeg_install
 
-#: 凭证失效 / 开关没开时的行动提示（与 CLI 的措辞一致）
-_REJECTION_HINTS = {
-    "auth": "这台电脑的授权已失效，请用托盘菜单「重新配对」",
-    "remote_disabled": "请在 NAS 网页「应用 → 远程转码」里打开开关",
-}
+
+def _format_offline_status(raw_reason: str, rejection: str, *, locale: str) -> tuple[str, str]:
+    """把离线原因与服务端 1008 拒绝分类翻译成当前界面语言，避免固定中文协议文案泄漏到非中文界面。"""
+    kind = rejection
+    if (not kind or kind == "other") and raw_reason:
+        detected = rejection_kind(raw_reason)
+        if detected in ("auth", "remote_disabled"):
+            kind = detected
+    if kind == "auth":
+        return t("protocol.rejection.auth", locale=locale), t("app.model.hint.auth", locale=locale)
+    if kind == "remote_disabled":
+        return (
+            t("protocol.rejection.remote_disabled", locale=locale),
+            t("app.model.hint.remote_disabled", locale=locale),
+        )
+    reason = localize_wire_reason(raw_reason, rejection=kind or None, locale=locale)
+    return reason, ""
 
 
 @dataclass(frozen=True)
@@ -68,6 +90,8 @@ class Snapshot:
     ffmpeg_error: str = ""
     gpu: str = ""
     autostart: bool = False
+    language: str = "auto"
+    locale: str = "zh-Hans"
 
 
 class AppModel:
@@ -94,9 +118,10 @@ class AppModel:
         self._pairing_code = ""
         self._pairing_deadline = 0.0
         self._pairing_error = ""
+        self._pairing_error_key = ""
         self._connection = "offline"
-        self._connection_reason = ""
-        self._connection_hint = ""
+        self._raw_connection_reason = ""
+        self._connection_rejection = ""
         self._max_jobs = 0
         self._active_jobs = 0
         self._job_name = ""
@@ -119,15 +144,27 @@ class AppModel:
 
     def snapshot(self) -> Snapshot:
         with self._lock:
+            locale = get_locale()
+            if self._connection == "offline":
+                connection_reason, connection_hint = _format_offline_status(
+                    self._raw_connection_reason, self._connection_rejection, locale=locale
+                )
+            else:
+                connection_reason, connection_hint = "", ""
+            pairing_error = (
+                t(self._pairing_error_key, locale=locale)
+                if self._pairing_error_key
+                else self._pairing_error
+            )
             return Snapshot(
                 phase=self._phase,
                 server=self._config.server,
                 pairing_code=self._pairing_code,
                 pairing_deadline=self._pairing_deadline,
-                pairing_error=self._pairing_error,
+                pairing_error=pairing_error,
                 connection=self._connection,
-                connection_reason=self._connection_reason,
-                connection_hint=self._connection_hint,
+                connection_reason=connection_reason,
+                connection_hint=connection_hint,
                 max_jobs=self._max_jobs,
                 active_jobs=self._active_jobs,
                 job_name=self._job_name,
@@ -138,6 +175,8 @@ class AppModel:
                 ffmpeg_error=self._ffmpeg_error,
                 gpu=self._gpu,
                 autostart=autostart.enabled(),
+                language=self._config.language,
+                locale=locale,
             )
 
     # -- 启动与关停 -----------------------------------------------------------
@@ -149,6 +188,7 @@ class AppModel:
         用户双击打开就是等批准，不必再手点一次「连接并配对」。
         """
         self._config = load_config()
+        set_active_language(self._config.language)
         if not self._config.worker_id:
             self._config.worker_id = default_worker_id()
             self._config.save()
@@ -181,11 +221,13 @@ class AppModel:
         server = normalize_server(server_text)
         if not server:
             with self._lock:
-                self._pairing_error = "请填 NAS 地址（如 http://192.168.1.5:3000）"
+                self._pairing_error_key = "app.model.empty_server_error"
+                self._pairing_error = ""
             return
         self._pairing_cancel = threading.Event()
         with self._lock:
             self._cancelled_pairing = False
+            self._pairing_error_key = ""
             self._pairing_error = ""
         self._pairing_thread = threading.Thread(
             target=self._pair_run, args=(server,), name="pairing", daemon=True
@@ -235,7 +277,7 @@ class AppModel:
 
     def set_autostart(self, value: bool) -> None:
         if value and not autostart.enable(self._autostart_command):
-            self._log("开机自启没写进去：这台电脑的组策略或权限不允许（不影响转码）")
+            self._log("开机自启没写进去：这台电脑的组策略或权限不允许（不影响转码）")  # i18n-ignore
         elif not value:
             autostart.disable()
 
@@ -244,13 +286,21 @@ class AppModel:
         self.set_autostart(value)
         return value
 
+    def set_language(self, language: str) -> str:
+        """切换界面语言偏好（``auto | zh-Hans | en | de | es``）并写入配置。"""
+        pref = normalize_language_preference(language)
+        with self._lock:
+            self._config.language = pref
+            self._config.save()
+            return set_active_language(pref)
+
     def open_logs(self) -> None:
         """打开数据目录（日志、配置都在里面）。"""
         if sys.platform == "win32":
             with contextlib.suppress(OSError):
                 os.startfile(app_dir())  # noqa: S606 - 固定打开本应用自己的目录
         else:
-            self._log(f"数据目录：{app_dir()}")
+            self._log(f"数据目录：{app_dir()}")  # i18n-ignore
 
     # -- 配对线程 --------------------------------------------------------------
 
@@ -274,8 +324,10 @@ class AppModel:
             self._pairing_code = request.user_code
             self._pairing_deadline = time.time() + request.expires_in
             self._config.server = server
-        self._log(f"请在浏览器里核对配对码后批准：{request.verification_uri_complete}")
-        self._log(f"配对码：{request.user_code}（{int(request.expires_in // 60)} 分钟内有效）")
+        uri = request.verification_uri_complete
+        minutes = int(request.expires_in // 60)
+        self._log(f"请在浏览器里核对配对码后批准：{uri}")  # i18n-ignore
+        self._log(f"配对码：{request.user_code}（{minutes} 分钟内有效）")  # i18n-ignore
         if not self.headless:
             with contextlib.suppress(Exception):
                 self._browser_open(request.verification_uri_complete)
@@ -287,7 +339,7 @@ class AppModel:
             return
         self._config.token = token
         self._config.save()
-        self._log(f"配对成功，凭证已保存到 {app_dir() / 'config.json'}")
+        self._log(f"配对成功，凭证已保存到 {app_dir() / 'config.json'}")  # i18n-ignore
         with self._lock:
             self._phase = "ready"
             self._pairing_code = ""
@@ -297,9 +349,11 @@ class AppModel:
         token = self._config.token
         if token and self._config.server:
             if revoke_credential(self._config.server, token):
-                self._log("已在 NAS 上注销这台电脑的凭证")
+                self._log("已在 NAS 上注销这台电脑的凭证")  # i18n-ignore
             else:
-                self._log("NAS 连不上，只清本机令牌；可在网页「设置 → 设备」里手动注销")
+                self._log(
+                    "NAS 连不上，只清本机令牌；可在网页「设置 → 设备」里手动注销"  # i18n-ignore
+                )
         self._config.token = ""
         self._config.save()
         self._back_to_onboarding("")
@@ -309,6 +363,7 @@ class AppModel:
             self._phase = "onboarding"
             self._pairing_code = ""
             self._pairing_deadline = 0.0
+            self._pairing_error_key = ""
             self._pairing_error = error
             self._connection = "offline"
 
@@ -347,7 +402,7 @@ class AppModel:
         try:
             release = ffmpeg_install.latest_release()
         except (ffmpeg_install.FfmpegInstallError, OSError) as exc:
-            self._ffmpeg_failed(f"连不上 Jellyfin 官方发布页：{exc}")
+            self._ffmpeg_failed(t("app.model.release_unreachable", error=exc))
             return False
         with self._lock:
             self._ffmpeg_state = "downloading"
@@ -389,9 +444,10 @@ class AppModel:
             self._ffmpeg_path = self._config.ffmpeg
             self._ffmpeg_error = ""
             self._gpu = str(capabilities.hardware.get("chip") or "")
-        gpu = self._gpu or "未知"
-        encoders = "、".join(capabilities.encoders)
-        self._log(f"ffmpeg {capabilities.ffmpeg_version}｜编码器 {encoders}｜显卡 {gpu}")
+        gpu = self._gpu or "未知"  # i18n-ignore
+        encoders = "、".join(capabilities.encoders)  # i18n-ignore
+        ver = capabilities.ffmpeg_version
+        self._log(f"ffmpeg {ver}｜编码器 {encoders}｜显卡 {gpu}")  # i18n-ignore
         self._start_client()
 
     def _ffmpeg_failed(self, message: str) -> None:
@@ -399,7 +455,7 @@ class AppModel:
             self._ffmpeg_state = "error"
             self._ffmpeg_progress = 0.0
             self._ffmpeg_error = message
-        self._log(f"ffmpeg 不可用：{message}")
+        self._log(f"ffmpeg 不可用：{message}")  # i18n-ignore
 
     # -- 转码内核线程 -----------------------------------------------------------
 
@@ -447,19 +503,19 @@ class AppModel:
         with self._lock:
             if kind == "connecting":
                 self._connection = "connecting"
-                self._connection_reason = ""
-                self._connection_hint = ""
+                self._raw_connection_reason = ""
+                self._connection_rejection = ""
                 self._active_jobs = 0
                 self._job_name = ""
             elif kind == "online":
                 self._connection = "online"
-                self._connection_reason = ""
-                self._connection_hint = ""
+                self._raw_connection_reason = ""
+                self._connection_rejection = ""
                 self._max_jobs = int(fields.get("max_jobs") or 0)
             elif kind == "offline":
                 self._connection = "offline"
-                self._connection_reason = str(fields.get("reason") or "")
-                self._connection_hint = _REJECTION_HINTS.get(str(fields.get("rejection") or ""), "")
+                self._raw_connection_reason = str(fields.get("reason") or "")
+                self._connection_rejection = str(fields.get("rejection") or "")
                 self._active_jobs = 0
                 self._job_name = ""
             elif kind == "job_started":

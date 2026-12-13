@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MovieClaw — 连接服务器</title>
+<title data-i18n="connect.pageTitle">MovieClaw — Connect to server</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
@@ -21,14 +21,33 @@
     border-radius: 12px;
     padding: 40px;
     width: 420px;
+    max-width: calc(100vw - 32px);
     box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  }
+  .card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
   }
   .logo {
     font-size: 28px;
     font-weight: 700;
-    margin-bottom: 8px;
     color: #4fc3f7;
   }
+  .lang-select {
+    padding: 5px 10px;
+    border: 1px solid #2a3f52;
+    border-radius: 6px;
+    background: #0f1923;
+    color: #c8d3de;
+    font-size: 12px;
+    outline: none;
+    cursor: pointer;
+    max-width: 150px;
+  }
+  .lang-select:focus { border-color: #4fc3f7; }
   .subtitle {
     font-size: 14px;
     color: #7a8fa3;
@@ -76,6 +95,10 @@
     margin-top: 10px;
   }
   .btn-secondary:hover:not(:disabled) { border-color: #4fc3f7; color: #4fc3f7; }
+  .discovered-list {
+    margin-top: 12px;
+    display: none;
+  }
   .status {
     margin-top: 16px;
     padding: 10px;
@@ -90,20 +113,28 @@
 </head>
 <body>
 <div class="card">
-  <div class="logo">MovieClaw</div>
-  <div class="subtitle">连接到您的媒体服务器</div>
+  <div class="card-top">
+    <div class="logo">MovieClaw</div>
+    <select id="connect-lang" class="lang-select" data-i18n-aria-label="connect.languageAria" aria-label="Interface language"></select>
+  </div>
+  <div class="subtitle" data-i18n="connect.subtitle">Connect to your media server</div>
 
-  <label for="server-url">服务器地址</label>
+  <label for="server-url" data-i18n="connect.serverUrlLabel">Server address</label>
   <input id="server-url" type="text" placeholder="http://192.168.1.100:3000" autocomplete="off">
 
-  <button class="btn btn-primary" id="btn-connect">连接</button>
-  <button class="btn btn-secondary" id="btn-probe">测试连接</button>
-  <button class="btn btn-secondary" id="btn-discover">局域网发现</button>
+  <button class="btn btn-primary" id="btn-connect" data-i18n="connect.connectBtn">Connect</button>
+  <button class="btn btn-secondary" id="btn-probe" data-i18n="connect.probeBtn">Test connection</button>
+  <button class="btn btn-secondary" id="btn-discover" data-i18n="connect.discoverBtn">Discover on LAN</button>
 
-  <div id="discovered-list" style="margin-top:12px;display:none"></div>
+  <div id="discovered-list" class="discovered-list"></div>
   <div class="status" id="status"></div>
 </div>
 
+<script src="locales/zh-Hans.js"></script>
+<script src="locales/en.js"></script>
+<script src="locales/de.js"></script>
+<script src="locales/es.js"></script>
+<script src="i18n.js"></script>
 <script src="connect.js"></script>
 </body>
 </html>

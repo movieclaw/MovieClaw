@@ -48,7 +48,7 @@ struct WorkerConfiguration: Sendable {
         let nasURL = try normalizedNASURL(nasText)
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else {
-            throw ConfigurationError.message("这台 Mac 还没有配对，请在设置里完成配对")
+            throw ConfigurationError.message(I18n.tr(.configUnpairedError))
         }
         return WorkerConfiguration(
             nasURL: nasURL,
@@ -62,7 +62,7 @@ struct WorkerConfiguration: Sendable {
     static func load(arguments: [String]) throws -> WorkerConfiguration {
         let values = try ArgumentParser(arguments: Array(arguments.dropFirst())).parse()
         guard let nasText = values["nas-url"] else {
-            throw ConfigurationError.message("缺少 --nas-url")
+            throw ConfigurationError.message(I18n.tr(.configMissingNASURL))
         }
         let token = values["token"] ?? ""
         let defaultID = Host.current().localizedName ?? "mac-worker"
@@ -113,25 +113,13 @@ struct WorkerConfiguration: Sendable {
     }
 
     static func printUsage() {
-        print("""
-        MovieClawTranscoder
-
-        菜单栏 App：直接打开 MovieClawTranscoder.app，在设置里填 movieclaw 地址，
-        按提示到网页「设置 → 设备」批准配对即可，不需要手工填任何令牌。
-
-        无界面模式（无人值守部署；令牌请在网页「设置 → 设备」创建）：
-          movieclaw-transcoder --headless --nas-url https://nas.example.com --token <token>
-                               [--ffmpeg /opt/homebrew/bin/jellyfin-ffmpeg]
-                               [--worker-id macmini-m1] [--max-jobs 1]
-
-        Headless 模式只接受上述命令行参数，不读取环境变量。
-        """)
+        print(I18n.tr(.cliUsage))
     }
 
     static func validatedWorkerID(_ workerID: String) throws -> String {
         let trimmed = workerID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.range(of: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$", options: .regularExpression) != nil else {
-            throw ConfigurationError.message("Worker 名称只能包含字母、数字、下划线、点、冒号和短横线")
+            throw ConfigurationError.message(I18n.tr(.configInvalidWorkerID))
         }
         return trimmed
     }
@@ -139,7 +127,7 @@ struct WorkerConfiguration: Sendable {
     static func validatedFFmpegPath(_ ffmpegPath: String) throws -> String {
         let path = ffmpegPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else {
-            throw ConfigurationError.message("Jellyfin-ffmpeg 路径不能为空")
+            throw ConfigurationError.message(I18n.tr(.configEmptyFFmpegPath))
         }
         return path
     }
@@ -154,7 +142,7 @@ struct WorkerConfiguration: Sendable {
               ["http", "https"].contains(scheme),
               url.host != nil
         else {
-            throw ConfigurationError.message("NAS 地址必须是带主机名的 HTTP 或 HTTPS 地址")
+            throw ConfigurationError.message(I18n.tr(.configInvalidNASURL))
         }
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.user == nil,
@@ -162,7 +150,7 @@ struct WorkerConfiguration: Sendable {
               components.query == nil,
               components.fragment == nil
         else {
-            throw ConfigurationError.message("NAS 地址不能包含用户名、密码、查询参数或片段")
+            throw ConfigurationError.message(I18n.tr(.configNASURLForbiddenComponents))
         }
         var normalized = components
         normalized.scheme = scheme
@@ -192,16 +180,16 @@ enum WorkerConnectionState: String, Sendable, Codable {
 
     var displayName: String {
         switch self {
-        case .unconfigured: return "未配置"
-        case .starting: return "启动中"
-        case .connecting: return "连接中"
-        case .ready: return "已连接"
-        case .busy: return "转码中"
-        case .paused: return "已暂停"
-        case .draining: return "排空中"
-        case .reconnecting: return "等待重连"
-        case .stopped: return "已停止"
-        case .error: return "错误"
+        case .unconfigured: return I18n.tr(.modelStateUnconfigured)
+        case .starting: return I18n.tr(.modelStateStarting)
+        case .connecting: return I18n.tr(.modelStateConnecting)
+        case .ready: return I18n.tr(.modelStateReady)
+        case .busy: return I18n.tr(.modelStateBusy)
+        case .paused: return I18n.tr(.modelStatePaused)
+        case .draining: return I18n.tr(.modelStateDraining)
+        case .reconnecting: return I18n.tr(.modelStateReconnecting)
+        case .stopped: return I18n.tr(.modelStateStopped)
+        case .error: return I18n.tr(.modelStateError)
         }
     }
 }
@@ -221,13 +209,13 @@ enum FFmpegMenuState: Sendable, Equatable {
     var title: String {
         switch self {
         case .download:
-            return "下载 Jellyfin-ffmpeg"
+            return I18n.tr(.ffmpegMenuDownload)
         case .update:
-            return "更新 Jellyfin-ffmpeg"
+            return I18n.tr(.ffmpegMenuUpdate)
         case .processing:
-            return "正在处理 Jellyfin-ffmpeg…"
+            return I18n.tr(.ffmpegMenuProcessing)
         case let .retry(hasManagedVersion):
-            return hasManagedVersion ? "重试更新 Jellyfin-ffmpeg" : "重试下载 Jellyfin-ffmpeg"
+            return I18n.tr(hasManagedVersion ? .ffmpegMenuRetryUpdate : .ffmpegMenuRetryDownload)
         }
     }
 
@@ -393,7 +381,7 @@ private struct ArgumentParser {
         while index < arguments.count {
             let argument = arguments[index]
             guard argument.hasPrefix("--") else {
-                throw ConfigurationError.message("不认识的参数：\(argument)")
+                throw ConfigurationError.message(I18n.cliUnknownArgument(argument))
             }
             let key = String(argument.dropFirst(2))
             if key == "help" {
@@ -406,7 +394,7 @@ private struct ArgumentParser {
                 continue
             }
             guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--") else {
-                throw ConfigurationError.message("参数 --\(key) 缺少值")
+                throw ConfigurationError.message(I18n.cliMissingArgumentValue(key))
             }
             result[key] = arguments[index + 1]
             index += 2

@@ -1,0 +1,10 @@
+{
+  "metadata": {
+    "description": "Panel de MovieClaw — tu espacio de seguimiento multimedia.",
+    "manifestDescription": "Tu espacio de seguimiento multimedia"
+  },
+  "newSession": {
+    "configureModel": "Conecta un modelo de IA para iniciar una conversación",
+    "createFailed": "No se pudo crear la sesión: {reason}"
+  }
+}

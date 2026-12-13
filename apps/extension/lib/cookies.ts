@@ -8,7 +8,7 @@
  * cookie store 里，不带 storeId 只能读到默认 store（可能是空的或另一个账号的）。
  */
 
-import { cookieQuery } from './sync-logic';
+import { cookieQuery } from './sync-logic.ts';
 
 /** 读取指定 URL（及 cookie store）下的全部 Cookie，拼成 "name=value; name2=value2" 格式；无则返回空串。 */
 export async function readCookieHeader(url: string, storeId?: string): Promise<{ header: string; count: number }> {

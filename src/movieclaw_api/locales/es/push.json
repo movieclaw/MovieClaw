@@ -1,0 +1,55 @@
+{
+  "relay": {
+    "scheme": "La dirección del relay debe empezar por http:// o https://",
+    "query": "La dirección del relay no debe contener parámetros (?) ni fragmentos (#)",
+    "invalidInfo": "No es un relay de push de MovieClaw (/v1/info tiene un formato no válido)",
+    "network": "Relay: {reason}",
+    "response": "El relay devolvió {reason}",
+    "notJson": "La respuesta del relay no es JSON",
+    "mismatch": "La respuesta del relay no coincide con la solicitud",
+    "unauthorized": "El relay rechazó las credenciales: {reason}",
+    "forbidden": "El relay rechazó el envío push: {reason}",
+    "unavailable": "El relay no está disponible temporalmente: {reason}",
+    "rejected": "El relay rechazó la solicitud: {reason}",
+    "noAddresses": "No hay direcciones de relay disponibles",
+    "protocol": "El protocolo del relay es la versión {version}; esta versión solo admite {supported}",
+    "issuerAdd": "Este relay requiere un token de emisor y aún no se puede añadir aquí",
+    "issuerUse": "Este relay requiere un token de emisor y aún no se puede usar aquí",
+    "neverConnected": "Aún no se ha conectado con este relay",
+    "missingToken": "Falta el token del relay"
+  },
+  "channels": {
+    "official": "Push oficial de MovieClaw",
+    "disabled": "Desactivado",
+    "disconnected": "No conectado a MovieClaw Cloud",
+    "connecting": "Conectando con MovieClaw Cloud",
+    "noEndpoints": "MovieClaw Cloud no proporcionó ninguna dirección de relay de push",
+    "noScope": "MovieClaw Cloud no ha concedido permiso de push",
+    "expired": "El token ha caducado: no se puede conectar con MovieClaw Cloud y el push oficial está en pausa",
+    "quotaExhausted": "Se ha agotado el cupo de push de hoy",
+    "lastFailure": "El último envío push falló: {reason}",
+    "unreachable": "MovieClaw Cloud no está accesible temporalmente",
+    "ok": "Funcionando",
+    "topicNotAllowed": "El relay no es compatible con esta app"
+  },
+  "warnings": {
+    "publicHttp": "Esta dirección HTTP está fuera de la red local. Los tokens viajan sin cifrar por internet público; coloca HTTPS delante del relay",
+    "publicNoAuth": "Este relay público no requiere token. Cualquiera que conozca su dirección puede enviar notificaciones push a tu app",
+    "noDevices": "Ningún dispositivo registrado usa actualmente este relay. Apps compatibles: {apps}",
+    "undeclared": "(no declarado)"
+  },
+  "outcome": {
+    "noChannel": "Ningún canal disponible es compatible con esta app",
+    "queued": "El canal no está disponible temporalmente. Se reintentará automáticamente",
+    "failed": "El canal siguió sin estar disponible tras los reintentos. No se envió la notificación",
+    "deviceQuota": "Este dispositivo ha alcanzado el límite de push de hoy",
+    "delivered": "Entregado al servicio de notificaciones push de Apple (APNs)",
+    "streamSent": "Enviado a través de la conexión en tiempo real",
+    "streamQueued": "El teléfono no está conectado ahora. Se entregará en cuanto vuelva a conectarse",
+    "imSent": "Enviado a {count, plural, one {# cuenta de mensajería} other {# cuentas de mensajería}} para su entrega",
+    "imMissing": "La cuenta de mensajería no tiene destino de push. Prueba a vincularla de nuevo"
+  },
+  "status": {
+    "episodes": "E{first} · {count, plural, one {# episodio} other {# episodios}}"
+  }
+}

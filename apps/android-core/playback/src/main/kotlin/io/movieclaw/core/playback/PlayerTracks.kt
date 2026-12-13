@@ -1,5 +1,6 @@
 package io.movieclaw.core.playback
 
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.AudioTrackView
 import io.movieclaw.core.model.generated.SubtitlePlanView
 
@@ -7,17 +8,27 @@ import io.movieclaw.core.model.generated.SubtitlePlanView
 
 /** 语言代码 → 中文名（同 Web `lib/language-labels.ts`：同一条轨在详情页与播放器里叫同一个名字） */
 object LanguageLabel {
-    private val labels = mapOf(
-        "chs" to "简体中文", "cht" to "繁体中文", "chi" to "中文", "zho" to "中文", "cmn" to "中文",
-        "yue" to "粤语", "eng" to "英语", "jpn" to "日语", "kor" to "韩语", "fre" to "法语", "fra" to "法语",
-        "ger" to "德语", "deu" to "德语", "spa" to "西班牙语", "rus" to "俄语", "ita" to "意大利语",
-        "por" to "葡萄牙语", "tha" to "泰语", "hin" to "印地语",
-    )
-
     /** 未知语言（und）与空值返回 null，由调用方决定占位文案；认不出的代码原样给 */
     fun of(code: String?): String? {
         if (code.isNullOrEmpty() || code == "und") return null
-        return labels[code.lowercase()] ?: code
+        return when (code.lowercase()) {
+            "chs" -> CoreStrings.playbackLangChs()
+            "cht" -> CoreStrings.playbackLangCht()
+            "chi", "zho", "cmn" -> CoreStrings.playbackLangChi()
+            "yue" -> CoreStrings.playbackLangYue()
+            "eng" -> CoreStrings.playbackLangEng()
+            "jpn" -> CoreStrings.playbackLangJpn()
+            "kor" -> CoreStrings.playbackLangKor()
+            "fre", "fra" -> CoreStrings.playbackLangFre()
+            "ger", "deu" -> CoreStrings.playbackLangGer()
+            "spa" -> CoreStrings.playbackLangSpa()
+            "rus" -> CoreStrings.playbackLangRus()
+            "ita" -> CoreStrings.playbackLangIta()
+            "por" -> CoreStrings.playbackLangPor()
+            "tha" -> CoreStrings.playbackLangTha()
+            "hin" -> CoreStrings.playbackLangHin()
+            else -> code
+        }
     }
 }
 
@@ -41,28 +52,36 @@ data class SubtitleOption(
     val displayTitle: String
         get() {
             title?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-            embeddedIndex?.let { return "内封轨 ${it + 1}" }
+            embeddedIndex?.let { return CoreStrings.playbackSubtitleEmbeddedTrack(it + 1) }
             if (ref.startsWith(EXTERNAL)) return ref.removePrefix(EXTERNAL)
             return label
         }
 
     val detail: String
         get() {
-            val parts = mutableListOf(LanguageLabel.of(language) ?: "未知语言", FORMATS[kind] ?: kind)
+            val parts = mutableListOf(LanguageLabel.of(language) ?: CoreStrings.playbackSubtitleUnknownLanguage(), formatLabel(kind))
             val index = embeddedIndex
             if (index != null) {
-                parts += if (displayTitle == "内封轨 ${index + 1}") "内封" else "内封轨 ${index + 1}"
+                val trackLabel = CoreStrings.playbackSubtitleEmbeddedTrack(index + 1)
+                val hasCustomTitle = !title?.trim().isNullOrEmpty() && title.trim() != trackLabel
+                parts += if (!hasCustomTitle) CoreStrings.playbackSubtitleEmbedded() else trackLabel
             } else if (ref.startsWith(EXTERNAL)) {
-                parts += "外挂"
+                parts += CoreStrings.playbackSubtitleExternal()
             }
-            if (isAi) parts += "AI 翻译"
-            if (isDefault) parts += "默认"
-            if (isForced) parts += "强制"
+            if (isAi) parts += CoreStrings.playbackSubtitleAiTranslated()
+            if (isDefault) parts += CoreStrings.playbackSubtitleDefault()
+            if (isForced) parts += CoreStrings.playbackSubtitleForced()
             return parts.joinToString(" · ")
         }
 
     private companion object {
-        val FORMATS = mapOf("vtt" to "WebVTT", "ass" to "ASS", "pgs" to "PGS 图形", "text" to "文本")
+        fun formatLabel(kind: String): String = when (kind) {
+            "vtt" -> "WebVTT"
+            "ass" -> "ASS"
+            "pgs" -> CoreStrings.playbackSubtitleFormatPgs()
+            "text" -> CoreStrings.playbackSubtitleFormatText()
+            else -> kind
+        }
     }
 }
 
@@ -120,7 +139,7 @@ data class SubtitleTracks(
             if (unavailable.any { it.ref == ref }) return@forEachIndexed
             val cea608 = track.codec.contains("cea-608") || track.codec.contains("cea-708")
             val title = track.title?.trim()?.takeIf { it.isNotEmpty() }
-            val name = title ?: if (cea608) "隐藏字幕（CC）" else LanguageLabel.of(track.language) ?: "内封轨 ${index + 1}"
+            val name = title ?: if (cea608) CoreStrings.playbackSubtitleClosedCaptions() else LanguageLabel.of(track.language) ?: CoreStrings.playbackSubtitleEmbeddedTrack(index + 1)
             val kind = engineKind(track.codec)
             options = options + SubtitleOption(
                 ref = ref, label = "$name · ${KIND_LABELS[kind] ?: kind}", kind = kind, path = "",
@@ -135,7 +154,12 @@ data class SubtitleTracks(
     }
 
     companion object {
-        val KIND_LABELS = mapOf("vtt" to "文本", "ass" to "特效", "pgs" to "图形")
+        val KIND_LABELS: Map<String, String>
+            get() = mapOf(
+                "vtt" to CoreStrings.playbackSubtitleKindText(),
+                "ass" to CoreStrings.playbackSubtitleKindStyled(),
+                "pgs" to CoreStrings.playbackSubtitleKindImage(),
+            )
 
         /** 把决策里的字幕计划配上取流地址（与 subtitle_urls 严格一一对应，少一个就当那条没有地址） */
         fun plan(plans: List<SubtitlePlanView>, urls: List<String>): SubtitleTracks {
@@ -144,9 +168,9 @@ data class SubtitleTracks(
             plans.forEachIndexed { index, plan ->
                 val label = trackLabel(plan)
                 when {
-                    index >= urls.size -> unavailable += UnavailableSubtitle(plan.trackRef, label, "服务端没有给出这条轨的地址")
+                    index >= urls.size -> unavailable += UnavailableSubtitle(plan.trackRef, label, CoreStrings.playbackSubtitleNoUrl())
                     plan.kind !in setOf("vtt", "ass", "pgs") ->
-                        unavailable += UnavailableSubtitle(plan.trackRef, label, "暂不支持的字幕格式：${plan.kind}")
+                        unavailable += UnavailableSubtitle(plan.trackRef, label, CoreStrings.playbackSubtitleUnsupportedFormat(plan.kind))
                     else -> options += SubtitleOption(
                         ref = plan.trackRef, label = label, kind = plan.kind, path = urls[index],
                         language = plan.language, isDefault = plan.isDefault, isAi = plan.isAi,
@@ -165,8 +189,8 @@ data class SubtitleTracks(
         /** 没有语言标记时的兜底名：外挂轨用文件名，内封轨用序号 */
         private fun refLabel(ref: String): String {
             if (ref.startsWith(EXTERNAL)) return ref.removePrefix(EXTERNAL)
-            embeddedIndexOf(ref)?.let { return "内封轨 ${it + 1}" }
-            return "未知语言"
+            embeddedIndexOf(ref)?.let { return CoreStrings.playbackSubtitleEmbeddedTrack(it + 1) }
+            return CoreStrings.playbackSubtitleUnknownLanguage()
         }
 
         /** Exo 报的 MIME 归到菜单的三类：图形（位图字幕）、特效（ASS）、其余都算文本 */
@@ -189,8 +213,16 @@ data class AudioOption(
     val embeddedIndex: Int? get() = embeddedIndexOf(ref)
 
     companion object {
-        const val UNRECOGNIZED_REASON = "音频编码无法识别（常见于菁彩声 Audio Vivid），没有可用的解码器"
-        private val CHANNEL_LABELS = mapOf(1 to "单声道", 2 to "立体声", 6 to "5.1", 8 to "7.1")
+        val UNRECOGNIZED_REASON: String
+            get() = CoreStrings.playbackAudioUnrecognizedReason()
+
+        private fun channelLabel(channels: Int): String = when (channels) {
+            1 -> CoreStrings.playbackAudioMono()
+            2 -> CoreStrings.playbackAudioStereo()
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> CoreStrings.playbackAudioChannels(channels)
+        }
 
         /** 不经用户选择时会放的轨（同服务端 `_preferred_audio`）：放得了的轨里标了默认的，没有就第一条 */
         fun defaultRef(options: List<AudioOption>): String? {
@@ -230,10 +262,10 @@ data class AudioOption(
         /** 语言 · 编码 · 声道（语言放最前：用户找的是「国语还是日语」） */
         fun label(ref: String, language: String?, codec: String?, channels: Int?): String {
             val name = LanguageLabel.of(language)
-                ?: if (ref.startsWith(EMBEDDED)) "音轨 ${ref.removePrefix(EMBEDDED)}" else "未知音轨"
+                ?: if (ref.startsWith(EMBEDDED)) CoreStrings.playbackAudioTrackIndex(ref.removePrefix(EMBEDDED)) else CoreStrings.playbackAudioUnknownTrack()
             val rest = mutableListOf<String>()
             if (!codec.isNullOrEmpty()) rest += codec.uppercase()
-            if (channels != null && channels > 0) rest += CHANNEL_LABELS[channels] ?: "$channels 声道"
+            if (channels != null && channels > 0) rest += channelLabel(channels)
             return (listOf(name) + rest).joinToString(" · ")
         }
     }
@@ -287,13 +319,19 @@ object SubtitleSections {
     fun build(tracks: SubtitleTracks, selected: String?, live: String?, expanded: Boolean): List<Section> {
         val sections = mutableListOf(Section("off", null, listOf(Row.Off)))
         val current = tracks.options.firstOrNull { it.ref == selected }
-        if (current != null) sections += Section("current", if (selected == live) "正在使用" else "之前在用", listOf(Row.Option(current)))
+        if (current != null) {
+            sections += Section(
+                "current",
+                if (selected == live) CoreStrings.playbackSubtitleSectionInUse() else CoreStrings.playbackSubtitleSectionPreviouslyUsed(),
+                listOf(Row.Option(current)),
+            )
+        }
         val rest = tracks.options.filter { it.ref != current?.ref }
         val chinese = rest.filter { group(it.language) == Group.Chinese }
         val english = rest.filter { group(it.language) == Group.English }
         val others = rest.filter { group(it.language) == Group.Other }
-        if (chinese.isNotEmpty()) sections += Section("zh", "中文", chinese.map(Row::Option))
-        if (english.isNotEmpty()) sections += Section("en", "英语", english.map(Row::Option))
+        if (chinese.isNotEmpty()) sections += Section("zh", CoreStrings.playbackLangChi(), chinese.map(Row::Option))
+        if (english.isNotEmpty()) sections += Section("en", CoreStrings.playbackLangEng(), english.map(Row::Option))
         var otherRows: List<Row> = others.map(Row::Option) + tracks.unavailable.map(Row::Unavailable)
         val total = tracks.options.size + tracks.unavailable.size
         if (!expanded && total > COLLAPSE_TOTAL && otherRows.size >= COLLAPSE_OTHERS) {
@@ -301,7 +339,7 @@ object SubtitleSections {
             val shown = names.take(4).joinToString(" · ")
             otherRows = listOf(Row.More(otherRows.size, if (names.size > 4) "$shown …" else shown))
         }
-        if (otherRows.isNotEmpty()) sections += Section("other", "其他语言", otherRows)
+        if (otherRows.isNotEmpty()) sections += Section("other", CoreStrings.playbackSubtitleSectionOtherLanguages(), otherRows)
         return sections
     }
 

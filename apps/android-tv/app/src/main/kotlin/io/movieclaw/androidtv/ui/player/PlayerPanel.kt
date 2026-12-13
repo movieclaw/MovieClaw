@@ -49,6 +49,7 @@ import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.core.playback.PlaybackController
 import io.movieclaw.core.playback.PlaybackSpeeds
@@ -65,7 +66,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 面板的四栏（下键 / 菜单键呼出）。倍速也是一栏、不做二级菜单：遥控器上每多一层就多一次确认加一次返回（docs/design/playback-speed.md） */
-enum class PanelTab(val title: String) { Subtitles("字幕"), Audio("音轨"), Quality("画质"), Speed("倍速") }
+enum class PanelTab {
+    Subtitles, Audio, Quality, Speed;
+    val title: String
+        get() = when (this) {
+            Subtitles -> TvStrings.playerTabSubtitles()
+            Audio -> TvStrings.playerTabAudio()
+            Quality -> TvStrings.playerTabQuality()
+            Speed -> TvStrings.playerTabSpeed()
+        }
+}
 
 /**
  * 播放器的字幕 / 音轨 / 画质 / 倍速面板（Apple 端 TVPlayerPanel.swift，同 Netflix 电视版的「音频与字幕」）：
@@ -187,14 +197,14 @@ fun PlayerPanel(state: PlayerState, controller: PlaybackController) {
                                     for (item in section.rows) {
                                         when (item) {
                                             SubtitleSections.Row.Off ->
-                                                row("subtitle-off", "关闭", null, state.selectedSubtitle == null, false) { controller.selectSubtitle(null) }
+                                                row("subtitle-off", TvStrings.commonOff(), null, state.selectedSubtitle == null, false) { controller.selectSubtitle(null) }
                                             is SubtitleSections.Row.Option -> row(
                                                 "subtitle-${item.option.ref}", item.option.displayTitle, item.option.detail,
                                                 state.selectedSubtitle == item.option.ref, false,
                                             ) { controller.selectSubtitle(item.option.ref) }
                                             is SubtitleSections.Row.Unavailable ->
                                                 row("subtitle-x-${item.item.ref}", item.item.label, item.item.reason, false, true) {}
-                                            is SubtitleSections.Row.More -> row("subtitle-more", "展开其他 ${item.count} 条字幕", item.names, false, false) {
+                                            is SubtitleSections.Row.More -> row("subtitle-more", TvStrings.playerExpandMoreSubtitles(item.count), item.names, false, false) {
                                                 expanded = true
                                                 // 展开后焦点挪到其他语言的第一条（「展开」这一行没了，焦点不能悬空）
                                                 scope.launch {
@@ -212,8 +222,8 @@ fun PlayerPanel(state: PlayerState, controller: PlaybackController) {
                                         val burned = controller.decision?.video?.burnSubtitle == selected.ref
                                         row(
                                             "subtitle-burn",
-                                            if (burned) "取消压制并关闭字幕" else "此字幕需服务端转码才能显示（较慢、画质略降）",
-                                            "服务端转码会稍慢，画质略有降低",
+                                            if (burned) TvStrings.playerUnburnAndTurnOff() else TvStrings.playerBurnPromptRowTitle(),
+                                            TvStrings.playerBurnPromptRowDetail(),
                                             false,
                                             false,
                                         ) { if (burned) controller.unburnSubtitle() else controller.burnSubtitle(selected.ref) }
@@ -222,11 +232,11 @@ fun PlayerPanel(state: PlayerState, controller: PlaybackController) {
                                 PanelTab.Audio -> for (item in state.audioOptions) {
                                     val active = item.ref == state.currentAudio || (state.currentAudio == null && item.isDefault)
                                     val (title, rest) = TrackText.split(item.label)
-                                    val detail = listOfNotNull(rest, if (item.isDefault) "默认" else null, item.unavailableReason).joinToString(" · ")
+                                    val detail = listOfNotNull(rest, if (item.isDefault) TvStrings.commonDefault() else null, item.unavailableReason).joinToString(" · ")
                                     row("audio-${item.ref}", title, detail, active, item.unavailableReason != null) { controller.selectAudio(item.ref) }
                                 }
                                 PanelTab.Quality -> for (item in QualityOption.ALL) {
-                                    row("quality-${item.label}", item.label, item.hint, state.quality == item.maxHeight, false) {
+                                    row("quality-${item.maxHeight ?: "orig"}", item.label, item.hint, state.quality == item.maxHeight, false) {
                                         controller.selectQuality(item.maxHeight)
                                     }
                                 }
@@ -264,7 +274,7 @@ private fun activeOptionId(tab: PanelTab, state: PlayerState): String = when (ta
     PanelTab.Subtitles -> state.selectedSubtitle?.let { "subtitle-$it" } ?: "subtitle-off"
     PanelTab.Audio -> (state.audioOptions.firstOrNull { it.ref == state.currentAudio } ?: state.audioOptions.firstOrNull { it.isDefault })
         ?.let { "audio-${it.ref}" } ?: ""
-    PanelTab.Quality -> "quality-" + (QualityOption.ALL.firstOrNull { it.maxHeight == state.quality } ?: QualityOption.ALL.first()).label
+    PanelTab.Quality -> "quality-" + ((QualityOption.ALL.firstOrNull { it.maxHeight == state.quality } ?: QualityOption.ALL.first()).maxHeight ?: "orig")
     PanelTab.Speed -> "speed-" + PlaybackSpeeds.short(state.speed)
 }
 

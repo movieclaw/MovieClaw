@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.LocalGraph
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.network.ServerAddress
 import io.movieclaw.androidtv.core.session.ServerDiscovery
 import io.movieclaw.androidtv.ui.components.McIcons
@@ -65,7 +66,7 @@ fun ServerPicker(onPick: (ServerAddress) -> Unit) {
     fun submitManual() {
         val input = manual.trim()
         if (ServerAddress.parse(input) == null) {
-            error = "地址格式不对：请填写完整地址，例如 http://192.168.0.100:3000"
+            error = TvStrings.serverPickerInvalidAddress()
             return
         }
         error = null
@@ -84,14 +85,14 @@ fun ServerPicker(onPick: (ServerAddress) -> Unit) {
     InitialFocus(if (recent.isNotEmpty()) firstSaved else field)
 
     WelcomeCard(1400, 34) {
-        Text("连接服务器", style = welcomeSerif(52))
-        Text("服务器地址就是在浏览器里打开 MovieClaw 时地址栏里的那一串。", style = McType.Callout, color = McColors.Secondary)
-        if (discovering) StatusLine("正在局域网里寻找 MovieClaw…", spacing = 18.pt)
+        Text(TvStrings.welcomeConnectServer(), style = welcomeSerif(52))
+        Text(TvStrings.serverPickerSubtitle(), style = McType.Callout, color = McColors.Secondary)
+        if (discovering) StatusLine(TvStrings.serverPickerDiscovering(), spacing = 18.pt)
         if (found.isNotEmpty()) {
             Column(Modifier.focusGroup(), verticalArrangement = Arrangement.spacedBy(16.pt)) {
                 for (server in found) {
                     WelcomeButton(
-                        "连接局域网里的「${server.name}」· ${server.address.fullDisplay}",
+                        TvStrings.serverPickerConnectDiscovered(server.name, server.address.fullDisplay),
                         onClick = { onPick(server.address) },
                         icon = McIcons.Wifi,
                     )
@@ -99,13 +100,13 @@ fun ServerPicker(onPick: (ServerAddress) -> Unit) {
             }
         } else if (!discovering) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.pt), verticalAlignment = Alignment.CenterVertically) {
-                Text("没在局域网里找到服务器（Docker 部署要映射 UDP 7359）", style = McType.Body, color = McColors.Secondary)
-                WelcomeButton("重新查找", onClick = { round++ })
+                Text(TvStrings.serverPickerNoneFound(), style = McType.Body, color = McColors.Secondary)
+                WelcomeButton(TvStrings.serverPickerSearchAgain(), onClick = { round++ })
             }
         }
         if (recent.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(16.pt)) {
-                Text("登录过的服务器", style = McType.Headline)
+                Text(TvStrings.serverPickerRecentServers(), style = McType.Headline)
                 LazyRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(24.pt)) {
                     items(recent, key = { it.origin }) { server ->
                         WelcomeButton(
@@ -121,14 +122,14 @@ fun ServerPicker(onPick: (ServerAddress) -> Unit) {
             TvTextField(
                 manual,
                 { manual = it },
-                "手动输入地址，例如 http://192.168.0.100:3000",
+                TvStrings.serverPickerManualPlaceholder(),
                 Modifier.width(900.pt),
                 focusRequester = field,
                 keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Go,
                 onSubmit = ::submitManual,
             )
-            WelcomeButton("连接", onClick = ::submitManual, enabled = manual.isNotBlank())
+            WelcomeButton(TvStrings.serverPickerConnect(), onClick = ::submitManual, enabled = manual.isNotBlank())
         }
         error?.let { ErrorLabel(it) }
     }

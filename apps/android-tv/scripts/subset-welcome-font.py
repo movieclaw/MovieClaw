@@ -27,9 +27,11 @@ TV_SESSION = REPO / "apps/android-tv/core/session/src/main/kotlin/io/movieclaw/a
 TV_SESSION = TV_SESSION / "session"
 SOURCES = [
     (REPO / "apps/apple/Shared/Welcome", "*.swift"),
+    (REPO / "apps/apple/Shared/Welcome", "WelcomeQuotes.json"),
     (REPO / "apps/apple/MovieClaw/Features/Onboarding", "*.swift"),
     (REPO / "apps/apple/MovieClawTV/Welcome", "*.swift"),
     (REPO / "apps/apple/MovieClawTV/Shell", "TVAccountViews.swift"),
+    (REPO / "apps/android-tv/locales", "*.json"),
     (TV_APP / "ui/welcome", "*.kt"),
     (TV_APP / "ui/accounts", "AccountsScreen.kt"),
     (TV_SESSION, "WelcomeScenes.kt"),
@@ -41,6 +43,9 @@ POSTSCRIPT = "MovieClawWelcomeSerif-Regular"
 if len(sys.argv) != 2:
     sys.exit(__doc__)
 chars = {chr(c) for c in range(0x20, 0x7F)}
+# Include Latin-1 Supplement (German/Spanish diacritics & inverted punctuation: äöüßÄÖÜáéíóúñ¿¡«»·) + typographic punctuation
+chars.update(chr(c) for c in range(0xA0, 0x100))
+chars.update("—–…“”‘’„")
 for folder, pattern in SOURCES:
     files = list(folder.glob(pattern))
     assert files, folder

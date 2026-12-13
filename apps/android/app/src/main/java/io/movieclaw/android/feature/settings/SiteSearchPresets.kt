@@ -67,6 +67,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.util.UUID
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
 
 /*
  * 资源站点 → 搜索分类（同 Web `search-settings.tsx`）：
@@ -77,7 +78,7 @@ import io.movieclaw.android.core.designsystem.formSheetScroll
 @Composable
 internal fun SitesPageTabs(selected: String, onSelect: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-        listOf("sites" to "站点接入", "search" to "搜索分类").forEach { (key, label) ->
+        listOf("sites" to MobileStrings.setbSearchSitesTab(), "search" to MobileStrings.setbSearchCategoriesTab()).forEach { (key, label) ->
             val active = selected == key
             Column(
                 Modifier.weight(1f).clickable { onSelect(key) }.padding(top = 6.dp),
@@ -91,16 +92,17 @@ internal fun SitesPageTabs(selected: String, onSelect: (String) -> Unit) {
     }
 }
 
-private val SEARCH_CATEGORY_LABELS = listOf(
-    "movie" to "电影",
-    "tv" to "剧集",
-    "documentary" to "纪录片",
-    "anime" to "动漫",
-    "music" to "音乐",
-    "game" to "游戏",
-    "av" to "成人",
-    "other" to "其他",
-)
+private val SEARCH_CATEGORY_LABELS: List<Pair<String, String>>
+    get() = listOf(
+        "movie" to MobileStrings.setbSearchCatMovie(),
+        "tv" to MobileStrings.setbSearchCatTv(),
+        "documentary" to MobileStrings.setbSearchCatDocumentary(),
+        "anime" to MobileStrings.setbSearchCatAnime(),
+        "music" to MobileStrings.setbSearchCatMusic(),
+        "game" to MobileStrings.setbSearchCatGame(),
+        "av" to MobileStrings.setbSearchCatAv(),
+        "other" to MobileStrings.setbSearchCatOther(),
+    )
 
 internal fun SearchTabView.toSearchTabJson(): JsonObject = buildJsonObject {
     put("type", JsonPrimitive(type))
@@ -124,13 +126,13 @@ private fun searchTabLabel(tab: SearchTabView): String =
 
 private fun searchTabSummary(tab: SearchTabView): String? {
     if (tab.type != "preset") return null
-    val cats = if (tab.categories.isEmpty()) "不限分类"
+    val cats = if (tab.categories.isEmpty()) MobileStrings.setbSearchAnyCategory()
     else tab.categories
         .mapNotNull { id -> SEARCH_CATEGORY_LABELS.firstOrNull { it.first == id }?.second }
-        .joinToString("、")
-        .ifBlank { "不限分类" }
-    val sites = if (tab.siteIds.isEmpty()) "全部站点" else "${tab.siteIds.size} 个站点"
-    val flags = (if (tab.posterMode) " · 图览" else "") + (if (tab.skipHistory) " · 无痕" else "")
+        .joinToString(MobileStrings.setbListSeparator())
+        .ifBlank { MobileStrings.setbSearchAnyCategory() }
+    val sites = if (tab.siteIds.isEmpty()) MobileStrings.setbSearchAllSites() else MobileStrings.setbSearchSiteCount(tab.siteIds.size)
+    val flags = (if (tab.posterMode) MobileStrings.setbSearchPosterSuffix() else "") + (if (tab.skipHistory) MobileStrings.setbSearchPrivateSuffix() else "")
     return "$cats · $sites$flags"
 }
 
@@ -163,16 +165,16 @@ internal fun SearchPresetsSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("搜索分类", style = McType.title3, color = TextPrimary)
+                Text(MobileStrings.setbSearchCategoriesTab(), style = McType.title3, color = TextPrimary)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    if (local.none { it.type == "preset" }) "搜索面板分类栏的内置与自定义分类，顺序即展示顺序"
-                    else "${local.count { it.type == "preset" }} 个自定义分类",
+                    if (local.none { it.type == "preset" }) MobileStrings.setbSearchBuiltinSub()
+                    else MobileStrings.setbSearchCustomCountSub(local.count { it.type == "preset" }),
                     style = McType.footnote, color = TextMuted,
                 )
             }
             Text(
-                "+ 新建自定义分类", style = McType.caption, color = Accent,
+                MobileStrings.setbSearchNewCustomBtn(), style = McType.caption, color = Accent,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp))
                     .background(Color.White.copy(alpha = 0.06f))
                     .clickable(enabled = !busy) { creating = true }
@@ -183,7 +185,7 @@ internal fun SearchPresetsSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(it, style = McType.caption, color = Color(0xFFFF8A80), modifier = Modifier.weight(1f))
                 Text(
-                    "重试", style = McType.caption, color = Accent,
+                    MobileStrings.setbCommonRetry(), style = McType.caption, color = Accent,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
                         .background(Color.White.copy(alpha = 0.06f))
                         .clickable { onReload() }
@@ -192,17 +194,17 @@ internal fun SearchPresetsSection(
             }
         }
         Text(
-            "按住左侧手柄拖动调整顺序——列表顺序即搜索面板中分类标签的排列顺序，「全部」固定在首位。自定义分类可组合多个资源分类与指定站点，一次搜索只打勾选的站点。改动即时保存到服务端，所有设备保持一致。",
+            MobileStrings.setbSearchReorderHint(),
             style = McType.caption, color = TextFaint, lineHeight = 18.sp,
         )
 
         when {
-            loading -> Text("加载中…", style = McType.caption, color = TextMuted)
+            loading -> Text(MobileStrings.setbCommonLoading(), style = McType.caption, color = TextMuted)
             local.isEmpty() -> GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("还没有分类配置", style = McType.subheadlineSemibold, color = TextPrimary)
+                    Text(MobileStrings.setbSearchEmptyTitle(), style = McType.subheadlineSemibold, color = TextPrimary)
                     Spacer(Modifier.height(4.dp))
-                    Text("点「新建自定义分类」创建，或点上方重试重新读取。", style = McType.footnote, color = TextMuted)
+                    Text(MobileStrings.setbSearchEmptyHint(), style = McType.footnote, color = TextMuted)
                 }
             }
             else -> GlassCard(Modifier.fillMaxWidth()) {
@@ -281,7 +283,7 @@ internal fun SearchPresetsSection(
                                         if (item.type == "preset") {
                                             Spacer(Modifier.width(5.dp))
                                             Text(
-                                                "自定义", style = McType.caption, color = Accent,
+                                                MobileStrings.setbCommonCustom(), style = McType.caption, color = Accent,
                                                 modifier = Modifier.clip(RoundedCornerShape(999.dp))
                                                     .background(Accent.copy(alpha = 0.14f))
                                                     .padding(horizontal = 6.dp, vertical = 1.dp),
@@ -327,7 +329,7 @@ internal fun SearchPresetsSection(
         }
         if (local.any { it.type == "preset" }) {
             Text(
-                "「⋯」编辑自定义分类（改名、换分类/站点、图览与无痕、删除）。内置分类只可排序与显隐。",
+                MobileStrings.setbSearchMenuFootnote(),
                 style = McType.caption, color = TextFaint,
             )
         }
@@ -352,7 +354,7 @@ internal fun SearchPresetsSection(
                 onChange(next)
                 creating = false
                 editing = null
-                feedback.success("已保存，正在生效…")
+                feedback.success(MobileStrings.setbSearchSavedApplying())
             },
         )
     }
@@ -360,17 +362,17 @@ internal fun SearchPresetsSection(
         AlertDialog(
             onDismissRequest = { deleting = null },
             containerColor = Color(0xFF171A23),
-            title = { Text("删除自定义分类「${item.name}」？", style = McType.bodySemibold, color = TextPrimary) },
-            text = { Text("搜索历史不受影响。", style = McType.body, color = TextMuted) },
+            title = { Text(MobileStrings.setbSearchDeleteTitle(item.name.orEmpty()), style = McType.bodySemibold, color = TextPrimary) },
+            text = { Text(MobileStrings.setbSearchDeleteHint(), style = McType.body, color = TextMuted) },
             confirmButton = {
                 TextButton(onClick = {
                     val target = item
                     deleting = null
                     onChange(local.filterNot { it.id == target.id })
-                    feedback.success("已删除")
-                }) { Text("删除", color = Danger) }
+                    feedback.success(MobileStrings.setbCommonDeleted())
+                }) { Text(MobileStrings.setbCommonDelete(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消", color = TextMuted) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(MobileStrings.setbCommonCancel(), color = TextMuted) } },
         )
     }
 }
@@ -402,22 +404,22 @@ private fun PresetEditorSheet(
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Text(
-                if (initial == null) "新建自定义分类" else "编辑自定义分类",
+                if (initial == null) MobileStrings.setbSearchCreateTitle() else MobileStrings.setbSearchEditTitle(),
                 style = McType.title3, color = TextPrimary,
             )
             Text(
-                "自定义分类 = 命名的「分类组合 × 站点组合」。分类和站点都不勾选表示不限；勾选的站点暂时不可用时会自动跳过。",
+                MobileStrings.setbSearchEditorIntro(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
-            Text("名称（最多 16 字）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbSearchNameLabel(), style = McType.caption, color = TextFaint)
             TextField(
                 value = name, onValueChange = { name = it.take(16) }, singleLine = true,
-                placeholder = { Text("如：4K 电影、追番", style = McType.caption, color = TextFaint) },
+                placeholder = { Text(MobileStrings.setbSearchNamePlaceholder(), style = McType.caption, color = TextFaint) },
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text("分类（可多选；不选 = 不限分类）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbSearchCategoriesLabel(), style = McType.caption, color = TextFaint)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SEARCH_CATEGORY_LABELS.forEach { (id, label) ->
                     SearchPresetChip(label, selected = id in categories) {
@@ -426,13 +428,13 @@ private fun PresetEditorSheet(
                 }
             }
 
-            Text("站点（不选 = 全部可用站点）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbSearchSitesLabel(), style = McType.caption, color = TextFaint)
             if (sites.isEmpty()) {
-                Text("还没有配置任何站点。", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setbSearchNoSitesConfigured(), style = McType.caption, color = TextFaint)
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     sites.forEach { site ->
-                        val label = nameOf(site.siteId) + if (!site.usable) "（不可用）" else ""
+                        val label = if (!site.usable) MobileStrings.setbSearchSiteUnavailable(nameOf(site.siteId)) else nameOf(site.siteId)
                         SearchPresetChip(label, selected = site.siteId in siteIds) {
                             siteIds = if (site.siteId in siteIds) siteIds - site.siteId
                             else siteIds + site.siteId
@@ -443,8 +445,8 @@ private fun PresetEditorSheet(
 
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("图览模式", style = McType.sub, color = TextPrimary)
-                    Text("用该分类搜索时，结果默认以图墙展示", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setbSearchPosterMode(), style = McType.sub, color = TextPrimary)
+                    Text(MobileStrings.setbSearchPosterModeHint(), style = McType.caption, color = TextFaint)
                 }
                 Switch(
                     checked = posterMode, onCheckedChange = { posterMode = it },
@@ -453,8 +455,8 @@ private fun PresetEditorSheet(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("无痕搜索", style = McType.sub, color = TextPrimary)
-                    Text("用该分类搜索时不写入搜索历史", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setbSearchPrivateMode(), style = McType.sub, color = TextPrimary)
+                    Text(MobileStrings.setbSearchPrivateModeHint(), style = McType.caption, color = TextFaint)
                 }
                 Switch(
                     checked = skipHistory, onCheckedChange = { skipHistory = it },
@@ -464,10 +466,10 @@ private fun PresetEditorSheet(
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 onDelete?.let { onDeleteAction ->
-                    TextButton(onClick = onDeleteAction) { Text("删除", color = Danger) }
+                    TextButton(onClick = onDeleteAction) { Text(MobileStrings.setbCommonDelete(), color = Danger) }
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) }
+                TextButton(onClick = onDismiss) { Text(MobileStrings.setbCommonCancel(), color = TextMuted) }
                 Button(
                     enabled = name.isNotBlank(),
                     onClick = {
@@ -487,7 +489,7 @@ private fun PresetEditorSheet(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF141821)),
                     shape = RoundedCornerShape(999.dp),
-                ) { Text("保存", fontSize = 14.sp) }
+                ) { Text(MobileStrings.setbCommonSave(), fontSize = 14.sp) }
             }
             Spacer(Modifier.height(12.dp))
         }

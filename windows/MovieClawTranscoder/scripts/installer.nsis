@@ -6,11 +6,10 @@ Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
-!define APP_NAME "MovieClaw 转码器"
 !define APP_ID "MovieClawTranscoder"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
-Name "${APP_NAME} ${VERSION}"
+Name "$(AppName) ${VERSION}"
 OutFile "${OUTFILE}"
 ; per-user：装进当前用户的 Programs 目录，不弹 UAC
 RequestExecutionLevel user
@@ -27,7 +26,7 @@ UninstallIcon "${ICON}"
 !define MUI_FINISHPAGE_RUN_FUNCTION "LaunchApp"
 ; 「开机自启」勾选框复用 README 槽位，默认勾上（应用内随时可关）
 !define MUI_FINISHPAGE_SHOWREADME
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "开机自启（登录 Windows 后自动运行转码器）"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(FinishAutostart)"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION "EnableAutostart"
 !define MUI_ABORTWARNING
 
@@ -40,6 +39,28 @@ UninstallIcon "${ICON}"
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "German"
+!insertmacro MUI_LANGUAGE "Spanish"
+
+LangString AppName ${LANG_SIMPCHINESE} "MovieClaw 转码器"
+LangString AppName ${LANG_ENGLISH} "MovieClaw Transcoder"
+LangString AppName ${LANG_GERMAN} "MovieClaw Transcoder"
+LangString AppName ${LANG_SPANISH} "MovieClaw Transcodificador"
+
+LangString FinishAutostart ${LANG_SIMPCHINESE} "开机自启（登录 Windows 后自动运行转码器）"
+LangString FinishAutostart ${LANG_ENGLISH} "Launch at sign-in (start the transcoder automatically after signing in to Windows)"
+LangString FinishAutostart ${LANG_GERMAN} "Beim Anmelden starten (Transcoder nach der Windows-Anmeldung automatisch ausführen)"
+LangString FinishAutostart ${LANG_SPANISH} "Iniciar al abrir sesión (ejecutar el transcodificador automáticamente al iniciar sesión en Windows)"
+
+LangString SectionInstall ${LANG_SIMPCHINESE} "安装"
+LangString SectionInstall ${LANG_ENGLISH} "Install"
+LangString SectionInstall ${LANG_GERMAN} "Installieren"
+LangString SectionInstall ${LANG_SPANISH} "Instalar"
+
+LangString UninstallShortcut ${LANG_SIMPCHINESE} "卸载 MovieClaw 转码器"
+LangString UninstallShortcut ${LANG_ENGLISH} "Uninstall MovieClaw Transcoder"
+LangString UninstallShortcut ${LANG_GERMAN} "MovieClaw Transcoder deinstallieren"
+LangString UninstallShortcut ${LANG_SPANISH} "Desinstalar MovieClaw Transcodificador"
 
 ; 双模：带 /S 静默安装（批量部署、自动化验收）；不带就是向导。
 ; 静默时装完不自动启动、不写自启，等用户自己开。
@@ -51,7 +72,7 @@ Function .onInit
     ${EndIf}
 FunctionEnd
 
-Section "安装"
+Section "$(SectionInstall)"
     ; 升级/重装：先把在跑的旧实例请下去。否则下面的覆盖写会被占用的文件挡住，
     ; 装完 LaunchApp 又会撞上单实例锁，弹「已经在运行」
     Call StopRunningInstance
@@ -60,15 +81,16 @@ Section "安装"
 
     ; 卸载器与开始菜单快捷方式（指向 pythonw + 启动脚本，图标用应用自己的）
     WriteUninstaller "$INSTDIR\Uninstall.exe"
-    CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-    CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" \
+    CreateDirectory "$SMPROGRAMS\$(AppName)"
+    CreateShortCut "$SMPROGRAMS\$(AppName)\$(AppName).lnk" \
         "$INSTDIR\runtime\python\pythonw.exe" '"$INSTDIR\MovieClawTranscoder.pyw"' \
         "$INSTDIR\app\movieclaw_transcoder_app\icon.ico" 0
-    CreateShortCut "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe"
+    CreateShortCut "$SMPROGRAMS\$(AppName)\$(UninstallShortcut).lnk" "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKCU "Software\${APP_ID}" "InstallDir" "$INSTDIR"
+    WriteRegStr HKCU "Software\${APP_ID}" "StartMenuDir" "$SMPROGRAMS\$(AppName)"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" \
-        "DisplayName" "${APP_NAME}"
+        "DisplayName" "$(AppName)"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" \
         "UninstallString" "$INSTDIR\Uninstall.exe"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" \
@@ -118,10 +140,14 @@ Section "Uninstall"
     ; 先让在跑的实例退出（含正在转码的：等 ffmpeg 收尾，最多 15 秒），再删文件
     Call un.StopRunningInstance
     RMDir /r "$INSTDIR"
-    ; 开始菜单：先删两个快捷方式，再删目录（RMDir 不带 /r 只能删空目录）
-    Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
-    Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
-    RMDir /r "$SMPROGRAMS\${APP_NAME}"
+    ; 开始菜单：优先按安装时记录的目录清，兼顾当前语言目录
+    ReadRegStr $R0 HKCU "Software\${APP_ID}" "StartMenuDir"
+    StrCmp $R0 "" skip_saved_sm
+    RMDir /r "$R0"
+    skip_saved_sm:
+    Delete "$SMPROGRAMS\$(AppName)\$(AppName).lnk"
+    Delete "$SMPROGRAMS\$(AppName)\$(UninstallShortcut).lnk"
+    RMDir /r "$SMPROGRAMS\$(AppName)"
     DeleteRegValue HKCU "${RUN_KEY}" "${APP_ID}"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
     DeleteRegKey HKCU "Software\${APP_ID}"

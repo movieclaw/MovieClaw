@@ -81,9 +81,10 @@ class CountryOption(BaseModel):
 
 
 def _country_labels(options: list[CountryOption]) -> list[CountryOption]:
-    if current_locale.get() != "en":
+    locale = current_locale.get()
+    if locale == "zh-Hans":
         return options
-    territories = Locale.parse("en").territories
+    territories = Locale.parse(locale, sep="-").territories
     return [
         option.model_copy(update={"name": territories.get(option.code, option.code)})
         for option in options
@@ -278,6 +279,8 @@ _BUILTIN_COUNTRIES = [
     {"code": "FR", "name": "法国"},
     # i18n-ignore: endonym and builtin fallback data; English via Babel
     {"code": "DE", "name": "德国"},
+    # i18n-ignore: endonym and builtin fallback data; English via Babel
+    {"code": "ES", "name": "西班牙"},
     # i18n-ignore: endonym and builtin fallback data; English via Babel
     {"code": "HK", "name": "香港"},
     # i18n-ignore: endonym and builtin fallback data; English via Babel

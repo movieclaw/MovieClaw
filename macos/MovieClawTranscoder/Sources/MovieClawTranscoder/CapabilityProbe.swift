@@ -17,7 +17,7 @@ struct WorkerCapabilities: Sendable {
 enum CapabilityProbe {
     static func run(ffmpegPath: String) throws -> WorkerCapabilities {
         guard FileManager.default.isExecutableFile(atPath: ffmpegPath) else {
-            throw ConfigurationError.message("找不到可执行的 ffmpeg：\(ffmpegPath)")
+            throw ConfigurationError.message(I18n.probeExecutableNotFound(ffmpegPath))
         }
         let versionOutput = try execute(ffmpegPath, arguments: ["-version"])
         let encoderOutput = try execute(ffmpegPath, arguments: ["-hide_banner", "-encoders"])
@@ -28,9 +28,7 @@ enum CapabilityProbe {
         let encoders = Self.parseEncoders(encoderOutput)
         let backends = encoders.contains("h264_videotoolbox") ? ["videotoolbox"] : []
         guard !backends.isEmpty else {
-            throw ConfigurationError.message(
-                "当前 ffmpeg 没有 h264_videotoolbox，不能把它登记为硬件转码 Worker"
-            )
+            throw ConfigurationError.message(I18n.tr(.probeMissingVideoToolbox))
         }
         // 滤镜清单拿不到不影响接单：NAS 当它没有 Metal 滤镜，走 CPU 滤镜的老路
         let filterOutput = (try? execute(ffmpegPath, arguments: ["-hide_banner", "-filters"])) ?? ""
@@ -162,7 +160,7 @@ enum CapabilityProbe {
         process.waitUntilExit()
         let text = String(data: data, encoding: .utf8) ?? ""
         guard process.terminationStatus == 0 else {
-            throw ConfigurationError.message("ffmpeg 能力探测失败：\(text.suffix(600))")
+            throw ConfigurationError.message(I18n.probeExecutionFailed(text.suffix(600)))
         }
         return text
     }

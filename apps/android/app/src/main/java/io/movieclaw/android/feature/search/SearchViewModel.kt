@@ -29,6 +29,7 @@ import io.movieclaw.android.core.network.EventStream
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,10 +38,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
-enum class SearchMode(val label: String) {
-    TITLES("标题"),
-    TORRENTS("资源"),
-    LIBRARY("库内"),
+enum class SearchMode {
+    TITLES,
+    TORRENTS,
+    LIBRARY;
+
+    val label: String
+        get() = when (this) {
+            TITLES -> MobileStrings.exploreSearchModeTitles()
+            TORRENTS -> MobileStrings.exploreSearchModeTorrents()
+            LIBRARY -> MobileStrings.exploreSearchModeLibrary()
+        }
 }
 
 /** 一个站点的流式结果块(边收边渲染) */
@@ -231,7 +239,7 @@ class SearchViewModel @Inject constructor(
         val state = _ui.value
         val keyword = (keywordOverride ?: state.query).trim()
         if (keyword.isEmpty() && state.mode != SearchMode.TORRENTS) {
-            _ui.update { it.copy(error = "请输入关键词") }
+            _ui.update { it.copy(error = MobileStrings.exploreSearchEnterKeyword()) }
             return
         }
         searchJob?.cancel()
@@ -831,9 +839,9 @@ class SearchViewModel @Inject constructor(
             runCatching { apiFactory.forOrigin(origin).submitDownload(payload).dataOrThrow() }
                 .onSuccess { result ->
                     val label = if (result.alreadyExists) {
-                        "该种子已在下载器中，未重复添加"
+                        MobileStrings.exploreSearchToastAlreadyInDownloader()
                     } else {
-                        "已提交到「${result.downloaderName}」" +
+                        MobileStrings.exploreSearchToastSubmittedTo(result.downloaderName) +
                             (result.savePath?.let { " · $it" } ?: "")
                     }
                     _ui.update {
@@ -870,7 +878,7 @@ class SearchViewModel @Inject constructor(
         if (state == TorrentSubmitState.SUBMITTING || state == TorrentSubmitState.DONE) return
         val url = hit.downloadUrl?.takeIf { it.isNotBlank() }
         if (url == null) {
-            _ui.update { it.copy(notice = McNotice("该结果没有下载入口")) }
+            _ui.update { it.copy(notice = McNotice(MobileStrings.exploreSearchToastNoDownloadUrl())) }
             return
         }
         _ui.update {
@@ -908,7 +916,7 @@ class SearchViewModel @Inject constructor(
                     _ui.update {
                         it.copy(
                             grabStates = it.grabStates + (key to TorrentSubmitState.DONE),
-                            notice = McNotice("已投给《${target.second}》，覆盖 ${result.units.size} 个追踪单元"),
+                            notice = McNotice(MobileStrings.exploreSearchToastGrabbedToSubscription(target.second, result.units.size)),
                         )
                     }
                     // 投递会改变缺口状态：让订阅索引重拉一次

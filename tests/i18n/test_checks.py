@@ -23,8 +23,8 @@ def catalog(tmp_path, monkeypatch):
         base = tmp_path / directory
         write(base / "zh-Hans/common.json", {"greeting": "你好 {count}"})
         write(base / "en/common.json", {"greeting": "Hello {count}"})
-        if directory == "apps/web/locales":
-            write(base / "de/common.json", {"greeting": "Hallo {count}"})
+        write(base / "de/common.json", {"greeting": "Hallo {count}"})
+        write(base / "es/common.json", {"greeting": "Hola {count}"})
         write(
             base / "_meta/common.json",
             {
@@ -56,32 +56,23 @@ def test_rejects_missing_keys_parameters_and_chinese_in_english(catalog):
 
 
 @pytest.mark.parametrize("missing_file", [False, True])
-def test_missing_german_web_translation_warns_without_failing(
-    catalog, capsys, monkeypatch, missing_file
-):
+def test_missing_german_web_translation_is_rejected(catalog, missing_file):
     root, write = catalog
     path = root / "apps/web/locales/de/common.json"
     if missing_file:
         path.unlink()
     else:
         write(path, {})
-    write(root / "scripts/i18n/baseline.json", {})
-    monkeypatch.setattr(check, "baseline", lambda: {})
-    assert check.main() == 0
-    message = "Warning: Missing German Web translations in common.json: greeting"
-    assert message in capsys.readouterr().err
+    errors = check.check_catalogs()
+    assert any("namespace sets differ (de)" in e or "key sets differ" in e for e in errors)
 
 
 @pytest.mark.parametrize(
     "german,expected",
     [
-        ({"greeting": "Hallo {name}"}, "German parameter mismatch: common.greeting"),
+        ({"greeting": "Hallo {name}"}, "Parameter mismatch (de): common.greeting"),
         ({"greeting": " "}, "German translation is empty: common.greeting"),
-        ({"greeting": "Hallo {count}", "extra": "Extra"}, "unexpected German keys: extra"),
-        (
-            {"greeting": "{count, plural, one {Hallo #} other {Hallo #}}"},
-            "German variation branches differ: common.greeting",
-        ),
+        ({"greeting": "Hallo {count}", "extra": "Extra"}, "key sets differ"),
     ],
 )
 def test_rejects_invalid_german_web_translations(catalog, german, expected):
@@ -250,3 +241,86 @@ def test_unused_hints_recognize_references_inside_another_quoted_string(catalog)
     root, _ = catalog
     (root / "src/movieclaw_api/example.py").write_text('source = "t(\'greeting\')"')
     assert not any("src/movieclaw_api" in warning for warning in check.unused_keys())
+
+
+def test_desktop_and_extension_client_catalogs_are_validated(catalog):
+    root, write = catalog
+    desktop_dir = root / "apps/desktop/ui/locales"
+    desktop_dir.mkdir(parents=True)
+    for loc, msg in (
+        ("zh-Hans", "第 {page} 页"),
+        ("en", "Page {page}"),
+        ("de", "Seite {page}"),
+        ("es", "Página {page}"),
+    ):
+        (desktop_dir / f"{loc}.js").write_text(
+            f'(() => {{ root.MOVIECLAW_LOCALES["{loc}"] = {{"common.page": "{msg}"}}; }})();',
+            encoding="utf-8",
+        )
+    for folder, msg in (
+        ("zh_CN", "同步 Cookie"),
+        ("zh_TW", "同步 Cookie"),
+        ("en", "Sync cookies"),
+        ("de", "Cookies synchronisieren"),
+        ("es", "Sincronizar cookies"),
+    ):
+        write(
+            root / f"apps/extension/public/_locales/{folder}/messages.json",
+            {"extDesc": {"message": msg}},
+        )
+
+    assert check.check_catalogs() == []
+
+    # Introduce CJK leak & parameter mismatch in Desktop es.js and zh_TW divergence in Extension
+    (desktop_dir / "es.js").write_text(
+        '(() => { root.MOVIECLAW_LOCALES["es"] = {"common.page": "页 {wrong}"}; })();',
+        encoding="utf-8",
+    )
+    write(
+        root / "apps/extension/public/_locales/zh_TW/messages.json",
+        {"extDesc": {"message": "繁體"}},
+    )
+
+    errors = check.check_catalogs()
+    assert "Desktop UI Spanish contains Chinese text/punctuation: common.page" in errors
+    assert "Desktop UI parameter mismatch (es): common.page" in errors
+    assert "Extension _locales zh_TW must mirror zh_CN" in errors
+
+
+def test_ratchet_covers_android_desktop_and_transcoder_clients(catalog, monkeypatch):
+    root, _ = catalog
+    monkeypatch.setattr(check.subprocess, "check_output", lambda *args, **kwargs: b"{}")
+
+    kt = root / "apps/android/app/src/main/java/Example.kt"
+    kt.parent.mkdir(parents=True)
+    kt.write_text(
+        "/* KDoc 中文注释 */\n"
+        'Log.w("Tag", "中文日志")\n'
+        "// i18n-ignore\n"
+        'val exempt = "中文豁免"\n'
+        'val leak = "未迁移按钮"\n',
+        encoding="utf-8",
+    )
+
+    js = root / "apps/desktop/ui/app.js"
+    js.parent.mkdir(parents=True)
+    js.write_text('console.error("中文控制台");\nconst title = "未迁移标题";\n', encoding="utf-8")
+
+    mac_catalog = root / "macos/MovieClawTranscoder/Sources/I18nCatalogUI.swift"
+    mac_catalog.parent.mkdir(parents=True)
+    mac_catalog.write_text('let zh = "简体中文目录"', encoding="utf-8")
+    mac_ui = root / "macos/MovieClawTranscoder/Sources/MenuBar.swift"
+    mac_ui.write_text('let label = "未迁移菜单"', encoding="utf-8")
+
+    win_catalog = root / "windows/MovieClawTranscoder/app/i18n.py"
+    win_catalog.parent.mkdir(parents=True)
+    win_catalog.write_text('ZH = {"k": "简体中文"}', encoding="utf-8")
+    win_ui = root / "windows/MovieClawTranscoder/app/tray.py"
+    win_ui.write_text('"""中文模块说明"""\nlabel = "未迁移托盘"\n', encoding="utf-8")
+
+    assert check.baseline() == {
+        "apps/android/app/src/main/java/Example.kt": 1,
+        "apps/desktop/ui/app.js": 1,
+        "macos/MovieClawTranscoder/Sources/MenuBar.swift": 1,
+        "windows/MovieClawTranscoder/app/tray.py": 1,
+    }

@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.dream
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.service.dreams.DreamService
@@ -8,12 +9,13 @@ import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import io.movieclaw.androidtv.i18n.TvLocale
 import io.movieclaw.androidtv.system.WatchNextImageProvider
 import io.movieclaw.androidtv.system.WatchNextPublisher
+import io.movieclaw.core.i18n.AppLocale
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +31,10 @@ import kotlinx.coroutines.withContext
  * 纪律与桌面壳一致：这是最不能失败的表面，任何异常都只往降级走，不重试轰炸、不崩循环。
  */
 class LibraryDream : DreamService() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(TvLocale.wrapContext(newBase))
+    }
 
     private data class Entry(val title: String, val subtitle: String, val image: File)
 
@@ -135,7 +141,7 @@ class LibraryDream : DreamService() {
         caption?.text = ""
         fallbackClock?.apply {
             visibility = android.view.View.VISIBLE
-            text = SimpleDateFormat("HH:mm\nEE", Locale.getDefault()).format(Date())
+            text = SimpleDateFormat("HH:mm\nEE", AppLocale.javaLocale()).format(Date())
         }
     }
 
@@ -147,7 +153,7 @@ class LibraryDream : DreamService() {
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= target) sample *= 2
         BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
-    }.onFailure { Log.w(TAG, "屏保剧照解码失败：${file.name}", it) }.getOrNull()
+    }.onFailure { Log.w(TAG, "屏保剧照解码失败：${file.name}", it) }.getOrNull() // i18n-ignore
 
     private companion object {
         const val TAG = "LibraryDream"

@@ -18,6 +18,7 @@ android {
 }
 
 dependencies {
+    api(project(":core:i18n"))
     implementation(shared.androidx.core)
     testImplementation(shared.robolectric)
     api(project(":core:network"))

@@ -14,10 +14,11 @@ import Foundation
 /// 界面进程退出时标准输入读到 EOF，内核优雅收尾后自行退出，不会留下没人管的内核。
 enum CoreRunner {
     static func run() -> Never {
-        AppLogger.processTag = "[内核] "
+        I18n.configure(from: .standard)
+        AppLogger.processTag = "[内核] " // i18n-ignore
         // 界面进程没了之后再往标准输出写，别被 SIGPIPE 直接杀掉——按管道断开正常收尾
         signal(SIGPIPE, SIG_IGN)
-        AppLogger.shared.info("转码内核已启动：pid=\(getpid())")
+        AppLogger.shared.info("转码内核已启动：pid=\(getpid())") // i18n-ignore
 
         let output = CoreOutput()
         let session = CoreSession(output: output)
@@ -35,7 +36,7 @@ enum CoreRunner {
         Thread.detachNewThread {
             while let line = readLine(strippingNewline: true) {
                 guard let command = try? CoreLine.decode(CoreCommand.self, from: Data(line.utf8)) else {
-                    AppLogger.shared.warning("转码内核收到无法识别的指令，已忽略")
+                    AppLogger.shared.warning("转码内核收到无法识别的指令，已忽略") // i18n-ignore
                     continue
                 }
                 continuation.yield(command)
@@ -89,30 +90,34 @@ private actor CoreSession {
             await client?.reconnectNow()
         case let .setMaxJobs(value):
             await client?.requestMaxJobs(value)
+        case let .setLanguage(preference):
+            I18n.preference = preference
+            await client?.republishForLocaleChange()
         case .shutdown:
-            await shutdown(reason: "界面要求退出")
+            await shutdown(reason: "界面要求退出") // i18n-ignore
         }
     }
 
     func parentGone() async {
-        await shutdown(reason: "界面进程已退出")
+        await shutdown(reason: "界面进程已退出") // i18n-ignore
     }
 
     private func start(_ core: CoreConfiguration) async {
         guard !configured else { return }
         configured = true
+        I18n.preference = core.language
         let configuration: WorkerConfiguration
         do {
             configuration = try core.workerConfiguration()
         } catch {
-            AppLogger.shared.error("转码内核配置无效：\(error.localizedDescription)")
+            AppLogger.shared.error("转码内核配置无效：\(error.localizedDescription)") // i18n-ignore
             finish(.invalidConfiguration)
         }
 
         let orphans = OrphanSweeper.sweep(ffmpegPath: configuration.ffmpegPath)
         if !orphans.isEmpty {
             AppLogger.shared.warning(
-                "清理了上一个转码内核留下的 \(orphans.count) 个 ffmpeg 进程：\(orphans.map(String.init).joined(separator: ","))"
+                "清理了上一个转码内核留下的 \(orphans.count) 个 ffmpeg 进程：\(orphans.map(String.init).joined(separator: ","))" // i18n-ignore
             )
         }
 
@@ -126,7 +131,7 @@ private actor CoreSession {
             capabilities = value
         case let .failure(error):
             let message = LogSanitizer.redact(error.localizedDescription, secret: configuration.workerToken)
-            AppLogger.shared.error("转码内核启动失败，ffmpeg 不可用：\(message)")
+            AppLogger.shared.error("转码内核启动失败，ffmpeg 不可用：\(message)") // i18n-ignore
             output.send(.status(.offline(
                 .error, message: message, workerID: configuration.workerID, maxJobs: configuration.maxJobs,
                 error: message, problem: .ffmpegUnusable
@@ -167,7 +172,7 @@ private actor CoreSession {
     }
 
     private func shutdown(reason: String) async {
-        AppLogger.shared.info("转码内核退出：\(reason)")
+        AppLogger.shared.info("转码内核退出：\(reason)") // i18n-ignore
         if let client {
             // 最多等 3 秒：给 NAS 道别、停掉 ffmpeg；卡住了也不能拖着不走
             let done = DoneFlag()

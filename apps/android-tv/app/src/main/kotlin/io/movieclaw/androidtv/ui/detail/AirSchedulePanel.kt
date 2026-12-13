@@ -56,9 +56,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.ui.components.layerFocus
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
 import io.movieclaw.androidtv.ui.theme.McColors
 import io.movieclaw.androidtv.ui.theme.McMetrics
 import io.movieclaw.androidtv.ui.theme.McType
@@ -82,7 +84,8 @@ private val OnWarning = Color(0xFF241A02)
 /** 下半截选季下面的入口条（按确认打开日程） */
 @Composable
 internal fun AirScheduleStrip(episodes: List<EpisodeView>, schedule: SeasonAirScheduleView, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val summary = remember(episodes, schedule) { AirSummary(episodes, schedule) }
+    val activeLocale = LocalAppLocale.current
+    val summary = remember(episodes, schedule, activeLocale) { AirSummary(episodes, schedule) }
     var focused by remember { mutableStateOf(false) }
     val muted = if (focused) Color.Black.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.6f)
     Surface(
@@ -152,7 +155,7 @@ internal fun UnairedStill(episode: EpisodeView, schedule: SeasonAirScheduleView,
                     .border(3.pt, Color(0xFF3B82F6).copy(alpha = 0.75f), RoundedCornerShape(corner)),
             )
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.pt)) {
-                Text("今天播出", style = McType.size(30, FontWeight.Bold), color = McColors.Text)
+                Text(TvStrings.airAirsToday(), style = McType.size(30, FontWeight.Bold), color = McColors.Text)
                 AirSchedule.arrival(listOf(episode), schedule)?.let { (text, color) ->
                     Text(text, style = McType.size(24), color = color, maxLines = 1)
                 }
@@ -176,7 +179,7 @@ internal fun UnairedStill(episode: EpisodeView, schedule: SeasonAirScheduleView,
                     Text("${AirSchedule.shortDate(air)} ${AirSchedule.weekday(air)}", style = McType.size(30, FontWeight.SemiBold), color = McColors.Text.copy(alpha = 0.85f))
                     Text(AirSchedule.relative(air, schedule), style = McType.size(24), color = McColors.TextMuted)
                 } else {
-                    Text("待定档", style = McType.size(30, FontWeight.SemiBold), color = McColors.Text.copy(alpha = 0.85f))
+                    Text(TvStrings.airTba(), style = McType.size(30, FontWeight.SemiBold), color = McColors.Text.copy(alpha = 0.85f))
                 }
             }
         }
@@ -247,7 +250,7 @@ internal fun AirSchedulePanel(
             .focusGroup(),
     ) {
         Row(Modifier.padding(start = McMetrics.Edge, top = 56.pt), verticalAlignment = Alignment.Bottom) {
-            Text("播出日历", style = McType.size(44, FontWeight.Bold))
+            Text(TvStrings.airCalendarTitle(), style = McType.size(44, FontWeight.Bold))
             Text(
                 listOfNotNull(title, seasonLabel, AirSchedule.cadence(schedule.weekdays)).joinToString(" · "),
                 style = McType.size(26),
@@ -305,8 +308,9 @@ internal fun AirSchedulePanel(
                 ) {
                     if (past.isNotEmpty()) {
                         item(key = "past") {
+                            val activeLocale = LocalAppLocale.current
                             AirPastRow(
-                                summary = remember(past, schedule) { AirPastSummary(past, schedule) },
+                                summary = remember(past, schedule, activeLocale) { AirPastSummary(past, schedule) },
                                 open = pastOpen,
                                 onClick = { pastOpen = !pastOpen },
                                 modifier = Modifier
@@ -395,7 +399,7 @@ private fun AirSide(
             .focusGroup(),
     ) {
         if (counts.upcoming > 0) {
-            Text("还剩 ${counts.upcoming} 集", style = McType.size(76, FontWeight.Bold), maxLines = 1)
+            Text(TvStrings.airRemainingEpisodes(counts.upcoming), style = McType.size(76, FontWeight.Bold), maxLines = 1)
             finale?.let { Text(it, style = McType.size(30), color = McColors.TextMuted, modifier = Modifier.padding(top = 10.pt)) }
         } else if (finale != null) {
             Text(finale, style = McType.size(76, FontWeight.Bold), maxLines = 1)
@@ -420,9 +424,9 @@ private fun AirSide(
         }
         Spacer(Modifier.weight(1f))
         Column(verticalArrangement = Arrangement.spacedBy(10.pt)) {
-            schedule.region?.let { Text("播出日期为${AirSchedule.regionName(it)}当地日期", style = McType.size(22), color = McColors.TextMuted) }
+            schedule.region?.let { Text(TvStrings.airRegionFootnote(AirSchedule.regionName(it)), style = McType.size(22), color = McColors.TextMuted) }
             if (schedule.subscriptionId != null) {
-                Text("播出日期来自 TMDB · 入库时间是订阅按站点发布规律推算的", style = McType.size(22), color = McColors.TextMuted)
+                Text(TvStrings.airSourceFootnote(), style = McType.size(22), color = McColors.TextMuted)
             }
         }
     }
@@ -444,7 +448,7 @@ private fun AirSubscribe(
     Column(verticalArrangement = Arrangement.spacedBy(18.pt)) {
         if (draft != null) {
             Column(Modifier.testTag("air-schedule-subscribe-draft"), verticalArrangement = Arrangement.spacedBy(6.pt)) {
-                Text("追踪范围", style = McType.size(22), color = McColors.TextMuted)
+                Text(TvStrings.airTrackingScope(), style = McType.size(22), color = McColors.TextMuted)
                 Text(draft.scope, style = McType.size(30, FontWeight.SemiBold))
                 Text(draft.scopeNote, style = McType.size(24), color = McColors.TextMuted)
                 draft.quality.forEach { Text(it, style = McType.size(24), color = McColors.TextMuted) }
@@ -453,16 +457,16 @@ private fun AirSubscribe(
         PillButton(
             onClick = onSubscribe,
             text = when (stage) {
-                AirSubscribeStage.Idle -> "订阅追更"
-                AirSubscribeStage.Preparing -> "正在获取条目信息…"
-                else -> "确认订阅"
+                AirSubscribeStage.Idle -> TvStrings.airSubscribeButton()
+                AirSubscribeStage.Preparing -> TvStrings.airPreparingItem()
+                else -> TvStrings.airConfirmSubscribe()
             },
             modifier = Modifier.focusRequester(req("subscribe")).testTag("air-schedule-subscribe"),
         )
         if (draft != null) {
-            PillButton(onClick = onCancel, text = "取消", modifier = Modifier.focusRequester(req("cancel")).testTag("air-schedule-subscribe-cancel"))
+            PillButton(onClick = onCancel, text = TvStrings.commonCancel(), modifier = Modifier.focusRequester(req("cancel")).testTag("air-schedule-subscribe-cancel"))
         } else if (stage == AirSubscribeStage.Idle) {
-            Text("之后每一集播出后都会自动下载入库", style = McType.size(24), color = McColors.TextMuted)
+            Text(TvStrings.airAutoDownloadHint(), style = McType.size(24), color = McColors.TextMuted)
         }
     }
 }
@@ -500,8 +504,8 @@ private fun AirPastRow(summary: AirPastSummary, open: Boolean, onClick: () -> Un
             val missingText = AirSchedule.missingText(summary.missing)
             when {
                 missingText != null -> Text(missingText, style = McType.size(26), color = if (focused) Color.Black else McColors.Warning)
-                summary.allOwned -> Text("已入库", style = McType.size(26), color = if (focused) Color.Black else McColors.Success)
-                else -> Text("已入库 ${summary.owned}", style = McType.size(26), color = muted)
+                summary.allOwned -> Text(TvStrings.airInLibrary(), style = McType.size(26), color = if (focused) Color.Black else McColors.Success)
+                else -> Text(TvStrings.airInLibraryCount(summary.owned), style = McType.size(26), color = muted)
             }
             Icon(McIcons.Forward, null, tint = muted, modifier = Modifier.size(36.pt).rotate(if (open) 90f else 0f))
         }
@@ -528,7 +532,7 @@ private fun AirDayRow(day: AirDay, schedule: SeasonAirScheduleView, canFind: Boo
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (day.today) "今天" else AirSchedule.weekday(day.date),
+                if (day.today) TvStrings.airToday() else AirSchedule.weekday(day.date),
                 style = McType.size(24, if (day.today) FontWeight.Bold else FontWeight.Normal),
                 color = if (day.today && !focused) McColors.Info else muted,
                 maxLines = 1,
@@ -540,7 +544,7 @@ private fun AirDayRow(day: AirDay, schedule: SeasonAirScheduleView, canFind: Boo
             Text(AirSchedule.rangeLabel(day.episodes), style = McType.size(30, FontWeight.SemiBold), maxLines = 1)
             if (day.finale) {
                 Text(
-                    "大结局",
+                    TvStrings.airFinaleBadge(),
                     style = McType.size(20, FontWeight.Bold),
                     color = OnWarning,
                     modifier = Modifier.background(McColors.Warning, RoundedCornerShape(8.pt)).padding(horizontal = 10.pt, vertical = 2.pt),
@@ -555,11 +559,11 @@ private fun AirDayRow(day: AirDay, schedule: SeasonAirScheduleView, canFind: Boo
             when (val status = AirSchedule.status(day, schedule)) {
                 AirDayStatus.Owned -> Row(horizontalArrangement = Arrangement.spacedBy(6.pt), verticalAlignment = Alignment.CenterVertically) {
                     Icon(McIcons.Check, null, tint = if (focused) Color.Black else McColors.Success, modifier = Modifier.size(26.pt))
-                    Text("已入库", style = McType.size(24), color = if (focused) Color.Black else McColors.Success)
+                    Text(TvStrings.airInLibrary(), style = McType.size(24), color = if (focused) Color.Black else McColors.Success)
                 }
-                AirDayStatus.Absent -> Text("库里没有", style = McType.size(24), color = muted)
+                AirDayStatus.Absent -> Text(TvStrings.airNotInLibrary(), style = McType.size(24), color = muted)
                 AirDayStatus.Missing -> if (canFind) {
-                    Text("补这一集", style = McType.size(24, FontWeight.SemiBold), color = if (focused) Color.Black else McColors.Warning)
+                    Text(TvStrings.airFindSingleEpisode(), style = McType.size(24, FontWeight.SemiBold), color = if (focused) Color.Black else McColors.Warning)
                 }
                 is AirDayStatus.Arrival -> Text(status.text, style = McType.size(24, FontWeight.SemiBold), color = if (focused) Color.Black else status.color, maxLines = 1)
                 is AirDayStatus.Relative -> Text(status.text, style = McType.size(24), color = muted)

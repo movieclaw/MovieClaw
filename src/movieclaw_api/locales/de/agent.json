@@ -1,0 +1,31 @@
+{
+  "channel": {
+    "thinking": "Denkt nach💭"
+  },
+  "operations": {
+    "messageSubmitted": "Benutzernachricht gesendet",
+    "imageUploaded": "Bild hochgeladen",
+    "continuationCreated": "Fortsetzungssitzung erstellt",
+    "renamed": "Sitzung umbenannt",
+    "compacted": "Sitzungskontext verdichtet",
+    "deleted": "Sitzung gelöscht",
+    "stopRequested": "Stopp der Sitzung angefordert"
+  },
+  "session": {
+    "continued": "Fortgesetzt: {title}",
+    "skill": "[Skill] {text}",
+    "skillOnly": "[Skill]",
+    "image": "[Bild]",
+    "images": "[Bilder ×{count}]",
+    "defaultInstruction": "Keine zusätzlichen Anweisungen; folge dem gewählten Skill."
+  },
+  "attachments": {
+    "imageName": "Bild",
+    "defaultName": "Bild"
+  },
+  "im": {
+    "visionUnsupported": "Das aktuelle Modell „{model}“ unterstützt keine Bildeingabe, daher kann ich dieses Bild nicht sehen (der Text wird wie gewohnt verarbeitet). Wechsle in den Einstellungen zu einem Modell mit Bildverständnis (z. B. qwen3-vl-plus). Falls das Modell Bilder tatsächlich unterstützt, aktiviere in den Anbietereinstellungen unter „Zusätzliche Modelle“ für dieses Modell „Bildverständnis“ und sende das Bild erneut.",
+    "tooManyImages": "Es werden maximal {max} Bilder auf einmal verarbeitet; diesmal werden nur die ersten {max} berücksichtigt.",
+    "imageFailed": "Ein Bild konnte nicht verarbeitet werden ({error})."
+  }
+}

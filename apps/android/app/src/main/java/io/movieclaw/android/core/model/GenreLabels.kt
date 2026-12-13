@@ -1,5 +1,7 @@
 package io.movieclaw.android.core.model
 
+import io.movieclaw.android.i18n.MobileStrings
+
 /**
  * TMDB 类型名称（跨库墙的标题）：与 Web `lib/genre-labels.ts` / iOS `GenreLabels` 同表，
  * 27 项逐条一致；唯一真相源在后端 `movieclaw_media.genres`（上游有跨端契约测试比对完整名称表）。
@@ -9,35 +11,36 @@ package io.movieclaw.android.core.model
  * 在墙里查表是同一条路；查不到时用上游的兜底文案「类型 N」。
  */
 object GenreLabels {
-    val names: Map<Int, String> = mapOf(
-        28 to "动作",
-        12 to "冒险",
-        16 to "动画",
-        35 to "喜剧",
-        80 to "犯罪",
-        99 to "纪录",
-        18 to "剧情",
-        10751 to "家庭",
-        14 to "奇幻",
-        36 to "历史",
-        27 to "恐怖",
-        10402 to "音乐",
-        9648 to "悬疑",
-        10749 to "爱情",
-        878 to "科幻",
-        10770 to "电视电影",
-        53 to "惊悚",
-        10752 to "战争",
-        37 to "西部",
-        10759 to "动作冒险",
-        10762 to "儿童",
-        10763 to "新闻",
-        10764 to "真人秀",
-        10765 to "科幻奇幻",
-        10766 to "肥皂剧",
-        10767 to "脱口秀",
-        10768 to "战争政治",
-    )
+    val names: Map<Int, String>
+        get() = mapOf(
+            28 to MobileStrings.coreGenre28(),
+            12 to MobileStrings.coreGenre12(),
+            16 to MobileStrings.coreGenre16(),
+            35 to MobileStrings.coreGenre35(),
+            80 to MobileStrings.coreGenre80(),
+            99 to MobileStrings.coreGenre99(),
+            18 to MobileStrings.coreGenre18(),
+            10751 to MobileStrings.coreGenre10751(),
+            14 to MobileStrings.coreGenre14(),
+            36 to MobileStrings.coreGenre36(),
+            27 to MobileStrings.coreGenre27(),
+            10402 to MobileStrings.coreGenre10402(),
+            9648 to MobileStrings.coreGenre9648(),
+            10749 to MobileStrings.coreGenre10749(),
+            878 to MobileStrings.coreGenre878(),
+            10770 to MobileStrings.coreGenre10770(),
+            53 to MobileStrings.coreGenre53(),
+            10752 to MobileStrings.coreGenre10752(),
+            37 to MobileStrings.coreGenre37(),
+            10759 to MobileStrings.coreGenre10759(),
+            10762 to MobileStrings.coreGenre10762(),
+            10763 to MobileStrings.coreGenre10763(),
+            10764 to MobileStrings.coreGenre10764(),
+            10765 to MobileStrings.coreGenre10765(),
+            10766 to MobileStrings.coreGenre10766(),
+            10767 to MobileStrings.coreGenre10767(),
+            10768 to MobileStrings.coreGenre10768(),
+        )
 
-    fun nameOf(id: Int): String = names[id] ?: "类型 $id"
+    fun nameOf(id: Int): String = names[id] ?: MobileStrings.coreGenreFallback(id)
 }

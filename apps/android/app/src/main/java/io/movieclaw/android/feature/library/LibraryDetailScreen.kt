@@ -97,6 +97,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -417,7 +418,7 @@ fun LibraryDetailScreen(
                         Text(title.ifBlank { libraryName.orEmpty() }, style = McType.title3, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "默认",
+                            MobileStrings.libCommonDefaultBadge(),
                             style = McType.captionSemibold,
                             color = TextPrimary.copy(alpha = 0.9f),
                             modifier = Modifier
@@ -428,10 +429,8 @@ fun LibraryDetailScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        buildString {
-                            append("共 ${state.items.size} 部作品")
-                            if (!state.filter.isEmpty()) append(" · 已筛选")
-                        },
+                        if (state.filter.isEmpty()) MobileStrings.libDetailTotalCount(state.items.size)
+                        else MobileStrings.libDetailTotalCountFiltered(state.items.size),
                         style = McType.sub,
                         color = TextMuted,
                     )
@@ -470,11 +469,11 @@ fun LibraryDetailScreen(
                 state.error != null -> ErrorPane(message = state.error!!, onRetry = vm::reload)
                 state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("这个条件下没有作品", style = McType.subheadlineSemibold)
+                        Text(MobileStrings.libDetailEmptyFilteredTitle(), style = McType.subheadlineSemibold)
                         Spacer(Modifier.height(6.dp))
-                        Text("试着放宽筛选条件", style = McType.footnote, color = TextFaint)
+                        Text(MobileStrings.libDetailEmptyFilteredHint(), style = McType.footnote, color = TextFaint)
                         Spacer(Modifier.height(12.dp))
-                        TextButton(onClick = vm::clearFilter) { Text("清空筛选", color = Accent) }
+                        TextButton(onClick = vm::clearFilter) { Text(MobileStrings.libDetailClearFilters(), color = Accent) }
                     }
                 }
                 else -> Column {
@@ -561,9 +560,9 @@ fun LibraryDetailScreen(
 private fun SortMenu(current: LibraryFilter, onSelect: (String, String?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val label = when (current.sort) {
-        "release_date" -> "按时间"
-        "rating" -> "按评分"
-        else -> "按标题"
+        "release_date" -> MobileStrings.libSortByDate()
+        "rating" -> MobileStrings.libSortByRating()
+        else -> MobileStrings.libSortByTitle()
     }
     Box {
         Row(
@@ -581,10 +580,10 @@ private fun SortMenu(current: LibraryFilter, onSelect: (String, String?) -> Unit
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             listOf(
-                Triple("title", "按标题", null),
-                Triple("release_date", "按时间(新→旧)", "desc"),
-                Triple("release_date", "按时间(旧→新)", "asc"),
-                Triple("rating", "按评分(高→低)", "desc"),
+                Triple("title", MobileStrings.libSortByTitle(), null),
+                Triple("release_date", MobileStrings.libSortByDateNewToOld(), "desc"),
+                Triple("release_date", MobileStrings.libSortByDateOldToNew(), "asc"),
+                Triple("rating", MobileStrings.libSortByRatingHighToLow(), "desc"),
             ).forEach { (sort, text, order) ->
                 DropdownMenuItem(
                     text = {
@@ -616,13 +615,13 @@ private fun FilterButton(activeCount: Int, onClick: () -> Unit) {
     ) {
         Icon(
             Icons.Rounded.FilterList,
-            contentDescription = "筛选",
+            contentDescription = MobileStrings.libCommonFilter(),
             tint = if (activeCount > 0) Accent else TextMuted,
             modifier = Modifier.size(14.dp),
         )
         Spacer(Modifier.width(5.dp))
         Text(
-            if (activeCount > 0) "筛选 · $activeCount" else "筛选",
+            if (activeCount > 0) MobileStrings.libDetailFilterCountButton(activeCount) else MobileStrings.libCommonFilter(),
             style = McType.caption,
             color = if (activeCount > 0) Accent else TextMuted,
         )
@@ -644,11 +643,11 @@ internal fun ActiveFilterSummary(filter: LibraryFilter, onClearActor: () -> Unit
                     .widthIn(max = 200.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color.White.copy(alpha = 0.08f))
-                    .clickable(onClickLabel = "移除演员条件", onClick = onClearActor)
+                    .clickable(onClickLabel = MobileStrings.libDetailRemoveActorCondition(), onClick = onClearActor)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
-                    "演员：$actor",
+                    MobileStrings.libDetailActorCondition(actor),
                     style = McType.caption,
                     color = TextPrimary,
                     maxLines = 1,
@@ -659,9 +658,9 @@ internal fun ActiveFilterSummary(filter: LibraryFilter, onClearActor: () -> Unit
                 Text("×", style = McType.caption, color = TextMuted)
             }
         }
-        Text("已应用 ${filter.activeCount} 个条件", style = McType.caption, color = TextMuted)
+        Text(MobileStrings.libDetailAppliedConditionsCount(filter.activeCount), style = McType.caption, color = TextMuted)
         Spacer(Modifier.weight(1f))
-        TextButton(onClick = onClear) { Text("清空", style = McType.caption, color = Accent) }
+        TextButton(onClick = onClear) { Text(MobileStrings.libCommonClear(), style = McType.caption, color = Accent) }
     }
 }
 
@@ -695,9 +694,9 @@ private fun FilterSheetContent(
             val data = facets.value
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("筛选", style = McType.title3)
+                    Text(MobileStrings.libCommonFilter(), style = McType.title3)
                     Spacer(Modifier.width(8.dp))
-                    Text("点「查看」前不会改变海报墙", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.libDetailFilterApplyHint(), style = McType.caption, color = TextFaint)
                 }
                 Column(
                     Modifier
@@ -705,20 +704,20 @@ private fun FilterSheetContent(
                         .heightIn(max = 460.dp)
                         .formSheetScroll().verticalScroll(rememberScrollState()),
                 ) {
-                    FacetGroup("类型", data.genres, draft.genres) { draft = draft.copy(genres = it) }
-                    FacetGroup("年代", data.decades, draft.decades) { draft = draft.copy(decades = it) }
-                    FacetGroup("地区", data.countries, draft.countries) { draft = draft.copy(countries = it) }
-                    FacetSingle("观看", data.watch, draft.watch.firstOrNull()) { draft = draft.copy(watch = it?.let { setOf(it) } ?: emptySet()) }
+                    FacetGroup(MobileStrings.libFilterGenre(), data.genres, draft.genres) { draft = draft.copy(genres = it) }
+                    FacetGroup(MobileStrings.libFilterDecade(), data.decades, draft.decades) { draft = draft.copy(decades = it) }
+                    FacetGroup(MobileStrings.libFilterRegion(), data.countries, draft.countries) { draft = draft.copy(countries = it) }
+                    FacetSingle(MobileStrings.libFilterWatch(), data.watch, draft.watch.firstOrNull()) { draft = draft.copy(watch = it?.let { setOf(it) } ?: emptySet()) }
                     SheetDivider()
-                    FacetSingle("评分", data.ratings, draft.ratingGte?.let { gte -> "%.0f".format(gte) }) { value ->
+                    FacetSingle(MobileStrings.libFilterRating(), data.ratings, draft.ratingGte?.let { gte -> "%.0f".format(gte) }) { value ->
                         draft = draft.copy(ratingGte = value?.toFloatOrNull())
                     }
-                    FacetGroup("片长", data.runtimes, draft.runtimes) { draft = draft.copy(runtimes = it) }
-                    FacetGroup("原始语言", data.languages, draft.languages) { draft = draft.copy(languages = it) }
+                    FacetGroup(MobileStrings.libFilterRuntime(), data.runtimes, draft.runtimes) { draft = draft.copy(runtimes = it) }
+                    FacetGroup(MobileStrings.libFilterOriginalLanguage(), data.languages, draft.languages) { draft = draft.copy(languages = it) }
                     SheetDivider()
-                    FacetGroup("分辨率", data.resolutions, draft.resolutions) { draft = draft.copy(resolutions = it) }
-                    FacetTriState("动态范围", data.hdr, draft.hdr) { draft = draft.copy(hdr = it) }
-                    FacetGroup("库存状态", data.stock, draft.stock) { draft = draft.copy(stock = it) }
+                    FacetGroup(MobileStrings.libFilterResolution(), data.resolutions, draft.resolutions) { draft = draft.copy(resolutions = it) }
+                    FacetTriState(MobileStrings.libFilterDynamicRange(), data.hdr, draft.hdr) { draft = draft.copy(hdr = it) }
+                    FacetGroup(MobileStrings.libFilterInventoryStatus(), data.stock, draft.stock) { draft = draft.copy(stock = it) }
                     Spacer(Modifier.height(12.dp))
                 }
                 Row(
@@ -726,12 +725,12 @@ private fun FilterSheetContent(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                 ) {
                     TextButton(onClick = { draft = draft.cleared() }) {
-                        Text("清空", style = McType.subheadline, color = TextMuted)
+                        Text(MobileStrings.libCommonClear(), style = McType.subheadline, color = TextMuted)
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { onApply(draft) }) {
                         Text(
-                            "查看 ${data.total} 部",
+                            MobileStrings.libDetailViewCount(data.total),
                             style = McType.subheadlineSemibold,
                             color = Accent,
                         )
@@ -781,7 +780,7 @@ private fun FacetSingle(
 ) {
     if (values.isEmpty()) return
     Spacer(Modifier.height(10.dp))
-    Text("$title(单选)", style = McType.caption, color = TextFaint)
+    Text(MobileStrings.libDetailSingleSelectTitle(title), style = McType.caption, color = TextFaint)
     Spacer(Modifier.height(6.dp))
     FlowChips(values) { value ->
         val on = value.value == selectedValue
@@ -804,7 +803,7 @@ private fun FacetTriState(
     Text(title, style = McType.caption, color = TextFaint)
     Spacer(Modifier.height(6.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FacetChip("不限", null, selected == null, enabled = true) { onChange(null) }
+        FacetChip(MobileStrings.libFilterAny(), null, selected == null, enabled = true) { onChange(null) }
         values.forEach { value ->
             val asBool = value.value.equals("true", ignoreCase = true) || value.value == "hdr"
             FacetChip(value.label, value.count, selected == asBool, enabled = value.count > 0 || selected == asBool) {
@@ -948,7 +947,7 @@ private fun AlphabetBar(
                     Text(entry.initial, style = McType.title, color = AccentStrong)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (entry.count > 0) "${entry.count} 部" else "无作品",
+                        if (entry.count > 0) MobileStrings.libCommonItemCount(entry.count) else MobileStrings.libDetailNoTitles(),
                         style = McType.caption,
                         color = TextMuted,
                     )

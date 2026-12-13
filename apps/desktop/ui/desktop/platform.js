@@ -49,7 +49,7 @@
     },
     async pictureInPicture(enabled) {
       const state = current;
-      if (!state?.ready) throw new Error('播放器尚未就绪');
+      if (!state?.ready) throw new Error(t('player.notReady'));
       const status = await bridge().invoke('set_native_picture_in_picture', {
         instanceId: state.instanceId, sequence: state.sequence, enabled,
       });

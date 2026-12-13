@@ -39,11 +39,10 @@ enum KeychainStore {
     private static let account = "worker-token"
     /// 条目名：系统授权弹窗里显示的就是它。
     /// 界面上统一叫「连接密钥」，和 App 的说明窗对得上。
-    static let label = "MovieClaw 转码器连接密钥"
+    static var label: String { I18n.tr(.keychainLabel) }
     /// 「钥匙串访问」里的「种类」一栏。
-    private static let kind = "连接密钥"
-    private static let comment = "配对时生成，用来连接 movieclaw。不是你的密码；"
-        + "要停用，在 movieclaw 网页「设置 → 设备」里吊销。"
+    private static var kind: String { I18n.tr(.keychainKind) }
+    private static var comment: String { I18n.tr(.keychainComment) }
 
     /// 读取需要用户在系统弹窗里授权（静默探测时抛出，由调用方先解释再真读）。
     struct ApprovalRequired: Error {}
@@ -77,7 +76,7 @@ enum KeychainStore {
         guard let data = result as? Data,
               let token = String(data: data, encoding: .utf8)
         else {
-            throw ConfigurationError.message("Keychain 中的 Worker Token 格式无效")
+            throw ConfigurationError.message(I18n.tr(.keychainInvalidTokenFormat))
         }
         return token
     }
@@ -142,9 +141,10 @@ enum KeychainStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var result: CFTypeRef?
+        let knownLabels = Set(AppLocale.allCases.map { I18n.tr(.keychainLabel, locale: $0) })
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let attributes = result as? [String: Any],
-              attributes[kSecAttrLabel as String] as? String != label
+              !knownLabels.contains(attributes[kSecAttrLabel as String] as? String ?? "")
         else { return }
         let target: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -155,7 +155,7 @@ enum KeychainStore {
             SecItemUpdate(target as CFDictionary, descriptiveAttributes as CFDictionary)
         }
         if status == errSecSuccess {
-            AppLogger.shared.info("已给钥匙串里的设备令牌补上说明性的名字")
+            AppLogger.shared.info("已给钥匙串里的设备令牌补上说明性的名字") // i18n-ignore
         }
     }
 
@@ -195,10 +195,7 @@ private struct KeychainError: Error, LocalizedError, CustomStringConvertible {
         // allowed」），比裸状态码更能让非开发者判断该怎么办；取不到时退回状态码。
         let reason = SecCopyErrorMessageString(status, nil) as String?
         let detail = reason.flatMap { $0.isEmpty ? nil : $0 }
-        let head = detail.map { "钥匙串操作失败：\($0)（状态码 \(status)）" }
-            ?? "钥匙串操作失败（状态码 \(status)）"
-        guard let hint = Self.hint(for: status) else { return head }
-        return head + "。" + hint
+        return I18n.keychainOperationFailed(detail: detail, status: status, hint: Self.hint(for: status))
     }
 
     var errorDescription: String? { description }
@@ -212,8 +209,7 @@ private struct KeychainError: Error, LocalizedError, CustomStringConvertible {
     private static func hint(for status: OSStatus) -> String? {
         switch status {
         case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
-            return "如果系统弹窗问过钥匙串密码，请选「始终允许」。"
-                + "本 App 未用 Developer ID 签名时，每次装了新版本都会再问一次，这是系统的机制"
+            return I18n.tr(.keychainHint)
         default:
             return nil
         }

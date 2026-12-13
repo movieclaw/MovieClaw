@@ -40,6 +40,7 @@ import io.movieclaw.android.core.designsystem.McType
 import io.movieclaw.android.core.designsystem.TextFaint
 import io.movieclaw.android.core.designsystem.TextMuted
 import io.movieclaw.android.core.designsystem.TextPrimary
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 有序列表 + **长按拖动排序**（iOS `SettingsBScrapeOrderChips` 的交互）：
@@ -48,7 +49,7 @@ import io.movieclaw.android.core.designsystem.TextPrimary
  * 手感细节：
  * - `detectDragGesturesAfterLongPress`：长按之后才接管，普通滑动仍然滚页面；
  * - 每行用 `key(code)` 固定身份，换位时正在拖的那一行不会被重建，手势不会断；
- * - 越过半行高度就与相邻项交换，同时把位移扣掉一行，行会"跟手"。
+ * - 越过半行高度就与相邻项交换，同时把位移扣掉一行，行会「跟手」。
  */
 @Composable
 fun DragReorderList(
@@ -59,7 +60,7 @@ fun DragReorderList(
     onRemove: ((String) -> Unit)? = null,
 ) {
     if (items.isEmpty()) {
-        Text("未选择", style = McType.caption, color = TextFaint)
+        Text(MobileStrings.setbDragNotSelected(), style = McType.caption, color = TextFaint)
         return
     }
     val order: SnapshotStateList<String> = remember { items.toMutableStateList() }
@@ -171,7 +172,7 @@ fun DragReorderList(
         }
     }
     Text(
-        "长按一行上下拖动排序，越靠上越优先。",
+        MobileStrings.setbDragHint(),
         style = McType.caption, color = TextFaint, modifier = Modifier.padding(top = 6.dp),
     )
 }

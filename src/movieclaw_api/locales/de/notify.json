@@ -1,0 +1,234 @@
+{
+  "test": {
+    "title": "Testbenachrichtigung",
+    "body": "Wenn du das siehst, kann dieses Gerät Benachrichtigungen von diesem Server empfangen."
+  },
+  "identitySkipped": {
+    "title": "Weiter auf der Suche nach einem Release für „{title}“",
+    "body": "Einige Releases teilen sich den Titel mit einem anderen Film und konnten nicht eindeutig zugeordnet werden; sie wurden übersprungen. Das Abo sucht weiter, du musst nichts tun."
+  },
+  "stuck": {
+    "title": "Der Download von „{title}“ {units} hängt fest",
+    "body": "Der Download steht still und es wurde kein gleichwertiges alternatives Release gefunden. Neue Suche in etwa {hours} Stunden; du kannst im Abo auch manuell ein anderes Release wählen."
+  },
+  "subtitles": {
+    "title": "Noch kein Release mit Untertiteln für „{title}“ {units}",
+    "body": "Nach {hours} Stunden ist noch kein Release mit Untertiteln auf {acceptable} verfügbar. In der Originalsprache ({language}) {count, plural, one {gibt es bereits # Release} other {gibt es bereits # Releases}}. Du kannst weiter warten oder im Abo vorerst eine Originalversion herunterladen."
+  },
+  "moreEpisodes": {
+    "title": "Staffel {season} von „{title}“ hat möglicherweise {count} Folgen",
+    "body": "Bei TMDB {count, plural, one {ist nur # Folge} other {sind nur # Folgen}} eingetragen, aber {source, select, site {auf einem Tracker sind spätere Folgen aufgetaucht} other {Douban führt mehr Folgen auf}}. Bestätige die Folgenanzahl im Abo, um die weiteren Folgen zu verfolgen."
+  },
+  "device": {
+    "title": "Ein neues Gerät hat sich in deinem Konto angemeldet",
+    "body": "Dein Konto auf „{server}“ wurde gerade auf einem neuen Gerät angemeldet: „{device}“ ({kind}){hasSource, select, yes {, Herkunft {ip}} other {}}. Wenn du das nicht warst, melde es unter Konto → Geräte ab."
+  },
+  "update": {
+    "inApp": "Unter Einstellungen → Updates und Wartung mit einem Klick aktualisieren.",
+    "docker": "Für diese Version muss das Docker-Image aktualisiert werden. Die Anleitung findest du unter Einstellungen → Updates und Wartung.",
+    "title": "MovieClaw {version} ist verfügbar"
+  },
+  "agent": {
+    "replied": "Antwort bereit. Zum Lesen antippen.",
+    "failed": "Konnte nicht abgeschlossen werden: {reason}",
+    "unknown": "Unbekannter Grund",
+    "title": "KI-Assistent"
+  },
+  "tips": {
+    "prewarmTitle": "Clips vorbereiten für flüssigere Trailer und Clips",
+    "prewarmBody": "Zu Hause wurden bereits Clips oder Trailer auf dem Fernseher angeschaut. Aktiviere „Clips vorbereiten“ unter Einstellungen → Wiedergabe für schnelleren Start und flüssigere Wiedergabe."
+  },
+  "preferences": {
+    "importedTitle": "Import abgeschlossen",
+    "importedDescription": "Wenn ein abonnierter oder manuell heruntergeladener Film bzw. eine Serie in deine Mediathek einsortiert wird",
+    "startedTitle": "Download gestartet",
+    "startedDescription": "Wenn für dein Abo ein Release gefunden und an einen Downloader übergeben wird",
+    "identitySkippedTitle": "Mehrdeutiges Release übersprungen",
+    "identitySkippedDescription": "Einmalig benachrichtigen, wenn ein gleichnamiges Release nicht eindeutig zugeordnet werden kann; kein Eingreifen nötig",
+    "subtitlesTitle": "Weiterhin kein Release mit Untertiteln",
+    "subtitlesDescription": "Wenn bei einem intelligenten Abo bis zum Ablauf der Frist kein Release mit passenden Untertiteln erscheint; Originalversionen werden nicht automatisch heruntergeladen",
+    "upgradedTitle": "Upgrade abgeschlossen",
+    "upgradedDescription": "Wenn abonnierte Inhalte durch ein besseres Release ersetzt wurden",
+    "completedTitle": "Abo vollständig",
+    "completedDescription": "Wenn alle abonnierten Folgen in der Mediathek sind; keine doppelte Meldung, falls die Folgenkarte den Abschluss bereits gemeldet hat",
+    "stuckTitle": "Download hängt fest",
+    "stuckDescription": "Wenn ein abonnierter Download stillsteht und kein alternatives Release gefunden wird; nur einmal pro Download",
+    "moreEpisodesTitle": "Möglicherweise weitere Folgen",
+    "moreEpisodesDescription": "Wenn ein Tracker oder Douban mehr Folgen für diese Staffel aufführt als TMDB; nach deiner Bestätigung wird weiterverfolgt",
+    "libraryArrivedTitle": "Neu in deiner Mediathek",
+    "libraryArrivedDescription": "Wenn in einer Mediathek, der du folgst, neue Filme oder Folgen hinzukommen – unabhängig davon, wer sie heruntergeladen hat",
+    "deviceSignedInTitle": "Anmeldung auf neuem Gerät",
+    "deviceSignedInDescription": "Wenn sich eine neue App, ein Player, ein Kommandozeilen-Client oder ein Transcoder in deinem Konto anmeldet",
+    "alertRaisedTitle": "Erfordert Aufmerksamkeit",
+    "alertRaisedDescription": "Probleme mit Downloadern, Trackern oder dem Import, um die sich ein Administrator kümmern muss",
+    "alertResolvedTitle": "Problem behoben",
+    "alertResolvedDescription": "Ersetzt die ursprüngliche Benachrichtigung lautlos durch einen Hinweis auf die Behebung, sobald sich das Problem von selbst erledigt",
+    "updateTitle": "Neue Version verfügbar",
+    "updateDescription": "Einmalige Benachrichtigung für jede neue Version von MovieClaw",
+    "tipTitle": "Tipps",
+    "tipDescription": "Einmalig benachrichtigen, wenn eine Einstellung das Erlebnis verbessern kann, etwa „Clips vorbereiten“ für Clips und TV-Trailer",
+    "agentFinishedTitle": "KI-Antwort bereit",
+    "agentFinishedDescription": "Wenn der KI-Assistent eine Anfrage in der App oder im Browser abgeschlossen hat (oder ein Fehler auftritt), auch nach einem App-Wechsel; Unterhaltungen im Messenger erhalten ihre Antworten direkt im Chat"
+  },
+  "groups": {
+    "subscriptions": "Meine Abos",
+    "library": "Mediathek",
+    "security": "Kontosicherheit",
+    "admin": "Administrator",
+    "agent": "KI-Assistent",
+    "plugin": "Plugin · {title}",
+    "pluginDescription": "Vom Plugin „{title}“"
+  },
+  "alert": {
+    "resolvedTitle": "Behoben: {title}",
+    "resolvedBody": "Das Problem hat sich von selbst erledigt. Du musst nichts tun.",
+    "pendingTitle": "{count, plural, one {# Problem erfordert Aufmerksamkeit} other {# Probleme erfordern Aufmerksamkeit}}",
+    "separator": "; ",
+    "summary": "{titles}{overflow, select, yes {; und weitere} other {}}",
+    "fromPlugin": "Von {title}",
+    "subscriptionCompleteTitle": "Abo für „{title}“ vollständig",
+    "subscriptionCompleteBody": "Alle abonnierten Inhalte sind in der Mediathek; es steht nichts mehr aus.",
+    "upgradedTitle": "Upgrade abgeschlossen: {name}",
+    "upgradedBody": "Durch eine bessere Version ersetzt",
+    "untitledYear": "Ein Titel aus dem Jahr {year}",
+    "untitled": "Ein Titel"
+  },
+  "downloader": {
+    "connectionTitle": "Verbindung zum Downloader „{name}“ fehlgeschlagen",
+    "connectionBody": "Verbindungstest für Downloader „{name}“ fehlgeschlagen: {reason}"
+  },
+  "cards": {
+    "watch": "Zum Anschauen antippen",
+    "startAt": "Antippen, um bei {episode} zu starten",
+    "continueAt": "Antippen, um bei {episode} weiterzuschauen",
+    "movieImported": "{title} ist in deiner Mediathek",
+    "partialTitle": "Du kannst schon mit {title} anfangen",
+    "partialBody": "{episodes} bereit zum Anschauen; {count, plural, one {# weitere Folge wird} other {# weitere Folgen werden}} noch heruntergeladen",
+    "episodesImported": "{title}: {episodes} bereit zum Anschauen",
+    "waitingBody": "{episodes} noch beim Herunterladen. Wir geben Bescheid, sobald alles bereit ist",
+    "playEpisode": "{episode} abspielen",
+    "allEpisodes": "Alle Folgen ansehen",
+    "mute": "{kind, select, movie {Benachrichtigungen für diesen Film stummschalten} other {Benachrichtigungen für diese Serie stummschalten}}",
+    "newTitle": "{kind, select, video {Neues Video} tv {Neue Serie} other {Neuer Film}}: {title}",
+    "newBody": "{hasScope, select, yes {Zu „{library}“ hinzugefügt: {episodes}. {action}} other {Zu „{library}“ hinzugefügt. {action}}}",
+    "startedTitle": "{upgrade, select, yes {Upgrade für {title} wird heruntergeladen} other {{title} wird heruntergeladen}}",
+    "upgradeBody": "Bessere Version wird geladen",
+    "startedBody": "{hasDetail, select, yes {{detail}. } other {}}{batch, select, yes {Wir geben Bescheid, sobald die ersten Folgen bereit sind} other {Wir geben Bescheid, sobald es bereit ist}}",
+    "seriesCompleteTitle": "{title}: die gesamte Serie ist in deiner Mediathek",
+    "seriesCompleteBody": "{seasons, plural, =1 {Alle {episodes} Folgen sind bereit} other {Alle {seasons} Staffeln ({episodes} Folgen) sind bereit}}. {action}",
+    "seasonCompleteTitle": "{title}: {season} komplett in deiner Mediathek",
+    "seasonCompleteBody": "{count, plural, one {# Folge ist bereit} other {Alle # Folgen sind bereit}}. {action}",
+    "missingBody": "Für {episodes} wurden noch keine Releases gefunden. Wir geben Bescheid, sobald wir fündig werden",
+    "updatedThrough": "{title}: jetzt bis {episode} verfügbar",
+    "availableBody": "{episodes} bereit zum Anschauen. Antippen, um bei {episode} zu starten",
+    "arrivedTitle": "{title}: {episodes} neu eingetroffen",
+    "behindBody": "Du hast {episodes} noch nicht gesehen. Antippen, um bei {episode} weiterzuschauen",
+    "caughtUpBody": "Du hast bis {episode} geschaut – hier geht es direkt weiter",
+    "nextAir": "{body} · {episode} erscheint am {date}"
+  },
+  "summary": {
+    "separator": ", ",
+    "names": "{titles}{more, select, yes { und weitere} other {}}",
+    "libraryTitle": "{count, plural, one {# {kind, select, video {neues Video} other {neuer Titel}}} other {# {kind, select, video {neue Videos} other {neue Titel}}}} in „{library}“",
+    "downloadTitle": "{count, plural, one {{kind, select, video {Dein heruntergeladenes Video ist} other {Dein heruntergeladener Titel ist}}} other {Deine # heruntergeladenen {kind, select, video {Videos sind} other {Titel sind}}}} in deiner Mediathek",
+    "downloadBody": "{titles}. Zum Anschauen antippen"
+  },
+  "pluginStartup": {
+    "title": "„{title}“ konnte nicht gestartet werden",
+    "body": "{reason}. Andere Funktionen sind nicht betroffen. Starte die App nach der Behebung neu, um das Plugin wiederherzustellen. Details unter Einstellungen → Plugins.",
+    "unknown": "Unbekannter Grund"
+  },
+  "safeMode": {
+    "title": "Abgesicherter Plugin-Modus ist aktiv",
+    "body": "{reason}. Übersprungene Plugins: {plugins}. Beende nach der Fehlersuche unter Einstellungen → Plugins den abgesicherten Modus, um sie sofort neu zu laden."
+  },
+  "callbackFailure": {
+    "title": "Callback-Überprüfung für Plugin {plugin} schlägt wiederholt fehl",
+    "body": "Der Callback-Endpunkt {endpoint} hat die Überprüfung des Plugins {count}-mal hintereinander nicht bestanden. Möglicherweise stimmt das im Plattform-Backend hinterlegte Token bzw. der Schlüssel nicht mit dem Plugin überein, oder jemand testet diese Adresse aus. Ersetze bei Bedarf die Callback-Adresse auf der Plugin-Seite."
+  },
+  "siteVerification": {
+    "title": "Überprüfung für Tracker „{site}“ fehlgeschlagen",
+    "body": "Die Zugangsdaten für Tracker „{site}“ konnten nicht verifiziert werden: {reason}. Dieser Tracker wird bei Suche und Downloads nicht mehr berücksichtigt. Aktualisiere die Zugangsdaten unter Einstellungen → Tracker.",
+    "unknown": "Unbekannter Grund"
+  },
+  "downloaderPaths": {
+    "title": "MovieClaw kann das Download-Verzeichnis von „{name}“ nicht sehen",
+    "body": "Die Verbindung funktioniert, aber {count, plural, one {# zugeordneter lokaler Pfad ist} other {# zugeordnete lokale Pfade sind}} nicht verfügbar. Abgeschlossene Downloads können nicht importiert werden. {detail}"
+  },
+  "siteSyncStopped": {
+    "title": "Synchronisierung für Tracker „{site}“ wurde ausgesetzt",
+    "body": "Tracker „{site}“: {reason}. Dieser Tracker wird bei Suche und Downloads nicht mehr berücksichtigt. Prüfe die Zugangsdaten und verifiziere ihn erneut unter Einstellungen → Tracker."
+  },
+  "channelStale": {
+    "title": "Das {channel}-Konto ist abgelaufen; Messenger-Benachrichtigungen können nicht gesendet werden",
+    "body": "Die Anmeldedaten für {channel} sind abgelaufen. Verknüpfe das Konto erneut, um Benachrichtigungen und KI-Unterhaltungen wiederherzustellen."
+  },
+  "pluginUnhealthy": {
+    "title": "Plugin „{title}“ läuft nicht ordnungsgemäß"
+  },
+  "recycleHeld": {
+    "title": "Automatische Löschung pausiert: zu viele abgelaufene Cloud-Dateien im Papierkorb",
+    "body": "{count, plural, one {# abgelaufene Datei liegt} other {# abgelaufene Dateien liegen}} im Cloud-Speicher (ca. {size, number, 0.0} GB) und {count, plural, one {überschreitet} other {überschreiten}} das Limit für das automatische Löschen. Wähle im Papierkorb „Jetzt entfernen“, um sie zu löschen, oder stelle sie wieder her, um sie zu behalten."
+  },
+  "driveFailure": {
+    "title": "{status, select, auth_expired {Erneut bei Cloud-Speicher „{name}“ anmelden} other {Die Schnittstelle von Cloud-Speicher „{name}“ hat sich geändert}}"
+  },
+  "landingGroup": {
+    "title": "MovieClaw kann das Verzeichnis {path} des Downloaders „{name}“ nicht sehen",
+    "body": "{detail}. {count, plural, one {# abgeschlossener Download hängt} other {# abgeschlossene Downloads hängen}} in diesem Verzeichnis fest ({size, number, 0.0} GB) und {count, plural, one {betrifft} other {betreffen}} {subscriptions, plural, one {# Abo} other {# Abos}}. Der automatische Release-Wechsel ist für diese Abos pausiert, bis das Verzeichnis erreichbar ist – weitere Releases herunterzuladen würde denselben Inhalt nur wiederholen."
+  },
+  "landingFailed": {
+    "title": "„{name}“ wurde heruntergeladen, kann aber nicht importiert werden",
+    "body": "{healthy, select, yes {„{name}“ wurde heruntergeladen. MovieClaw kann {path} sehen, aber „{root}“ fehlt darin – die Dateien wurden möglicherweise im Downloader „{downloader}“ verschoben oder umbenannt. Prüfe den Speicherort der Aufgabe im Downloader oder lösche die Aufgabe und lade sie erneut herunter.} other {„{name}“ wurde heruntergeladen, aber MovieClaw kann es unter {path} nicht finden. {detail}}}"
+  },
+  "ingestFailed": {
+    "title": "{count, plural, one {# Eintrag} other {# Einträge}} aus dem überwachten Ordner {path} {count, plural, one {konnte} other {konnten}} nicht importiert werden",
+    "body": "Verarbeitung fehlgeschlagen für {names}{overflow, select, yes { und weitere Einträge ({count} insgesamt)} other {}}. MovieClaw versucht es automatisch mit Verzögerung erneut. Details findest du in der Liste unter Einstellungen → Automatischer Import.",
+    "names": "{count, plural, =1 {„{first}“} =2 {„{first}“, „{second}“} other {„{first}“, „{second}“, „{third}“}}"
+  },
+  "pluginRollback": {
+    "title": "Plugin „{title}“ wurde automatisch zurückgesetzt"
+  },
+  "upgradePaused": {
+    "title": "Upgrades nach wiederholten Abweichungen von den Spezifikationen pausiert",
+    "body": "„{title}“ {unit}: {count} Releases hintereinander entsprachen nicht den angegebenen Spezifikationen. Upgrades sind für 30 Tage pausiert. Prüfe die Qualität der Kandidaten oder passe die Regelgruppe in den Abo-Details an."
+  },
+  "specMismatch": {
+    "title": "Spezifikationen der importierten Datei weichen von den Angaben des Releases ab",
+    "body": "„{title}“ {unit}: {detail}. {violation}. Bitte überprüfe die Datei."
+  },
+  "removeSourceFailed": {
+    "title": "Einige Download-Aufgaben für „{title}“ konnten nicht gelöscht werden",
+    "body": "Die Dateien in der Mediathek wurden gelöscht. {detail}. Versuche es unter Aktivität → Aufgaben erneut."
+  },
+  "cloudSourceKept": {
+    "title": "Dateien wurden in den Cloud-Speicher hochgeladen, aber die Download-Aufgaben konnten nicht gelöscht werden",
+    "body": "{detail}. Lösche die Aufgaben manuell im Downloader oder deaktiviere das automatische Löschen unter Einstellungen → Cloud-Speicher."
+  },
+  "details": {
+    "separator": "; "
+  },
+  "cloudRevoked": {
+    "title": "Dieser Server ist von MovieClaw Cloud getrennt",
+    "body": "{reason}. Offizielle Push-Benachrichtigungen auf Mobilgeräten wurden gestoppt. Verbinde den Server unter Einstellungen → MovieClaw Cloud erneut, um sie wieder zu nutzen.",
+    "reason": "Dieser Server wurde vom MovieClaw-Konto getrennt"
+  },
+  "cloudVersion": {
+    "title": "Offizielle Push-Benachrichtigungen pausiert: Update erforderlich",
+    "body": "{reason}. Nach dem Update werden Push-Benachrichtigungen automatisch fortgesetzt. Eine erneute Verbindung ist nicht nötig.",
+    "reason": "Diese Version wird von den offiziellen MovieClaw-Push-Benachrichtigungen nicht mehr unterstützt. Bitte aktualisiere."
+  },
+  "cloudUnreachable": {
+    "title": "Keine Verbindung zu MovieClaw Cloud",
+    "body": "{reason}. {expired, select, yes {Das Token ist abgelaufen und offizielle Push-Benachrichtigungen sind pausiert.} other {Das Token läuft bald ab; danach werden offizielle Push-Benachrichtigungen pausiert.}} Prüfe die Internetverbindung dieses Servers oder richte unter Einstellungen → Netzwerk einen Proxy für MovieClaw Cloud ein."
+  },
+  "notices": {
+    "dismissed": "Dieser Hinweis wurde ausgeblendet"
+  },
+  "channels": {
+    "testSent": "An {count, plural, one {# Konto} other {# Konten}} gesendet"
+  },
+  "landingIgnored": {
+    "body": "„{name}“ wurde heruntergeladen, aber der heruntergeladene Inhalt für {units} liegt im ignorierten überwachten Eintrag „{paths}“, wurde übersprungen und kann nicht automatisch importiert werden. Öffne Einstellungen → Automatischer Import, stelle den Eintrag in der Liste der entsprechenden Regel wieder her und warte auf den nächsten Prüfdurchlauf. Wenn er weiterhin ignoriert bleiben soll, verarbeite diese Dateien manuell."
+  }
+}

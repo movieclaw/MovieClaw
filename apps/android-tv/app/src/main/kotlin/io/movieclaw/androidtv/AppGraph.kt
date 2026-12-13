@@ -18,6 +18,7 @@ import io.movieclaw.core.network.generated.McApi
 import io.movieclaw.core.playback.HdmiPassthrough
 import io.movieclaw.androidtv.core.session.AppModel
 import io.movieclaw.androidtv.core.session.LocalStore
+import io.movieclaw.core.i18n.AppLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +26,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import okhttp3.OkHttpClient
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 /**
@@ -46,7 +48,13 @@ class AppGraph(app: Application) {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
-            chain.proceed(chain.request().newBuilder().header("User-Agent", identity.userAgent).build())
+            chain.proceed(
+                chain.request().newBuilder()
+                    .header("User-Agent", identity.userAgent)
+                    .header("Accept-Language", AppLocale.current)
+                    .header("X-MovieClaw-Timezone", TimeZone.getDefault().id)
+                    .build(),
+            )
         }
         .build()
 
@@ -127,5 +135,5 @@ class AccountSession(val server: ServerAddress, val token: String, val session: 
     val key: String get() = "$server#${session.username}"
 }
 
-val LocalGraph = compositionLocalOf<AppGraph> { error("LocalGraph 未提供") }
-val LocalSession = compositionLocalOf<AccountSession> { error("LocalSession 未提供") }
+val LocalGraph = compositionLocalOf<AppGraph> { error("LocalGraph 未提供") } // i18n-ignore
+val LocalSession = compositionLocalOf<AccountSession> { error("LocalSession 未提供") } // i18n-ignore

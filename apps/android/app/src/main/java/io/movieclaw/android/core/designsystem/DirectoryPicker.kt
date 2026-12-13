@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.movieclaw.android.core.model.FsBrowseView
 import io.movieclaw.android.core.network.friendlyMessage
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.launch
 
 /**
@@ -116,12 +117,12 @@ fun DirectoryPickerSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "选择服务器目录",
+                    MobileStrings.coreDirPickerTitle(),
                     fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    if (editing) "浏览目录" else "手动输入路径",
+                    if (editing) MobileStrings.coreDirPickerBrowse() else MobileStrings.coreDirPickerManualInput(),
                     style = McType.footnote, color = Accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -133,7 +134,7 @@ fun DirectoryPickerSheet(
                 )
                 Spacer(Modifier.width(2.dp))
                 Text(
-                    "取消",
+                    MobileStrings.coreUiCancel(),
                     style = McType.footnote, color = TextMuted,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -148,7 +149,7 @@ fun DirectoryPickerSheet(
                     value = draft,
                     onValueChange = { draft = it },
                     singleLine = true,
-                    placeholder = { Text("输入绝对路径后回车跳转", style = McType.footnote, color = TextFaint) },
+                    placeholder = { Text(MobileStrings.coreDirPickerPathPlaceholder(), style = McType.footnote, color = TextFaint) },
                     textStyle = McType.footnote.copy(color = TextPrimary, fontFamily = FontFamily.Monospace),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { scope.launch { navigate(draft.trim()) } }),
@@ -192,7 +193,7 @@ fun DirectoryPickerSheet(
                 if (v != null) {
                     v.parent?.let { parent ->
                         item(key = "parent") {
-                            PickerRow(Icons.Rounded.SubdirectoryArrowLeft, "上一级", enabled = !loading) {
+                            PickerRow(Icons.Rounded.SubdirectoryArrowLeft, MobileStrings.coreDirPickerParent(), enabled = !loading) {
                                 scope.launch { navigate(parent) }
                             }
                         }
@@ -200,7 +201,7 @@ fun DirectoryPickerSheet(
                     if (v.entries.isEmpty()) {
                         item(key = "empty") {
                             Text(
-                                "该目录下没有子目录，可直接选择当前目录",
+                                MobileStrings.coreDirPickerNoSubfolders(),
                                 style = McType.footnote, color = TextMuted,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                             )
@@ -249,7 +250,7 @@ fun DirectoryPickerSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "选择此目录",
+                        MobileStrings.coreDirPickerSelectCurrent(),
                         fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                         color = if (enabled) Color(0xFF0B0C0F) else TextFaint,
                         modifier = Modifier.padding(horizontal = 18.dp),

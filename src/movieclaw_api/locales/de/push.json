@@ -1,0 +1,55 @@
+{
+  "relay": {
+    "scheme": "Die Relay-Adresse muss mit http:// oder https:// beginnen",
+    "query": "Die Relay-Adresse darf keinen Query-Teil (?) oder Fragment-Teil (#) enthalten",
+    "invalidInfo": "Das ist kein MovieClaw-Push-Relay (/v1/info hat ein ungültiges Format)",
+    "network": "Relay: {reason}",
+    "response": "Das Relay hat {reason} zurückgegeben",
+    "notJson": "Die Antwort des Relays ist kein JSON",
+    "mismatch": "Die Antwort des Relays passt nicht zur Anfrage",
+    "unauthorized": "Das Relay hat die Zugangsdaten abgelehnt: {reason}",
+    "forbidden": "Das Relay hat die Push-Nachricht abgelehnt: {reason}",
+    "unavailable": "Das Relay ist vorübergehend nicht verfügbar: {reason}",
+    "rejected": "Das Relay hat die Anfrage abgelehnt: {reason}",
+    "noAddresses": "Keine Relay-Adressen verfügbar",
+    "protocol": "Das Relay verwendet Protokollversion {version}; diese Version unterstützt nur {supported}",
+    "issuerAdd": "Dieses Relay erfordert ein Issuer-Token und kann hier noch nicht hinzugefügt werden",
+    "issuerUse": "Dieses Relay erfordert ein Issuer-Token und kann hier noch nicht verwendet werden",
+    "neverConnected": "Dieses Relay wurde bisher noch nicht erreicht",
+    "missingToken": "Relay-Token fehlt"
+  },
+  "channels": {
+    "official": "Offizieller MovieClaw-Push",
+    "disabled": "Deaktiviert",
+    "disconnected": "Nicht mit MovieClaw Cloud verbunden",
+    "connecting": "Verbinde mit MovieClaw Cloud",
+    "noEndpoints": "MovieClaw Cloud hat keine Push-Relay-Adresse bereitgestellt",
+    "noScope": "MovieClaw Cloud hat keine Push-Berechtigung erteilt",
+    "expired": "Token abgelaufen: MovieClaw Cloud ist nicht erreichbar, der offizielle Push ist pausiert",
+    "quotaExhausted": "Das heutige Push-Kontingent ist aufgebraucht",
+    "lastFailure": "Letzter Push fehlgeschlagen: {reason}",
+    "unreachable": "MovieClaw Cloud ist vorübergehend nicht erreichbar",
+    "ok": "Funktioniert",
+    "topicNotAllowed": "Das Relay unterstützt diese App nicht"
+  },
+  "warnings": {
+    "publicHttp": "Diese HTTP-Adresse liegt außerhalb des lokalen Netzwerks. Tokens werden unverschlüsselt über das öffentliche Internet übertragen; verwende HTTPS vor dem Relay",
+    "publicNoAuth": "Dieses öffentliche Relay erfordert kein Token. Jeder, der die Adresse kennt, kann Push-Nachrichten an deine App senden",
+    "noDevices": "Derzeit verwendet kein registriertes Gerät dieses Relay. Unterstützte Apps: {apps}",
+    "undeclared": "(nicht angegeben)"
+  },
+  "outcome": {
+    "noChannel": "Kein verfügbarer Kanal unterstützt diese App",
+    "queued": "Der Kanal ist vorübergehend nicht verfügbar. Es wird automatisch erneut versucht",
+    "failed": "Der Kanal blieb auch nach Wiederholungsversuchen nicht verfügbar. Die Benachrichtigung wurde nicht gesendet",
+    "deviceQuota": "Dieses Gerät hat das heutige Push-Limit erreicht",
+    "delivered": "An den Apple Push Notification service zugestellt",
+    "streamSent": "Über die Direktverbindung gesendet",
+    "streamQueued": "Das Smartphone ist derzeit nicht verbunden. Die Zustellung erfolgt, sobald es sich wieder verbindet",
+    "imSent": "An {count, plural, one {# Messenger-Konto} other {# Messenger-Konten}} zur Zustellung übergeben",
+    "imMissing": "Das Messenger-Konto hat kein Push-Ziel. Versuche es erneut zu verknüpfen"
+  },
+  "status": {
+    "episodes": "E{first} · {count, plural, one {# Folge} other {# Folgen}}"
+  }
+}

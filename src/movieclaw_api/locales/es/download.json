@@ -1,0 +1,63 @@
+{
+  "operations": {
+    "targetPreviewed": "Versión identificada y destino de importación automática previsualizado",
+    "replacementStarted": "Buscando en otros trackers una alternativa de la misma calidad. La tarea anterior se conservará hasta que la nueva fuente logre un progreso real.",
+    "deletePreview": "Vista previa: no se eliminó nada (descargador «{name}»)",
+    "torrentAndFilesDeleted": "Tarea de torrent y archivos de datos eliminados",
+    "torrentDeleted": "Tarea de torrent eliminada; se conservaron los archivos de datos",
+    "identityNeedsConfirmation": "No se pudo determinar el título automáticamente. Confirma un candidato antes de elegir el destino automático en la biblioteca.",
+    "identityNotFound": "No se pudo identificar esta versión con seguridad. Busca con otro título o elige la carpeta de destino manualmente.",
+    "alreadyAdded": "Este torrent ya está en el descargador; no se volvió a añadir",
+    "submittedToLibrary": "Enviado a «{downloader}» para la biblioteca «{library}»",
+    "submitted": "Enviado a «{name}»",
+    "routedLibrary": "{receipt} ({reason})"
+  },
+  "removal": {
+    "optionLabel": "Eliminar también las tareas de descarga y los archivos de origen",
+    "optionHelp": "Elimina las tareas correspondientes del descargador junto con sus datos para liberar espacio en disco. Los archivos de origen no se pueden recuperar.",
+    "noTask": "No se encontró ninguna tarea de descarga asociada (el archivo se escaneó o se desconoce su origen). Solo se eliminarán los archivos de la biblioteca.",
+    "sameItemFiles": "{count, plural, one {# otro archivo} other {# otros archivos}} del mismo título",
+    "workTitle": "«{title}»",
+    "titlesMore": "{titles} y otros ({count} títulos)",
+    "unknownFiles": "{count, plural, one {# archivo no identificado} other {# archivos no identificados}}",
+    "otherLibraryFiles": "otros archivos de la biblioteca",
+    "skipNoDownloader": "El descargador se eliminó, por lo que no se puede encontrar esta tarea",
+    "skipNotOwned": "Este torrent no fue añadido por MovieClaw",
+    "skipHitAndRun": "Este torrent tiene requisitos de Hit & Run; eliminarlo podría infringir las reglas del tracker",
+    "skipSharedFiles": "Este torrent también incluye {others}; al eliminarlo se borrarían también",
+    "taskCount": "{text} ({count} tareas)",
+    "kept": "Se conserva «{name}»: {reason}",
+    "missingInDownloader": "«{name}» ya no está en el descargador «{downloader}»",
+    "downloaderUnreachable": "No se puede conectar con el descargador «{downloader}», así que no se sabe si «{name}» sigue ahí; si falla la eliminación, reinténtalo en «Actividad → Tareas»",
+    "willDelete": "Descargador «{downloader}»: eliminar «{name}»",
+    "hardlinkedFreed": "También se elimina la copia de la carpeta de descargas, liberando realmente el espacio",
+    "sourceDeleted": "También se eliminan los archivos de origen de la carpeta de descargas",
+    "subscriptionTracking": "La suscripción de este título sigue activa; los episodios eliminados se volverán a descargar",
+    "irreversible": "Los archivos de origen eliminados no se pueden recuperar",
+    "removed": "Se {count, plural, one {eliminó # tarea de descarga y sus archivos de origen} other {eliminaron # tareas de descarga y sus archivos de origen}}: {names}",
+    "deleteFailed": "No se pudo eliminar «{name}»: {error}",
+    "nothingToDelete": "No había tareas de descarga que eliminar",
+    "summary": "{parts}"
+  },
+  "preview": {
+    "downloaderMissing": "El descargador #{id} no existe",
+    "defaultMissing": "No hay ningún descargador predeterminado disponible. Añade uno en «Ajustes → Descargadores» y asegúrate de que supere la prueba de conexión.",
+    "downloaderUnavailable": "El descargador «{name}» no está disponible (desactivado o sin verificar).",
+    "noRoot": "No hay ninguna biblioteca o ruta raíz disponible. Las descargas usarán el directorio predeterminado del descargador y no se importarán automáticamente.",
+    "noStagingLibrary": "No hay ninguna biblioteca disponible. Las descargas se organizarán en el directorio personalizado, pero los archivos no podrán registrarse y las suscripciones no se completarán. Crea primero una biblioteca.",
+    "noWatchLibrary": "No hay ninguna biblioteca disponible. Los torrents se descargarán en el directorio supervisado, pero los archivos completados no se importarán automáticamente. Crea primero una biblioteca.",
+    "unmapped": "El directorio {path} no está cubierto por las asignaciones de rutas del descargador «{name}», por lo que el envío será rechazado. Añade una asignación para este directorio o un directorio superior común, o configura una regla de importación supervisada para esta biblioteca."
+  },
+  "rescue": {
+    "trial": "Verificando una fuente alternativa de la misma calidad; la fuente anterior solo se sustituirá cuando la nueva alcance al menos 1 MiB de progreso real",
+    "submitted": "Se envió una fuente alternativa de la misma calidad; esperando progreso real de descarga",
+    "searching": "Se conserva la fuente anterior mientras se busca en otros trackers una alternativa de la misma calidad",
+    "backoff": "Aún no se encontró una alternativa de la misma calidad; se conserva la fuente anterior y se volverá a buscar en otros trackers según lo programado",
+    "retained": "Sustitución completada; se conservó la tarea anterior porque no era seguro eliminarla",
+    "cleanupPending": "La fuente alternativa tomó el relevo; limpiando de forma segura la tarea anterior",
+    "noProgress": "Sin progreso de descarga durante 15 minutos. Puedes cambiar de fuente ahora; a los 30 minutos se gestionará automáticamente",
+    "downloaderDisabled": "El descargador está desactivado",
+    "downloaderUnverified": "El descargador aún no ha superado la verificación de conexión",
+    "listFailed": "No se pudieron leer las tareas. Comprueba la conexión del descargador."
+  }
+}

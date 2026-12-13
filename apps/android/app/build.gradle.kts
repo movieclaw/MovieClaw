@@ -13,8 +13,8 @@ val appVersion = Properties().apply {
 }
 val appVersionName = appVersion.getProperty("versionName")
 val appVersionCode = appVersion.getProperty("versionCode").toInt()
-require(appVersionName.matches(Regex("\\d+\\.\\d+\\.\\d+"))) { "Android versionName 必须为 X.Y.Z" }
-require(appVersionCode in 1..2100000000) { "Android versionCode 超出允许范围" }
+require(appVersionName.matches(Regex("\\d+\\.\\d+\\.\\d+"))) { "Android versionName 必须为 X.Y.Z" } // i18n-ignore: build assertion
+require(appVersionCode in 1..2100000000) { "Android versionCode 超出允许范围" } // i18n-ignore: build assertion
 
 android {
     namespace = "io.movieclaw.android"
@@ -64,6 +64,13 @@ android {
     testOptions.unitTests.all {
         it.maxHeapSize = "2g"
         it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        it.systemProperty("user.language", "zh")
+        it.systemProperty("user.country", "CN")
+    }
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
     packaging {
         resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/LICENSE.md", "META-INF/LICENSE-notice.md")
@@ -131,6 +138,7 @@ dependencies {
     implementation(libs.hilt.navigation.compose)
 
     // 播放：与 TV 共用的统一引擎（apps/android-core：Exo + FFmpeg 音频软解 + libass，失败走服务端流逐级降档）
+    implementation(project(":core:i18n"))
     implementation(project(":core:playback"))
     implementation(project(":core:update"))
     // FFmpeg 音频软解：Exo 按类名反射加载，只要在 APK 里

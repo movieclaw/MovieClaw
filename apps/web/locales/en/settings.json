@@ -867,7 +867,8 @@
     "frenchLanguage": "French",
     "germanLanguage": "German",
     "languageOptions": "languages",
-    "regionOptions": "regions"
+    "regionOptions": "regions",
+    "spanishLanguage": "Spanish"
   },
   "playback": {
     "title": "Playback",

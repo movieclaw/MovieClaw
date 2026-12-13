@@ -86,4 +86,4 @@ class Router {
     }
 }
 
-val LocalRouter = compositionLocalOf<Router> { error("LocalRouter 未提供") }
+val LocalRouter = compositionLocalOf<Router> { error("LocalRouter 未提供") } // i18n-ignore

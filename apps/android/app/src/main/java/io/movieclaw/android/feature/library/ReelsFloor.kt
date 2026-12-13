@@ -63,6 +63,7 @@ import androidx.compose.ui.zIndex
 import io.movieclaw.android.core.designsystem.Accent
 import io.movieclaw.android.core.designsystem.RemoteImage
 import io.movieclaw.android.core.designsystem.TextMuted
+import io.movieclaw.android.i18n.MobileStrings
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -292,7 +293,7 @@ private fun ReelsFilmStrip(state: ReelsFloorState, stills: List<String>, origin:
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            if (armed) "松手，开始欣赏" else "再拉一点，开始欣赏片段",
+            if (armed) MobileStrings.libFloorReleaseToWatch() else MobileStrings.libFloorKeepPulling(),
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 1.5.sp,

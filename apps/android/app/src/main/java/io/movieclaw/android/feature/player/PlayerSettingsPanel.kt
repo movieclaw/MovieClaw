@@ -48,6 +48,7 @@ import io.movieclaw.android.core.designsystem.Accent
 import io.movieclaw.android.core.designsystem.LineColor
 import io.movieclaw.android.core.designsystem.McType
 import io.movieclaw.android.core.designsystem.TextFaint
+import io.movieclaw.android.i18n.MobileStrings
 import io.movieclaw.core.playback.PlaybackSpeeds
 import io.movieclaw.core.playback.QualityOption
 
@@ -120,20 +121,24 @@ internal fun PlayerSettingsPanel(
                         when (current) {
                             SettingsPage.Root -> {
                                 if (canPickQuality) {
-                                    EntryRow("画质", QualityOption.ALL.firstOrNull { it.maxHeight == quality }?.label ?: "原画", "settings-quality") {
+                                    EntryRow(
+                                        MobileStrings.libPlayerQuality(),
+                                        QualityOption.ALL.firstOrNull { it.maxHeight == quality }?.label ?: MobileStrings.libPlayerQualityOriginal(),
+                                        "settings-quality",
+                                    ) {
                                         page = SettingsPage.Quality
                                     }
                                 }
-                                EntryRow("倍速", PlaybackSpeeds.label(speed), "settings-speed") { page = SettingsPage.Speed }
-                                EntryRow("画面缩放", displayModeLabel(displayMode), "settings-display") { page = SettingsPage.Display }
+                                EntryRow(MobileStrings.libPlayerSpeed(), PlaybackSpeeds.label(speed), "settings-speed") { page = SettingsPage.Speed }
+                                EntryRow(MobileStrings.libPlayerVideoScaling(), displayModeLabel(displayMode), "settings-display") { page = SettingsPage.Display }
                                 HorizontalDivider(color = LineColor, modifier = Modifier.padding(vertical = 6.dp))
-                                ToggleRow("播放诊断", diagnosticsOpen, "settings-diagnostics") {
+                                ToggleRow(MobileStrings.libPlayerDiagnosticsTitle(), diagnosticsOpen, "settings-diagnostics") {
                                     onToggleDiagnostics()
                                     onDismiss()
                                 }
                             }
                             SettingsPage.Quality -> {
-                                PageHeader("画质") { page = SettingsPage.Root }
+                                PageHeader(MobileStrings.libPlayerQuality()) { page = SettingsPage.Root }
                                 QualityOption.ALL.forEach { option ->
                                     OptionRow(option.label, option.hint, option.maxHeight == quality, "quality-${option.label}") {
                                         if (option.maxHeight != quality) onSelectQuality(option.maxHeight)
@@ -151,7 +156,7 @@ internal fun PlayerSettingsPanel(
                                 }
                             }
                             SettingsPage.Speed -> {
-                                PageHeader("倍速") { page = SettingsPage.Root }
+                                PageHeader(MobileStrings.libPlayerSpeed()) { page = SettingsPage.Root }
                                 PlaybackSpeeds.ALL.forEach { value ->
                                     OptionRow(PlaybackSpeeds.label(value), null, value == speed, "speed-${PlaybackSpeeds.short(value)}") {
                                         if (value != speed) onSelectSpeed(value)
@@ -160,7 +165,7 @@ internal fun PlayerSettingsPanel(
                                 }
                             }
                             SettingsPage.Display -> {
-                                PageHeader("画面缩放") { page = SettingsPage.Root }
+                                PageHeader(MobileStrings.libPlayerVideoScaling()) { page = SettingsPage.Root }
                                 DisplayModes.forEach { mode ->
                                     OptionRow(mode.label, mode.hint, mode.id == displayMode, "display-${mode.id}") {
                                         if (mode.id != displayMode) onSelectDisplayMode(mode.id)
@@ -226,7 +231,7 @@ private fun PageHeader(title: String, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = MobileStrings.libCommonBack(), tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
         Text(title, style = McType.footnote, color = Color.White.copy(alpha = 0.75f))
     }
 }
@@ -260,10 +265,12 @@ private fun OptionRow(title: String, hint: String?, active: Boolean, tag: String
 /** 画面缩放模式（iOS `VideoDisplayMode` 的对应物：同一套文案） */
 internal data class VideoDisplayModeOption(val id: String, val label: String, val hint: String)
 
-internal val DisplayModes = listOf(
-    VideoDisplayModeOption("fit", "完整显示", "保持比例，显示完整画面"),
-    VideoDisplayModeOption("fill", "铺满裁切", "保持比例，填满屏幕，可能裁去边缘"),
-    VideoDisplayModeOption("stretch", "拉伸铺满", "填满屏幕，画面比例会改变"),
-)
+internal val DisplayModes: List<VideoDisplayModeOption>
+    get() = listOf(
+        VideoDisplayModeOption("fit", MobileStrings.libPlayerDisplayFit(), MobileStrings.libPlayerDisplayFitHint()),
+        VideoDisplayModeOption("fill", MobileStrings.libPlayerDisplayFill(), MobileStrings.libPlayerDisplayFillHint()),
+        VideoDisplayModeOption("stretch", MobileStrings.libPlayerDisplayStretch(), MobileStrings.libPlayerDisplayStretchHint()),
+    )
 
-internal fun displayModeLabel(id: String): String = DisplayModes.firstOrNull { it.id == id }?.label ?: "完整显示"
+internal fun displayModeLabel(id: String): String =
+    DisplayModes.firstOrNull { it.id == id }?.label ?: MobileStrings.libPlayerDisplayFit()

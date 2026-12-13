@@ -49,6 +49,23 @@ import deAgent from "../../locales/de/agent.json" with { type: "json" };
 import deNotify from "../../locales/de/notify.json" with { type: "json" };
 import deErrors from "../../locales/de/errors.json" with { type: "json" };
 import deActivity from "../../locales/de/activity.json" with { type: "json" };
+import esDownload from "../../locales/es/download.json" with { type: "json" };
+import esSearch from "../../locales/es/search.json" with { type: "json" };
+import esPlayer from "../../locales/es/player.json" with { type: "json" };
+import esMedia from "../../locales/es/media.json" with { type: "json" };
+import esLibrary from "../../locales/es/library.json" with { type: "json" };
+import esSubscription from "../../locales/es/subscription.json" with { type: "json" };
+import esAuth from "../../locales/es/auth.json" with { type: "json" };
+import esSetup from "../../locales/es/setup.json" with { type: "json" };
+import esCommon from "../../locales/es/common.json" with { type: "json" };
+import esSettings from "../../locales/es/settings.json" with { type: "json" };
+import esUnits from "../../locales/es/units.json" with { type: "json" };
+import esHome from "../../locales/es/home.json" with { type: "json" };
+import esNav from "../../locales/es/nav.json" with { type: "json" };
+import esAgent from "../../locales/es/agent.json" with { type: "json" };
+import esNotify from "../../locales/es/notify.json" with { type: "json" };
+import esErrors from "../../locales/es/errors.json" with { type: "json" };
+import esActivity from "../../locales/es/activity.json" with { type: "json" };
 import type { AppLocale } from "./negotiate.ts";
 
 export const zhHans = { download: zhDownload, player: zhPlayer, media: zhMedia, library: zhLibrary, subscription: zhSubscription, auth: zhAuth, setup: zhSetup, common: zhCommon, settings: zhSettings, units: zhUnits, home: zhHome, nav: zhNav, search: zhSearch, agent: zhAgent, notify: zhNotify, errors: zhErrors, activity: zhActivity };
@@ -64,13 +81,18 @@ function merge(source: Record<string, unknown>, translated: Record<string, unkno
 }
 
 const de = { download: deDownload, search: deSearch, player: dePlayer, media: deMedia, library: deLibrary, subscription: deSubscription, auth: deAuth, setup: deSetup, common: deCommon, settings: deSettings, units: deUnits, home: deHome, nav: deNav, agent: deAgent, notify: deNotify, errors: deErrors, activity: deActivity };
+const es = { download: esDownload, search: esSearch, player: esPlayer, media: esMedia, library: esLibrary, subscription: esSubscription, auth: esAuth, setup: esSetup, common: esCommon, settings: esSettings, units: esUnits, home: esHome, nav: esNav, agent: esAgent, notify: esNotify, errors: esErrors, activity: esActivity };
 
 const english = merge(zhHans, en) as typeof zhHans;
-// German falls back to English (then Chinese) for any key not yet translated.
+// German and Spanish fall back to English (then Chinese) for any key not yet translated.
 const german = merge(english, de) as typeof zhHans;
+const spanish = merge(english, es) as typeof zhHans;
 
 export function messagesFor(locale: AppLocale) {
-  return locale === "zh-Hans" ? zhHans : locale === "de" ? german : english;
+  if (locale === "zh-Hans") return zhHans;
+  if (locale === "de") return german;
+  if (locale === "es") return spanish;
+  return english;
 }
 
 declare module "next-intl" {

@@ -19,6 +19,8 @@ import time
 import urllib.parse
 from typing import Any
 
+from .i18n import get_locale, localize_wire_reason, t
+
 _GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 #: 帧读到一半的收尾宽限。主循环的空等超时压得很短（见 ``TranscoderClient``），
@@ -32,8 +34,12 @@ class ServerClosed(OSError):
     def __init__(self, code: int, reason: str) -> None:
         self.code = code
         self.reason = reason
-        text = f"服务端关闭了连接（{code}）"
-        super().__init__(f"{text}：{reason}" if reason else text)
+        localized = localize_wire_reason(reason)
+        super().__init__(
+            t("ws.error.server_closed_with_reason", code=code, reason=localized)
+            if localized
+            else t("ws.error.server_closed", code=code)
+        )
 
 
 class HandshakeRejected(OSError):
@@ -41,7 +47,7 @@ class HandshakeRejected(OSError):
 
     def __init__(self, status: int) -> None:
         self.status = status
-        super().__init__(f"NAS 拒绝了连接（HTTP {status}）")
+        super().__init__(t("ws.error.handshake_rejected", status=status))
 
 
 class _Idle(Exception):
@@ -59,9 +65,30 @@ def rejection_kind(reason: str) -> str:
     文字与服务端 ``transcode_worker.py`` 写死的几句一致（macOS 转码器的 ``NASRejection`` 同源）：
     改服务端文案时两边一起看。
     """
-    if any(word in reason for word in ("凭证", "吊销", "注销")):
+    lowered = reason.lower()
+    if any(word in reason for word in ("凭证", "吊销", "注销")) or any(  # i18n-ignore
+        word in lowered
+        for word in (
+            "credential",
+            "revoked",
+            "invalid token",
+            "zugangsdaten",
+            "widerrufen",
+            "credencial",
+            "revocad",
+        )
+    ):
         return "auth"
-    if "尚未启用远程转码" in reason:
+    if "尚未启用远程转码" in reason or "未启用远程转码" in reason or any(  # i18n-ignore
+        phrase in lowered
+        for phrase in (
+            "remote transcoding is not enabled",
+            "remote transcoding is disabled",
+            "remote transcode disabled",
+            "ferntranskodierung",
+            "transcodificación remota",
+        )
+    ):
         return "remote_disabled"
     return "other"
 
@@ -88,7 +115,7 @@ class WebSocketClient:
     ) -> None:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ("ws", "wss"):
-            raise ValueError(f"不是 WebSocket 地址：{url}")
+            raise ValueError(t("ws.error.invalid_url", url=url))
         host = parts.hostname or "127.0.0.1"
         tls = parts.scheme == "wss"
         port = parts.port or (443 if tls else 80)
@@ -135,6 +162,7 @@ class WebSocketClient:
             f"Sec-WebSocket-Key: {key}\r\n"
             "Sec-WebSocket-Version: 13\r\n"
             f"Authorization: Bearer {token}\r\n"
+            f"Accept-Language: {get_locale()}\r\n"
             f"User-Agent: {user_agent}\r\n\r\n"
         )
         self._sock.settimeout(timeout)
@@ -143,10 +171,10 @@ class WebSocketClient:
         response = b""
         while b"\r\n\r\n" not in response:
             if time.monotonic() > deadline:
-                raise TimeoutError("WebSocket 握手超时")
+                raise TimeoutError(t("ws.error.handshake_timeout"))
             chunk = self._sock.recv(4096)
             if not chunk:
-                raise OSError("WebSocket 握手无响应")
+                raise OSError(t("ws.error.handshake_no_response"))
             response += chunk
         head, _, rest = response.partition(b"\r\n\r\n")
         lines = head.decode("latin-1").split("\r\n")
@@ -160,7 +188,7 @@ class WebSocketClient:
         }
         expected = base64.b64encode(hashlib.sha1(key.encode() + _GUID).digest()).decode()
         if headers.get("sec-websocket-accept") != expected:
-            raise OSError("WebSocket 握手校验失败（Sec-WebSocket-Accept 不符）")
+            raise OSError(t("ws.error.handshake_bad_accept"))
         # 握手响应可能与第一条帧挤在同一个 TCP 段里：残留留给读缓冲，不能丢
         self._buf = rest
 
@@ -248,7 +276,7 @@ class WebSocketClient:
                     raise
                 continue
             if not chunk:
-                raise OSError("连接已关闭")
+                raise OSError(t("ws.error.connection_closed"))
             self._buf += chunk
         data, self._buf = self._buf[:count], self._buf[count:]
         return data

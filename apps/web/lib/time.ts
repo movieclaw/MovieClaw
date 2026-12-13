@@ -15,6 +15,7 @@ import relativeTime from "dayjs/plugin/relativeTime.js";
 import "dayjs/locale/zh-cn.js";
 import "dayjs/locale/en.js";
 import "dayjs/locale/de.js";
+import "dayjs/locale/es.js";
 import { requestLocale, type AppLocale } from "./i18n/negotiate.ts";
 import { appTranslator } from "./i18n/translate.ts";
 import { formatDate } from "./i18n/format.ts";
@@ -22,7 +23,7 @@ import { formatDate } from "./i18n/format.ts";
 dayjs.extend(relativeTime);
 
 /** App locale → dayjs locale name (relative times like "vor 3 Minuten" follow the UI language). */
-const DAYJS_LOCALE: Record<AppLocale, string> = { "zh-Hans": "zh-cn", en: "en", de: "de" };
+const DAYJS_LOCALE: Record<AppLocale, string> = { "zh-Hans": "zh-cn", en: "en", de: "de", es: "es" };
 
 /** 时间展示的唯一地区化配置；未来切换语言或格式只改这里。 */
 const TIME_DISPLAY_CONFIG = {

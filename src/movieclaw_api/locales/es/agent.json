@@ -1,0 +1,31 @@
+{
+  "channel": {
+    "thinking": "Pensando💭"
+  },
+  "operations": {
+    "messageSubmitted": "Mensaje del usuario enviado",
+    "imageUploaded": "Imagen subida",
+    "continuationCreated": "Sesión de continuación creada",
+    "renamed": "Sesión renombrada",
+    "compacted": "Contexto de la sesión compactado",
+    "deleted": "Sesión eliminada",
+    "stopRequested": "Detención de la sesión solicitada"
+  },
+  "session": {
+    "continued": "Continuación: {title}",
+    "skill": "[Habilidad] {text}",
+    "skillOnly": "[Habilidad]",
+    "image": "[Imagen]",
+    "images": "[Imágenes ×{count}]",
+    "defaultInstruction": "Sin instrucciones adicionales; sigue la habilidad seleccionada."
+  },
+  "attachments": {
+    "imageName": "Imagen",
+    "defaultName": "Imagen"
+  },
+  "im": {
+    "visionUnsupported": "El modelo actual «{model}» no admite lectura de imágenes, así que no puedo ver esta imagen (el texto se procesa con normalidad). En Ajustes puedes cambiar el modelo predeterminado por uno con visión (como qwen3-vl-plus). Si en realidad admite imágenes, activa «Visión» para este modelo en «Modelos adicionales» dentro de la configuración del proveedor y vuelve a enviarla.",
+    "tooManyImages": "Se procesan como máximo {max} imágenes a la vez; en este turno solo se usan las primeras {max}.",
+    "imageFailed": "No se pudo procesar una imagen ({error})."
+  }
+}

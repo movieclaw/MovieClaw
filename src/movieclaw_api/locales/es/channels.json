@@ -1,0 +1,30 @@
+{
+  "binding": {
+    "disabled": "El plugin de canal «{channel}» está desactivado",
+    "callbackUnavailable": "Los callbacks de plugins están desactivados. Los canales que reciben mensajes mediante callbacks no están disponibles",
+    "callbackReused": "Se reutiliza la URL de callback existente. No hace falta cambiar nada en la plataforma. Rótala en la página del plugin si necesitas una URL nueva",
+    "callbackAbsolute": "Pega esta URL en los ajustes de callback o recepción de mensajes de la plataforma. La URL completa solo se muestra durante esta solicitud de vinculación",
+    "callbackRelative": "No se ha configurado ninguna dirección externa. Configúrala en «Ajustes → Ajustes de la aplicación» y añádela delante de esta ruta",
+    "validationFailed": "No se pudo validar {channel}: {error}",
+    "linked": "{channel} está vinculado",
+    "expired": "El código de vinculación ha caducado. Inicia la vinculación de nuevo",
+    "closed": "El plugin de canal se ha desactivado",
+    "missingResult": "Falta el resultado de la vinculación. Inténtalo de nuevo",
+    "failed": "No se pudo vincular: {error}",
+    "pairing": "Envía el código de vinculación {code} a @{name} por mensaje privado en {channel}",
+    "callbackPairing": "Primero configura la URL de callback en {channel} y luego envía el código de vinculación {code} a «{name}» en {channel}",
+    "tooManyAttempts": "Demasiados códigos de vinculación incorrectos. Esta solicitud se ha anulado. Inicia la vinculación de nuevo",
+    "lost": "Se perdió el estado de la vinculación. Inténtalo de nuevo",
+    "started": "Vinculado. El canal está en funcionamiento",
+    "testMessage": "📣 Esta es una notificación de prueba de MovieClaw. ¡Si la has recibido, el canal funciona correctamente!",
+    "missing": "Esta solicitud de vinculación no existe o ha caducado"
+  },
+  "pairing": {
+    "tooManyAttempts": "Demasiados códigos de vinculación incorrectos; esta vinculación se ha cancelado. Inicia una nueva desde Ajustes.",
+    "wrongCode": "El código de vinculación es incorrecto. Envía el código de 6 dígitos que aparece en Ajustes para completar la vinculación.",
+    "success": "¡Vinculación completada! Soy el asistente de MovieClaw; envíame un mensaje cuando necesites algo."
+  },
+  "accounts": {
+    "credentialsExpired": "Las credenciales han caducado; vuelve a vincular"
+  }
+}

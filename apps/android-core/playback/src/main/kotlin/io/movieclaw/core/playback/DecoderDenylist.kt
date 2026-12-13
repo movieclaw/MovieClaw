@@ -40,7 +40,7 @@ class DecoderDenylist(private val prefs: PrefsStore, private val appVersion: Str
 
     fun deny(decoderName: String, mime: String, reason: String) {
         save(load() + (decoderName to Entry(mime, now(), appVersion, reason.take(200))))
-        EngineLog.add("player", "拉黑解码器 $decoderName（$mime）：$reason")
+        EngineLog.add("player", "拉黑解码器 $decoderName（$mime）：$reason") // i18n-ignore
     }
 
     fun clear() = prefs.putString(KEY, null)

@@ -64,9 +64,10 @@ import io.movieclaw.android.core.designsystem.formSheetScroll
 import io.movieclaw.android.core.designsystem.formSheetContent
 import io.movieclaw.android.core.model.EpisodeView
 import io.movieclaw.android.core.model.SeasonAirSchedule
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.core.i18n.AppLocale
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.format.TextStyle as DateTextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
@@ -95,8 +96,6 @@ data class AirDay(
 data class AirCounts(val owned: Int, val missing: Int, val upcoming: Int)
 
 object AirSchedule {
-    private val zh = Locale.SIMPLIFIED_CHINESE
-
     fun date(raw: String?): LocalDate? = raw?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
     fun daysBetween(from: String, to: String): Int {
@@ -105,12 +104,20 @@ object AirSchedule {
         return ChronoUnit.DAYS.between(a, b).toInt()
     }
 
-    fun shortDate(day: LocalDate): String = "${day.monthValue}月${day.dayOfMonth}日"
+    fun shortDate(day: LocalDate): String = MobileStrings.detailAirShortDate(day.monthValue, day.dayOfMonth)
 
     fun weekday(day: LocalDate): String = weekdayName(day.dayOfWeek)
 
     /** 「周四」 */
-    private fun weekdayName(day: DayOfWeek): String = day.getDisplayName(DateTextStyle.SHORT, zh)
+    private fun weekdayName(day: DayOfWeek): String = when (day) {
+        DayOfWeek.MONDAY -> MobileStrings.detailAirWeekdayMon()
+        DayOfWeek.TUESDAY -> MobileStrings.detailAirWeekdayTue()
+        DayOfWeek.WEDNESDAY -> MobileStrings.detailAirWeekdayWed()
+        DayOfWeek.THURSDAY -> MobileStrings.detailAirWeekdayThu()
+        DayOfWeek.FRIDAY -> MobileStrings.detailAirWeekdayFri()
+        DayOfWeek.SATURDAY -> MobileStrings.detailAirWeekdaySat()
+        DayOfWeek.SUNDAY -> MobileStrings.detailAirWeekdaySun()
+    }
 
     fun tone(episode: EpisodeView, schedule: SeasonAirSchedule): AirTone {
         if (episode.owned) return AirTone.Owned
@@ -155,20 +162,20 @@ object AirSchedule {
 
     /** 日程分组标题：本周 / 下周 / 之后（再往后按周分，周更剧就成了一行一个标题） */
     fun groupTitle(group: Int): String = when (group) {
-        0 -> "本周"
-        1 -> "下周"
-        else -> "之后"
+        0 -> MobileStrings.detailAirGroupThisWeek()
+        1 -> MobileStrings.detailAirGroupNextWeek()
+        else -> MobileStrings.detailAirGroupLater()
     }
 
     fun rangeLabel(episodes: List<EpisodeView>): String {
         val numbers = episodes.map { it.episodeNumber }.sorted()
         val from = numbers.firstOrNull() ?: return ""
         val to = numbers.last()
-        return if (from == to) "第 $from 集" else "第 $from–$to 集"
+        return if (from == to) MobileStrings.detailEpisodeNumber(from) else MobileStrings.detailAirEpisodeRange(from, to)
     }
 
     fun regionName(code: String): String =
-        Locale("", code).getDisplayCountry(zh).ifBlank { code }
+        Locale("", code).getDisplayCountry(AppLocale.javaLocale()).ifBlank { code }
 
     /** 「每天 / 每周四 / 周一至周四 / 周二、周五」更新 */
     fun cadence(weekdays: List<Int>): String? {
@@ -176,22 +183,22 @@ object AirSchedule {
         if (days.isEmpty()) return null
         val names = days.map { weekdayName(DayOfWeek.of(it + 1)) }
         return when {
-            days.size == 7 -> "每天更新"
-            days.size == 1 -> "每${names[0]}更新"
-            days.zipWithNext().all { (a, b) -> b == a + 1 } -> "${names.first()}至${names.last()}更新"
-            else -> names.joinToString("、") + "更新"
+            days.size == 7 -> MobileStrings.detailAirCadenceDaily()
+            days.size == 1 -> MobileStrings.detailAirCadenceWeekly(names[0])
+            days.zipWithNext().all { (a, b) -> b == a + 1 } -> MobileStrings.detailAirCadenceSpan(names.first(), names.last())
+            else -> MobileStrings.detailAirCadenceList(AppLocale.joinList(names))
         }
     }
 
     fun finale(schedule: SeasonAirSchedule): String? {
         val last = date(schedule.lastAirDate) ?: return null
-        return if (last == date(schedule.today)) "今天完结" else "${shortDate(last)} 完结"
+        return if (last == date(schedule.today)) MobileStrings.detailAirFinaleToday() else MobileStrings.detailAirFinaleOnDate(shortDate(last))
     }
 
     /** 「明天 / 6 天后」 */
     fun relative(day: LocalDate, schedule: SeasonAirSchedule): String {
         val offset = daysBetween(schedule.today, day.toString())
-        return if (offset == 1) "明天" else "$offset 天后"
+        return if (offset == 1) MobileStrings.detailAirTomorrow() else MobileStrings.detailAirInDays(offset)
     }
 
     /**
@@ -202,21 +209,21 @@ object AirSchedule {
         val skipped = ChronoUnit.DAYS.between(previous, next).toInt() - 1
         if (skipped <= 0) return null
         if ((1..skipped).none { previous.plusDays(it.toLong()).dayOfWeek.value - 1 in weekdays }) return null
-        if (skipped >= 7) return "停更 $skipped 天"
+        if (skipped >= 7) return MobileStrings.detailAirHiatusDays(skipped)
         val first = weekday(previous.plusDays(1))
-        return if (skipped == 1) "${first}不更新" else "${first}至${weekday(next.minusDays(1))}不更新"
+        return if (skipped == 1) MobileStrings.detailAirNoUpdateDay(first) else MobileStrings.detailAirNoUpdateRange(first, weekday(next.minusDays(1)))
     }
 
     /** 一组同日播出的集在订阅里走到哪了（日程「今天」行右侧） */
     fun arrival(episodes: List<EpisodeView>, schedule: SeasonAirSchedule): Pair<String, Color>? {
-        expectedAt(episodes, schedule)?.let { return "预计 ${expectedTime(it)} 入库" to Info }
+        expectedAt(episodes, schedule)?.let { return MobileStrings.detailAirArrivalExpected(expectedTime(it)) to Info }
         val pending = episodes.filterNot { it.owned }.map { it.episodeNumber }.toSet()
-        if (pending.isEmpty()) return "已入库，可以看了" to Ok
-        if (schedule.subscriptionId == null) return "未订阅" to TextMuted
+        if (pending.isEmpty()) return MobileStrings.detailAirArrivalReady() to Ok
+        if (schedule.subscriptionId == null) return MobileStrings.detailAirArrivalUnsubscribed() to TextMuted
         val arrivals = schedule.arrivals.filter { it.episodeNumber in pending }
-        if (arrivals.any { it.stage == "organizing" }) return "整理中" to Info
-        if (arrivals.any { it.stage == "downloading" }) return "下载中" to Info
-        return if (arrivals.isEmpty()) null else "等待资源" to TextMuted
+        if (arrivals.any { it.stage == "organizing" }) return MobileStrings.detailAirArrivalOrganizing() to Info
+        if (arrivals.any { it.stage == "downloading" }) return MobileStrings.detailAirArrivalDownloading() to Info
+        return if (arrivals.isEmpty()) null else MobileStrings.detailAirArrivalWaiting() to TextMuted
     }
 
     /** 还没入库、也不在下载 / 整理中的那几集最早的预计入库时刻 */
@@ -236,7 +243,7 @@ object AirSchedule {
     }
 
     fun missingText(numbers: List<Int>): String =
-        if (numbers.size == 1) "缺第 ${numbers[0]} 集" else "缺 ${numbers.size} 集"
+        if (numbers.size == 1) MobileStrings.detailAirMissingOne(numbers[0]) else MobileStrings.detailAirMissingMany(numbers.size)
 }
 
 /* ---------------- 入口：分集标题下的两行摘要 ---------------- */
@@ -247,13 +254,13 @@ private data class SummarySide(val value: String, val caption: String?, val colo
 private fun summarySide(day: AirDay, schedule: SeasonAirSchedule): SummarySide? {
     if (!day.today) {
         val date = AirSchedule.shortDate(day.date)
-        val caption = schedule.region?.let { "$date（${AirSchedule.regionName(it)}）" } ?: date
+        val caption = schedule.region?.let { MobileStrings.detailAirDateWithRegion(date, AirSchedule.regionName(it)) } ?: date
         return SummarySide(AirSchedule.relative(day.date, schedule), caption, TextPrimary)
     }
-    if (day.episodes.all { it.owned }) return SummarySide("已入库", null, Ok)
+    if (day.episodes.all { it.owned }) return SummarySide(MobileStrings.detailAirInLibrary(), null, Ok)
     AirSchedule.expectedAt(day.episodes, schedule)?.let { at ->
         val sameDay = AirSchedule.date(McFormat.dayKey(at)) == LocalDate.now()
-        return SummarySide(AirSchedule.expectedTime(at), "预计入库", Info, large = sameDay)
+        return SummarySide(AirSchedule.expectedTime(at), MobileStrings.detailAirExpectedShort(), Info, large = sameDay)
     }
     return AirSchedule.arrival(day.episodes, schedule)?.let { (text, color) -> SummarySide(text, null, color) }
 }
@@ -270,7 +277,7 @@ internal fun AirScheduleSummary(
     val next = days.firstOrNull { !it.past }
     val counts = AirSchedule.counts(episodes, schedule)
     val cadence = AirSchedule.cadence(schedule.weekdays)
-    val remaining = if (counts.upcoming > 0) "还剩 ${counts.upcoming} 集" else null
+    val remaining = if (counts.upcoming > 0) MobileStrings.detailAirRemainingEpisodes(counts.upcoming) else null
     val finale = AirSchedule.finale(schedule)
     val side = next?.let { summarySide(it, schedule) }
     Row(
@@ -284,7 +291,7 @@ internal fun AirScheduleSummary(
             if (next != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (next.today) "今天" else AirSchedule.weekday(next.date),
+                        if (next.today) MobileStrings.detailAirToday() else AirSchedule.weekday(next.date),
                         style = McType.microSemibold.copy(fontWeight = FontWeight.Bold),
                         color = if (next.today) Color(0xFF111318) else TextPrimary,
                         modifier = Modifier
@@ -295,7 +302,7 @@ internal fun AirScheduleSummary(
                     Spacer(Modifier.width(8.dp))
                     val range = AirSchedule.rangeLabel(next.episodes)
                     Text(
-                        if (next.finale) "$range 大结局" else "${range}更新",
+                        if (next.finale) MobileStrings.detailAirHeadlineFinale(range) else MobileStrings.detailAirHeadlineUpdate(range),
                         style = McType.bodySemibold,
                         color = TextPrimary,
                         maxLines = 1,
@@ -376,7 +383,7 @@ internal fun AirScheduleSheet(
                 .testTag("air-schedule-sheet"),
         ) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-                Text("播出日历", style = McType.headline, color = TextPrimary, modifier = Modifier.align(Alignment.Center))
+                Text(MobileStrings.detailAirCalendarTitle(), style = McType.headline, color = TextPrimary, modifier = Modifier.align(Alignment.Center))
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -386,7 +393,7 @@ internal fun AirScheduleSheet(
                         .background(Color.White.copy(alpha = 0.12f))
                         .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                         .clickable(onClick = onDismiss)
-                        .semantics { contentDescription = "关闭" },
+                        .semantics { contentDescription = MobileStrings.detailClose() },
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
                 }
@@ -402,7 +409,7 @@ internal fun AirScheduleSheet(
                 Spacer(Modifier.height(3.dp))
                 Row {
                     if (counts.upcoming > 0) {
-                        Text("还剩 ${counts.upcoming} 集", style = McType.title, color = TextPrimary, modifier = Modifier.alignByBaseline())
+                        Text(MobileStrings.detailAirRemainingEpisodes(counts.upcoming), style = McType.title, color = TextPrimary, modifier = Modifier.alignByBaseline())
                         finale?.let {
                             Spacer(Modifier.width(10.dp))
                             Text(it, style = McType.sub, color = TextMuted, modifier = Modifier.alignByBaseline())
@@ -427,10 +434,10 @@ internal fun AirScheduleSheet(
                     if (pastOpen) dayRows(past, schedule, grouped = false, canFind, searching, onFindMissing)
                     dayRows(coming, schedule, grouped = true, canFind, searching, onFindMissing)
                     schedule.region?.let { code ->
-                        item(key = "region") { Footnote("播出日期为${AirSchedule.regionName(code)}当地日期") }
+                        item(key = "region") { Footnote(MobileStrings.detailAirRegionFootnote(AirSchedule.regionName(code))) }
                     }
                     if (schedule.subscriptionId != null) {
-                        item(key = "source") { Footnote("播出日期来自 TMDB · 入库时间是订阅按站点发布规律推算的") }
+                        item(key = "source") { Footnote(MobileStrings.detailAirSourceFootnote()) }
                     }
                 }
                 if (schedule.subscriptionId == null && onSubscribe != null) {
@@ -448,10 +455,10 @@ internal fun AirScheduleSheet(
                                 .clickable(onClick = onSubscribe)
                                 .testTag("air-schedule-subscribe"),
                         ) {
-                            Text("订阅追更", style = McType.bodySemibold, color = Color.Black)
+                            Text(MobileStrings.detailAirSubscribeButton(), style = McType.bodySemibold, color = Color.Black)
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text("之后每一集播出后都会自动下载入库", style = McType.caption, color = TextMuted)
+                        Text(MobileStrings.detailAirSubscribeHint(), style = McType.caption, color = TextMuted)
                     }
                 }
             }
@@ -545,9 +552,9 @@ private fun PastSummary(
     val missing = all.map { it.episodeNumber }.filter { it in schedule.missingEpisodes }
     val owned = all.count { it.owned }
     val aired = if (past.size == 1) {
-        "已播出 · ${AirSchedule.shortDate(past[0].date)}"
+        MobileStrings.detailAirAiredSingle(AirSchedule.shortDate(past[0].date))
     } else {
-        "已播出 · ${AirSchedule.shortDate(past.first().date)}–${AirSchedule.shortDate(past.last().date)}"
+        MobileStrings.detailAirAiredRange(AirSchedule.shortDate(past.first().date), AirSchedule.shortDate(past.last().date))
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -585,12 +592,12 @@ private fun PastSummary(
             when {
                 // 能补集时右边的「补第 7 集」已经说了缺哪集，这里不再重复
                 missing.isNotEmpty() -> if (!canFind) Text(AirSchedule.missingText(missing), style = McType.caption, color = Warn)
-                owned == all.size -> Text("已入库", style = McType.caption, color = Ok)
-                else -> Text("已入库 $owned", style = McType.caption, color = TextMuted)
+                owned == all.size -> Text(MobileStrings.detailAirInLibrary(), style = McType.caption, color = Ok)
+                else -> Text(MobileStrings.detailAirInLibraryCount(owned), style = McType.caption, color = TextMuted)
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = if (open) "收起已播出" else "展开已播出",
+                contentDescription = if (open) MobileStrings.detailAirCollapseAired() else MobileStrings.detailAirExpandAired(),
                 tint = TextMuted,
                 modifier = Modifier.padding(start = 4.dp).size(18.dp).rotate(if (open) 90f else 0f),
             )
@@ -598,7 +605,12 @@ private fun PastSummary(
         if (canFind) {
             val ids = schedule.missingEpisodes
             Spacer(Modifier.width(8.dp))
-            FindButton(if (ids.size == 1) "补第 ${ids[0]} 集" else "补 ${ids.size} 集", filled = true, enabled = !searching, onClick = onFind)
+            FindButton(
+                if (ids.size == 1) MobileStrings.detailAirFindOne(ids[0]) else MobileStrings.detailAirFindMany(ids.size),
+                filled = true,
+                enabled = !searching,
+                onClick = onFind,
+            )
         }
     }
 }
@@ -636,7 +648,7 @@ private fun DayRow(day: AirDay, schedule: SeasonAirSchedule, canFind: Boolean, s
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(
-            if (day.today) "今天" else AirSchedule.weekday(day.date),
+            if (day.today) MobileStrings.detailAirToday() else AirSchedule.weekday(day.date),
             style = if (day.today) McType.microSemibold.copy(fontWeight = FontWeight.Bold) else McType.micro,
             color = if (day.today) Info else TextMuted,
         )
@@ -657,7 +669,7 @@ private fun DayRow(day: AirDay, schedule: SeasonAirSchedule, canFind: Boolean, s
                 if (day.finale) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "大结局",
+                        MobileStrings.detailAirFinaleBadge(),
                         style = McType.microSemibold.copy(fontWeight = FontWeight.Bold),
                         color = OnWarn,
                         modifier = Modifier
@@ -673,10 +685,10 @@ private fun DayRow(day: AirDay, schedule: SeasonAirSchedule, canFind: Boolean, s
                 day.past && allOwned -> Row(Modifier.alignByBaseline(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Check, contentDescription = null, tint = Ok, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text("已入库", style = McType.caption, color = Ok)
+                    Text(MobileStrings.detailAirInLibrary(), style = McType.caption, color = Ok)
                 }
-                day.past && dayMissing.isEmpty() -> Text("库里没有", style = McType.caption, color = TextMuted, modifier = Modifier.alignByBaseline())
-                day.past && canFind -> FindButton("补这一集", filled = false, enabled = !searching, onClick = onFind, modifier = Modifier.alignByBaseline())
+                day.past && dayMissing.isEmpty() -> Text(MobileStrings.detailAirNotInLibrary(), style = McType.caption, color = TextMuted, modifier = Modifier.alignByBaseline())
+                day.past && canFind -> FindButton(MobileStrings.detailAirFindSingleEpisode(), filled = false, enabled = !searching, onClick = onFind, modifier = Modifier.alignByBaseline())
                 day.today -> AirSchedule.arrival(day.episodes, schedule)?.let { (text, color) ->
                     Text(text, style = McType.captionSemibold, color = color, maxLines = 1, modifier = Modifier.alignByBaseline())
                 }
@@ -706,7 +718,7 @@ internal fun UnairedStill(episode: EpisodeView, schedule: SeasonAirSchedule, tod
                 .background(Color(0xFF11151D))
                 .border(1.5.dp, TodayBlue.copy(alpha = 0.75f), shape),
         ) {
-            Text("今天播出", style = McType.subSemibold, color = TextPrimary)
+            Text(MobileStrings.detailAirAirsToday(), style = McType.subSemibold, color = TextPrimary)
             AirSchedule.arrival(listOf(episode), schedule)?.let { (text, color) ->
                 Spacer(Modifier.height(3.dp))
                 Text(text, style = McType.micro, color = color, maxLines = 1)
@@ -727,12 +739,12 @@ internal fun UnairedStill(episode: EpisodeView, schedule: SeasonAirSchedule, tod
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.align(Alignment.Center)) {
                 if (air != null) {
-                    Text("${AirSchedule.shortDate(air)} ${AirSchedule.weekday(air)}", style = McType.subSemibold, color = TextPrimary.copy(alpha = 0.85f))
+                    Text(MobileStrings.detailAirDateWeekday(AirSchedule.shortDate(air), AirSchedule.weekday(air)), style = McType.subSemibold, color = TextPrimary.copy(alpha = 0.85f))
                     val offset = AirSchedule.daysBetween(schedule.today, air.toString())
                     Spacer(Modifier.height(3.dp))
-                    Text(if (offset == 1) "明天" else "$offset 天后", style = McType.micro, color = TextMuted)
+                    Text(if (offset == 1) MobileStrings.detailAirTomorrow() else MobileStrings.detailAirInDays(offset), style = McType.micro, color = TextMuted)
                 } else {
-                    Text("待定档", style = McType.subSemibold, color = TextPrimary.copy(alpha = 0.85f))
+                    Text(MobileStrings.detailAirTba(), style = McType.subSemibold, color = TextPrimary.copy(alpha = 0.85f))
                 }
             }
         }

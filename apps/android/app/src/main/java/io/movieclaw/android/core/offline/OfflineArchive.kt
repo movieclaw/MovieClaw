@@ -1,5 +1,6 @@
 package io.movieclaw.android.core.offline
 
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.serialization.builtins.serializer
 import java.io.File
 import java.security.MessageDigest
@@ -263,7 +264,7 @@ object OfflineDisk {
         tmp.writeBytes(bytes)
         if (!tmp.renameTo(file)) {
             file.delete()
-            if (!tmp.renameTo(file)) throw java.io.IOException("写入失败：${file.name}")
+            if (!tmp.renameTo(file)) throw java.io.IOException(MobileStrings.coreOfflineDiskWriteFailed(file.name))
         }
     }
 

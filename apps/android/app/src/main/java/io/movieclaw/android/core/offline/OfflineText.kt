@@ -2,6 +2,7 @@ package io.movieclaw.android.core.offline
 
 import android.content.Context
 import io.movieclaw.android.core.designsystem.McFormat
+import io.movieclaw.android.i18n.MobileStrings
 
 /** 离线下载界面共用的说法（与 iOS 同一套文案） */
 object OfflineFormat {
@@ -9,9 +10,13 @@ object OfflineFormat {
 
     /** 「iPhone」在安卓上的说法：手机 / 平板 */
     fun deviceName(context: Context): String =
-        if (context.resources.configuration.smallestScreenWidthDp >= 600) "平板" else "手机"
+        if (context.resources.configuration.smallestScreenWidthDp >= 600) {
+            MobileStrings.coreOfflineDeviceTablet()
+        } else {
+            MobileStrings.coreOfflineDevicePhone()
+        }
 
-    fun seasonEpisode(season: Int, episode: Int) = "第 $season 季第 $episode 集"
+    fun seasonEpisode(season: Int, episode: Int): String = MobileStrings.coreOfflineSeasonEpisode(season, episode)
 }
 
 /** 单元状态的一句话（存储页「下载中」、详情页下载状态条共用；iOS `OfflineUnitStatus`） */
@@ -21,46 +26,59 @@ object OfflineUnitStatus {
      * [waitingForWiFi]：只许 Wi-Fi 下、眼下是计费网络，排队和下着的都在等 Wi-Fi
      */
     fun text(unit: OfflineUnit, ahead: Int = 0, waitingForWiFi: Boolean = false): String = when {
-        waitingForWiFi && unit.runnable -> "等待 Wi-Fi"
-        unit.state == OfflineUnit.State.queued && ahead == 1 -> "下一个下载"
-        unit.state == OfflineUnit.State.queued && ahead > 1 -> "等待下载，前面还有 $ahead 个"
+        waitingForWiFi && unit.runnable -> MobileStrings.coreOfflineWaitingWifi()
+        unit.state == OfflineUnit.State.queued && ahead == 1 -> MobileStrings.coreOfflineUpNext()
+        unit.state == OfflineUnit.State.queued && ahead > 1 -> MobileStrings.coreOfflineWaitingAhead(ahead)
         else -> text(unit)
     }
 
     private fun text(unit: OfflineUnit): String = when (unit.state) {
-        OfflineUnit.State.preparing -> "正在准备…"
-        OfflineUnit.State.queued -> "等待下载"
+        OfflineUnit.State.preparing -> MobileStrings.coreOfflinePreparingEllipsis()
+        OfflineUnit.State.queued -> MobileStrings.coreOfflineWaitingDownload()
         OfflineUnit.State.downloading ->
-            if (unit.expectedBytes > 0) "下载中 ${(unit.progressFraction * 100).toInt()}%" else "下载中 ${OfflineFormat.bytes(unit.receivedBytes)}"
-        OfflineUnit.State.paused -> "已暂停"
+            if (unit.expectedBytes > 0) {
+                MobileStrings.coreOfflineDownloadingPercent((unit.progressFraction * 100).toInt())
+            } else {
+                MobileStrings.coreOfflineDownloadingBytes(OfflineFormat.bytes(unit.receivedBytes))
+            }
+        OfflineUnit.State.paused -> MobileStrings.coreOfflinePaused()
         OfflineUnit.State.failed -> when {
-            unit.waitingForTranscode -> unit.transcodeWait ?: "等待转码"
-            unit.retryable -> "下载中断，稍后自动重试"
-            else -> unit.error ?: "下载失败"
+            unit.waitingForTranscode -> unit.transcodeWait ?: MobileStrings.coreOfflineWaitingTranscode()
+            unit.retryable -> MobileStrings.coreOfflineInterruptedAutoRetry()
+            else -> unit.error ?: MobileStrings.coreOfflineDownloadFailed()
         }
-        OfflineUnit.State.done -> if (unit.damaged) "文件损坏，请重新下载" else "已下载"
+        OfflineUnit.State.done -> if (unit.damaged) MobileStrings.coreOfflineFileDamagedRedownload() else MobileStrings.coreOfflineDownloaded()
     }
 
     /** 一行状态（卡片窄，比通用文案短；iOS `OfflineDownloadStrip.status`）。参数同 [text] */
     fun short(unit: OfflineUnit, ahead: Int = 0, waitingForWiFi: Boolean = false): String {
-        val percent = if (unit.expectedBytes > 0) " ${(unit.progressFraction * 100).toInt()}%" else ""
-        if (unit.damaged) return "文件损坏，请重新下载"
-        if (waitingForWiFi && unit.runnable) return "等待 Wi-Fi"
+        if (unit.damaged) return MobileStrings.coreOfflineFileDamagedRedownload()
+        if (waitingForWiFi && unit.runnable) return MobileStrings.coreOfflineWaitingWifi()
         return when (unit.state) {
-            OfflineUnit.State.preparing -> "准备下载"
+            OfflineUnit.State.preparing -> MobileStrings.coreOfflineShortPreparing()
             OfflineUnit.State.queued -> when {
-                ahead == 1 -> "下一个下载"
-                ahead > 1 -> "前面还有 $ahead 个"
-                else -> "等待下载"
+                ahead == 1 -> MobileStrings.coreOfflineUpNext()
+                ahead > 1 -> MobileStrings.coreOfflineShortAhead(ahead)
+                else -> MobileStrings.coreOfflineWaitingDownload()
             }
-            OfflineUnit.State.downloading -> "下载中$percent"
-            OfflineUnit.State.paused -> "已暂停$percent"
+            OfflineUnit.State.downloading ->
+                if (unit.expectedBytes > 0) {
+                    MobileStrings.coreOfflineDownloadingPercent((unit.progressFraction * 100).toInt())
+                } else {
+                    MobileStrings.coreOfflineShortDownloading()
+                }
+            OfflineUnit.State.paused ->
+                if (unit.expectedBytes > 0) {
+                    MobileStrings.coreOfflinePausedPercent((unit.progressFraction * 100).toInt())
+                } else {
+                    MobileStrings.coreOfflinePaused()
+                }
             OfflineUnit.State.failed -> when {
-                unit.waitingForTranscode -> unit.transcodeWait ?: "等待转码"
-                unit.retryable -> "下载中断，稍后重试"
-                else -> "下载失败"
+                unit.waitingForTranscode -> unit.transcodeWait ?: MobileStrings.coreOfflineWaitingTranscode()
+                unit.retryable -> MobileStrings.coreOfflineInterruptedRetryLater()
+                else -> MobileStrings.coreOfflineDownloadFailed()
             }
-            OfflineUnit.State.done -> "已下载"
+            OfflineUnit.State.done -> MobileStrings.coreOfflineDownloaded()
         }
     }
 }
@@ -89,16 +107,16 @@ data class OfflineDownloadSummary(
             val allPaused = units.isNotEmpty() && units.all { it.state == OfflineUnit.State.paused }
             val parts = mutableListOf<String>()
             when {
-                waitingForWiFi && !allPaused && units.any { it.runnable } -> parts += "等待 Wi-Fi"
+                waitingForWiFi && !allPaused && units.any { it.runnable } -> parts += MobileStrings.coreOfflineWaitingWifi()
                 speed > 0 -> parts += "${OfflineFormat.bytes(speed.toLong())}/s"
-                failed.isNotEmpty() && downloading.isEmpty() -> parts += "${failed.size} 个下载中断"
-                waitingTranscode.isNotEmpty() && downloading.isEmpty() -> parts += "等待转码"
-                !allPaused && downloading.isEmpty() -> parts += "等待下载"
+                failed.isNotEmpty() && downloading.isEmpty() -> parts += MobileStrings.coreOfflineSummaryInterruptedCount(failed.size)
+                waitingTranscode.isNotEmpty() && downloading.isEmpty() -> parts += MobileStrings.coreOfflineWaitingTranscode()
+                !allPaused && downloading.isEmpty() -> parts += MobileStrings.coreOfflineWaitingDownload()
             }
             if (fraction != null) parts += "${(fraction * 100).toInt()}%"
             return OfflineDownloadSummary(
                 title = title(units, titles, allPaused),
-                detail = if (parts.isEmpty()) "点按查看" else parts.joinToString(" · "),
+                detail = if (parts.isEmpty()) MobileStrings.coreOfflineTapToView() else parts.joinToString(" · "),
                 fraction = fraction,
                 warning = failed.isNotEmpty() && downloading.isEmpty(),
                 allPaused = allPaused,
@@ -114,18 +132,26 @@ data class OfflineDownloadSummary(
             val episodes = units.filter { !it.isMovie }
             val shows = episodes.map { it.mediaItemId }.toSet()
             if (movies.size == 1 && shows.isEmpty()) {
-                titles[movies.first()]?.let { return if (paused) "已暂停下载《$it》" else "正在下载《$it》" }
+                titles[movies.first()]?.let {
+                    return if (paused) MobileStrings.coreOfflineSummaryPausedMovie(it) else MobileStrings.coreOfflineSummaryDownloadingMovie(it)
+                }
             }
             if (movies.isEmpty() && shows.size == 1) {
-                titles[shows.first()]?.let { return if (paused) "已暂停下载《$it》${episodes.size} 集" else "正在下载《$it》${episodes.size} 集" }
+                titles[shows.first()]?.let {
+                    return if (paused) {
+                        MobileStrings.coreOfflineSummaryPausedShowEpisodes(it, episodes.size)
+                    } else {
+                        MobileStrings.coreOfflineSummaryDownloadingShowEpisodes(it, episodes.size)
+                    }
+                }
             }
             val subject = when {
-                shows.isEmpty() -> "${movies.size} 部电影"
-                movies.isEmpty() && shows.size == 1 -> "${episodes.size} 集剧集"
-                movies.isEmpty() -> "${shows.size} 部剧共 ${episodes.size} 集"
-                else -> "${movies.size} 部电影、${episodes.size} 集剧集"
+                shows.isEmpty() -> MobileStrings.coreOfflineSummarySubjectMovies(movies.size)
+                movies.isEmpty() && shows.size == 1 -> MobileStrings.coreOfflineSummarySubjectEpisodes(episodes.size)
+                movies.isEmpty() -> MobileStrings.coreOfflineSummarySubjectShowsEpisodes(shows.size, episodes.size)
+                else -> MobileStrings.coreOfflineSummarySubjectMoviesAndEpisodes(movies.size, episodes.size)
             }
-            return if (paused) "${subject}已暂停下载" else "${subject}正在下载"
+            return if (paused) MobileStrings.coreOfflineSummaryPausedSubject(subject) else MobileStrings.coreOfflineSummaryDownloadingSubject(subject)
         }
     }
 }

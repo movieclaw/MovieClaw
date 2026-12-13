@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <b>Deutsch</b>
+  <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <b>Deutsch</b> | <a href="README.es.md">Español</a>
 </p>
 
 <p align="center">
@@ -43,15 +43,11 @@
   Die Demo ist schreibgeschützt und wird täglich zurückgesetzt. (Oberfläche und Logs sind derzeit auf Chinesisch.)
 </p>
 
-> **Hinweis zur Übersetzung:** Die **Weboberfläche** gibt es auf Deutsch (umschalten unter
-> **Einstellungen → Darstellung und Sprache**); die Menüpfade in dieser Anleitung beziehen sich darauf.
-> Was noch nicht auf Deutsch ist:
-> - **Meldungen vom Server in der Weboberfläche** (z. B. Fehlertexte, Suche): erscheinen bei deutscher
->   Oberfläche auf Englisch.
-> - **Native Apps** (iPhone, Android, TV, Mac): nicht übersetzt, sie laufen auf Englisch oder Chinesisch;
->   einzelne Texte sind noch fest auf Chinesisch.
-> - **Benachrichtigungen im Hintergrund** (Push, WeChat, Telegram usw.): kommen auf Englisch oder
->   Chinesisch – je nachdem, welche Sprache zuletzt verwendet wurde.
+> **Hinweis zur Übersetzung:** Die **Weboberfläche**, **Servermeldungen & Hintergrund-Benachrichtigungen** sowie die
+> **nativen Apps** (iPhone, iPad, Mac, Apple TV, Android, Android TV, Windows-Desktop, Browser-Erweiterung und
+> Remote-Transcoder) stehen auf Deutsch zur Verfügung (in der Web-App umschaltbar unter
+> **Einstellungen → Darstellung und Sprache**; native Apps folgen standardmäßig der Systemsprache).
+> Lediglich der HarmonyOS-Client, das Entwickler-CLI (`mclaw`) sowie interne Server-Logs sind derzeit auf Chinesisch.
 >
 > Im Zweifel gilt die [englische README](README.md).
 
@@ -229,7 +225,7 @@ Filme, die unter anderem von der Blender Foundation veröffentlicht wurden (CC B
 ### Wartung
 
 - Updates und Rollbacks sind Buttons in der Weboberfläche. Normale Upgrades laden nur wenige Megabyte, ein fehlerhaftes Update rollt sich selbst zurück, und deine Daten werden nie angetastet.
-- Fehlermeldungen sind für Menschen geschrieben – für Leute, die Dinge deployen, aber keinen Code schreiben. (Logs sind derzeit auf Chinesisch; Meldungen vom Server erscheinen bei deutscher Oberfläche auf Englisch.)
+- Fehlermeldungen sind für Menschen geschrieben – für Leute, die Dinge deployen, aber keinen Code schreiben. (Interne Server-Logs sind derzeit auf Chinesisch.)
 
 ### Plugins
 

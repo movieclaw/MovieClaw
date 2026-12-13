@@ -12,7 +12,7 @@ let state;
 const reset = options => state = { authenticated: true, initialized: true, requests: [], created: [], stopped: [], ...options };
 reset({});
 const item = n => ({ media_item_id: n, library_id: 1, kind: n === 3 ? 'tv' : 'movie',
-  title: n === 3 ? '第三季续播' : `影片 ${String(n).padStart(3, '0')}`, year: 2025,
+  title: state.asciiTitles ? (n === 3 ? 'Season 3 Show' : `Title ${String(n).padStart(3, '0')}`) : (n === 3 ? '第三季续播' : `影片 ${String(n).padStart(3, '0')}`), year: 2025,
   poster_url: state.images ? '/fixture-images/protected.png' : null,
   backdrop_url: state.images ? '/fixture-images/good.png' : null,
   logo_url: state.images ? '/fixture-images/missing-logo.png' : null,
@@ -33,6 +33,14 @@ async function bodyOf(req) {
   const chunks = []; for await (const chunk of req) chunks.push(chunk);
   const text = Buffer.concat(chunks).toString(); return text ? JSON.parse(text) : null;
 }
+function badPasswordMessage(req) {
+  const lang = String(req.headers['accept-language'] || '').toLowerCase();
+  if (lang.startsWith('de')) return 'Falsches Passwort, bitte erneut versuchen';
+  if (lang.startsWith('es')) return 'Contraseña incorrecta, inténtalo de nuevo';
+  if (lang.startsWith('en')) return 'Incorrect password, please try again';
+  return '密码错误，请重试';
+}
+
 function json(res, data, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data));
 }
@@ -104,15 +112,21 @@ http.createServer(async (req, res) => {
     }
     if (url.pathname === '/__test/native') {
       const { command, args } = await bodyOf(req);
-      state.nativeRequests ||= []; state.nativeRequests.push({ command, username: args.username, pairingId: args.pairingId });
+      state.nativeRequests ||= []; state.nativeRequests.push({
+        command,
+        username: args.username,
+        pairingId: args.pairingId,
+        acceptLanguage: req.headers['accept-language'] || '',
+        timezone: req.headers['x-movieclaw-timezone'] || '',
+      });
       const status = () => ({ mode: state.nativeAuth === 'cookie' ? 'cookie' : 'device', initialized: state.initialized,
         session: state.authenticated ? { username: state.username || 'fixture', role: state.role || 'admin', capabilities: state.capabilities || {} } : null,
-        accounts: state.savedAccounts || [{ username: state.username || 'fixture', nickname: '当前账号', active: state.authenticated, authenticated: state.authenticated }],
+        accounts: state.savedAccounts || [{ username: state.username || 'fixture', nickname: state.asciiTitles ? 'Primary Account' : '当前账号', active: state.authenticated, authenticated: state.authenticated }],
         pairing_supported: state.nativeAuth !== 'cookie', compatibility_reason: state.nativeAuth === 'cookie' ? '服务器尚不支持 Windows 设备登录，请升级服务器。' : null, context_generation: 1 });
       if (command === 'native_auth_status') return json(res, status());
       if (command === 'native_password_login') {
         if (state.loginDelay) await new Promise(resolve => setTimeout(resolve, state.loginDelay));
-        if (state.loginFailures > 0) { state.loginFailures--; return json(res, { status: 401, code: 'BAD_PASSWORD', message: '密码错误，请重试' }, 401); }
+        if (state.loginFailures > 0) { state.loginFailures--; return json(res, { status: 401, code: 'BAD_PASSWORD', message_key: 'errors.auth.badPassword', message: badPasswordMessage(req) }, 401); }
         state.authenticated = true; state.username = args.username; return json(res, status());
       }
       if (command === 'native_select_account') { state.authenticated = true; state.username = args.username; return json(res, status()); }
@@ -159,14 +173,22 @@ http.createServer(async (req, res) => {
     const route = url.pathname.slice('/api/v1'.length);
     const body = await bodyOf(req);
     // Avoid recording even fixture passwords, so this stays safe for CI artifacts.
-    state.requests.push({ method: req.method, path: route, query: Object.fromEntries(url.searchParams), libraryIds: url.searchParams.getAll('library_ids').map(Number), body: body && route === '/auth/login' ? { username: body.username } : body });
+    state.requests.push({
+      method: req.method,
+      path: route,
+      acceptLanguage: req.headers['accept-language'] || '',
+      timezone: req.headers['x-movieclaw-timezone'] || '',
+      query: Object.fromEntries(url.searchParams),
+      libraryIds: url.searchParams.getAll('library_ids').map(Number),
+      body: body && route === '/auth/login' ? { username: body.username } : body,
+    });
     if (route === '/health') return json(res, { status: 'ok', service: 'movieclaw', version: '0.34.0' });
     if (route === '/auth/bootstrap') return json(res, ok({ initialized: state.initialized }));
     if (route === '/auth/login') {
       if (state.loginDelay) await new Promise(resolve => setTimeout(resolve, state.loginDelay));
       if (state.loginFailures > 0) {
         state.loginFailures--;
-        return json(res, { message: '密码错误，请重试' }, 401);
+        return json(res, { message_key: 'errors.auth.badPassword', message: badPasswordMessage(req) }, 401);
       }
       if (!body?.username || !body?.password) return json(res, { message: '密码错误' }, 401);
       state.authenticated = true; state.username = body.username;
@@ -177,8 +199,8 @@ http.createServer(async (req, res) => {
     if (state.catalog && await require('./catalog-fixture.cjs')({route,req,res,state,url,body,json,ok})) return;
     if (route === '/auth/me') return json(res, ok({ username: state.username || 'fixture', role: state.role || 'admin', capabilities: state.capabilities || {} }));
     if (route === '/auth/accounts') return json(res, ok([
-      { username: state.username || 'fixture', nickname: '当前账号', role: state.role || 'admin', active: true },
-      { username: 'second', nickname: '另一个账号', role: 'member', active: false },
+      { username: state.username || 'fixture', nickname: state.asciiTitles ? 'Primary Account' : '当前账号', role: state.role || 'admin', active: true },
+      { username: 'second', nickname: state.asciiTitles ? 'Second Account' : '另一个账号', role: 'member', active: false },
     ]));
     if (route === '/auth/accounts/switch') {
       if (Object.keys(body || {}).join() !== 'username') return json(res, { message: '必须按 username 切换' }, 422);
@@ -226,9 +248,14 @@ http.createServer(async (req, res) => {
       }
       return json(res, {}, state.libraryCovers === 'protected' ? 401 : 404);
     }
-    if (route === '/ui/preferences') return json(res, ok({ home: { rows: state.homeRows || [] } }));
-    if (/^\/libraries\/kinds\/\w+\/genres$/.test(route)) return json(res, ok([{ value: '28', label: '动作', count: 120, cover_url: null }, { value: '18', label: '剧情', count: 125, cover_url: null }]));
-    if (route === '/collections') return json(res, ok([{ id: 8, name: '测试合集', library_id: 1, hidden: false, item_count: state.itemCount || 245 }]));
+    if (route === '/ui/preferences') {
+      if (req.method === 'PUT' || req.method === 'POST') {
+        state.uiPreferences = { ...(state.uiPreferences || {}), ...(body || {}) };
+      }
+      return json(res, ok({ home: { rows: state.homeRows || [] }, ...(state.uiPreferences || {}) }));
+    }
+    if (/^\/libraries\/kinds\/\w+\/genres$/.test(route)) return json(res, ok(state.asciiTitles ? [{ value: '28', label: 'Action', count: 120, cover_url: null }, { value: '18', label: 'Drama', count: 125, cover_url: null }] : [{ value: '28', label: '动作', count: 120, cover_url: null }, { value: '18', label: '剧情', count: 125, cover_url: null }]));
+    if (route === '/collections') return json(res, ok(state.collections || [{ id: 8, name: state.asciiTitles ? 'Featured Collection' : '测试合集', library_id: 1, hidden: false, item_count: state.itemCount || 245 }]));
     if (/^\/(libraries\/1|libraries\/kinds\/\w+|collections\/8)\/items$/.test(route) || route === '/playback/favorites') {
       const offset = Number(url.searchParams.get('offset') || 0);
       const limit = Number(url.searchParams.get('limit') || 20);
@@ -247,7 +274,7 @@ http.createServer(async (req, res) => {
       return json(res, ok({ ...(state.legacySearchScope ? {} : {scope_library_ids:url.searchParams.getAll('library_ids').map(Number),exclude_adult:true}), items: state.searchItems || [{ item: { ...item(next ? 202 : 201), title: q }, library_ids: [1], match: { type: 'title', source_field: 'title', matched_name: q, label: url.searchParams.has('person_id') ? '演员：测试演员' : '片名匹配' } }],
         people: state.searchPeople ? [{ id: 9, tmdb_person_id: 9, name: '测试演员', item_count: 2, profile_path: null, match: { label: '演员：测试演员' } }] : [], suggestions: state.searchPeople ? [{ type: 'title', text: '推荐片名', media_item_id: 201, label: '片名匹配' }] : [], next_cursor: next ? null : 'fixture-next' }));
     }
-    if (route === '/playback/up-next') return json(res, ok({ items: [{ ...item(3), season_number: 3, episode_number: state.longSeason ? 1051 : 2, position_ms: 300000, duration_ms: 3600000, progress_percent: 8, episode_title: state.longSeason ? '第1051集' : '第二集' }] }));
+    if (route === '/playback/up-next') return json(res, ok({ items: [{ ...item(3), season_number: 3, episode_number: state.longSeason ? 1051 : 2, position_ms: 300000, duration_ms: 3600000, progress_percent: 8, episode_title: state.asciiTitles ? 'Part Two' : (state.longSeason ? '第1051集' : '第二集') }] }));
     if (route === '/playback/marks') {
       if (req.method === 'GET' && state.marksDelay) await new Promise(resolve => setTimeout(resolve, state.marksDelay));
       state.marks ||= {};
@@ -259,7 +286,7 @@ http.createServer(async (req, res) => {
     if (route === '/playback/resume') return json(res, ok({ season_number: 3, episode_number: 2, position_ms: 300000, duration_ms: 3600000 }));
     if (/^\/libraries\/1\/items\/\d+$/.test(route)) {
       const n = Number(route.split('/').pop());
-      return json(res, ok({ ...item(n), files: state.mediaFiles?.[n] || [file(n)], local_meta: { plot: '测试简介', genres: [], runtime_minutes: 60, ...(state.localCast ? { directors: ['本地导演'] } : {}), actors: [{ name: '测试演员', tmdb_person_id: 9, thumb_url: state.images ? '/fixture-images/good.png' : null }, ...(state.localCast ? [{ name: '本地演员', role: '配角' }] : [])] }, collections: [] }));
+      return json(res, ok({ ...item(n), files: state.mediaFiles?.[n] || [file(n)], local_meta: { plot: state.asciiTitles ? 'Sample synopsis for desktop i18n.' : '测试简介', genres: [], runtime_minutes: 60, ...(state.localCast ? { directors: [state.asciiTitles ? 'Christopher Nolan' : '本地导演'] } : {}), actors: [{ name: state.asciiTitles ? 'Cillian Murphy' : '测试演员', tmdb_person_id: 9, thumb_url: state.images ? '/fixture-images/good.png' : null }, ...(state.localCast ? [{ name: state.asciiTitles ? 'Emily Blunt' : '本地演员', role: state.asciiTitles ? 'Kitty' : '配角' }] : [])] }, collections: [] }));
     }
     if (route.endsWith('/episodes')) {
       const season = Number(url.searchParams.get('season_number') || 3);

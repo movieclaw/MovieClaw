@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "MovieClaw"
+  },
+  "extDescription": {
+    "message": "读取当前站点的 Cookie 并同步到 MovieClaw 主程序，用于站点模拟访问。"
+  }
+}

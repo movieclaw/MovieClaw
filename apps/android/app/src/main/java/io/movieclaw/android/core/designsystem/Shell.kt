@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.CollectionsBookmark
+import io.movieclaw.android.i18n.MobileStrings
 
 /* ══════════════════════════════════════════════════════════════════════════════
  * 外壳件（顶栏 / 底栏）—— 全部按移动端网页实测重做。
@@ -176,7 +177,7 @@ fun McTopBar(
                     if (onBack != null) {
                         McNavButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
+                            contentDescription = MobileStrings.coreUiBack(),
                             onClick = onBack,
                         )
                         Spacer(Modifier.width(4.dp))
@@ -516,12 +517,12 @@ fun McSidebar(
         ) {
             Icon(
                 androidx.compose.material.icons.Icons.Rounded.Search,
-                contentDescription = "搜索",
+                contentDescription = MobileStrings.coreUiSearch(),
                 tint = TextMuted,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text("搜索", style = McType.sub, color = TextMuted, maxLines = 1)
+            Text(MobileStrings.coreUiSearch(), style = McType.sub, color = TextMuted, maxLines = 1)
         }
         Spacer(Modifier.height(8.dp))
 
@@ -546,7 +547,7 @@ fun McSidebar(
         // 中间区可滚动：库/合集多时不会把账号行挤出屏幕
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         if (libraries.isNotEmpty()) {
-            SidebarGroupLabel("媒体库")
+            SidebarGroupLabel(MobileStrings.coreSidebarLibraries())
             libraries.forEach { (id, name) ->
                 SidebarRow(label = name, selected = id == selectedLibraryId, dot = null, onClick = { onOpenLibrary(id, name) }) {
                     Icon(
@@ -560,7 +561,7 @@ fun McSidebar(
         }
 
         if (collections.isNotEmpty()) {
-            SidebarGroupLabel("合集")
+            SidebarGroupLabel(MobileStrings.coreSidebarCollections())
             collections.forEach { (id, name) ->
                 SidebarRow(label = name, selected = id == selectedCollectionId, dot = null, onClick = { onOpenCollection(id, name) }) {
                     Icon(
@@ -606,7 +607,7 @@ fun McSidebar(
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                accountName ?: "未登录",
+                accountName ?: MobileStrings.coreSidebarNotSignedIn(),
                 style = McType.sub,
                 color = TextPrimary,
                 maxLines = 1,
