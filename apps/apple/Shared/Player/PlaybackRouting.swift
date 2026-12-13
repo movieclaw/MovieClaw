@@ -69,6 +69,68 @@ enum FailurePolicy {
     }
 }
 
+/// 本机下载副本在无线隔空播放（AirPlay 视频）时的直通策略。
+///
+/// 自研引擎隔空播放视频时要把本机 `127.0.0.1` 回环地址改成手机局域网 IP 让接收端反向 HTTP 拉流；
+/// 在车载点对点 AirPlay、车载热点开了客户端隔离等网络下，车机无法反向连回手机随机端口。
+/// 若本机副本本身就是系统 `AVPlayer` 原生支持的 MP4 家族容器与音视频编码（所有转码导出档，以及兼容编码的原画 MP4），
+/// 无线隔空播放时直接把 `file://` 交给 `AVPlayerEngine`，由 iOS 系统媒体服务沿 AirPlay 通道直接推流，不依赖反向 HTTP。
+enum LocalAirPlayPolicy {
+    static func canDirectPlayWithAVPlayer(
+        fileExtension: String,
+        container: String?,
+        videoCodec: String?,
+        audioCodecs: [String],
+        capability: API.ClientCapabilityIn = PlayerCapability.avPlayer()
+    ) -> Bool {
+        let ext = fileExtension.lowercased()
+        guard ["mp4", "m4v", "mov"].contains(ext) else { return false }
+        if let rawContainer = container?.lowercased(), !rawContainer.isEmpty {
+            let mp4Family = rawContainer.contains("mp4") || rawContainer.contains("mov") || rawContainer.contains("m4v")
+            if !mp4Family { return false }
+        }
+        var supportedVideo = Set((capability.video ?? []).map { $0.codec.lowercased() })
+        if supportedVideo.contains("h264") { supportedVideo.insert("avc1") }
+        if supportedVideo.contains("hevc") { supportedVideo.formUnion(["hvc1", "hev1", "dvh1", "dvhe"]) }
+        if let rawVideo = videoCodec?.lowercased(), !rawVideo.isEmpty, !supportedVideo.contains(rawVideo) {
+            return false
+        }
+        let supportedAudio = Set((capability.audio ?? []).map { $0.codec.lowercased() })
+        let nonEmptyAudio = audioCodecs.map { $0.lowercased() }.filter { !$0.isEmpty }
+        if !nonEmptyAudio.isEmpty, !nonEmptyAudio.contains(where: supportedAudio.contains) {
+            return false
+        }
+        return true
+    }
+}
+
+/// 本机下载副本的「文件损坏」判定（防止把隔空播放失败、临时空间不足、看门狗卡顿误标成文件损坏）。
+enum LocalCopyDamagePolicy {
+    struct Input: Equatable {
+        var fileExists: Bool
+        var fileSizeBytes: Int64
+        var expectedBytes: Int64
+        var isOriginalProfile: Bool
+        var externalPlaybackActive: Bool
+        var wirelessAirPlayRoute: Bool
+        var failureCause: EngineFailureCause?
+        var failureKind: String?
+        var hadFirstFrame: Bool
+        var hasKnownDuration: Bool
+    }
+
+    static func shouldMarkDamaged(_ input: Input) -> Bool {
+        if input.externalPlaybackActive || input.wirelessAirPlayRoute { return false }
+        if input.failureCause == .storageFull { return false }
+        if !input.fileExists || input.fileSizeBytes <= 0 { return true }
+        if input.isOriginalProfile, input.expectedBytes > 0, input.fileSizeBytes < input.expectedBytes {
+            return true
+        }
+        if input.hadFirstFrame || input.hasKnownDuration { return false }
+        return input.failureKind == "sourceOpenFailed" || input.failureKind == "customSourceProbeFailed"
+    }
+}
+
 /// 自研引擎「解不了」时先原位重开的额度。引擎楞住、中途出错、存储刚写满这类一时的问题，原位重开就好；
 /// 真解不了的，重开也一样——同一集 3 分钟内只重开一次，再失败才改走服务端流（反复出问题说明不是一时的）
 struct NativeRetryBudget {

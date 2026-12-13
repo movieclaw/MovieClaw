@@ -127,6 +127,36 @@ struct StallWatch {
     }
 }
 
+/// 隔空播放 / 外接屏幕接管画面时的看门狗。
+///
+/// 画面在外部接收端解码渲染时：
+/// - 自研引擎的 `bufferedEnd` 是手机本机切好的分片缓存（本机文件 0.1 秒就能切出 20 秒），不代表接收端的缓冲，
+///   按 `StallWatch` 8 秒判 `.decodeStalled` 会在引擎自己的 AirPlay 握手与 HDR→媒体列表降级（约 11～15 秒）完成前误杀引擎；
+/// - 系统播放器的 `loadingBps` 在手机上恒为 0（接收端自己去拉流），按 `StallWatch` 15 秒判 `.dead` 也会误杀。
+/// 因此隔空播放期间只在持续处于「正在缓冲…」且播放头连续 `unreachableSeconds` 秒完全不动时按网络不可达（`.network`）上报，
+/// 绝不判成 `.decode`、更不会把本机下载文件误标成损坏。
+struct ExternalPlaybackWatch {
+    static let unreachableSeconds = 25
+
+    private var lastTime: Double?
+    private var bufferingStalledFor = 0
+
+    mutating func reset() { self = ExternalPlaybackWatch() }
+
+    mutating func sample(time: Double, buffering: Bool, paused: Bool, ended: Bool, seeking: Bool) -> Bool {
+        let advanced = lastTime.map { time > $0 + 0.05 } ?? false
+        lastTime = time
+        guard buffering, !paused, !ended, !seeking, !advanced else {
+            bufferingStalledFor = 0
+            return false
+        }
+        bufferingStalledFor += 1
+        guard bufferingStalledFor >= Self.unreachableSeconds else { return false }
+        bufferingStalledFor = 0
+        return true
+    }
+}
+
 /// 拖动跟随的节奏（对应 Web `lib/player/scrub-follow.ts`）：后沿落地 + 连续扫动 10Hz 兜底。
 ///
 /// 跳转便宜（落点已在缓冲里）时，拖动途中画面跟着手指走；原文件直出拖出缓冲时只在**手指停住**

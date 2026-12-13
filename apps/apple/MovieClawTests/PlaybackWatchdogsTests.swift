@@ -157,6 +157,35 @@ struct PlaybackWatchdogsTests {
         #expect(afterReset)
     }
 
+    @Test func externalPlaybackWatchWaitsOutAirPlayHandshakeAndResetsOnProgress() {
+        var watch = ExternalPlaybackWatch()
+        // 隔空播放握手与 HDR→媒体列表降级可能耗时 11～15 秒：8 秒、15 秒都不能像本机 StallWatch 那样误杀
+        for second in 1 ..< ExternalPlaybackWatch.unreachableSeconds {
+            let tripped = watch.sample(time: 0, buffering: true, paused: false, ended: false, seeking: false)
+            #expect(!tripped, "第 \(second) 秒不应提前判隔空播放不可达")
+        }
+        let reachedLimit = watch.sample(time: 0, buffering: true, paused: false, ended: false, seeking: false)
+        #expect(reachedLimit)
+
+        // 进入播放态、暂停、拖动或播放头推进都会清零计时
+        for _ in 0 ..< 20 {
+            _ = watch.sample(time: 10, buffering: true, paused: false, ended: false, seeking: false)
+        }
+        let afterAdvance = watch.sample(time: 10.2, buffering: true, paused: false, ended: false, seeking: false)
+        #expect(!afterAdvance)
+        for _ in 0 ..< 20 {
+            _ = watch.sample(time: 10.2, buffering: true, paused: false, ended: false, seeking: false)
+        }
+        let afterPlaying = watch.sample(time: 10.2, buffering: false, paused: false, ended: false, seeking: false)
+        #expect(!afterPlaying)
+        for _ in 0 ..< 20 {
+            _ = watch.sample(time: 10.2, buffering: true, paused: true, ended: false, seeking: false)
+            _ = watch.sample(time: 10.2, buffering: true, paused: false, ended: false, seeking: true)
+        }
+        let afterPausedOrSeeking = watch.sample(time: 10.2, buffering: true, paused: false, ended: false, seeking: false)
+        #expect(!afterPausedOrSeeking)
+    }
+
     @Test func reconnectBackoffSpansAboutAMinuteThenGivesUp() {
         var backoff = ReconnectBackoff()
         var delays: [Double] = []

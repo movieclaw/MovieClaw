@@ -41,6 +41,10 @@ struct OfflineDownloadControl: View {
             }
             switch unit.state {
             case .done:
+                if unit.damaged, let media = store.mediaURL(unit),
+                   let size = (try? media.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0 {
+                    Button(String(localized: .commonRetry), systemImage: "arrow.clockwise") { _ = store.clearDamage(fileId: unit.fileId) }
+                }
                 if !reachability.isOffline, permissions.canDownloadVideo, files.contains(where: { $0.id == unit.fileId }) {
                     Button(String(localized: .offlineChangeQuality), systemImage: "arrow.triangle.2.circlepath") { picking = unit.fileId }
                 }

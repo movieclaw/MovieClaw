@@ -43,6 +43,8 @@ enum EngineEvent {
     case failed(reason: String, cause: EngineFailureCause)
     /// 画中画进出
     case pictureInPicture(Bool)
+    /// 隔空播放 / 外接屏幕进出
+    case externalPlayback(Bool)
     /// 引擎读到的轨道列表出来了 / 变了（只有自研引擎报：服务端看不到的轨由它补进菜单，见 `PlaybackController.adoptEngineTracks`）
     case tracksChanged
     /// 起播里程碑（只用于分段计时，见 `StartupTrace`）。自研引擎每次出首帧都报 `.firstFrame`（换音轨、
@@ -245,6 +247,7 @@ protocol PlayerEngine: AnyObject {
 
     var supportsPictureInPicture: Bool { get }
     var isPictureInPictureActive: Bool { get }
+    var isExternalPlaybackActive: Bool { get }
     func togglePictureInPicture()
 
     /// App 前后台切换（后台只留声音）
@@ -262,6 +265,7 @@ protocol PlayerEngine: AnyObject {
 
 extension PlayerEngine {
     var displayMode: PlayerDisplayMode { get { .fit } set {} }
+    var isExternalPlaybackActive: Bool { false }
     func selectInitialAudio(embeddedIndex: Int, explicit: Bool) { selectAudio(embeddedIndex: embeddedIndex) }
     func rendersSubtitle(_ option: SubtitleOption) -> Bool { rendersSubtitle(kind: option.kind) }
 }
