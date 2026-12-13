@@ -99,6 +99,14 @@ data class EngineTrack(
     val channels: Int? = null,
 )
 
+/** Exo 读到的一条音轨，用于把服务端的 embedded:N 对回真正的分组。 */
+data class EngineAudioTrack(
+    val language: String?,
+    val codec: String?,
+    val channels: Int?,
+    val id: String? = null,
+)
+
 data class SubtitleTracks(
     val options: List<SubtitleOption> = emptyList(),
     val unavailable: List<UnavailableSubtitle> = emptyList(),
@@ -374,6 +382,89 @@ object ContainerTrackOrder {
         val numbers = items.map { id(it)?.toIntOrNull() }
         if (numbers.any { it == null }) return items
         return items.zip(numbers).sortedBy { it.second }.map { it.first }
+    }
+}
+
+/**
+ * 服务端音轨清单与 Exo 分组的绑定。
+ *
+ * 轨号排序是常规路径，但部分设备上的 Media3 分组顺序仍可能与容器顺序不同；
+ * 音轨清单已经带有编码、语言和声道数，优先用这些字段做唯一匹配，避免把 AC3 切成 TrueHD。
+ */
+object AudioTrackBinding {
+    fun indexOf(
+        track: AudioTrackView,
+        groups: List<EngineAudioTrack>,
+        preferTrackId: Boolean = false,
+    ): Int? {
+        val embeddedIndex = embeddedIndexOf(track.ref)?.takeIf { it >= 0 } ?: return null
+        if (preferTrackId) {
+            val targetId = embeddedIndex.toString()
+            val byId = groups.indexOfFirst { it.id == targetId }
+            if (byId >= 0) return byId
+        }
+        val fallback = embeddedIndex.takeIf { it in groups.indices }
+        val matches = groups.mapIndexedNotNull { index, group ->
+            index.takeIf { matches(track, group) }
+        }
+        return matches.singleOrNull() ?: fallback
+    }
+
+    private fun matches(track: AudioTrackView, group: EngineAudioTrack): Boolean {
+        val targetCodec = track.codec.normalizeAudioCodec()
+        val actualCodec = group.codec.normalizeAudioCodec()
+        if (targetCodec != null && (actualCodec == null || targetCodec != actualCodec)) return false
+
+        val targetLanguage = track.language.normalizeAudioLanguage()
+        val actualLanguage = group.language.normalizeAudioLanguage()
+        if (targetLanguage != null && actualLanguage != null && targetLanguage != actualLanguage) return false
+        if (targetCodec == null && targetLanguage != null && actualLanguage == null) return false
+
+        val targetChannels = track.channels?.toInt()?.takeIf { it > 0 }
+        val actualChannels = group.channels?.takeIf { it > 0 }
+        if (targetChannels != null && actualChannels != null && targetChannels != actualChannels) return false
+
+        var matchedFields = 0
+        if (targetCodec != null && actualCodec != null) matchedFields++
+        if (targetLanguage != null && actualLanguage != null) matchedFields++
+        if (targetChannels != null && actualChannels != null) matchedFields++
+        return matchedFields > 0
+    }
+
+    private fun String?.normalizeAudioCodec(): String? {
+        val raw = this
+            ?.trim()
+            ?.lowercase()
+            ?.replace("-", "")
+            ?.replace("_", "")
+            ?.takeIf { it.isNotEmpty() && it != "none" && it != "unknown" }
+            ?: return null
+        return when {
+            raw.startsWith("pcm") -> "pcm"
+            raw.startsWith("dts") -> "dts"
+            raw == "ec3" || raw == "eac3joc" -> "eac3"
+            else -> raw
+        }
+    }
+
+    private fun String?.normalizeAudioLanguage(): String? {
+        val code = this?.trim()?.lowercase()?.substringBefore('-')?.substringBefore('_')
+        return when (code) {
+            null, "", "und" -> null
+            "eng", "english" -> "en"
+            "chi", "zho", "cmn", "chs", "cht", "chinese" -> "zh"
+            "jpn" -> "ja"
+            "kor" -> "ko"
+            "fre", "fra" -> "fr"
+            "ger", "deu" -> "de"
+            "spa" -> "es"
+            "ita" -> "it"
+            "por" -> "pt"
+            "rus" -> "ru"
+            "tha" -> "th"
+            "hin" -> "hi"
+            else -> code
+        }
     }
 }
 

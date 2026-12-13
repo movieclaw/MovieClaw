@@ -269,7 +269,7 @@ class PlaybackController(
     private var burnJob: Job? = null
     private var requestedAudio: String? = null
     /** 起播音轨：直连原文件时 Exo 读到轨后显式选服务端计划里的那条 */
-    private var pendingInitialAudio: Int? = null
+    private var pendingInitialAudio: String? = null
     private var tracksKnown = false
     private val qualityMemory = QualityMemory(prefs)
     private var qualityFromMemory = false
@@ -1017,7 +1017,7 @@ class PlaybackController(
         // 不能因为它恰好是容器默认轨就交给 Exo 自己挑：Exo 按系统语言挑轨，英文系统上放的是英语轨，菜单却勾着计划里的国语
         pendingInitialAudio = null
         val chosen = decision.audio?.trackRef
-        if (original && chosen != null) pendingInitialAudio = embeddedIndexOf(chosen)
+        if (original && chosen != null) pendingInitialAudio = chosen.takeIf { embeddedIndexOf(it) != null }
 
         // 装载
         qualitySuggestion.restartGrace()
@@ -1531,9 +1531,9 @@ class PlaybackController(
         }
         if (playsOriginalFile) {
             // 起播音轨：服务端挑的轨交给 Exo（只做一次）
-            pendingInitialAudio?.let { index ->
+            pendingInitialAudio?.let { ref ->
                 pendingInitialAudio = null
-                embeddedGroup(audioGroups(tracks), index)?.takeIf { !it.isSelected && it.isSupported(true) }?.let { group ->
+                audioGroupFor(ref, tracks)?.takeIf { !it.isSelected && it.isSupported(true) }?.let { group ->
                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                         .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0)).build()
                 }
@@ -1547,6 +1547,31 @@ class PlaybackController(
 
     private fun audioGroups(tracks: Tracks = exo.currentTracks) =
         ContainerTrackOrder.sorted(tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }) { it.getTrackFormat(0).id }
+
+    private fun audioGroupFor(ref: String, tracks: Tracks = exo.currentTracks): Tracks.Group? {
+        val index = embeddedIndexOf(ref)?.takeIf { it >= 0 } ?: return null
+        val groups = audioGroups(tracks)
+        if (playsBlurayClips) {
+            groups.firstOrNull { it.getTrackFormat(0).id == index.toString() }?.let { return it }
+        }
+        val planned = session?.decision?.audioTracks?.firstOrNull { it.ref == ref }
+        val matched = planned?.let { track ->
+            AudioTrackBinding.indexOf(
+                track,
+                groups.map {
+                    val format = it.getTrackFormat(0)
+                    EngineAudioTrack(
+                        language = format.language,
+                        codec = audioCodecName(format.sampleMimeType),
+                        channels = format.channelCount.takeIf { count -> count > 0 },
+                        id = format.id,
+                    )
+                },
+                preferTrackId = playsBlurayClips,
+            )
+        }
+        return matched?.let { groups.getOrNull(it) } ?: embeddedGroup(groups, index)
+    }
 
     /** 服务端的 embedded:N 在 Exo 里的分组：一般按容器顺序的位置；蓝光剪辑按改写过的轨 id（有读不出的轨也不错位） */
     private fun embeddedGroup(groups: List<Tracks.Group>, index: Int): Tracks.Group? =
@@ -1770,8 +1795,7 @@ class PlaybackController(
             record?.beginSwitch("audio", s.currentAudio, ref)
         }
         requestedAudio = ref
-        val index = embeddedIndexOf(ref)
-        val group = if (playsOriginalFile && index != null) embeddedGroup(audioGroups(), index) else null
+        val group = if (playsOriginalFile) audioGroupFor(ref) else null
         if (group != null && group.isSupported(true)) {
             exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                 .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0)).build()
@@ -2579,9 +2603,11 @@ internal fun audioCodecName(mime: String?): String = when (mime) {
     null -> ""
     MimeTypes.AUDIO_AAC -> "aac"
     MimeTypes.AUDIO_MPEG -> "mp3"
+    MimeTypes.AUDIO_MPEG_L2 -> "mp2"
+    MimeTypes.AUDIO_RAW -> "pcm"
     MimeTypes.AUDIO_AC3 -> "ac3"
     MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "eac3"
     MimeTypes.AUDIO_TRUEHD -> "truehd"
-    MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS -> "dts"
+    MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS, MimeTypes.AUDIO_DTS_X -> "dts"
     else -> mime.substringAfter('/')
 }
