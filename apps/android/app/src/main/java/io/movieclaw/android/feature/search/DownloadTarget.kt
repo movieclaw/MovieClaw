@@ -5,6 +5,7 @@ import io.movieclaw.android.core.model.DownloaderView
 import io.movieclaw.android.core.model.LibraryView
 import io.movieclaw.android.core.model.ManualDownloadTargetView
 import io.movieclaw.android.core.model.TorrentHit
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 下载 / 投递按钮的按行状态（终态不可再点，error 可重试）。
@@ -15,19 +16,19 @@ enum class TorrentSubmitState {
 
     val downloadLabel: String
         get() = when (this) {
-            IDLE -> "下载"
-            SUBMITTING -> "提交中…"
-            DONE -> "已提交"
-            EXISTS -> "已在下载器"
-            ERROR -> "失败·重试"
+            IDLE -> MobileStrings.exploreSearchSubmitDownload()
+            SUBMITTING -> MobileStrings.exploreSearchSubmitSubmitting()
+            DONE -> MobileStrings.exploreSearchSubmitDone()
+            EXISTS -> MobileStrings.exploreSearchSubmitExists()
+            ERROR -> MobileStrings.exploreSearchSubmitRetry()
         }
 
     val grabLabel: String
         get() = when (this) {
-            IDLE -> "投给订阅"
-            SUBMITTING -> "投递中…"
-            DONE, EXISTS -> "已投递"
-            ERROR -> "失败·重试"
+            IDLE -> MobileStrings.exploreSearchGrabAction()
+            SUBMITTING -> MobileStrings.exploreSearchGrabSubmitting()
+            DONE, EXISTS -> MobileStrings.exploreSearchGrabDone()
+            ERROR -> MobileStrings.exploreSearchSubmitRetry()
         }
 }
 
@@ -120,14 +121,14 @@ fun computeTargetOptions(
                 id = "library:${library.id}",
                 kind = TargetOption.Kind.LIBRARY,
                 libraryId = library.id,
-                label = "下载到「${library.name}」",
-                detail = "${libraryKindLabel(library.kind)}；按库的设置决定保存目录，完成后自动入库",
+                label = MobileStrings.exploreSearchTargetDownloadToLibrary(library.name),
+                detail = MobileStrings.exploreSearchTargetMemberLibraryDetail(libraryKindLabel(library.kind)),
             )
         } + TargetOption(
             id = "default",
             kind = TargetOption.Kind.FALLBACK,
-            label = "下载器默认目录",
-            detail = "由下载器按自身设置决定保存位置；不会自动整理入库",
+            label = MobileStrings.exploreSearchTargetDownloaderDefaultDir(),
+            detail = MobileStrings.exploreSearchTargetMemberDefaultDetail(),
         )
     }
     val result = mutableListOf<TargetOption>()
@@ -138,24 +139,24 @@ fun computeTargetOptions(
         val reason = target.routeReason.orEmpty()
         val detail = when (target.mode) {
             "watch" -> target.stagingPath?.let {
-                "$reason；投递到自动入库的监听目录 ${target.path.orEmpty()}，完成后整理到 $it（外部流转回库根后入账）"
-            } ?: "$reason；投递到自动入库的监听目录 ${target.path.orEmpty()}，完成后自动整理入库"
-            "inplace" -> "$reason；直接下载到 ${trimPath(entryDir.orEmpty())}，完成后自动入账"
+                MobileStrings.exploreSearchTargetWatchStagingDetail(reason, target.path.orEmpty(), it)
+            } ?: MobileStrings.exploreSearchTargetWatchDetail(reason, target.path.orEmpty())
+            "inplace" -> MobileStrings.exploreSearchTargetInplaceDetail(reason, trimPath(entryDir.orEmpty()))
             else -> null
         }
         result += TargetOption(
             id = "smart",
             kind = TargetOption.Kind.SMART,
-            label = "自动入库到「${target.libraryName.orEmpty()}」",
+            label = MobileStrings.exploreSearchTargetSmartIngestTo(target.libraryName.orEmpty()),
             detail = detail,
         )
     }
     if (showOther) {
         val seen = mutableSetOf<String>()
         val dirs = mutableListOf<Pair<String, String>>()
-        downloader?.savePath?.let { dirs += it to "默认保存目录" }
+        downloader?.savePath?.let { dirs += it to MobileStrings.exploreSearchTargetDefaultSaveDir() }
         downloader?.pathMappings?.forEach { m ->
-            if (m.local.isNotBlank() && m.local != downloader.savePath) dirs += m.local to "路径映射"
+            if (m.local.isNotBlank() && m.local != downloader.savePath) dirs += m.local to MobileStrings.exploreSearchTargetPathMapping()
             seen += m.local
         }
         dirs.forEach { (path, source) ->
@@ -165,14 +166,14 @@ fun computeTargetOptions(
                 kind = TargetOption.Kind.DIR,
                 savePath = path,
                 label = path,
-                detail = if (remote != path) "下载器视角：$remote（$source）" else source,
+                detail = if (remote != path) MobileStrings.exploreSearchTargetDownloaderPerspective(remote, source) else source,
             )
         }
         result += TargetOption(
             id = "default",
             kind = TargetOption.Kind.FALLBACK,
-            label = "下载器默认目录",
-            detail = "不指定路径，由下载器按自身设置决定；movieclaw 不会自动整理入库",
+            label = MobileStrings.exploreSearchTargetDownloaderDefaultDir(),
+            detail = MobileStrings.exploreSearchTargetAdminDefaultDetail(),
         )
     }
     return result
@@ -180,10 +181,10 @@ fun computeTargetOptions(
 
 /** 媒体库类型的中文名（DiscoverScreen.kindLabel 同口径；这里不跨包引用 UI 层的函数） */
 fun libraryKindLabel(kind: String): String = when (kind) {
-    "movie" -> "电影"
-    "tv" -> "剧集"
-    "photo" -> "图片"
-    else -> "其他"
+    "movie" -> MobileStrings.exploreSearchKindMovie()
+    "tv" -> MobileStrings.exploreSearchKindTv()
+    "photo" -> MobileStrings.exploreSearchKindPhoto()
+    else -> MobileStrings.exploreSearchKindOther()
 }
 
 /** 目录比较用的归一化：去掉尾部斜杠（同 iOS `DownloadTargetPrefs.trim`） */
@@ -225,11 +226,11 @@ fun rememberedPrefIssue(
     dirs: Set<String>?,
 ): String? = when {
     pref.kind == "smart" && request.identityKind == null ->
-        "这条种子没解析出条目身份，用不了记住的「智能入库」，请确认是哪部作品。"
+        MobileStrings.exploreSearchPrefSmartMissingIdentity()
     pref.downloaderId != null && pref.downloaderName == null ->
-        "上次使用的下载器已不可用，请重新选择保存位置。"
+        MobileStrings.exploreSearchPrefDownloaderUnavailable()
     isStaleDir(pref, dirs) ->
-        "上次的保存位置 ${pref.savePath.orEmpty()} 已不存在，请重新选择。"
+        MobileStrings.exploreSearchPrefStaleDir(pref.savePath.orEmpty())
     else -> null
 }
 

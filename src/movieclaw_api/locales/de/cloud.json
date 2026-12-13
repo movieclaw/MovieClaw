@@ -1,0 +1,63 @@
+{
+  "network": {
+    "timeout": "Zeitüberschreitung der Verbindung",
+    "connect": "Keine Verbindung möglich; prüfe Adresse, Port und Netzwerk",
+    "proxy": "Keine Verbindung zum Proxy; prüfe „Einstellungen → Netzwerk“",
+    "unknown": "Netzwerkfehler",
+    "failed": "MovieClaw Cloud: {reason}",
+    "http": "MovieClaw Cloud ist vorübergehend nicht verfügbar (HTTP {status})",
+    "discovery": "Das Discovery-Dokument von MovieClaw Cloud ist nicht verfügbar (HTTP {status})"
+  },
+  "pairing": {
+    "connectFailed": "{reason}. Prüfe die Internetverbindung dieses Servers oder richte unter „Einstellungen → Netzwerk“ einen Proxy für MovieClaw Cloud ein",
+    "expired": "Der Kopplungscode ist abgelaufen. Fordere einen neuen Code an",
+    "retrying": "{reason}; neuer Versuch läuft …",
+    "denied": "Diese Verbindung wurde auf movieclaw.io abgelehnt",
+    "failed": "Kopplung fehlgeschlagen. Fordere einen neuen Kopplungscode an",
+    "error": "Bei der Kopplung ist ein Fehler aufgetreten. Fordere einen neuen Kopplungscode an",
+    "credentials": "MovieClaw Cloud hat unvollständige Zugangsdaten zurückgegeben. Fordere einen neuen Kopplungscode an"
+  },
+  "health": {
+    "reason": " ({reason})",
+    "expired": "Keine Verbindung zu MovieClaw Cloud{reason}. Das Token ist abgelaufen und der offizielle Push-Dienst ist pausiert. Sobald die Cloud wieder erreichbar ist, wird er automatisch fortgesetzt. Du kannst auch Netzwerk- oder Proxy-Einstellungen prüfen und „Jetzt synchronisieren“ wählen.",
+    "unreachable": "Die letzte Synchronisierung ist fehlgeschlagen: {reason}. Push bleibt noch etwa {hours, plural, one {# Stunde} other {# Stunden}} verfügbar. Die Synchronisierung wird automatisch erneut versucht.",
+    "cannotConnect": "Keine Verbindung zu MovieClaw Cloud",
+    "revoked": "Dieser Server wurde vom MovieClaw-Konto getrennt",
+    "unsupported": "Diese Version wird vom offiziellen MovieClaw-Push nicht mehr unterstützt. Bitte aktualisiere"
+  },
+  "disconnect": {
+    "unreachable": "{reason}. Wenn du die Verbindung trotzdem trennst, wird dieser Server auf movieclaw.io weiterhin als verbunden angezeigt. Entferne ihn dort ebenfalls"
+  },
+  "upload": {
+    "actor": "Cloud-Upload",
+    "queued": "Wartet auf Upload in den Cloud-Speicher",
+    "reloginNeeded": "Für den Cloud-Speicher „{account}“ ist eine erneute Anmeldung nötig; danach wird der Upload automatisch fortgesetzt",
+    "quotaExceeded": "Der Cloud-Speicher „{account}“ hat keinen Speicherplatz mehr: {reason}",
+    "rateLimited": "Der Cloud-Speicher „{account}“ drosselt Anfragen: {reason}",
+    "riskControl": "Der Cloud-Speicher „{account}“ hat eine Sicherheitsprüfung ausgelöst; Upload wird später fortgesetzt: {reason}",
+    "apiChanged": "Die Schnittstelle des Cloud-Speichers hat sich geändert; aktualisiere das Cloud-Speicher-Plugin: {reason}",
+    "unreachable": "Der Cloud-Speicher ist vorübergehend nicht erreichbar: {reason}",
+    "action": {
+      "relogin": "Erneut anmelden",
+      "retryAfterLogin": "Nach Anmeldung erneut versuchen",
+      "retryAfterSpace": "Nach Freigeben von Speicherplatz erneut versuchen",
+      "retryAfterUpdate": "Nach Plugin-Update erneut versuchen"
+    },
+    "localMissing": "Die lokale Datei fehlt",
+    "changingWhileHashing": "Die Datei hat sich beim Berechnen der Prüfsumme geändert (möglicherweise wird noch geschrieben)",
+    "changedDuringUpload": "Die lokale Datei hat sich während des Uploads geändert",
+    "mismatch": "Die Datei im Cloud-Speicher stimmt nicht mit der lokalen Datei überein (Größe oder Hash weicht ab) und wurde nicht als hochgeladen markiert; bitte prüfe die Kopie im Cloud-Speicher",
+    "conflict": "Im Cloud-Speicher existiert bereits eine andere Datei mit demselben Namen: {reason}",
+    "localUnreadable": "Die lokale Datei kann nicht gelesen werden: {reason}",
+    "yielding": "Jemand streamt gerade extern; der Upload pausiert solange",
+    "hashing": "„{name}“ wird zum Berechnen der Prüfsumme gelesen",
+    "uploading": "„{name}“ wird hochgeladen",
+    "progress": "{done} hochgeladen (Sofort-Upload {rapid})",
+    "sidecars": "Poster, NFO und Untertitel werden mit dem Cloud-Speicher synchronisiert ({done}/{total})",
+    "done": "Upload abgeschlossen: {done, plural, one {# Datei} other {# Dateien}} (Sofort-Upload {rapid}){failed, plural, =0 {} one {; # fehlgeschlagen (der Grund ist bei der Datei vermerkt; wird später erneut versucht)} other {; # fehlgeschlagen (die Gründe sind bei den Dateien vermerkt; wird später erneut versucht)}}",
+    "nothingToUpload": "Neue Inhalte dieser Mediathek werden nicht mehr im Cloud-Speicher abgelegt; nichts hochzuladen"
+  },
+  "drives": {
+    "pluginNotRunning": "Das Cloud-Speicher-Plugin {id} läuft nicht; es wird später automatisch erneut versucht"
+  }
+}

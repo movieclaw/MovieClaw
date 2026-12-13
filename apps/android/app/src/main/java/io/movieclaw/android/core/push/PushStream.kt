@@ -1,6 +1,7 @@
 package io.movieclaw.android.core.push
 
 import io.movieclaw.android.core.notify.Notifier
+import io.movieclaw.android.i18n.MobileStrings
 import kotlin.math.min
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -176,7 +177,7 @@ object PushStreamConnection {
                 val item = StreamNotifications.parse(json, data) ?: return
                 if (trySend(StreamSignal.Notification(item)).isFailure) {
                     // 缓冲满就断开，靠游标从最后处理的那条续传，不静默丢通知
-                    close(StreamHttpException(0, "实时通知过快，正在重连"))
+                    close(StreamHttpException(0, MobileStrings.corePushBackpressure()))
                     eventSource.cancel()
                 }
             }
@@ -188,8 +189,8 @@ object PushStreamConnection {
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 val code = response?.code ?: 0
                 close(
-                    if (code != 0) StreamHttpException(code, "实时连接失败（HTTP $code）")
-                    else t ?: StreamHttpException(0, "实时连接中断"),
+                    if (code != 0) StreamHttpException(code, MobileStrings.corePushHttpFailed(code))
+                    else t ?: StreamHttpException(0, MobileStrings.corePushDisconnected()),
                 )
             }
         }

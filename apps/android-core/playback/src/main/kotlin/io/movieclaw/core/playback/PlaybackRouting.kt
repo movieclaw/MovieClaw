@@ -1,5 +1,7 @@
 package io.movieclaw.core.playback
 
+import io.movieclaw.core.i18n.CoreStrings
+
 import androidx.media3.common.PlaybackException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -202,10 +204,17 @@ class QualitySuggestion {
  * 「在家」= 服务器地址是私有 IPv4、且本机某个网卡与它同网段；私有但网段对不上 =「在外面」（VPN 回家等）；
  * 公网地址 =「分不清」（在家经路由器回流和在外面连的是同一个地址，硬猜会把在家说成外网）。
  */
-enum class PlaybackNetwork(val key: String, val label: String?) {
-    Home("home", "家里网络"),
-    Away("away", "外网"),
-    Unknown("unknown", null);
+enum class PlaybackNetwork(val key: String) {
+    Home("home"),
+    Away("away"),
+    Unknown("unknown");
+
+    val label: String?
+        get() = when (this) {
+            Home -> CoreStrings.playbackNetworkHome()
+            Away -> CoreStrings.playbackNetworkAway()
+            Unknown -> null
+        }
 
     data class Interface(val address: Long, val netmask: Long)
 

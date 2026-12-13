@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import io.movieclaw.android.core.designsystem.McFormat
 import io.movieclaw.android.core.designsystem.McType
 import io.movieclaw.android.core.designsystem.RemoteImage
+import io.movieclaw.android.i18n.MobileStrings
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.core.playback.EpisodePickerText
 import kotlinx.coroutines.delay
@@ -183,7 +184,7 @@ internal fun PlayerEpisodeDrawer(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    episodes?.takeIf { it.isNotEmpty() }?.let { "$title · ${it.size} 集" } ?: title,
+                    episodes?.takeIf { it.isNotEmpty() }?.let { MobileStrings.libPlayerTitleWithEpisodesCount(title, it.size) } ?: title,
                     style = McType.caption, color = Color.White.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Box {
@@ -200,7 +201,7 @@ internal fun PlayerEpisodeDrawer(
                         Text(EpisodePickerText.seasonName(season), style = McType.title3, color = Color.White)
                         if (multi) {
                             Box(Modifier.size(20.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.ExpandMore, contentDescription = "换季", tint = Color.White, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.ExpandMore, contentDescription = MobileStrings.libPlayerSwitchSeason(), tint = Color.White, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -223,7 +224,7 @@ internal fun PlayerEpisodeDrawer(
             // ✕：可见圆 32，触控区 48（安卓最小触控尺寸）
             Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClose).testTag("episodes-close"), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = MobileStrings.libCommonClose(), tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -234,9 +235,9 @@ internal fun PlayerEpisodeDrawer(
             }
             episodes.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("分集信息加载失败，请稍后重试。", style = McType.caption, color = Color.White.copy(alpha = 0.6f))
+                    Text(MobileStrings.libPlayerEpisodesLoadFailed(), style = McType.caption, color = Color.White.copy(alpha = 0.6f))
                     if (!playingSeason) {
-                        TextButton(onClick = { others.remove(season); retry++ }) { Text("重试", color = Color.White) }
+                        TextButton(onClick = { others.remove(season); retry++ }) { Text(MobileStrings.libCommonRetry(), color = Color.White) }
                     }
                 }
             }
@@ -348,7 +349,10 @@ private fun HeroCard(
             .border(0.5.dp, Color.White.copy(alpha = 0.2f), shape)
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp)
-            .semantics { selected = true; contentDescription = "正在播放 " + EpisodePickerText.caption(episode.episodeNumber, episode.name) }
+            .semantics {
+                selected = true
+                contentDescription = MobileStrings.libPlayerNowPlayingSemantics(EpisodePickerText.caption(episode.episodeNumber, episode.name))
+            }
             .testTag("episode-current"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -360,7 +364,7 @@ private fun HeroCard(
                     val pulse = if (paused) 1f else rememberInfiniteTransition(label = "pulse")
                         .animateFloat(0.45f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse").value
                     Icon(Icons.Rounded.GraphicEq, null, tint = Color.White.copy(alpha = 0.62f * pulse), modifier = Modifier.size(13.dp))
-                    Text("正在播放", style = McType.microSemibold, color = Color.White.copy(alpha = 0.62f))
+                    Text(MobileStrings.libPlayerNowPlaying(), style = McType.microSemibold, color = Color.White.copy(alpha = 0.62f))
                 }
                 EpisodeTitle(episode, dimmed = false, big = true)
             }
@@ -374,7 +378,7 @@ private fun HeroCard(
                 Text(McFormat.clock(positionMs), style = McType.micro, color = Color.White.copy(alpha = 0.6f))
                 Spacer(Modifier.weight(1f))
                 if (durationMs != null && durationMs > 0) {
-                    Text("剩 ${EpisodePickerText.minutesLeft(positionMs, durationMs)} 分钟", style = McType.micro, color = Color.White.copy(alpha = 0.6f))
+                    Text(MobileStrings.libPlayerMinutesLeft(EpisodePickerText.minutesLeft(positionMs, durationMs)), style = McType.micro, color = Color.White.copy(alpha = 0.6f))
                 }
             }
         }
@@ -439,7 +443,7 @@ private fun EpisodeTitle(episode: EpisodeView, dimmed: Boolean, big: Boolean) {
             Text("${episode.episodeNumber}", style = style, color = Color.White.copy(alpha = 0.42f), maxLines = 1)
             Text(name, style = style, color = Color.White.copy(alpha = if (dimmed) 0.6f else 1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else {
-            Text("第 ${episode.episodeNumber} 集", style = style, color = Color.White.copy(alpha = if (dimmed) 0.6f else 1f), maxLines = 1)
+            Text(MobileStrings.libPlayerEpisodeNumber(episode.episodeNumber), style = style, color = Color.White.copy(alpha = if (dimmed) 0.6f else 1f), maxLines = 1)
         }
     }
 }

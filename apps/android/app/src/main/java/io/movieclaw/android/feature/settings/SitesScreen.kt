@@ -71,6 +71,8 @@ import io.movieclaw.android.core.model.SiteProtectedPayload
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.core.i18n.AppLocale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -127,7 +129,7 @@ class SitesViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             val api = api() ?: run {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setaCommonNotConnectedToServer())
                 return@launch
             }
             _ui.value = _ui.value.copy(loading = true, error = null)
@@ -147,7 +149,7 @@ class SitesViewModel @Inject constructor(
                     _ui.value = _ui.value.copy(
                         loading = false, catalog = catalog, downloaders = downloaders,
                         syncStats = syncStats, boostStats = boostStats,
-                        error = it.message ?: "加载失败，请稍后重试",
+                        error = it.message ?: MobileStrings.setaCommonLoadFailedRetry(),
                     )
                 }
         }
@@ -169,7 +171,7 @@ class SitesViewModel @Inject constructor(
                 .onFailure {
                     _ui.value = _ui.value.copy(
                         presetsLoading = false,
-                        presetsError = it.message ?: "搜索分类加载失败",
+                        presetsError = it.message ?: MobileStrings.setaSitesPresetsLoadFailed(),
                     )
                 }
         }
@@ -179,7 +181,7 @@ class SitesViewModel @Inject constructor(
     fun savePresets(next: List<SearchTabView>, onDone: (String?) -> Unit = {}) {
         viewModelScope.launch {
             presetsSaveLock.withLock {
-                val api = api() ?: return@withLock onDone("还没有连上服务器")
+                val api = api() ?: return@withLock onDone(MobileStrings.setaCommonNotConnectedToServer())
                 val previous = _ui.value.presets
                 _ui.value = _ui.value.copy(presets = next, presetsBusy = true, presetsError = null)
                 runCatching {
@@ -192,9 +194,9 @@ class SitesViewModel @Inject constructor(
                 }.onFailure {
                     _ui.value = _ui.value.copy(
                         presets = previous, presetsBusy = false,
-                        presetsError = it.message ?: "保存失败，请检查网络后重试",
+                        presetsError = it.message ?: MobileStrings.setaSitesSavePresetsFailed(),
                     )
-                    onDone(it.message ?: "保存失败，请检查网络后重试")
+                    onDone(it.message ?: MobileStrings.setaSitesSavePresetsFailed())
                 }
             }
         }
@@ -240,7 +242,7 @@ class SitesViewModel @Inject constructor(
     fun create(body: SiteConfigCreate, onDone: (String?) -> Unit) = act(null) { api ->
         runCatching { api.createSite(body).dataOrThrow() }
             .onSuccess { onDone(null); load() }
-            .onFailure { onDone(it.message ?: "保存失败，请稍后重试") }
+            .onFailure { onDone(it.message ?: MobileStrings.setaCommonSaveFailedRetry()) }
     }
 
     fun update(siteId: String, body: SiteConfigUpdate, onDone: (String?) -> Unit) = act(siteId) { api ->
@@ -249,7 +251,7 @@ class SitesViewModel @Inject constructor(
                 _ui.value = _ui.value.copy(list = replace(fresh))
                 onDone(null)
             }
-            .onFailure { onDone(it.message ?: "保存失败，请稍后重试") }
+            .onFailure { onDone(it.message ?: MobileStrings.setaCommonSaveFailedRetry()) }
     }
 
     private fun replace(fresh: ConfiguredSite) =
@@ -261,7 +263,7 @@ class SitesViewModel @Inject constructor(
                 _ui.value = _ui.value.copy(list = replace(fresh))
                 onResult(null)
             }
-            .onFailure { onResult(it.message ?: "操作失败，请稍后重试") }
+            .onFailure { onResult(it.message ?: MobileStrings.setaCommonActionFailedRetry()) }
     }
 
     fun toggleProtection(item: ConfiguredSite, onResult: (String?) -> Unit) = act(item.siteId) { api ->
@@ -270,7 +272,7 @@ class SitesViewModel @Inject constructor(
                 _ui.value = _ui.value.copy(list = replace(fresh))
                 onResult(null)
             }
-            .onFailure { onResult(it.message ?: "操作失败，请稍后重试") }
+            .onFailure { onResult(it.message ?: MobileStrings.setaCommonActionFailedRetry()) }
     }
 
     fun setBoost(item: ConfiguredSite, on: Boolean, budgetBytes: Long? = null, holdDays: Int? = null, downloaderId: Long? = null, onResult: (String?) -> Unit) =
@@ -280,7 +282,7 @@ class SitesViewModel @Inject constructor(
             }.onSuccess { fresh ->
                 _ui.value = _ui.value.copy(list = replace(fresh))
                 onResult(null)
-            }.onFailure { onResult(it.message ?: "操作失败，请稍后重试") }
+            }.onFailure { onResult(it.message ?: MobileStrings.setaCommonActionFailedRetry()) }
         }
 
     fun togglePaused(item: ConfiguredSite, onResult: (String?) -> Unit) = act(item.siteId) { api ->
@@ -289,7 +291,7 @@ class SitesViewModel @Inject constructor(
                 _ui.value = _ui.value.copy(list = replace(fresh))
                 onResult(null)
             }
-            .onFailure { onResult(it.message ?: "操作失败，请稍后重试") }
+            .onFailure { onResult(it.message ?: MobileStrings.setaCommonActionFailedRetry()) }
     }
 
     fun verify(item: ConfiguredSite, onResult: (String?) -> Unit) = act(item.siteId) { api ->
@@ -298,7 +300,7 @@ class SitesViewModel @Inject constructor(
                 _ui.value = _ui.value.copy(list = replace(fresh))
                 onResult(null)
             }
-            .onFailure { onResult(it.message ?: "操作失败，请稍后重试") }
+            .onFailure { onResult(it.message ?: MobileStrings.setaCommonActionFailedRetry()) }
     }
 
     fun delete(item: ConfiguredSite, onResult: (String?) -> Unit) = act(item.siteId) { api ->
@@ -307,15 +309,15 @@ class SitesViewModel @Inject constructor(
                 _ui.value = _ui.value.copy(list = _ui.value.list.filterNot { it.siteId == item.siteId })
                 onResult(null)
             }
-            .onFailure { onResult(it.message ?: "删除失败，请稍后重试") }
+            .onFailure { onResult(it.message ?: MobileStrings.setaCommonDeleteFailedRetry()) }
     }
 }
 
 private fun siteStatusLabel(item: ConfiguredSite): String = when (item.status) {
-    "active" -> "已验证"
-    "verifying" -> "验证中"
-    "failed" -> "验证失败"
-    else -> "待验证"
+    "active" -> MobileStrings.setaSitesStatusVerified()
+    "verifying" -> MobileStrings.setaSitesStatusVerifying()
+    "failed" -> MobileStrings.setaSitesStatusFailed()
+    else -> MobileStrings.setaSitesStatusPending()
 }
 
 private fun siteStatusColor(item: ConfiguredSite): Color = when (item.status) {
@@ -340,7 +342,7 @@ fun SitesScreen(onBack: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
     LaunchedEffect(Unit) { vm.pollWhileVerifying() }
 
     Column(Modifier.fillMaxSize().background(io.movieclaw.android.core.designsystem.Bg)) {
-        SettingsTopBar(title = "资源站点", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setaSitesTitle(), onBack = onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -350,21 +352,23 @@ fun SitesScreen(onBack: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
             if (tab == "sites") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("已接入站点", style = McType.title3, color = TextPrimary)
+                    Text(MobileStrings.setaSitesConnectedTitle(), style = McType.title3, color = TextPrimary)
                     Spacer(Modifier.height(3.dp))
                     Text(
                         when {
-                            ui.loading -> "加载中…"
-                            ui.list.isEmpty() -> "站点接入与鉴权、搜索分类、浏览器扩展 Cookie 同步"
-                            else -> "已接入 ${ui.list.size} 个站点，" +
-                                if (ui.list.any { it.status == "failed" }) "${ui.list.count { it.status == "failed" }} 个异常需要关注"
-                                else "全部正常"
+                            ui.loading -> MobileStrings.setaCommonLoading()
+                            ui.list.isEmpty() -> MobileStrings.setaSitesEmptySummary()
+                            else -> {
+                                val failedCount = ui.list.count { it.status == "failed" }
+                                if (failedCount > 0) MobileStrings.setaSitesSummaryWithFailed(ui.list.size, failedCount)
+                                else MobileStrings.setaSitesSummaryAllHealthy(ui.list.size)
+                            }
                         },
                         style = McType.footnote, color = TextMuted, lineHeight = 19.sp,
                     )
                 }
                 Text(
-                    "+ 添加站点", style = McType.caption, color = Accent,
+                    MobileStrings.setaSitesAddButton(), style = McType.caption, color = Accent,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
                         .background(Color.White.copy(alpha = 0.06f))
                         .clickable { adding = true }
@@ -377,9 +381,9 @@ fun SitesScreen(onBack: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
             if (ui.list.isEmpty() && !ui.loading) {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
-                        Text("还没有配置任何站点", style = McType.subheadlineSemibold, color = TextPrimary)
+                        Text(MobileStrings.setaSitesEmptyCardTitle(), style = McType.subheadlineSemibold, color = TextPrimary)
                         Spacer(Modifier.height(4.dp))
-                        Text("点「添加站点」开始接入。", style = McType.footnote, color = TextMuted)
+                        Text(MobileStrings.setaSitesEmptyCardHint(), style = McType.footnote, color = TextMuted)
                     }
                 }
             } else if (ui.list.isNotEmpty()) {
@@ -400,19 +404,19 @@ fun SitesScreen(onBack: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
                                 onToggleEnabled = {
                                     vm.toggleEnabled(item) { err ->
                                         if (err != null) feedback.error(err)
-                                        else feedback.success(if (item.enabled) "已停用站点" else "已启用站点")
+                                        else feedback.success(if (item.enabled) MobileStrings.setaSitesDisabledToast() else MobileStrings.setaSitesEnabledToast())
                                     }
                                 },
                                 onToggleProtect = {
                                     vm.toggleProtection(item) { err ->
                                         if (err != null) feedback.error(err)
-                                        else feedback.success(if (item.isProtected) "已取消保护" else "已开启保护")
+                                        else feedback.success(if (item.isProtected) MobileStrings.setaSitesProtectionOffToast() else MobileStrings.setaSitesProtectionOnToast())
                                     }
                                 },
                                 onToggleBoost = {
                                     if (item.boostEnabled) {
                                         vm.setBoost(item, false) { err ->
-                                            if (err != null) feedback.error(err) else feedback.success("已关闭刷流")
+                                            if (err != null) feedback.error(err) else feedback.success(MobileStrings.setaSitesBoostOffToast())
                                         }
                                     } else boosting = item
                                 },
@@ -420,12 +424,12 @@ fun SitesScreen(onBack: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
                                 onTogglePaused = {
                                     vm.togglePaused(item) { err ->
                                         if (err != null) feedback.error(err)
-                                        else feedback.success(if (item.boostPaused) "已恢复刷流" else "已暂停刷流")
+                                        else feedback.success(if (item.boostPaused) MobileStrings.setaSitesBoostResumedToast() else MobileStrings.setaSitesBoostPausedToast())
                                     }
                                 },
                                 onVerify = {
                                     vm.verify(item) { err ->
-                                        if (err != null) feedback.error(err) else feedback.success("已重新发起验证")
+                                        if (err != null) feedback.error(err) else feedback.success(MobileStrings.setaSitesVerifyRestartedToast())
                                     }
                                 },
                                 onDelete = { deleting = item },
@@ -481,7 +485,7 @@ fun SitesScreen(onBack: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
                         done(err)
                     } else {
                         done(null)
-                        feedback.success("已开启刷流")
+                        feedback.success(MobileStrings.setaSitesBoostOnToast())
                     }
                 }
             },
@@ -491,17 +495,17 @@ fun SitesScreen(onBack: () -> Unit, vm: SitesViewModel = hiltViewModel()) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             containerColor = Color(0xFF171A23),
-            title = { Text("删除「${vm.nameOf(item.siteId)}」的配置？", style = McType.bodySemibold, color = TextPrimary) },
-            text = { Text("该站点将不再参与搜索与订阅投递，可随时重新接入。", style = McType.sub, color = TextMuted) },
+            title = { Text(MobileStrings.setaSitesDeleteTitle(vm.nameOf(item.siteId)), style = McType.bodySemibold, color = TextPrimary) },
+            text = { Text(MobileStrings.setaSitesDeleteMessage(), style = McType.sub, color = TextMuted) },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     vm.delete(item) { err ->
-                        if (err != null) feedback.error(err) else feedback.success("已删除站点配置")
+                        if (err != null) feedback.error(err) else feedback.success(MobileStrings.setaSitesDeletedToast())
                     }
-                }) { Text("删除", color = Danger) }
+                }) { Text(MobileStrings.setaCommonDelete(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消", color = TextMuted) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) } },
         )
     }
 }
@@ -555,7 +559,7 @@ private fun SiteRow(
                     if (!item.enabled) {
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "已停用", style = McType.caption, color = TextMuted,
+                            MobileStrings.setaCommonDisabled(), style = McType.caption, color = TextMuted,
                             maxLines = 1, softWrap = false,
                             modifier = Modifier.clip(RoundedCornerShape(999.dp))
                                 .background(Color.White.copy(alpha = 0.08f))
@@ -569,7 +573,7 @@ private fun SiteRow(
                         listOfNotNull(
                             p.username?.takeIf { it.isNotBlank() },
                             p.userClass?.takeIf { it.isNotBlank() },
-                            p.uploadedBytes.takeIf { it > 0 }?.let { "上传 ${io.movieclaw.android.core.designsystem.McFormat.bytes(it)}" },
+                            p.uploadedBytes.takeIf { it > 0 }?.let { MobileStrings.setaSitesUploadedInline(io.movieclaw.android.core.designsystem.McFormat.bytes(it)) },
                         ).joinToString(" · ").ifBlank { null }
                     }
                     ?: baseUrl
@@ -581,7 +585,7 @@ private fun SiteRow(
                     )
                 }
             }
-            Text("编辑", style = McType.caption, color = Accent,
+            Text(MobileStrings.setaCommonEdit(), style = McType.caption, color = Accent,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.06f))
                     .clickable(enabled = !busy, onClick = onEditAuth).padding(horizontal = 10.dp, vertical = 5.dp))
             Spacer(Modifier.width(4.dp))
@@ -590,16 +594,16 @@ private fun SiteRow(
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { menu = true }
                         .padding(horizontal = 10.dp, vertical = 4.dp))
                 androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    SiteMenuItem(if (item.enabled) "停用站点" else "启用站点", !busy) { menu = false; onToggleEnabled() }
-                    SiteMenuItem(if (item.isProtected) "取消保护" else "开启保护", !busy) { menu = false; onToggleProtect() }
-                    SiteMenuItem(if (item.boostEnabled) "关闭刷流…" else "开启刷流…", !busy) { menu = false; onToggleBoost() }
+                    SiteMenuItem(if (item.enabled) MobileStrings.setaSitesDisableAction() else MobileStrings.setaSitesEnableAction(), !busy) { menu = false; onToggleEnabled() }
+                    SiteMenuItem(if (item.isProtected) MobileStrings.setaSitesProtectOffAction() else MobileStrings.setaSitesProtectOnAction(), !busy) { menu = false; onToggleProtect() }
+                    SiteMenuItem(if (item.boostEnabled) MobileStrings.setaSitesBoostOffAction() else MobileStrings.setaSitesBoostOnAction(), !busy) { menu = false; onToggleBoost() }
                     if (item.boostEnabled) {
-                        SiteMenuItem(if (item.boostPaused) "恢复刷流" else "暂停刷流", !busy) { menu = false; onTogglePaused() }
-                        SiteMenuItem("刷流设置…", !busy) { menu = false; onBoostSettings() }
+                        SiteMenuItem(if (item.boostPaused) MobileStrings.setaSitesBoostResumeAction() else MobileStrings.setaSitesBoostPauseAction(), !busy) { menu = false; onTogglePaused() }
+                        SiteMenuItem(MobileStrings.setaSitesBoostSettingsAction(), !busy) { menu = false; onBoostSettings() }
                     }
-                    SiteMenuItem("编辑授权", !busy) { menu = false; onEditAuth() }
-                    SiteMenuItem("重新验证", !busy && item.status != "pending" && item.status != "verifying") { menu = false; onVerify() }
-                    SiteMenuItem("删除配置", !busy, danger = true) { menu = false; onDelete() }
+                    SiteMenuItem(MobileStrings.setaSitesEditAuthAction(), !busy) { menu = false; onEditAuth() }
+                    SiteMenuItem(MobileStrings.setaSitesVerifyAgainAction(), !busy && item.status != "pending" && item.status != "verifying") { menu = false; onVerify() }
+                    SiteMenuItem(MobileStrings.setaCommonDeleteConfig(), !busy, danger = true) { menu = false; onDelete() }
                 }
             }
         }
@@ -627,10 +631,10 @@ private fun SiteExpandedDetails(
 ) {
     Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.02f))) {
         if (item.boostEnabled) {
-            DetailSection("刷流") {
+            DetailSection(MobileStrings.setaSitesSectionBoost()) {
                 if (item.boostPaused) {
                     Text(
-                        "已暂停：在池做种压到极低上传限速，停止汰换与拉新种（任务与数据保留）。可在 ⋯ 菜单里「恢复刷流」。",
+                        MobileStrings.setaSitesBoostPausedHint(),
                         style = McType.caption, color = Color(0xFFFFD180), lineHeight = 17.sp,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -640,25 +644,26 @@ private fun SiteExpandedDetails(
                     ?: downloaders.firstOrNull { it.isDefault }
                 if (boostDownloader != null && !boostDownloader.usable) {
                     Text(
-                        "刷流下载器「${boostDownloader.name}」当前不可用（已停用或连接失败），该站暂停抢新种，下载器恢复后自动继续。",
+                        MobileStrings.setaSitesBoostDownloaderUnavailable(boostDownloader.name),
                         style = McType.caption, color = Color(0xFFFFD180), lineHeight = 17.sp,
                     )
                     Spacer(Modifier.height(6.dp))
                 }
                 val evicted = boostStats?.evictedCount ?: 0
+                val holdDays = item.boostHoldDays ?: 0
                 StatGrid(
                     listOfNotNull(
-                        "已用 / 预算" to "${bytesOf(boostStats?.usedBytes ?: 0)} / ${bytesOf(item.boostBudgetBytes)}",
-                        "在池做种" to "${boostStats?.activeCount ?: 0}",
-                        "累计上传" to bytesOf(boostStats?.uploadedBytesTotal ?: 0),
-                        "汰换保留期" to (if ((item.boostHoldDays ?: 0) > 0) "${item.boostHoldDays} 天" else "不保护"),
+                        MobileStrings.setaSitesStatUsedBudget() to "${bytesOf(boostStats?.usedBytes ?: 0)} / ${bytesOf(item.boostBudgetBytes)}",
+                        MobileStrings.setaSitesStatSeedingInPool() to "${boostStats?.activeCount ?: 0}",
+                        MobileStrings.setaSitesStatTotalUploaded() to bytesOf(boostStats?.uploadedBytesTotal ?: 0),
+                        MobileStrings.setaSitesStatRetention() to (if (holdDays > 0) MobileStrings.setaSitesHoldDays(holdDays) else MobileStrings.setaSitesNoProtection()),
                         if (downloaders.size > 1 || item.boostDownloaderId != null) {
-                            "刷流下载器" to (
-                                boostDownloader?.let { if (it.isDefault) "${it.name}（默认）" else it.name }
+                            MobileStrings.setaSitesStatBoostDownloader() to (
+                                boostDownloader?.let { if (it.isDefault) MobileStrings.setaSitesDownloaderDefault(it.name) else it.name }
                                     ?: "—"
                                 )
                         } else null,
-                        if (evicted > 0) "已汰换" to evicted.toString() else null,
+                        if (evicted > 0) MobileStrings.setaSitesStatEvicted() to evicted.toString() else null,
                     ),
                 )
                 val avg24 = boostStats?.avgUsedBytes24h ?: 0
@@ -666,9 +671,9 @@ private fun SiteExpandedDetails(
                     Spacer(Modifier.height(6.dp))
                     val week = boostStats?.avgUsedBytes7d ?: 0
                     Text(
-                        "近 24 小时：${bytesOf(avg24)} 在池种子贡献了 ${bytesOf(boostStats?.uploadedBytes24h ?: 0)} 上传" +
+                        MobileStrings.setaSitesBoost24hSummary(bytesOf(avg24), bytesOf(boostStats?.uploadedBytes24h ?: 0)) +
                             if (week > 0) {
-                                " · 近 7 天：${bytesOf(week)} 贡献 ${bytesOf(boostStats?.uploadedBytes7d ?: 0)}"
+                                MobileStrings.setaSitesBoost7dSuffix(bytesOf(week), bytesOf(boostStats?.uploadedBytes7d ?: 0))
                             } else "",
                         style = McType.caption, color = TextMuted, lineHeight = 17.sp,
                     )
@@ -676,45 +681,47 @@ private fun SiteExpandedDetails(
             }
         }
         item.profile?.let { p ->
-            DetailSection("账号") {
+            DetailSection(MobileStrings.setaSitesSectionAccount()) {
                 StatGrid(
                     listOfNotNull(
-                        "用户名" to (p.username?.takeIf { it.isNotBlank() } ?: "—"),
-                        p.userClass?.takeIf { it.isNotBlank() }?.let { "等级" to it },
-                        "做种" to p.seedingCount.toString(),
-                        p.bonus?.let { "魔力" to compactNumber(it) },
+                        MobileStrings.setaCommonUsername() to (p.username?.takeIf { it.isNotBlank() } ?: "—"),
+                        p.userClass?.takeIf { it.isNotBlank() }?.let { MobileStrings.setaSitesStatUserClass() to it },
+                        MobileStrings.setaSitesStatSeeding() to p.seedingCount.toString(),
+                        p.bonus?.let { MobileStrings.setaSitesStatBonus() to compactNumber(it) },
                     ),
                 )
                 Spacer(Modifier.height(8.dp))
                 StatGrid(
                     listOf(
-                        "上传量" to bytesOf(p.uploadedBytes),
-                        "下载量" to bytesOf(p.downloadedBytes),
-                        "分享率" to (p.ratio?.let { "%.2f".format(it) } ?: "—"),
+                        MobileStrings.setaSitesStatUploaded() to bytesOf(p.uploadedBytes),
+                        MobileStrings.setaSitesStatDownloaded() to bytesOf(p.downloadedBytes),
+                        MobileStrings.setaSitesStatRatio() to (p.ratio?.let { "%.2f".format(it) } ?: "—"),
                     ),
                 )
             }
         }
         syncStats?.let { s ->
-            DetailSection("索引") {
+            DetailSection(MobileStrings.setaSitesSectionIndex()) {
                 StatGrid(
                     listOfNotNull(
-                        "已缓存种子" to s.torrentCount.toString(),
-                        "上次同步" to (s.lastSyncAt?.let { relativeTime(it) } ?: "从未同步"),
-                        "下次同步" to nextSyncLabel(s.nextSyncAt),
-                        s.syncIntervalSeconds?.let { "同步间隔" to durationLabel(it) },
+                        MobileStrings.setaSitesStatCachedTorrents() to s.torrentCount.toString(),
+                        MobileStrings.setaSitesStatLastSync() to (s.lastSyncAt?.let { relativeTime(it) } ?: MobileStrings.setaSitesNeverSynced()),
+                        MobileStrings.setaSitesStatNextSync() to nextSyncLabel(s.nextSyncAt),
+                        s.syncIntervalSeconds?.let { MobileStrings.setaSitesStatSyncInterval() to durationLabel(it) },
                     ),
                 )
                 s.lastError?.takeIf { it.isNotBlank() }?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text("上次同步失败：$it", style = McType.caption, color = Color(0xFFFF8A80), lineHeight = 17.sp)
+                    Text(MobileStrings.setaSitesLastSyncFailed(it), style = McType.caption, color = Color(0xFFFF8A80), lineHeight = 17.sp)
                 }
             }
         }
-        DetailSection("授权") {
+        DetailSection(MobileStrings.setaSitesSectionAuth()) {
             Text(
-                authLabel(item.authType) + " · 上次检查 " +
-                    (item.lastCheckedAt?.takeIf { it.isNotBlank() }?.let { relativeTime(it) } ?: "—"),
+                MobileStrings.setaSitesAuthSummary(
+                    authLabel(item.authType),
+                    item.lastCheckedAt?.takeIf { it.isNotBlank() }?.let { relativeTime(it) } ?: "—",
+                ),
                 style = McType.sub, color = TextMuted, lineHeight = 20.sp,
             )
         }
@@ -762,7 +769,8 @@ private fun bytesOf(value: Long): String =
 
 private fun compactNumber(value: Double): String = when {
     value >= 1_000_000 -> "%.1fM".format(value / 1_000_000)
-    value >= 10_000 -> "%.1f 万".format(value / 10_000)
+    value >= 10_000 && AppLocale.normalize(AppLocale.current) == AppLocale.ZH_HANS ->
+        MobileStrings.setaSitesTenThousands(value / 10_000)
     value >= 1_000 -> "%.1fK".format(value / 1_000)
     else -> "%.0f".format(value)
 }
@@ -778,33 +786,33 @@ private fun relativeTime(iso: String): String {
     val instant = parseInstant(iso) ?: return iso
     val secs = java.time.Duration.between(instant, java.time.Instant.now()).seconds
     return when {
-        secs < 60 -> "刚刚"
-        secs < 3600 -> "${secs / 60} 分钟前"
-        secs < 86400 -> "${secs / 3600} 小时前"
-        secs < 2592000 -> "${secs / 86400} 天前"
+        secs < 60 -> MobileStrings.setaSitesTimeJustNow()
+        secs < 3600 -> MobileStrings.setaSitesTimeMinutesAgo(secs / 60)
+        secs < 86400 -> MobileStrings.setaSitesTimeHoursAgo(secs / 3600)
+        secs < 2592000 -> MobileStrings.setaSitesTimeDaysAgo(secs / 86400)
         else -> java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")
             .withZone(java.time.ZoneId.systemDefault()).format(instant)
     }
 }
 
 private fun nextSyncLabel(iso: String?): String {
-    if (iso == null) return "立即到期"
+    if (iso == null) return MobileStrings.setaSitesSyncDueNow()
     val instant = parseInstant(iso) ?: return iso
     val secs = java.time.Duration.between(java.time.Instant.now(), instant).seconds
     return when {
-        secs <= 0 -> "已到期"
-        secs < 60 -> "不到 1 分钟后"
-        secs < 3600 -> "${secs / 60} 分钟后"
-        secs < 86400 -> "${secs / 3600} 小时后"
-        else -> "${secs / 86400} 天后"
+        secs <= 0 -> MobileStrings.setaSitesSyncOverdue()
+        secs < 60 -> MobileStrings.setaSitesSyncUnderOneMinute()
+        secs < 3600 -> MobileStrings.setaSitesSyncInMinutes(secs / 60)
+        secs < 86400 -> MobileStrings.setaSitesSyncInHours(secs / 3600)
+        else -> MobileStrings.setaSitesSyncInDays(secs / 86400)
     }
 }
 
 private fun durationLabel(seconds: Int): String = when {
-    seconds < 60 -> "$seconds 秒"
-    seconds < 3600 -> "${seconds / 60} 分钟"
-    seconds < 86400 -> "${seconds / 3600} 小时"
-    else -> "${seconds / 86400} 天"
+    seconds < 60 -> MobileStrings.setaSitesDurationSeconds(seconds)
+    seconds < 3600 -> MobileStrings.setaSitesDurationMinutes(seconds / 60)
+    seconds < 86400 -> MobileStrings.setaSitesDurationHours(seconds / 3600)
+    else -> MobileStrings.setaSitesDurationDays(seconds / 86400)
 }
 
 @Composable
@@ -827,8 +835,8 @@ private fun Modifier.alphaIfSite(dim: Boolean): Modifier =
 
 private fun authLabel(authType: String): String = when (authType) {
     "cookie" -> "Cookie"
-    "apikey" -> "API 密钥"
-    "credential" -> "用户名密码"
+    "apikey" -> MobileStrings.setaSitesAuthApiKey()
+    "credential" -> MobileStrings.setaSitesAuthCredential()
     else -> authType
 }
 
@@ -859,20 +867,20 @@ private fun AddSiteSheet(
         contentColor = TextPrimary,
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).formSheetScroll().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-            Text(if (picked == null) "添加站点" else picked!!.displayName, style = McType.title3, color = TextPrimary)
+            Text(if (picked == null) MobileStrings.setaSitesAddSheetTitle() else picked!!.displayName, style = McType.title3, color = TextPrimary)
             Spacer(Modifier.height(6.dp))
             if (picked == null) {
                 TextField(
                     value = q,
                     onValueChange = { q = it },
                     singleLine = true,
-                    placeholder = { Text("搜索站点名称 / 地址", style = McType.caption, color = TextFaint) },
+                    placeholder = { Text(MobileStrings.setaSitesSearchPlaceholder(), style = McType.caption, color = TextFaint) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (remaining.isEmpty()) {
-                    Text("所有支持的站点都已配置。", style = McType.footnote, color = TextMuted, modifier = Modifier.padding(vertical = 12.dp))
+                    Text(MobileStrings.setaSitesAllConfigured(), style = McType.footnote, color = TextMuted, modifier = Modifier.padding(vertical = 12.dp))
                 } else if (rows.isEmpty()) {
-                    Text("没有匹配「$q」的站点。", style = McType.footnote, color = TextMuted, modifier = Modifier.padding(vertical = 12.dp))
+                    Text(MobileStrings.setaSitesNoMatches(q), style = McType.footnote, color = TextMuted, modifier = Modifier.padding(vertical = 12.dp))
                 } else {
                     rows.take(30).forEach { site ->
                         Row(
@@ -891,7 +899,7 @@ private fun AddSiteSheet(
                 val site = picked!!
                 Text(site.baseUrl.orEmpty(), style = McType.caption, color = TextFaint)
                 Spacer(Modifier.height(8.dp))
-                Text("重新选择", style = McType.caption, color = Accent,
+                Text(MobileStrings.setaSitesChooseAnother(), style = McType.caption, color = Accent,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.06f))
                         .clickable { picked = null }.padding(horizontal = 10.dp, vertical = 5.dp))
                 Spacer(Modifier.height(10.dp))
@@ -900,7 +908,7 @@ private fun AddSiteSheet(
                     initialAuthType = site.supportedAuthTypes.firstOrNull()?.authType ?: "cookie",
                     editing = false,
                     enabled = true,
-                    saveLabel = "保存并验证",
+                    saveLabel = MobileStrings.setaSitesSaveAndVerify(),
                     onCancel = onDismiss,
                     onSave = { authType, cookie, apiKey, username, password, enabled, done ->
                         onSave(SiteConfigCreate(
@@ -935,14 +943,14 @@ private fun SiteAuthSheet(
         contentColor = TextPrimary,
     ) {
         Column(Modifier.fillMaxWidth().formSheetScroll().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-            Text("编辑「$displayName」的授权", style = McType.title3, color = TextPrimary)
+            Text(MobileStrings.setaSitesEditAuthTitle(displayName), style = McType.title3, color = TextPrimary)
             Spacer(Modifier.height(8.dp))
             SiteAuthForm(
                 options = options,
                 initialAuthType = site.authType,
                 editing = true,
                 enabled = site.enabled,
-                saveLabel = "保存并重新验证",
+                saveLabel = MobileStrings.setaSitesSaveAndReverify(),
                 onCancel = onDismiss,
                 onSave = { authType, cookie, apiKey, username, password, enabled, done ->
                     onSave(SiteConfigUpdate(
@@ -1008,7 +1016,7 @@ private fun SiteAuthForm(
     }
 
     if (effective.size > 1) {
-        Text("授权方式", style = McType.caption, color = TextFaint)
+        Text(MobileStrings.setaSitesAuthMethod(), style = McType.caption, color = TextFaint)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             effective.forEach { opt ->
                 val sel = opt.authType == authType
@@ -1028,30 +1036,30 @@ private fun SiteAuthForm(
     fields.forEach { field ->
         when (field) {
             "cookie" -> {
-                Text("Cookie 字符串", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setaSitesCookieLabel(), style = McType.caption, color = TextFaint)
                 TextField(
                     value = cookie, onValueChange = { cookie = it },
                     placeholder = {
                         Text(
-                            if (editing) "出于安全，请重新填写" else "粘贴站点的 Cookie",
+                            if (editing) MobileStrings.setaCommonReenterForSecurity() else MobileStrings.setaSitesCookiePlaceholder(),
                             style = McType.caption, color = TextFaint,
                         )
                     },
                     minLines = 3, maxLines = 4, modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    "手动粘贴的 Cookie 过期后需重填；推荐用 MovieClaw 浏览器扩展自动同步。",
+                    MobileStrings.setaSitesCookieHint(),
                     style = McType.caption, color = TextFaint, lineHeight = 17.sp,
                 )
             }
             "api_key" -> {
-                Text("API 密钥", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setaSitesAuthApiKey(), style = McType.caption, color = TextFaint)
                 TextField(
                     value = apiKey, onValueChange = { apiKey = it }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     placeholder = {
                         Text(
-                            if (editing) "出于安全，请重新填写" else "粘贴 API 密钥",
+                            if (editing) MobileStrings.setaCommonReenterForSecurity() else MobileStrings.setaSitesApiKeyPlaceholder(),
                             style = McType.caption, color = TextFaint,
                         )
                     },
@@ -1059,12 +1067,12 @@ private fun SiteAuthForm(
                 )
             }
             "username" -> {
-                Text("用户名", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setaCommonUsername(), style = McType.caption, color = TextFaint)
                 TextField(
                     value = username, onValueChange = { username = it }, singleLine = true,
                     placeholder = {
                         Text(
-                            if (editing) "出于安全，请重新填写" else "站点账号",
+                            if (editing) MobileStrings.setaCommonReenterForSecurity() else MobileStrings.setaSitesUsernamePlaceholder(),
                             style = McType.caption, color = TextFaint,
                         )
                     },
@@ -1072,13 +1080,13 @@ private fun SiteAuthForm(
                 )
             }
             "password" -> {
-                Text("密码", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setaCommonPassword(), style = McType.caption, color = TextFaint)
                 TextField(
                     value = password, onValueChange = { password = it }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     placeholder = {
                         Text(
-                            if (editing) "出于安全，请重新填写" else "站点密码",
+                            if (editing) MobileStrings.setaCommonReenterForSecurity() else MobileStrings.setaSitesPasswordPlaceholder(),
                             style = McType.caption, color = TextFaint,
                         )
                     },
@@ -1093,7 +1101,7 @@ private fun SiteAuthForm(
     }
     Spacer(Modifier.height(10.dp))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onCancel, enabled = !busy) { Text("取消", color = TextMuted) }
+        TextButton(onClick = onCancel, enabled = !busy) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
         Spacer(Modifier.weight(1f))
         Button(
             enabled = !busy && fields.isNotEmpty() && fields.all { valueOf(it).isNotBlank() },
@@ -1119,7 +1127,7 @@ private fun SiteAuthForm(
                 CircularProgressIndicator(color = Color(0xFF141821), strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(if (busy) "保存中…" else saveLabel, fontSize = 14.sp)
+            Text(if (busy) MobileStrings.setaCommonSaving() else saveLabel, fontSize = 14.sp)
         }
     }
 }
@@ -1146,34 +1154,34 @@ private fun BoostSheet(
     ) {
         Column(Modifier.fillMaxWidth().formSheetScroll().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
             Text(
-                if (item.boostEnabled) "刷流设置 · " + item.siteId else "开启自动刷分享率",
+                if (item.boostEnabled) MobileStrings.setaSitesBoostSettingsTitle(item.siteId) else MobileStrings.setaSitesBoostEnableTitle(),
                 style = McType.title3, color = TextPrimary,
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                if (item.boostEnabled) "调小预算会按上传效率从低到高汰换在池任务（连数据删除），保留期内的任务不会被提前删除。"
-                else "开启后将自动抢该站新发布的免费种子做种以提升分享率，占用空间在预算内自动汰换；该站索引同步会提速到约 5 分钟一次。",
+                if (item.boostEnabled) MobileStrings.setaSitesBoostEditHint()
+                else MobileStrings.setaSitesBoostEnableHint(),
                 style = McType.caption, color = TextMuted, lineHeight = 18.sp,
             )
             Spacer(Modifier.height(8.dp))
-            Text("存储预算（GiB）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setaSitesBoostBudgetGib(), style = McType.caption, color = TextFaint)
             TextField(value = budget, onValueChange = { budget = it.filter { c -> c.isDigit() }.take(4) }, singleLine = true,
                 placeholder = { Text("1", style = McType.caption, color = TextFaint) },
                 modifier = Modifier.fillMaxWidth())
-            Text("汰换保留期（天）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setaSitesBoostRetentionDays(), style = McType.caption, color = TextFaint)
             TextField(value = hold, onValueChange = { hold = it.filter { c -> c.isDigit() }.take(2) }, singleLine = true,
                 placeholder = { Text("0", style = McType.caption, color = TextFaint) },
                 modifier = Modifier.fillMaxWidth())
-            Text("H&R 安全垫：有考核的站不小于考核时长；无考核可调 0 自由汰换。",
+            Text(MobileStrings.setaSitesBoostHrHint(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp)
             if (downloaders.size > 1) {
                 Spacer(Modifier.height(8.dp))
-                Text("刷流下载器", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setaSitesStatBoostDownloader(), style = McType.caption, color = TextFaint)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     downloaders.filter { it.enabled }.forEach { d ->
                         val sel = downloaderId == d.id
                         Text(
-                            d.name + if (d.isDefault) "（默认）" else "", style = McType.caption,
+                            if (d.isDefault) MobileStrings.setaSitesDownloaderDefault(d.name) else d.name, style = McType.caption,
                             color = if (sel) Color(0xFF141821) else TextMuted,
                             modifier = Modifier.clip(RoundedCornerShape(999.dp))
                                 .background(if (sel) Accent else Color.White.copy(alpha = 0.06f))
@@ -1186,7 +1194,7 @@ private fun BoostSheet(
             error?.let { Spacer(Modifier.height(6.dp)); Text(it, style = McType.caption, color = Color(0xFFFF8A80)) }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss, enabled = !busy) { Text("取消", color = TextMuted) }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
                 Spacer(Modifier.weight(1f))
                 Button(
                     enabled = !busy && (budget.toIntOrNull() ?: 0) >= 1,
@@ -1206,7 +1214,7 @@ private fun BoostSheet(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF141821)),
                     shape = RoundedCornerShape(999.dp),
-                ) { Text(if (item.boostEnabled) "保存" else "开启刷流", fontSize = 14.sp) }
+                ) { Text(if (item.boostEnabled) MobileStrings.setaCommonSave() else MobileStrings.setaSitesBoostEnableButton(), fontSize = 14.sp) }
             }
             Spacer(Modifier.height(12.dp))
         }

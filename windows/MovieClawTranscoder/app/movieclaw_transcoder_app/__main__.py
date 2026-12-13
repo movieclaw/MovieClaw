@@ -17,16 +17,18 @@ import threading
 import traceback
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from movieclaw_transcoder import single_instance
 from movieclaw_transcoder.config import app_dir, load_config, normalize_server
+from movieclaw_transcoder.i18n import language_options, set_language, t
 
 from . import __version__, autostart
 from .model import AppModel, Snapshot
 from .tray import MenuItem, TrayIcon
-from .window import AppWindow
 
-_TOOLTIP_PREFIX = "MovieClaw 转码器"
+if TYPE_CHECKING:
+    from .window import AppWindow
 
 
 def _setup_logging() -> None:
@@ -62,30 +64,44 @@ def _autostart_command() -> str:
 
 
 def _tooltip(snapshot: Snapshot) -> str:
+    locale = snapshot.locale
     if snapshot.phase == "onboarding":
-        return f"{_TOOLTIP_PREFIX}：还没有配对——双击图标开始"
+        return t("app.tray.tooltip.onboarding", locale=locale)[:127]
     if snapshot.phase == "approving":
-        return f"{_TOOLTIP_PREFIX}：等网页批准（{snapshot.pairing_code}）"
+        return t("app.tray.tooltip.approving", locale=locale, code=snapshot.pairing_code)[:127]
     if snapshot.connection == "online":
         if snapshot.active_jobs > 0:
-            return f"{_TOOLTIP_PREFIX}：正在转码 {snapshot.active_jobs} 路"
-        return f"{_TOOLTIP_PREFIX}：已连上 NAS"
+            return t("app.tray.tooltip.transcoding", locale=locale, count=snapshot.active_jobs)[
+                :127
+            ]
+        return t("app.tray.tooltip.online", locale=locale)[:127]
     if snapshot.connection == "connecting":
-        return f"{_TOOLTIP_PREFIX}：正在连接 NAS…"
-    reason = snapshot.connection_reason or "连接断开"
-    return f"{_TOOLTIP_PREFIX}：{reason}"[:127]
+        return t("app.tray.tooltip.connecting", locale=locale)[:127]
+    reason = snapshot.connection_reason or t("app.tray.tooltip.disconnected_default", locale=locale)
+    return t("app.tray.tooltip.offline", locale=locale, reason=reason)[:127]
 
 
 def _menu_items(snapshot: Snapshot) -> list[MenuItem]:
+    locale = snapshot.locale
     pairing = snapshot.phase in ("onboarding", "approving")
+    lang_items = [
+        MenuItem(label, f"lang:{code}", checked=snapshot.language == code)
+        for code, label in language_options(locale=locale)
+    ]
     return [
-        MenuItem("打开 MovieClaw 转码器", "open"),
-        MenuItem("立即重连", "reconnect", enabled=snapshot.phase == "ready"),
-        MenuItem("重新配对…", "reset", enabled=not pairing),
-        MenuItem("开机自启", "autostart", checked=snapshot.autostart),
-        MenuItem("打开日志", "logs"),
+        MenuItem(t("app.tray.menu.open", locale=locale), "open"),
+        MenuItem(
+            t("app.tray.menu.reconnect", locale=locale),
+            "reconnect",
+            enabled=snapshot.phase == "ready",
+        ),
+        MenuItem(t("app.tray.menu.reset", locale=locale), "reset", enabled=not pairing),
+        MenuItem(t("app.common.autostart", locale=locale), "autostart", checked=snapshot.autostart),
+        MenuItem(t("app.common.open_logs", locale=locale), "logs"),
         MenuItem("", ""),
-        MenuItem("退出", "quit"),
+        *lang_items,
+        MenuItem("", ""),
+        MenuItem(t("app.tray.menu.quit", locale=locale), "quit"),
     ]
 
 
@@ -93,17 +109,17 @@ def _parser() -> argparse.ArgumentParser:
     """命令行参数只为排障与自动化保留：正常使用时双击应用什么都不用给。"""
     parser = argparse.ArgumentParser(
         prog="movieclaw_transcoder_app",
-        description="MovieClaw 转码器（Windows 应用）：托盘 + 窗口，打开就能配对。",
+        description=t("app.cli.description"),
     )
-    parser.add_argument("--server", help="直接指定 NAS 地址（跳过发现与填写，写进配置）")
-    parser.add_argument("--ffmpeg", help="直接指定 ffmpeg.exe（跳过官方下载）")
-    parser.add_argument(
-        "--headless", action="store_true", help="不开窗口与托盘，配对码只打日志（自动化/排障用）"
-    )
+    parser.add_argument("--server", help=t("app.cli.arg.server"))
+    parser.add_argument("--ffmpeg", help=t("app.cli.arg.ffmpeg"))
+    parser.add_argument("--headless", action="store_true", help=t("app.cli.arg.headless"))
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    config = load_config()
+    set_language(config.language)
     args = _parser().parse_args(argv)
     _setup_logging()
     log = logging.getLogger("movieclaw_transcoder_app")
@@ -111,14 +127,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not single_instance.acquire():
         # 已经有一个在跑：把它叫到前台，自己不弹错误框（与 Mac 上重复打开 App 一致）
         if single_instance.wake_existing():
-            log.info("已有实例在运行，已请它显示主窗口")
+            log.info("已有实例在运行，已请它显示主窗口")  # i18n-ignore
             return 0
-        message = "MovieClaw 转码器已经在这台电脑上运行了（同机只允许一个）"
-        log.error(message)
+        message = t("common.error.already_running")
+        log.error("%s", message)
         _alert(message)
         return 3
 
-    config = load_config()
     changed = False
     if args.server:
         config.server, changed = normalize_server(args.server), True
@@ -134,6 +149,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if headless:
         return _run_headless(model, log)
 
+    from .window import AppWindow
+
     window = AppWindow(
         model,
         icon_path=_icon_path(),
@@ -142,7 +159,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     tray = TrayIcon(
         _icon_path(),
-        f"{_TOOLTIP_PREFIX} 启动中…",
+        t("app.tray.tooltip.starting"),
         on_open=window.show,
         on_menu=_handle_menu(model, window),
         menu_items=lambda: _menu_items(model.snapshot()),
@@ -155,7 +172,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         window.run()  # 阻塞到用户从托盘选「退出」
     finally:
-        log.info("正在退出…")
+        log.info("正在退出…")  # i18n-ignore
         model.shutdown()
         tray.stop()
     return 0
@@ -170,32 +187,37 @@ def _run_headless(model: AppModel, log: logging.Logger) -> int:
         if number is not None:
             with contextlib.suppress(ValueError, OSError):
                 signal.signal(number, lambda *_: stop.set())
-    log.info("无界面模式：配对码与服务状态只写日志（%s）", app_dir() / "transcoder.log")
+    log.info(  # i18n-ignore
+        "无界面模式：配对码与服务状态只写日志（%s）", app_dir() / "transcoder.log"  # i18n-ignore
+    )
     try:
         while not stop.wait(0.5):
             pass
     except KeyboardInterrupt:
         pass
     finally:
-        log.info("正在退出…")
+        log.info("正在退出…")  # i18n-ignore
         model.shutdown()
     return 0
 
 
-def _handle_menu(model: AppModel, window: AppWindow):
+def _handle_menu(model: AppModel, window: AppWindow | None = None):
     def handle(action: str) -> None:
-        if action == "open":
+        if action == "open" and window is not None:
             window.show()
         elif action == "reconnect":
             model.reconnect()
         elif action == "reset":
             model.reset_pairing()
-            window.show()
+            if window is not None:
+                window.show()
         elif action == "autostart":
             model.toggle_autostart()
         elif action == "logs":
             model.open_logs()
-        elif action == "quit":
+        elif action.startswith("lang:"):
+            model.set_language(action.removeprefix("lang:"))
+        elif action == "quit" and window is not None:
             window.request_quit()
 
     return handle
@@ -206,7 +228,7 @@ def _alert(message: str) -> None:
     with contextlib.suppress(Exception):
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, message, "MovieClaw 转码器", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, message, t("app.name"), 0x10)
 
 
 def _run() -> int:
@@ -215,9 +237,10 @@ def _run() -> int:
     except Exception:
         # pythonw 下没有控制台，崩了不能无声无息：写 crash.log 并弹框说一声
         detail = traceback.format_exc()
+        crash_path = app_dir() / "crash.log"
         with contextlib.suppress(OSError):
-            (app_dir() / "crash.log").write_text(detail, encoding="utf-8")
-        _alert(f"MovieClaw 转码器启动失败，详情见 {app_dir() / 'crash.log'}\n\n{detail[-600:]}")
+            crash_path.write_text(detail, encoding="utf-8")
+        _alert(t("app.error.crash", path=crash_path, detail=detail[-600:]))
         return 1
 
 

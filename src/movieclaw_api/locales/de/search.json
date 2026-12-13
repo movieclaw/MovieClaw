@@ -1,0 +1,30 @@
+{
+  "presets": {
+    "saved": "Suchvorgaben für Releases gespeichert",
+    "deleted": "Gelöscht"
+  },
+  "history": {
+    "cleared": "{count, plural, one {# Eintrag aus dem Suchverlauf} other {# Einträge aus dem Suchverlauf}} gelöscht"
+  },
+  "categories": {
+    "movie": "Filme",
+    "tv": "Serien",
+    "documentary": "Dokumentationen",
+    "anime": "Anime",
+    "music": "Musik",
+    "game": "Spiele",
+    "av": "Erwachsene",
+    "other": "Sonstiges"
+  },
+  "match": {
+    "text": "Namensübereinstimmung",
+    "pinyin": "Pinyin-Übereinstimmung",
+    "initials": "Anfangsbuchstaben-Übereinstimmung",
+    "mixed": "Text- und Pinyin-Übereinstimmung",
+    "words": "Wortgruppen-Übereinstimmung im Namen",
+    "alias": "Alias-Übereinstimmung",
+    "aliasReason": "Alias · {reason}",
+    "personWorks": "Werke der Person",
+    "person": "{role, select, director {Regie} other {Darsteller}}: {name}"
+  }
+}

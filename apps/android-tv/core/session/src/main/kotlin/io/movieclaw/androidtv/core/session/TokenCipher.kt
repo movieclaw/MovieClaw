@@ -22,7 +22,7 @@ internal class TokenCipher {
         val sealed = cipher.iv + cipher.doFinal(token.toByteArray())
         ENCRYPTED + Base64.encodeToString(sealed, Base64.NO_WRAP)
     } catch (e: Exception) {
-        Log.w(TAG, "KeyStore 不可用，令牌以明文保存在私有目录", e)
+        Log.w(TAG, "KeyStore 不可用，令牌以明文保存在私有目录", e) // i18n-ignore
         PLAIN + token
     }
 
@@ -35,7 +35,7 @@ internal class TokenCipher {
             }
             String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES))
         } catch (e: Exception) {
-            Log.w(TAG, "令牌解不开（KeyStore 被清空？），需要重新登录", e)
+            Log.w(TAG, "令牌解不开（KeyStore 被清空？），需要重新登录", e) // i18n-ignore
             null
         }
         else -> null

@@ -29,7 +29,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.movieclaw.androidtv.AccountSession
 import io.movieclaw.androidtv.BuildConfig
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.Text
+import io.movieclaw.core.i18n.AppLocale
 import io.movieclaw.androidtv.ui.components.glass
 import io.movieclaw.androidtv.ui.theme.McColors
 import io.movieclaw.androidtv.ui.theme.McType
@@ -42,45 +44,50 @@ import io.movieclaw.androidtv.ui.welcome.WelcomeButton
 fun TvUpdateDialog(update: TvAppUpdate, session: AccountSession) {
     val state by update.state.collectAsState()
     val context = LocalContext.current
-    val current = "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"
+    val current = TvStrings.updateCurrentVersionCode(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
     when (val s = state) {
         TvAppUpdate.State.Idle -> Unit
-        TvAppUpdate.State.Checking -> Frame(update::dismiss, "检查更新", "正在问服务器有没有新版本…") {
-            Primary("取消", update::dismiss)
+        TvAppUpdate.State.Checking -> Frame(update::dismiss, TvStrings.updateCheckingTitle(), TvStrings.updateCheckingBody()) {
+            Primary(TvStrings.commonCancel(), update::dismiss)
         }
-        is TvAppUpdate.State.UpToDate -> Frame(update::dismiss, "已是最新版本", "当前 $current，最新发布 ${s.latest.version}。") {
-            Primary("好", update::dismiss)
+        is TvAppUpdate.State.UpToDate -> Frame(update::dismiss, TvStrings.updateUpToDateTitle(), TvStrings.updateUpToDateBody(current, s.latest.version)) {
+            Primary(TvStrings.commonOk(), update::dismiss)
         }
         is TvAppUpdate.State.Available -> {
             val body = buildString {
-                append("当前 $current · 安装包 ${"%.1f".format(s.release.size / 1_048_576.0)} MB\n\n")
+                append(TvStrings.updateAvailableHeader(current, s.release.size / 1_048_576.0)).append("\n\n")
                 if (s.signatureMatches == false) {
-                    append("新版的签名和这台电视上装的不同（装的可能是自己编的测试包），系统不允许直接覆盖，需要先卸载再装，会清掉登录和设置。\n\n")
+                    append(TvStrings.updateSignatureMismatchWarning()).append("\n\n")
                 }
                 append(update.summary(s.release))
             }
-            Frame(update::dismiss, "发现新版本 ${s.release.version}", body) {
+            Frame(update::dismiss, TvStrings.updateAvailableTitle(s.release.version), body) {
                 if (s.signatureMatches != false) {
                     if (update.canInstall) {
-                        Primary("立即更新") { update.startUpdate(session, s.offer) }
+                        Primary(TvStrings.updateUpdateNow()) { update.startUpdate(session, s.offer) }
                     } else {
-                        Primary("允许安装应用") { context.startActivity(update.installPermissionIntent()) }
-                        WelcomeButton("立即更新", onClick = { update.startUpdate(session, s.offer) }, style = McType.Callout)
+                        Primary(TvStrings.updateAllowInstall()) { context.startActivity(update.installPermissionIntent()) }
+                        WelcomeButton(TvStrings.updateUpdateNow(), onClick = { update.startUpdate(session, s.offer) }, style = McType.Callout)
                     }
                 }
-                WelcomeButton("跳过这一版", onClick = { update.skip(s.release) }, style = McType.Callout)
-                WelcomeButton("以后再说", onClick = update::dismiss, style = McType.Callout)
+                WelcomeButton(TvStrings.updateSkipVersion(), onClick = { update.skip(s.release) }, style = McType.Callout)
+                WelcomeButton(TvStrings.updateLater(), onClick = update::dismiss, style = McType.Callout)
             }
         }
-        is TvAppUpdate.State.Downloading -> Frame(update::dismiss, "正在下载 ${s.release.version}", (if (s.fromServer) "官网连不上，改经你的服务器下载" else "从官网下载") + " · ${(s.progress * 100).toInt()}%", progress = s.progress) {
-            Primary("取消", update::dismiss)
+        is TvAppUpdate.State.Downloading -> Frame(
+            update::dismiss,
+            TvStrings.updateDownloadingTitle(s.release.version),
+            (if (s.fromServer) TvStrings.updateDownloadingViaServer() else TvStrings.updateDownloadingDirect()) + " · ${(s.progress * 100).toInt()}%",
+            progress = s.progress,
+        ) {
+            Primary(TvStrings.commonCancel(), update::dismiss)
         }
-        is TvAppUpdate.State.Installing -> Frame(update::dismiss, "正在安装 ${s.release.version}", "请在系统弹窗里确认安装。装好后 App 会自动关闭，再打开就是新版。") {
-            Primary("好", update::dismiss)
+        is TvAppUpdate.State.Installing -> Frame(update::dismiss, TvStrings.updateInstallingTitle(s.release.version), TvStrings.updateInstallingBody()) {
+            Primary(TvStrings.commonOk(), update::dismiss)
         }
-        is TvAppUpdate.State.Failed -> Frame(update::dismiss, if (s.offer == null) "检查更新失败" else "更新没有完成", s.message) {
-            s.offer?.let { offer -> Primary("重试") { update.startUpdate(session, offer) } }
-            if (s.offer == null) Primary("关闭", update::dismiss) else WelcomeButton("关闭", onClick = update::dismiss, style = McType.Callout)
+        is TvAppUpdate.State.Failed -> Frame(update::dismiss, if (s.offer == null) TvStrings.updateCheckFailedTitle() else TvStrings.updateIncompleteTitle(), s.message) {
+            s.offer?.let { offer -> Primary(TvStrings.commonRetry()) { update.startUpdate(session, offer) } }
+            if (s.offer == null) Primary(TvStrings.commonClose(), update::dismiss) else WelcomeButton(TvStrings.commonClose(), onClick = update::dismiss, style = McType.Callout)
         }
     }
 }

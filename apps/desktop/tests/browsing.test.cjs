@@ -39,7 +39,7 @@ function harness(respond = () => ({ data: [] })) {
       createElement: () => element(),
     },
   });
-  for (const file of ['api.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/desktop', file), 'utf8'), context);
+  for (const file of ['../locales/zh-Hans.js', '../i18n.js', 'api.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/desktop', file), 'utf8'), context);
   vm.runInContext('globalThis.A = App; globalThis.C = API; globalThis.Pager = DesktopPager; globalThis.E = APIError;', context);
   return { A: context.A, API: context.C, Pager: context.Pager, APIError: context.E, calls, context, storage, elements, element, window };
 }

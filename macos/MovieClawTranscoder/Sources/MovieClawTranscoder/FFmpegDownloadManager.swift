@@ -130,7 +130,7 @@ final class FFmpegDownloadManager {
                 finish(.cancelled)
             } else {
                 let message = LogSanitizer.redact(error.localizedDescription)
-                AppLogger.shared.error("Jellyfin-ffmpeg 处理失败：\(message)")
+                AppLogger.shared.error("Jellyfin-ffmpeg 处理失败：\(message)") // i18n-ignore
                 finish(.failed(message))
             }
         }

@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.sp
  *   胶囊 gesture：rgba(62,62,66,.4)  + blur(14px) saturate(1.8) + 白 8% 内描边
  *   卡片浮层：    rgba(14,16,22,.45) + blur(24px)
  *   行内翻页钮：  rgba(32,32,35,.74) + blur(22px) saturate(1.6)
- * 安卓渲染取舍：Compose 没有 backdrop-filter（没有"模糊背后内容"的 API）。
+ * 安卓渲染取舍：Compose 没有 backdrop-filter（没有「模糊背后内容」的 API）。
  * 但实测本项目的页面背景就是纯黑（body #000，壁纸为空）——
  * **纯黑上做高斯模糊等于什么都没做**，所以这里用「半透明色 + 白描边 + 顶部内高光」
  * 等价表达，在纯黑底上与网页渲染一致；只有压在图片上时（英雄区顶部）才会看出差别，
@@ -159,11 +159,11 @@ object McMetrics {
      * ascent/descent，中文字形整体偏下——按行盒居中会让按钮看着比标题高一截
      * （实机量到约 35px ≈ 12dp）。根页顶栏（发现页 / 媒体库）都套这一个值，保证两页一致。
      * 用法是 `Modifier.offset(y = McMetrics.topBarActionsOffset)`：**不能用 padding**，
-     * padding 在 height 之内会把胶囊挤矮（44→32dp，实机反馈过"变小了"）。
+     * padding 在 height 之内会把胶囊挤矮（44→32dp，实机反馈过「变小了」）。
      *
      * **只适用于「单个居中大标题」的根页**（媒体库 / 我的 / 活动）。发现页的标题组
      * （「电影 + TMDB ▾」）是底对齐的，视觉中心本来就低——给它也套补偿会把整组推到
-     * 标题下面去（实机反馈过"改出问题了"），所以发现页**不要**用这个值。
+     * 标题下面去（实机反馈过「改出问题了」），所以发现页**不要**用这个值。
      */
     val topBarActionsOffset = 12.dp
 

@@ -1,5 +1,6 @@
 package io.movieclaw.android.core.offline
 
+import io.movieclaw.android.i18n.MobileStrings
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.serialization.json.Json
@@ -64,7 +65,7 @@ internal object OfflineLegacy {
         val ext = video.extension.ifEmpty { "mkv" }
         val unit = OfflineUnit(
             fileId = fileId, mediaItemId = itemId, season = season, episode = episode, profile = profile,
-            profileLabel = if (profile == "original") "原画" else profile, state = OfflineUnit.State.done,
+            profileLabel = if (profile == "original") MobileStrings.coreOfflineProfileOriginal() else profile, state = OfflineUnit.State.done,
             expectedBytes = video.length(), receivedBytes = video.length(), fileExtension = ext, createdAt = now, completedAt = now,
         )
         val unitDir = OfflineDisk.unitDir(key, itemId, fileId)

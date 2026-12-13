@@ -7,6 +7,7 @@ import io.movieclaw.android.core.AppScopes
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.session.SessionPhase
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -59,7 +60,7 @@ class OfflineCoordinator @Inject constructor(
         // 自动回到在线：外壳弹「已连上服务器」由界面做，这里补齐数据
         scope.launch {
             reachability.reconnects.drop(1).collect {
-                feedback.success("已连上服务器")
+                feedback.success(MobileStrings.coreOfflineReconnected())
                 afterOnline(readopt = true)
             }
         }

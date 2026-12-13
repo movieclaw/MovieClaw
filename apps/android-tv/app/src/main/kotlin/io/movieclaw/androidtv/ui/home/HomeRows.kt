@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.ui.home
 
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.CollectionView
 import io.movieclaw.core.model.generated.HomeRowPref
 import io.movieclaw.core.model.generated.LibraryView
@@ -20,12 +21,32 @@ object HomeRows {
     data class SortPreset(val name: (String, Boolean) -> String, val short: (Boolean) -> String, val direction: SortDirection?)
 
     fun preset(sort: String): SortPreset = when (sort) {
-        "release_date" -> SortPreset({ l, r -> if (r) "最早上映的$l" else "最近上映的$l" }, { if (it) "最早上映" else "最近上映" }, SortDirection(false))
-        "last_played" -> SortPreset({ l, r -> if (r) "很久没看的$l" else "最近观看的$l" }, { if (it) "很久没看" else "最近观看" }, SortDirection(false))
-        "rating" -> SortPreset({ l, r -> if (r) "评分最低的$l" else "评分最高的$l" }, { if (it) "评分最低" else "评分最高" }, SortDirection(false))
-        "random" -> SortPreset({ l, _ -> "随便看看 · $l" }, { "随便看看" }, null)
+        "release_date" -> SortPreset(
+            { l, r -> if (r) TvStrings.homeSortEarliestReleasedNamed(l) else TvStrings.homeSortRecentlyReleasedNamed(l) },
+            { if (it) TvStrings.homeSortEarliestReleased() else TvStrings.homeSortRecentlyReleased() },
+            SortDirection(false),
+        )
+        "last_played" -> SortPreset(
+            { l, r -> if (r) TvStrings.homeSortLeastRecentlyWatchedNamed(l) else TvStrings.homeSortRecentlyWatchedNamed(l) },
+            { if (it) TvStrings.homeSortLeastRecentlyWatched() else TvStrings.homeSortRecentlyWatched() },
+            SortDirection(false),
+        )
+        "rating" -> SortPreset(
+            { l, r -> if (r) TvStrings.homeSortLowestRatedNamed(l) else TvStrings.homeSortHighestRatedNamed(l) },
+            { if (it) TvStrings.homeSortLowestRated() else TvStrings.homeSortHighestRated() },
+            SortDirection(false),
+        )
+        "random" -> SortPreset(
+            { l, _ -> TvStrings.homeSortShuffleNamed(l) },
+            { TvStrings.homeSortShuffle() },
+            null,
+        )
         "title" -> SortPreset({ l, r -> if (r) "$l Z–A" else "$l A–Z" }, { if (it) "Z–A" else "A–Z" }, SortDirection(true))
-        else -> SortPreset({ l, r -> if (r) "最早添加的$l" else "最近添加的$l" }, { if (it) "最早添加" else "最近添加" }, SortDirection(false))
+        else -> SortPreset(
+            { l, r -> if (r) TvStrings.homeSortEarliestAddedNamed(l) else TvStrings.homeSortRecentlyAddedNamed(l) },
+            { if (it) TvStrings.homeSortEarliestAdded() else TvStrings.homeSortRecentlyAdded() },
+            SortDirection(false),
+        )
     }
 
     fun sorts(kind: String): List<String> = when (kind) {
@@ -37,12 +58,13 @@ object HomeRows {
     val mediaKinds = listOf("movie", "tv", "video")
 
     fun mediaKindLabel(kind: String) = when (kind) {
-        "tv" -> "剧集"
-        "video" -> "其他视频"
-        else -> "电影"
+        "tv" -> TvStrings.mediaKindTv()
+        "video" -> TvStrings.mediaKindOtherVideo()
+        else -> TvStrings.mediaKindMovie()
     }
 
-    fun mediaKindRowName(kind: String, sort: String, reversed: Boolean) = "全部${mediaKindLabel(kind)} · ${preset(sort).short(reversed)}"
+    fun mediaKindRowName(kind: String, sort: String, reversed: Boolean) =
+        TvStrings.homeAllMediaRowName(mediaKindLabel(kind), preset(sort).short(reversed))
 
     fun mediaKindGroups(libraries: List<LibraryView>): List<Pair<String, List<LibraryView>>> =
         mediaKinds.mapNotNull { kind ->
@@ -71,10 +93,10 @@ object HomeRows {
     data class Row(val id: String, val hidden: Boolean, val kind: Kind) {
         val title: String
             get() = when (kind) {
-                Kind.UpNext -> "接下来继续"
-                is Kind.Favorites -> "我的收藏"
-                Kind.Libraries -> "我的媒体库"
-                is Kind.Genres -> "按类型找${mediaKindLabel(kind.kind)}"
+                Kind.UpNext -> TvStrings.homeUpNext()
+                is Kind.Favorites -> TvStrings.homeMyFavorites()
+                Kind.Libraries -> TvStrings.homeMyLibraries()
+                is Kind.Genres -> TvStrings.homeBrowseByGenre(mediaKindLabel(kind.kind))
                 is Kind.Library -> kind.name.ifEmpty { preset(kind.sort).name(kind.library.name, kind.reversed) }
                 is Kind.MediaKind -> kind.name.ifEmpty { mediaKindRowName(kind.kind, kind.sort, kind.reversed) }
                 is Kind.Collection -> kind.name.ifEmpty { kind.collection.name }

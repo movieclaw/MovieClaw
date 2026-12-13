@@ -51,6 +51,7 @@ import io.movieclaw.android.core.model.LlmDefaultsPayload
 import io.movieclaw.android.core.model.LlmDefaultsView
 import io.movieclaw.android.core.model.LlmModelOption
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,7 +92,7 @@ class AiDefaultsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(loading = true, error = null, saved = false)
             val origin = repository.ui.value.origin
             if (origin == null) {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setaCommonNotConnectedToServer())
                 return@launch
             }
             val api = apiFactory.forOrigin(origin)
@@ -101,7 +102,7 @@ class AiDefaultsViewModel @Inject constructor(
                     _ui.value = _ui.value.copy(loading = false, models = models, draft = d)
                 }
                 .onFailure { e ->
-                    _ui.value = _ui.value.copy(loading = false, models = models, error = e.message ?: "读取失败")
+                    _ui.value = _ui.value.copy(loading = false, models = models, error = e.message ?: MobileStrings.setaCommonReadFailed())
                 }
             // 网页搜索状态：老服务端没有这个接口（404）就整节不显示（iOS `unsupported` 同口径）
             runCatching { api.webSearchShow().dataOrThrow() }
@@ -136,7 +137,7 @@ class AiDefaultsViewModel @Inject constructor(
                     .dataOrThrow()
             }
                 .onSuccess { d -> _ui.value = _ui.value.copy(saving = false, draft = d, saved = true) }
-                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: "保存失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: MobileStrings.setaCommonSaveFailed()) }
         }
     }
 
@@ -156,7 +157,7 @@ class AiDefaultsViewModel @Inject constructor(
                     webSearchSheetOpen.value = false
                 }
                 .onFailure { e ->
-                    _ui.value = _ui.value.copy(webSearchBusy = false, webSearchNotice = e.message ?: "保存失败")
+                    _ui.value = _ui.value.copy(webSearchBusy = false, webSearchNotice = e.message ?: MobileStrings.setaCommonSaveFailed())
                 }
         }
     }
@@ -173,11 +174,11 @@ class AiDefaultsViewModel @Inject constructor(
                 .onSuccess { r ->
                     _ui.value = _ui.value.copy(
                         webSearchBusy = false,
-                        webSearchNotice = (if (r.ok) "✓ " else "✗ ") + r.message + (r.sampleTitle?.let { " · 示例：$it" } ?: ""),
+                        webSearchNotice = (if (r.ok) "✓ " else "✗ ") + r.message + (r.sampleTitle?.let { MobileStrings.setaAiWebSearchSampleSuffix(it) } ?: ""),
                     )
                 }
                 .onFailure { e ->
-                    _ui.value = _ui.value.copy(webSearchBusy = false, webSearchNotice = e.message ?: "测试失败")
+                    _ui.value = _ui.value.copy(webSearchBusy = false, webSearchNotice = e.message ?: MobileStrings.setaAiTestFailed())
                 }
         }
     }
@@ -191,7 +192,7 @@ class AiDefaultsViewModel @Inject constructor(
             runCatching { apiFactory.forOrigin(origin).webSearchClear().dataOrThrow() }
                 .onSuccess { config -> _ui.value = _ui.value.copy(webSearchBusy = false, webSearch = config) }
                 .onFailure { e ->
-                    _ui.value = _ui.value.copy(webSearchBusy = false, webSearchNotice = e.message ?: "关闭失败")
+                    _ui.value = _ui.value.copy(webSearchBusy = false, webSearchNotice = e.message ?: MobileStrings.setaAiDisableFailed())
                 }
         }
     }
@@ -208,7 +209,7 @@ fun AiDefaultsScreen(onBack: () -> Unit, vm: AiDefaultsViewModel = hiltViewModel
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.load() }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
-        SettingsTopBar(title = "AI 设定", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setaAiTitle(), onBack = onBack)
         when {
             ui.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TextMuted)
@@ -218,16 +219,16 @@ fun AiDefaultsScreen(onBack: () -> Unit, vm: AiDefaultsViewModel = hiltViewModel
             }
             else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DefaultRow(
-                    title = "智能体默认模型",
-                    subtitle = "对话与智能体任务使用的默认模型",
+                    title = MobileStrings.setaAiAgentModelTitle(),
+                    subtitle = MobileStrings.setaAiAgentModelSubtitle(),
                     value = ui.draft.agentModel,
                     fallback = ui.draft.effectiveAgentModel,
                     models = ui.models,
                     onClick = { picking = Purpose.AGENT },
                 )
                 DefaultRow(
-                    title = "字幕处理默认模型",
-                    subtitle = "字幕翻译与生成任务使用；任务创建时固定，改动不影响已开始的任务",
+                    title = MobileStrings.setaAiSubtitleModelTitle(),
+                    subtitle = MobileStrings.setaAiSubtitleModelSubtitle(),
                     value = ui.draft.subtitleModel,
                     fallback = ui.draft.effectiveSubtitleModel,
                     models = ui.models,
@@ -235,7 +236,7 @@ fun AiDefaultsScreen(onBack: () -> Unit, vm: AiDefaultsViewModel = hiltViewModel
                 )
                 if (ui.models.isEmpty()) {
                     Text(
-                        "还没有可选的模型，请先在「模型接入」里接入一个供应商",
+                        MobileStrings.setaAiNoModelsHint(),
                         style = McType.footnote,
                         color = TextFaint,
                     )
@@ -266,9 +267,9 @@ fun AiDefaultsScreen(onBack: () -> Unit, vm: AiDefaultsViewModel = hiltViewModel
                 ) {
                     Text(
                         when {
-                            ui.saving -> "保存中…"
-                            ui.saved -> "AI 设定已保存"
-                            else -> "保存"
+                            ui.saving -> MobileStrings.setaCommonSaving()
+                            ui.saved -> MobileStrings.setaAiSaved()
+                            else -> MobileStrings.setaCommonSave()
                         },
                         style = McType.subheadlineSemibold,
                         color = if (ui.saving) TextMuted else Color(0xFF141821),
@@ -304,7 +305,7 @@ private fun DefaultRow(
 ) {
     val shown = models.firstOrNull { it.ref == value }?.label
         ?: models.firstOrNull { it.ref == fallback }?.label
-        ?: value ?: "未设置"
+        ?: value ?: MobileStrings.setaCommonNotSet()
     GlassCard(Modifier.fillMaxWidth().clickable { onClick() }) {
         Column(Modifier.padding(14.dp)) {
             Text(title, style = McType.subheadlineSemibold)
@@ -314,7 +315,7 @@ private fun DefaultRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(shown, style = McType.sub, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.weight(1f))
-                Text("选择模型 ›", style = McType.caption, color = Accent)
+                Text(MobileStrings.setaAiChooseModelArrow(), style = McType.caption, color = Accent)
             }
         }
     }
@@ -336,7 +337,7 @@ private fun ModelPickSheet(
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
             Text(
-                if (purpose == Purpose.AGENT) "智能体默认模型" else "字幕处理默认模型",
+                if (purpose == Purpose.AGENT) MobileStrings.setaAiAgentModelTitle() else MobileStrings.setaAiSubtitleModelTitle(),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 20.dp, bottom = 8.dp),
@@ -385,20 +386,20 @@ private fun WebSearchSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("网页搜索", style = McType.subheadlineSemibold)
+                Text(MobileStrings.setaAiWebSearchTitle(), style = McType.subheadlineSemibold)
                 Spacer(Modifier.height(3.dp))
                 if (current != null) {
                     Text(
-                        if (config.keyHint.isEmpty()) "已接入 ${current.label}"
-                        else "已接入 ${current.label} · 密钥末四位 ${config.keyHint}",
+                        if (config.keyHint.isEmpty()) MobileStrings.setaAiWebSearchConnected(current.label)
+                        else MobileStrings.setaAiWebSearchConnectedWithKey(current.label, config.keyHint),
                         style = McType.caption, color = TextMuted,
                     )
                 } else {
-                    Text("接入 Tavily / Exa / Brave 等搜索供应商", style = McType.caption, color = TextMuted)
+                    Text(MobileStrings.setaAiWebSearchOffSubtitle(), style = McType.caption, color = TextMuted)
                 }
             }
             if (current == null) {
-                Text("未接入", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setaAiWebSearchNotConnected(), style = McType.caption, color = TextFaint)
             }
             Text(" ›", style = McType.sub, color = TextFaint)
         }
@@ -411,14 +412,14 @@ private fun WebSearchSection(
                         .background(Color.White.copy(alpha = 0.08f))
                         .clickable(enabled = !busy) { onRetest() }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
-                ) { Text("重新测试连接", style = McType.caption, color = TextPrimary) }
+                ) { Text(MobileStrings.setaCommonRetestConnection(), style = McType.caption, color = TextPrimary) }
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(io.movieclaw.android.core.designsystem.Danger.copy(alpha = 0.14f))
                         .clickable(enabled = !busy) { onClear() }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
-                ) { Text("关闭网页搜索", style = McType.caption, color = io.movieclaw.android.core.designsystem.Danger) }
+                ) { Text(MobileStrings.setaAiWebSearchDisable(), style = McType.caption, color = io.movieclaw.android.core.designsystem.Danger) }
             }
         }
         notice?.let {
@@ -453,10 +454,10 @@ private fun WebSearchEditSheet(
         contentColor = TextPrimary,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            Text("接入网页搜索", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(MobileStrings.setaAiWebSearchConnectTitle(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(
-                "服务端会先用这把 Key 搜索一次，通过才保存；编辑时留空沿用原密钥，更换供应商时必须重填。",
+                MobileStrings.setaAiWebSearchVerifyHint(),
                 style = McType.caption, color = TextMuted, lineHeight = 16.sp,
             )
             Spacer(Modifier.height(12.dp))
@@ -474,7 +475,7 @@ private fun WebSearchEditSheet(
                     Column(Modifier.weight(1f)) {
                         Text(option.label, style = McType.sub, color = if (on) Accent else TextPrimary)
                         option.signupUrl?.let {
-                            Text("注册页：$it", style = McType.caption2, color = TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(MobileStrings.setaAiWebSearchSignupUrl(it), style = McType.caption2, color = TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (on) {
@@ -494,7 +495,7 @@ private fun WebSearchEditSheet(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        if (config.configured) "留空沿用原密钥；更换供应商时必须重填" else "API Key",
+                        if (config.configured) MobileStrings.setaAiWebSearchKeyKeepPlaceholder() else "API Key",
                         style = McType.caption,
                     )
                 },
@@ -517,7 +518,7 @@ private fun WebSearchEditSheet(
                 horizontalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    if (busy) "验证并保存中…" else "验证并保存",
+                    if (busy) MobileStrings.setaAiWebSearchVerifyingSaving() else MobileStrings.setaAiWebSearchVerifySave(),
                     style = McType.subheadlineSemibold,
                     color = if (canSave) Color(0xFF141821) else TextMuted,
                 )

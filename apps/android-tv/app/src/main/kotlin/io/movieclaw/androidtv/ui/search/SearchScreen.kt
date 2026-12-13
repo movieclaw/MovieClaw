@@ -58,6 +58,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.LocalSession
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.LibrarySearchHit
 import io.movieclaw.core.model.generated.LibrarySearchPerson
 import io.movieclaw.androidtv.core.session.SearchResults
@@ -194,13 +195,13 @@ fun SearchScreen() {
                 item(key = "searching") {
                     Column(Modifier.fillMaxWidth().padding(bottom = McMetrics.RowSpacing), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.pt)) {
                         Spinner(sizePt = 50)
-                        Text("正在搜索…", style = McType.Body, color = McColors.Secondary)
+                        Text(TvStrings.searchSearching(), style = McType.Body, color = McColors.Secondary)
                     }
                 }
             }
             if (model.people.isNotEmpty()) {
                 item(key = "people") {
-                    Shelf("人物", modifier = Modifier.padding(bottom = McMetrics.RowSpacing)) {
+                    Shelf(TvStrings.searchPeopleSection(), modifier = Modifier.padding(bottom = McMetrics.RowSpacing)) {
                         items(model.people, key = { it.id }) { person ->
                             PersonCard(person, Modifier.tracked("person:${person.id}")) {
                                 // 旧服务端不返回 TMDB 影人 id：没有影人页可进，按确认不跳转
@@ -213,14 +214,14 @@ fun SearchScreen() {
             }
             if (model.items.isNotEmpty()) {
                 item(key = "items") {
-                    Shelf("最相关的影片") {
+                    Shelf(TvStrings.searchTopResultsSection()) {
                         items(model.items, key = { it.item.mediaItemId }) { hit -> HitCard(hit, Modifier.tracked("item:${hit.item.mediaItemId}")) }
                         if (model.nextCursor != null) {
                             item(key = "more") {
                                 // 与海报同高，按钮在中间
                                 Box(Modifier.height(McMetrics.PosterWidth * 1.5f), contentAlignment = Alignment.Center) {
                                     WelcomeButton(
-                                        if (model.loadingMore) "正在加载…" else "更多结果",
+                                        if (model.loadingMore) TvStrings.searchLoadingMore() else TvStrings.searchMoreResults(),
                                         onClick = model::loadMore,
                                         enabled = !model.loadingMore,
                                         modifier = Modifier.tracked("more"),
@@ -234,13 +235,13 @@ fun SearchScreen() {
             val failed = model.failed
             when {
                 failed != null -> item(key = "failed") {
-                    StateView(McIcons.WifiError, "搜索失败", message = failed, action = "重试", height = 420.pt, onAction = { model.submit() })
+                    StateView(McIcons.WifiError, TvStrings.searchFailed(), message = failed, action = TvStrings.commonRetry(), height = 420.pt, onAction = { model.submit() })
                 }
                 model.items.isEmpty() && !model.searching && trimmed.isNotEmpty() -> item(key = "empty") {
-                    StateView(McIcons.Search, "没有找到相关影片", message = "试试片名、别名、拼音首字母或演员、导演姓名。", height = 420.pt)
+                    StateView(McIcons.Search, TvStrings.searchNoResultsTitle(), message = TvStrings.searchNoResultsBody(), height = 420.pt)
                 }
                 trimmed.isEmpty() && !model.searching -> item(key = "idle") {
-                    StateView(McIcons.Search, "搜索你的媒体库", message = "输入 xjcy、星际cy 或诺兰，也可以使用遥控器听写。", height = 420.pt)
+                    StateView(McIcons.Search, TvStrings.searchIdleTitle(), message = TvStrings.searchIdleBody(), height = 420.pt)
                 }
             }
         }
@@ -269,7 +270,7 @@ private fun SearchField(text: String, showHint: Boolean) {
         Icon(McIcons.SearchOutline, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(52.pt))
         Spacer(Modifier.width(42.pt))
         Text(
-            text.ifEmpty { "片名、拼音首字母、演员或导演" },
+            text.ifEmpty { TvStrings.searchPlaceholder() },
             style = McType.size(44, FontWeight.Medium),
             color = Color.White.copy(alpha = if (text.isEmpty()) 0.4f else 0.7f),
             maxLines = 1,
@@ -278,9 +279,9 @@ private fun SearchField(text: String, showHint: Boolean) {
         )
         if (showHint) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.pt)) {
-                Text("按下", style = McType.size(29), color = Color.White.copy(alpha = 0.4f))
+                Text(TvStrings.searchPressKeyPrefix(), style = McType.size(29), color = Color.White.copy(alpha = 0.4f))
                 Icon(McIcons.PlayPauseCircle, null, tint = Color.White.copy(alpha = 0.4f), modifier = Modifier.size(32.pt))
-                Text("更改键盘", style = McType.size(29), color = Color.White.copy(alpha = 0.4f))
+                Text(TvStrings.searchChangeKeyboardSuffix(), style = McType.size(29), color = Color.White.copy(alpha = 0.4f))
             }
         }
     }
@@ -406,7 +407,7 @@ private fun PersonCard(person: LibrarySearchPerson, modifier: Modifier, onClick:
         Avatar(person.name, person.avatarUrl, AVATAR, focused = focused)
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.pt)) {
             Text(person.name, style = McType.size(24, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            Text("库内 ${person.itemCount} 部", style = McType.size(20), color = Color.White.copy(alpha = 0.6f), maxLines = 1)
+            Text(TvStrings.commonInLibraryCount(person.itemCount), style = McType.size(20), color = Color.White.copy(alpha = 0.6f), maxLines = 1)
         }
     }
 }

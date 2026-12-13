@@ -78,11 +78,11 @@ fn fail(status: u16, code: &str, message: &str) -> String {
 pub(crate) fn load_context() -> Result<Context, String> {
     let cancellation = CONTEXT_CANCEL.lock().unwrap();
     if SHUTTING_DOWN.load(Ordering::SeqCst) {
-        return Err(fail(409, "APP_SHUTTING_DOWN", "应用正在退出"));
+        return Err(fail(409, "APP_SHUTTING_DOWN", crate::i18n::tr("auth.app_shutting_down")));
     }
     let server = connect::read_server_url_unlocked()?;
     if server.is_empty() {
-        return Err(fail(400, "NO_SERVER", "请先选择服务器"));
+        return Err(fail(400, "NO_SERVER", crate::i18n::tr("auth.select_server_first")));
     }
     Ok(Context {
         namespace: server.clone(),
@@ -96,7 +96,7 @@ fn ensure_current_unlocked(context: &Context) -> Result<(), String> {
         || context.generation != generation()
         || context.cancellation.is_cancelled()
     {
-        return Err(fail(409, "CONTEXT_CHANGED", "服务器或账号已更改，请重试"));
+        return Err(fail(409, "CONTEXT_CHANGED", crate::i18n::tr("auth.context_changed_retry")));
     }
     Ok(())
 }
@@ -121,7 +121,7 @@ pub(crate) fn with_generation<T>(
 ) -> Result<T, String> {
     let _guard = CONTEXT_CANCEL.lock().unwrap();
     if SHUTTING_DOWN.load(Ordering::SeqCst) || expected != generation() {
-        return Err(fail(409, "CONTEXT_CHANGED", "服务器或账号已更改，请重试"));
+        return Err(fail(409, "CONTEXT_CHANGED", crate::i18n::tr("auth.context_changed_retry")));
     }
     operation()
 }
@@ -162,7 +162,7 @@ pub(crate) fn change_server(operation: impl FnOnce() -> Result<(), String>) -> R
     let epoch = {
         let mut token = CONTEXT_CANCEL.lock().unwrap();
         if SHUTTING_DOWN.load(Ordering::SeqCst) {
-            return Err(fail(409, "APP_SHUTTING_DOWN", "应用正在退出"));
+            return Err(fail(409, "APP_SHUTTING_DOWN", crate::i18n::tr("auth.app_shutting_down")));
         }
         operation()?;
         advance(&mut token)
@@ -197,16 +197,17 @@ fn load_store() -> HashMap<String, SavedOrigin> {
 fn persist(store: &HashMap<String, SavedOrigin>) -> Result<(), String> {
     let path = connect::config_dir().join("accounts.json");
     let temp = path.with_extension("tmp");
+    let save_err = || fail(500, "LOCAL_STORAGE", crate::i18n::tr("auth.save_account_failed"));
     std::fs::write(
         &temp,
-        serde_json::to_vec(store).map_err(|_| fail(500, "LOCAL_STORAGE", "账号信息无法保存"))?,
+        serde_json::to_vec(store).map_err(|_| save_err())?,
     )
-    .map_err(|_| fail(500, "LOCAL_STORAGE", "账号信息无法保存"))?;
+    .map_err(|_| save_err())?;
     #[cfg(windows)]
     if path.exists() {
-        std::fs::remove_file(&path).map_err(|_| fail(500, "LOCAL_STORAGE", "账号信息无法保存"))?;
+        std::fs::remove_file(&path).map_err(|_| save_err())?;
     }
-    std::fs::rename(temp, path).map_err(|_| fail(500, "LOCAL_STORAGE", "账号信息无法保存"))
+    std::fs::rename(temp, path).map_err(|_| save_err())
 }
 fn account(session: &Value, active: bool, authenticated: bool) -> Value {
     json!({"username":session["username"],"nickname":session["nickname"],"avatar_url":session["avatar_url"],"role":session.get("role").cloned().unwrap_or(json!("admin")),"active":active,"authenticated":authenticated})
@@ -234,7 +235,7 @@ fn accounts(namespace: &str) -> Result<Vec<Value>, String> {
 pub(crate) fn identity(server: &str, username: Option<&str>) -> Result<Option<Identity>, String> {
     let _context = CONTEXT_CANCEL.lock().unwrap();
     if SHUTTING_DOWN.load(Ordering::SeqCst) || server != connect::read_server_url_unlocked()? {
-        return Err(fail(409, "CONTEXT_CHANGED", "服务器或账号已更改，请重试"));
+        return Err(fail(409, "CONTEXT_CHANGED", crate::i18n::tr("auth.context_changed_retry")));
     }
     let captured_generation = generation();
     let namespace = connect::server_namespace(&connect::validate_http_url(server)?);
@@ -255,7 +256,7 @@ pub(crate) fn identity(server: &str, username: Option<&str>) -> Result<Option<Id
     };
     let token = vault::read(&vault::token_key(&namespace, &username))?;
     if captured_generation != generation() {
-        return Err(fail(409, "CONTEXT_CHANGED", "服务器或账号已更改，请重试"));
+        return Err(fail(409, "CONTEXT_CHANGED", crate::i18n::tr("auth.context_changed_retry")));
     }
     Ok(token.map(|token| Identity {
         namespace,
@@ -293,7 +294,9 @@ async fn request(
     let mut req = CLIENT
         .request(method, format!("{}/api/v1{path}", context.server))
         .header("User-Agent", concat!("MovieClaw-Windows/", env!("CARGO_PKG_VERSION"), " (Windows)"))
-        .header("Accept", "application/json");
+        .header("Accept", "application/json")
+        .header("Accept-Language", crate::i18n::active_locale().as_tag())
+        .header("X-MovieClaw-Timezone", crate::i18n::active_timezone());
     if let Some(token) = token {
         req = req.bearer_auth(token);
     }
@@ -304,34 +307,34 @@ async fn request(
         let mut response = req
             .send()
             .await
-            .map_err(|_| fail(0, "NETWORK", "服务器暂时无法连接，请重试"))?;
+            .map_err(|_| fail(0, "NETWORK", crate::i18n::tr("auth.server_unreachable_retry")))?;
         let status = response.status().as_u16();
         if (300..400).contains(&status) {
             return Err(fail(
                 status,
                 "REDIRECT",
-                "认证接口不能重定向，请检查服务器地址",
+                crate::i18n::tr("auth.redirect_not_allowed"),
             ));
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| fail(0, "NETWORK", "服务器响应中断"))?
+            .map_err(|_| fail(0, "NETWORK", crate::i18n::tr("auth.response_interrupted")))?
         {
             if bytes.len() + chunk.len() > 256 * 1024 {
-                return Err(fail(502, "INVALID_RESPONSE", "认证响应过大"));
+                return Err(fail(502, "INVALID_RESPONSE", crate::i18n::tr("auth.response_too_large")));
             }
             bytes.extend_from_slice(&chunk);
         }
         let data: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| fail(status, "INVALID_RESPONSE", "服务器返回的认证数据无效"))?;
+            .map_err(|_| fail(status, "INVALID_RESPONSE", crate::i18n::tr("auth.invalid_auth_data")))?;
         Ok((status, data))
     };
     let pair_token = cancellation.cloned().unwrap_or_else(CancellationToken::new);
     tokio::select! { biased;
-        _ = context.cancellation.cancelled() => Err(fail(409,"CONTEXT_CHANGED","服务器或账号已更改，请重试")),
-        _ = pair_token.cancelled() => Err(fail(409,"PAIR_CANCELLED","配对已取消")),
+        _ = context.cancellation.cancelled() => Err(fail(409,"CONTEXT_CHANGED",crate::i18n::tr("auth.context_changed_retry"))),
+        _ = pair_token.cancelled() => Err(fail(409,"PAIR_CANCELLED",crate::i18n::tr("auth.pair_cancelled"))),
         result = operation => { ensure_current(context)?; result }
     }
 }
@@ -340,7 +343,7 @@ fn data(status: u16, value: Value) -> Result<Value, String> {
         return Err(fail(
             status,
             value["code"].as_str().unwrap_or("AUTH_FAILED"),
-            value["message"].as_str().unwrap_or("认证请求失败"),
+            value["message"].as_str().unwrap_or(crate::i18n::tr("auth.request_failed")),
         ));
     }
     Ok(value.get("data").cloned().unwrap_or(Value::Null))
@@ -363,9 +366,9 @@ async fn cookie_request(
     .await
     .map_err(|_| {
         if context.cancellation.is_cancelled() {
-            fail(409, "CONTEXT_CHANGED", "服务器或账号已更改，请重试")
+            fail(409, "CONTEXT_CHANGED", crate::i18n::tr("auth.context_changed_retry"))
         } else {
-            fail(0, "NETWORK", "服务器暂时无法连接，请重试")
+            fail(0, "NETWORK", crate::i18n::tr("auth.server_unreachable_retry"))
         }
     })?;
     ensure_current(context)?;
@@ -375,7 +378,7 @@ async fn cookie_request(
     data(
         response.status,
         serde_json::from_str(&response.body)
-            .map_err(|_| fail(502, "INVALID_RESPONSE", "服务器返回的数据无效"))?,
+            .map_err(|_| fail(502, "INVALID_RESPONSE", crate::i18n::tr("auth.invalid_server_data")))?,
     )
 }
 async fn capabilities(context: &Context) -> Result<(Context, bool, bool), String> {
@@ -384,7 +387,7 @@ async fn capabilities(context: &Context) -> Result<(Context, bool, bool), String
     let info = data(status, value)?;
     let initialized = info["initialized"]
         .as_bool()
-        .ok_or_else(|| fail(502, "INVALID_RESPONSE", "该地址不是有效的 MovieClaw 服务器"))?;
+        .ok_or_else(|| fail(502, "INVALID_RESPONSE", crate::i18n::tr("auth.not_valid_movieclaw_server")))?;
     let supports = info["native_device_kinds"]
         .as_array()
         .is_some_and(|v| v.iter().any(|kind| kind.as_str() == Some("windows")));
@@ -479,7 +482,7 @@ async fn removal_status(
         }
         Ok(result) => result,
         Err(_) if supports => offline_status(context, initialized),
-        Err(_) => Err(fail(0, "NETWORK", "服务器暂时无法连接")),
+        Err(_) => Err(fail(0, "NETWORK", crate::i18n::tr("auth.server_unreachable"))),
     }
 }
 fn revocation_key(namespace: &str, id: &str) -> String {
@@ -542,7 +545,7 @@ fn activate(context: &Context, session: &Value, token: &str) -> Result<Context, 
     let username = session["username"]
         .as_str()
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| fail(502, "INVALID_RESPONSE", "服务器未返回账号身份"))?;
+        .ok_or_else(|| fail(502, "INVALID_RESPONSE", crate::i18n::tr("auth.missing_account_identity")))?;
     commit_context(context, || {
         let key = vault::token_key(&context.namespace, username);
         let previous = vault::read(&key)?;
@@ -585,7 +588,7 @@ async fn status(context: &Context, initialized: bool, supports: bool) -> Result<
         };
         ensure_current(context)?;
         return Ok(
-            json!({"mode":"cookie","initialized":initialized,"session":me,"accounts":list,"pairing_supported":false,"compatibility_reason":"服务器尚未支持 Windows 设备登录，当前使用兼容登录；升级服务器后可使用设备配对。","context_generation":context.generation}),
+            json!({"mode":"cookie","initialized":initialized,"session":me,"accounts":list,"pairing_supported":false,"compatibility_reason":crate::i18n::tr("auth.compat_cookie_reason"),"context_generation":context.generation}),
         );
     }
     let me = if let Some(identity) = identity(&context.server, None)? {
@@ -633,7 +636,7 @@ pub async fn native_password_login(username: String, password: String) -> Result
     let _guard = MUTATION.lock().await;
     let (mut context, initialized, supports) = capabilities(&load_context()?).await?;
     if !initialized {
-        return Err(fail(409, "NEEDS_SETUP", "服务器尚未完成初始化"));
+        return Err(fail(409, "NEEDS_SETUP", crate::i18n::tr("auth.server_not_initialized")));
     }
     if supports {
         let (code, value) = request(
@@ -648,7 +651,7 @@ pub async fn native_password_login(username: String, password: String) -> Result
         let login = data(code, value)?;
         let token = login["token"]
             .as_str()
-            .ok_or_else(|| fail(502, "INVALID_RESPONSE", "服务器未返回设备凭证"))?;
+            .ok_or_else(|| fail(502, "INVALID_RESPONSE", crate::i18n::tr("auth.missing_device_token")))?;
         context = activate(&context, &login["session"], token)?;
     } else {
         cookie_request(
@@ -668,7 +671,7 @@ pub async fn native_select_account(username: String) -> Result<Value, String> {
     let (mut context, initialized, supports) = capabilities(&load_context()?).await?;
     if supports {
         let selected = identity(&context.server, Some(&username))?
-            .ok_or_else(|| fail(401, "NEEDS_PASSWORD", "这个账号需要重新登录"))?;
+            .ok_or_else(|| fail(401, "NEEDS_PASSWORD", crate::i18n::tr("auth.account_needs_relogin")))?;
         let me = match session(&context, &selected.token).await {
             Ok(v) => v,
             Err(e) => {
@@ -722,7 +725,7 @@ async fn remove(context: &Context, username: &str) -> Result<Context, String> {
                 return Err(fail(
                     503,
                     "REVOCATION_QUEUE_FULL",
-                    "待撤销设备较多，请连接服务器后重试",
+                    crate::i18n::tr("auth.revocation_queue_full"),
                 ));
             }
             vault::write(&revocation_key(&context.namespace, id), &identity.token)?;
@@ -758,7 +761,7 @@ async fn activate_remaining(context: &Context) -> Result<Context, String> {
         if let Some(identity) = identity(&context.server, Some(username))? {
             match tokio::time::timeout(Duration::from_secs(2), session(context, &identity.token))
                 .await
-                .unwrap_or_else(|_| Err(fail(0, "NETWORK", "服务器暂时无法连接")))
+                .unwrap_or_else(|_| Err(fail(0, "NETWORK", crate::i18n::tr("auth.server_unreachable"))))
             {
                 Ok(me) => return activate(context, &me, &identity.token),
                 Err(e) if error_status(&e) == 401 => invalidate(&identity),
@@ -829,6 +832,27 @@ pub async fn native_logout(all: Option<bool>) -> Result<Value, String> {
     removal_status(&context, initialized, supports).await
 }
 
+fn is_pairing_denied(value: &Value) -> bool {
+    let contains_denied = |field: Option<&str>| {
+        field.is_some_and(|text| {
+            text == "errors.auth.deviceDenied" || text.to_ascii_lowercase().contains("denied")
+        })
+    };
+    if contains_denied(value["message_key"].as_str())
+        || contains_denied(value["error"]["message_key"].as_str())
+        || contains_denied(value["code"].as_str())
+        || contains_denied(value["error"].as_str())
+        || contains_denied(value["error"]["code"].as_str())
+    {
+        return true;
+    }
+    // Legacy server fallback prior to message_key support.
+    value["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("拒绝") // i18n-ignore
+}
+
 #[tauri::command]
 pub async fn native_pair_begin() -> Result<Value, String> {
     let (context, initialized, supports) = capabilities(&load_context()?).await?;
@@ -836,7 +860,7 @@ pub async fn native_pair_begin() -> Result<Value, String> {
         return Err(fail(
             422,
             "WINDOWS_DEVICE_UNSUPPORTED",
-            "请升级并初始化服务器后使用 Windows 配对登录",
+            crate::i18n::tr("auth.windows_pair_unsupported"),
         ));
     }
     let client = client()?;
@@ -844,14 +868,14 @@ pub async fn native_pair_begin() -> Result<Value, String> {
     let info = data(status, value)?;
     let device_code = info["device_code"]
         .as_str()
-        .ok_or_else(|| fail(502, "INVALID_RESPONSE", "服务器未返回配对凭据"))?
+        .ok_or_else(|| fail(502, "INVALID_RESPONSE", crate::i18n::tr("auth.missing_pair_code")))?
         .to_owned();
     let interval = info["interval"].as_u64().unwrap_or(5).clamp(1, 60);
     let expires_at = now() + info["expires_in"].as_u64().unwrap_or(300).min(900);
     let id = vault::random_id()?;
     let uri = info["verification_uri_complete"]
         .as_str()
-        .ok_or_else(|| fail(502, "INVALID_RESPONSE", "服务器未返回配对地址"))?;
+        .ok_or_else(|| fail(502, "INVALID_RESPONSE", crate::i18n::tr("auth.missing_pair_uri")))?;
     connect::validate_http_url(uri)?;
     with_current(&context, || {
         let mut pairs = PAIRS.lock().unwrap();
@@ -927,13 +951,13 @@ pub async fn native_pair_poll(pairing_id: String) -> Result<Value, String> {
     if status == 400 {
         PAIRS.lock().unwrap().remove(&pairing_id);
         return Ok(
-            json!({"status":if value["message"].as_str().unwrap_or_default().contains("拒绝") {"denied"} else {"expired"}}),
+            json!({"status": if is_pairing_denied(&value) { "denied" } else { "expired" }}),
         );
     }
     let login = data(status, value)?;
     let token = login["token"]
         .as_str()
-        .ok_or_else(|| fail(502, "INVALID_RESPONSE", "服务器未返回设备凭证"))?;
+        .ok_or_else(|| fail(502, "INVALID_RESPONSE", crate::i18n::tr("auth.missing_device_token")))?;
     let verified = request(
         &pair.context,
         Method::GET,
@@ -1710,6 +1734,86 @@ mod tests {
             persist(&store)
         })
         .unwrap();
+        if previous.is_empty() {
+            connect::clear_server_url().unwrap();
+        } else {
+            connect::save_server_url(previous).unwrap();
+        }
+    }
+
+    #[test]
+    fn pairing_denial_uses_message_key_across_all_locales_with_legacy_fallback() {
+        for payload in [
+            json!({"code": "BAD_REQUEST", "message": "Pairing request was denied.", "message_key": "errors.auth.deviceDenied"}),
+            json!({"code": "BAD_REQUEST", "message": "Kopplungsanfrage wurde abgelehnt.", "message_key": "errors.auth.deviceDenied"}),
+            json!({"code": "BAD_REQUEST", "message": "La solicitud de vinculación fue rechazada.", "message_key": "errors.auth.deviceDenied"}),
+            json!({"code": "ACCESS_DENIED", "message": "Request rejected by owner"}),
+            json!({"error": {"message_key": "auth.device_denied", "message": "Denied"}}),
+            json!({"code": "BAD_REQUEST", "message": "配对请求已被拒绝"}),
+        ] {
+            assert!(is_pairing_denied(&payload), "expected denied for {payload}");
+        }
+        for expired in [
+            json!({"code": "BAD_REQUEST", "message": "Pairing code has expired.", "message_key": "errors.auth.deviceExpired"}),
+            json!({"code": "EXPIRED_TOKEN", "message": "Der Kopplungscode ist abgelaufen."}),
+            json!({"code": "BAD_REQUEST", "message": "配对码已过期"}),
+        ] {
+            assert!(!is_pairing_denied(&expired), "expected expired for {expired}");
+        }
+    }
+
+    #[tokio::test]
+    async fn native_auth_injects_locale_headers_and_polls_localized_denial() {
+        let _guard = CONTEXT_TEST.lock().await;
+        use std::io::{Read, Write};
+        let previous = connect::load_server_url().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        connect::save_server_url(server.clone()).unwrap();
+
+        let handler = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut buffer = [0u8; 4096];
+            let n = socket.read(&mut buffer).unwrap();
+            let req = String::from_utf8_lossy(&buffer[..n]).to_ascii_lowercase();
+            assert!(req.contains("accept-language: es\r\n"), "{req}");
+            assert!(req.contains("x-movieclaw-timezone: "), "{req}");
+            let body = r#"{"code":"BAD_REQUEST","message":"La solicitud de vinculación fue rechazada.","message_key":"errors.auth.deviceDenied"}"#;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+        });
+
+        let ctx = load_context().unwrap();
+        let pair_id = "test-pair-es".to_owned();
+        PAIRS.lock().unwrap().insert(
+            pair_id.clone(),
+            Pairing {
+                context: ctx,
+                device_code: "dev-123".into(),
+                cancellation: CancellationToken::new(),
+                expires_at: now() + 300,
+                interval: 5,
+                next_poll: 0,
+            },
+        );
+
+        let polled = crate::i18n::with_test_locale_async(
+            crate::i18n::AppLocale::Es,
+            native_pair_poll(pair_id),
+        )
+        .await
+        .unwrap();
+        assert_eq!(polled["status"], "denied");
+        handler.join().unwrap();
+
         if previous.is_empty() {
             connect::clear_server_url().unwrap();
         } else {

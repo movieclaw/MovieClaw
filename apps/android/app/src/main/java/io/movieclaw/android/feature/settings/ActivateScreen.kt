@@ -70,6 +70,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,7 +120,7 @@ class ActivateViewModel @Inject constructor(
     val approverName: String
         get() = repository.ui.value.session?.let { s ->
             s.nickname?.takeIf { it.isNotBlank() } ?: s.username
-        } ?: "当前账号"
+        } ?: MobileStrings.setaActivateCurrentAccount()
 
     /**
      * 配对码归一化（照 iOS `PairingQRCode.normalize`）：去分隔符与空白 → 大写 → 4 位字母数字
@@ -140,7 +141,7 @@ class ActivateViewModel @Inject constructor(
 
     fun lookup(rawCode: String) {
         val code = normalizeCode(rawCode) ?: run {
-            _ui.update { it.copy(error = "配对码形如 MCLW-7F3K，请对照设备上显示的重新输入。") }
+            _ui.update { it.copy(error = MobileStrings.setaActivateInvalidFormat()) }
             return
         }
         viewModelScope.launch {
@@ -150,7 +151,7 @@ class ActivateViewModel @Inject constructor(
                 .onSuccess { view -> _ui.update { it.copy(loading = false, step = Step.Confirm(view)) } }
                 .onFailure { e ->
                     val msg = if (e is retrofit2.HttpException && e.code() == 404) {
-                        "没有找到配对码 $code 的请求：请核对设备上显示的码，或让设备重新发起（配对码 5 分钟内有效）。"
+                        MobileStrings.setaActivateRequestNotFound(code)
                     } else {
                         friendlyMessage(e)
                     }
@@ -229,7 +230,7 @@ fun ActivateScreen(
     ) {
         io.movieclaw.android.core.designsystem.McTopBar(
             variant = io.movieclaw.android.core.designsystem.McTopBarVariant.Sub,
-            title = "批准设备登录",
+            title = MobileStrings.setaActivateTitle(),
             // 审批卡里「返回」= 换一个码重来（还没批准任何东西）；输入页的返回才是离开
             onBack = { if (ui.step is ActivateViewModel.Step.Confirm) vm.reset() else onBack() },
         )
@@ -239,7 +240,7 @@ fun ActivateScreen(
                 Spacer(Modifier.height(18.dp))
                 // 说明照 iOS `DeviceApprovalFlow` / Web `device-approval.tsx` 原文
                 Text(
-                    "输入 Apple TV、Android TV、Mac、命令行或转码器上显示的配对码，或者扫它旁边的二维码。",
+                    MobileStrings.setaActivateEnterHint(),
                     style = McType.footnote, color = TextMuted, lineHeight = 20.sp,
                 )
                 Spacer(Modifier.height(20.dp))
@@ -273,7 +274,7 @@ fun ActivateScreen(
                         if (originHost == null || !host.startsWith(originHost)) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "扫到的二维码来自 $host,设备连的可能是另一台服务器。",
+                                MobileStrings.setaActivateScannedHostMismatch(host),
                                 style = McType.footnote, color = Warning, lineHeight = 18.sp,
                             )
                         }
@@ -304,7 +305,7 @@ fun ActivateScreen(
                         CircularProgressIndicator(color = Color(0xFF141821), modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("继续", style = McType.bodySemibold)
+                    Text(MobileStrings.setaCommonContinueBtn(), style = McType.bodySemibold)
                 }
                 Spacer(Modifier.height(10.dp))
                 // 扫描二维码（iOS `device-approval-scan` 同款入口）：进全屏取景页
@@ -326,7 +327,7 @@ fun ActivateScreen(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("扫描二维码", style = McType.bodySemibold, color = TextPrimary)
+                    Text(MobileStrings.setaActivateScanQr(), style = McType.bodySemibold, color = TextPrimary)
                 }
             }
 
@@ -371,7 +372,7 @@ fun ActivateScreen(
                         color = Accent,
                     )
                     Text(
-                        "先核对与设备屏幕上显示的配对码完全一致",
+                        MobileStrings.setaActivateCheckCode(),
                         style = McType.footnote, color = TextMuted,
                     )
                     Spacer(Modifier.height(16.dp))
@@ -382,7 +383,7 @@ fun ActivateScreen(
                     if (request.sourceIp.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "来源 ${request.sourceIp}",
+                            MobileStrings.setaActivateSourceIp(request.sourceIp),
                             style = McType.footnote.copy(fontFamily = FontFamily.Monospace),
                             color = TextFaint,
                         )
@@ -390,7 +391,7 @@ fun ActivateScreen(
                     if (blocked) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "转码器只能由管理员批准：请把这个配对码告诉管理员，让他在网页或 App 的批准页输入。",
+                            MobileStrings.setaActivateTranscoderAdminOnly(),
                             style = McType.footnote, color = Warning, lineHeight = 18.sp,
                         )
                     }
@@ -418,7 +419,7 @@ fun ActivateScreen(
                                 CircularProgressIndicator(color = Color(0xFF141821), modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
                             }
-                            Text("批准登录", style = McType.bodySemibold)
+                            Text(MobileStrings.setaActivateApproveSignIn(), style = McType.bodySemibold)
                         }
                     }
                     TextButton(
@@ -426,11 +427,11 @@ fun ActivateScreen(
                         enabled = !ui.loading,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("拒绝", style = McType.subheadline, color = TextMuted)
+                        Text(MobileStrings.setaActivateDeny(), style = McType.subheadline, color = TextMuted)
                     }
                     // 「以谁的身份批准」：批准的后果是设备登录成这个账号，必须写明
                     Text(
-                        "以「${vm.approverName}」的身份批准 · 换账号请先在「我的」页切换",
+                        MobileStrings.setaActivateApproveAs(vm.approverName),
                         style = McType.caption, color = TextMuted, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -444,15 +445,15 @@ fun ActivateScreen(
             ) {
                 Spacer(Modifier.height(64.dp))
                 Text(
-                    if (step.approved) "已批准" else "已拒绝",
+                    if (step.approved) MobileStrings.setaActivateApproved() else MobileStrings.setaActivateDenied(),
                     style = McType.title2, color = TextPrimary,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (step.approved) {
-                        "「${step.clientName}」会在几秒内自动登录，回到那台设备上继续就好。"
+                        MobileStrings.setaActivateApprovedHint(step.clientName)
                     } else {
-                        "这台设备不会登录。如果它其实是你的，让它重新发起配对即可。"
+                        MobileStrings.setaActivateDeniedHint()
                     },
                     style = McType.sub, color = TextMuted, textAlign = TextAlign.Center, lineHeight = 21.sp,
                 )
@@ -470,7 +471,7 @@ fun ActivateScreen(
                             RoundedCornerShape(999.dp),
                         ),
                 ) {
-                    Text("完成", style = McType.bodySemibold)
+                    Text(MobileStrings.setaCommonDone(), style = McType.bodySemibold)
                 }
             }
         }
@@ -479,11 +480,11 @@ fun ActivateScreen(
 
 /** 客户端形态 → 给人看的说法（照 Web `devices-display.ts` / iOS `DeviceText`，内部值不上屏） */
 private fun clientTypeLabel(type: String): String = when (type) {
-    "worker" -> "转码器"
-    "cli" -> "命令行 / Agent"
+    "worker" -> MobileStrings.setaActivateClientWorker()
+    "cli" -> MobileStrings.setaActivateClientCli()
     "tvos" -> "Apple TV"
-    "manual" -> "手工令牌"
-    else -> "未知类型"
+    "manual" -> MobileStrings.setaActivateClientManual()
+    else -> MobileStrings.setaActivateClientUnknown()
 }
 
 private fun clientTypeIcon(type: String): ImageVector = when (type) {
@@ -499,10 +500,10 @@ private fun clientTypeIcon(type: String): ImageVector = when (type) {
  * 不认识的形态按最危险的一档解释。
  */
 private fun grantText(type: String, isAdmin: Boolean): Pair<String, String> = when (type) {
-    "worker" -> "将获得：仅限转码" to
-        "这台机器不能查看或修改你的订阅、媒体库和设置。"
-    "tvos" -> (if (isAdmin) "将获得：这台 Apple TV 以你的超级管理员身份登录" else "将获得：这台 Apple TV 以你的身份登录") to
-        "等同你在这台电视上输入账号密码登录：它能看到你能看到的媒体库、记录你的观看进度。只批准你面前这台电视上显示的配对码。"
-    else -> (if (isAdmin) "将获得：与你相同的完全权限" else "将获得：与你相同的权限") to
-        "这台机器上的程序将能做你在网页上能做的一切，包括删除媒体文件。只在你清楚这台机器上正在运行什么程序时才批准。"
+    "worker" -> MobileStrings.setaActivateGrantWorkerTitle() to
+        MobileStrings.setaActivateGrantWorkerDetail()
+    "tvos" -> (if (isAdmin) MobileStrings.setaActivateGrantTvAdminTitle() else MobileStrings.setaActivateGrantTvMemberTitle()) to
+        MobileStrings.setaActivateGrantTvDetail()
+    else -> (if (isAdmin) MobileStrings.setaActivateGrantFullAdminTitle() else MobileStrings.setaActivateGrantFullMemberTitle()) to
+        MobileStrings.setaActivateGrantFullDetail()
 }

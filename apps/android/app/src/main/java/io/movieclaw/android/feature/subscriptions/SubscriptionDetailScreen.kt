@@ -77,6 +77,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -124,7 +125,7 @@ class SubscriptionDetailViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             val origin = origin
-            if (origin == null) { _ui.update { it.copy(loading = false, error = "尚未连接服务器") }; return@launch }
+            if (origin == null) { _ui.update { it.copy(loading = false, error = MobileStrings.subsCommonNotConnectedToServer()) }; return@launch }
             _ui.update { it.copy(loading = true, error = null) }
             try {
                 val api = apiFactory.forOrigin(origin)
@@ -202,7 +203,7 @@ class SubscriptionDetailViewModel @Inject constructor(
 
     fun searchNow() = act { api ->
         api.searchMissingResources(id)
-        "已重新排队，正在搜索缺失资源"
+        MobileStrings.subsDetailNoticeRequeuedSearch()
     }
 
     // ── 管理态用到的数据（规则组、选季） ──
@@ -229,7 +230,7 @@ class SubscriptionDetailViewModel @Inject constructor(
                 put("selected_seasons", kotlinx.serialization.json.JsonArray(seasons.sorted().map { kotlinx.serialization.json.JsonPrimitive(it) }))
             },
         )
-        "已更新选季"
+        MobileStrings.subsDetailNoticeSeasonsUpdated()
     }
 
     /** 更换规则组：同上，只带 rule_set_id（超管专属；成员这一层后端也会拒） */
@@ -240,23 +241,23 @@ class SubscriptionDetailViewModel @Inject constructor(
                 put("rule_set_id", kotlinx.serialization.json.JsonPrimitive(ruleSetId))
             },
         )
-        "已更换规则组"
+        MobileStrings.subsDetailNoticeRuleSetChanged()
     }
 
     /** 洗版：成员不带 rule_set_id（服务端会忽略非超管传来的组，沿用订阅当前的） */
     fun upgradeRun(ruleSetId: Long? = null) = act { api ->
         api.upgradeRun(id, io.movieclaw.android.core.model.UpgradeRunPayload(ruleSetId))
-        "洗版已开始，进展在「追踪明细」里跟进"
+        MobileStrings.subsDetailNoticeUpgradeStarted()
     }
 
     fun setFollowFuture(v: Boolean) = act { api ->
         api.setFollowFuture(id, io.movieclaw.android.core.model.FollowFutureRequest(v))
-        if (v) "已开启自动续订" else "已关闭自动续订"
+        if (v) MobileStrings.subsDetailNoticeAutoRenewOn() else MobileStrings.subsDetailNoticeAutoRenewOff()
     }
 
     fun setTracking(paused: Boolean) = act { api ->
         api.setTrackingState(id, TrackingStateRequest(if (paused) "paused" else "active"))
-        if (paused) "已暂停追踪" else "已恢复追踪"
+        if (paused) MobileStrings.subsDetailNoticeTrackingPaused() else MobileStrings.subsDetailNoticeTrackingResumed()
     }
 
     fun unsubscribe(onDone: () -> Unit) = act(onDone = onDone) { api ->
@@ -264,7 +265,7 @@ class SubscriptionDetailViewModel @Inject constructor(
         // 列表页在另一个导航目标里，不会自己重建：发个信号让它重新拉一次
         // （否则"取消后返回卡片还在，冷启动才消失"）
         SubscriptionEvents.notifyChanged()
-        "订阅已取消"
+        MobileStrings.subsDetailNoticeUnsubscribed()
     }
 
     fun consumeNotice() { _notice.value = null }
@@ -303,7 +304,7 @@ class SubscriptionDetailViewModel @Inject constructor(
         act { api ->
             val memory = api.smartMemory().dataOrThrow()
             api.updateSmartMemory(io.movieclaw.android.core.model.SmartMemoryPatch(memory.revision, subtitle.language, true)).dataOrThrow()
-            "以后的${subtitle.languageLabel}作品都直接下原版"
+            MobileStrings.subsDetailNoticeLanguageMarkedUnderstood(subtitle.languageLabel)
         }
     }
 }
@@ -371,16 +372,16 @@ fun SubscriptionDetailScreen(
             state.askUnderstood?.let { subtitle ->
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { vm.dismissUnderstood() },
-                    title = { Text("已开始下载原版。你看得懂${subtitle.languageLabel}吗？") },
-                    text = { Text("选「看得懂」，以后的${subtitle.languageLabel}作品都直接下原版。") },
-                    confirmButton = { TextButton(onClick = { vm.markUnderstood() }) { Text("看得懂", color = TextPrimary) } },
-                    dismissButton = { TextButton(onClick = { vm.dismissUnderstood() }) { Text("只这次", color = TextMuted) } },
+                    title = { Text(MobileStrings.subsDetailAskUnderstoodTitle(subtitle.languageLabel)) },
+                    text = { Text(MobileStrings.subsDetailAskUnderstoodBody(subtitle.languageLabel)) },
+                    confirmButton = { TextButton(onClick = { vm.markUnderstood() }) { Text(MobileStrings.subsDetailIUnderstand(), color = TextPrimary) } },
+                    dismissButton = { TextButton(onClick = { vm.dismissUnderstood() }) { Text(MobileStrings.subsDetailJustThisTime(), color = TextMuted) } },
                 )
             }
         } else {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    McNavButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", onClick = onBack)
+                    McNavButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = MobileStrings.subsCommonBack(), onClick = onBack)
                 }
                 when {
                     state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -389,7 +390,7 @@ fun SubscriptionDetailScreen(
                     state.error != null -> Column(Modifier.padding(24.dp)) {
                         Text(state.error!!, color = TextMuted)
                         Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = { vm.load() }) { Text("重试", color = TextPrimary) }
+                        TextButton(onClick = { vm.load() }) { Text(MobileStrings.subsCommonRetry(), color = TextPrimary) }
                     }
                 }
             }
@@ -403,7 +404,7 @@ fun SubscriptionDetailScreen(
                 val current = sub.selectedSeasons.toSet()
                 var chosen by remember { mutableStateOf(current) }
                 SeasonPickerSheet(
-                    title = "调整订阅 · 选季",
+                    title = MobileStrings.subsDetailAdjustSeasonsTitle(),
                     seasons = (sub.seasonCollection.map { it.seasonNumber } + sub.selectedSeasons).distinct().sorted(),
                     selected = chosen,
                     onToggle = { n -> chosen = if (n in chosen) chosen - n else chosen + n },
@@ -445,19 +446,19 @@ fun SubscriptionDetailScreen(
             AlertDialog(
                 onDismissRequest = { cancelOpen = false },
                 containerColor = Color(0xFF1E212B),
-                title = { Text("取消订阅", color = TextPrimary) },
+                title = { Text(MobileStrings.subsCommonUnsubscribe(), color = TextPrimary) },
                 text = {
                     Text(
-                        "取消订阅《${sub.media.title}》将停止追踪剩余内容。默认只取消订阅，已经下载或入库的内容都会保留。",
+                        MobileStrings.subsDetailConfirmUnsubscribeBody(sub.media.title),
                         color = TextMuted, fontSize = 14.sp,
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = { cancelOpen = false; vm.unsubscribe { onBack() } }) {
-                        Text("取消订阅", color = Danger)
+                        Text(MobileStrings.subsCommonUnsubscribe(), color = Danger)
                     }
                 },
-                dismissButton = { TextButton(onClick = { cancelOpen = false }) { Text("先不", color = TextPrimary) } },
+                dismissButton = { TextButton(onClick = { cancelOpen = false }) { Text(MobileStrings.subsDetailNotNow(), color = TextPrimary) } },
             )
         }
     }
@@ -465,7 +466,7 @@ fun SubscriptionDetailScreen(
 
 /** 「S1E2」/「S1」/「全片」（电影为 0/0）；SP 用两位补零口径同 iOS */
 internal fun unitLabel(unit: WantedView): String {
-    if (unit.seasonNumber == 0 && unit.episodeNumber == 0) return "全片"
+    if (unit.seasonNumber == 0 && unit.episodeNumber == 0) return MobileStrings.subsDetailFullMovieUnit()
     if (unit.episodeNumber == 0) return if (unit.seasonNumber == 0) "SP" else "S${unit.seasonNumber}"
     return "S${unit.seasonNumber}E${unit.episodeNumber}"
 }
@@ -476,25 +477,25 @@ internal fun unitLabel(unit: WantedView): String {
  * 「去下载器处理」（成员进不了下载器），改为提示由管理员处理（member-permissions-v2 §3.2）。
  */
 internal fun downloadNote(d: io.movieclaw.android.core.model.SubscriptionDownloadView): String {
-    if (d.state == "missing") return "种子已不在下载器中（可能被手动删除），稍后自动重新寻找资源"
+    if (d.state == "missing") return MobileStrings.subsDetailDlMissing()
     val pct = d.progress?.let { "${((it * 100).toInt()).coerceAtLeast(0)}%" } ?: ""
     return when (d.state) {
-        "completed" -> "已下载完成，等待整理入库"
-        "paused" -> "$pct · 已在下载器中暂停"
+        "completed" -> MobileStrings.subsDetailDlCompleted()
+        "paused" -> MobileStrings.subsDetailDlPaused(pct)
         "error" -> {
             val message = d.errorMessage?.takeIf { it.isNotBlank() }
             if (message == null) {
-                "$pct · 下载任务出错；换源判定已暂停，需管理员在下载器中处理"
+                MobileStrings.subsDetailDlErrorNeedsAdmin(pct)
             } else {
-                "$pct · $message；换源判定已暂停，请在下载器中处理"
+                MobileStrings.subsDetailDlErrorWithMessage(pct, message)
             }
         }
-        "stalled" -> "$pct · 等待连接做种"
+        "stalled" -> MobileStrings.subsDetailDlStalled(pct)
         else -> {
             val parts = mutableListOf(pct)
             d.dlspeedBytes?.takeIf { it > 0 }?.let { parts += "${io.movieclaw.android.core.designsystem.McFormat.bytes(it)}/s" }
             // 剩余超过 3 天基本就是死种速度：写「速度很慢」，不报「剩余约 1769.4 小时」这种数
-            d.etaSeconds?.let { parts += if (it > 72 * 3600) "速度很慢" else "剩余约 ${etaText(it)}" }
+            d.etaSeconds?.let { parts += if (it > 72 * 3600) MobileStrings.subsDetailDlVerySlow() else MobileStrings.subsDetailDlEtaRemaining(etaText(it)) }
             if (parts.size == 1) d.sizeBytes?.let { parts += io.movieclaw.android.core.designsystem.McFormat.bytes(it) }
             parts.filter { it.isNotEmpty() }.joinToString(" · ")
         }
@@ -504,11 +505,11 @@ internal fun downloadNote(d: io.movieclaw.android.core.model.SubscriptionDownloa
 /** 剩余时间：「45 秒」/「3 分钟」/「1.5 小时」（同 iOS `SubsFormat.duration`） */
 private fun etaText(seconds: Long): String = when {
     seconds <= 0 -> "—"
-    seconds < 60 -> "$seconds 秒"
-    seconds < 3600 -> "${Math.round(seconds / 60.0)} 分钟"
+    seconds < 60 -> MobileStrings.subsTimeSeconds(seconds)
+    seconds < 3600 -> MobileStrings.subsTimeMinutes(Math.round(seconds / 60.0))
     else -> {
         val hours = seconds / 3600.0
-        if (hours == hours.toLong().toDouble()) "${hours.toLong()} 小时" else "%.1f 小时".format(hours)
+        if (hours == hours.toLong().toDouble()) MobileStrings.subsTimeHoursInt(hours.toLong()) else MobileStrings.subsTimeHoursDecimal(hours)
     }
 }
 
@@ -550,24 +551,24 @@ private fun ManageSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
             if (canTune) {
-                SheetRow("调整订阅…", onClick = onAdjust)
-                SheetRow("洗一轮版…", onClick = onUpgradeRun)
+                SheetRow(MobileStrings.subsDetailMenuAdjust(), onClick = onAdjust)
+                SheetRow(MobileStrings.subsDetailMenuUpgradeRun(), onClick = onUpgradeRun)
                 if (followFuture != null) {
-                    SheetRow(if (followFuture) "关闭自动续订" else "开启自动续订", onClick = onToggleFollowFuture)
+                    SheetRow(if (followFuture) MobileStrings.subsDetailMenuDisableAutoRenew() else MobileStrings.subsDetailMenuEnableAutoRenew(), onClick = onToggleFollowFuture)
                 }
             }
             if (canManage) {
-                SheetRow("更换规则组…", onClick = onSwitchRule)
+                SheetRow(MobileStrings.subsDetailMenuChangeRuleSet(), onClick = onSwitchRule)
             }
             if (canTune) {
                 SheetRow(
-                    if (paused) "恢复追踪" else "暂停追踪",
+                    if (paused) MobileStrings.subsDetailMenuResumeTracking() else MobileStrings.subsDetailMenuPauseTracking(),
                     enabled = !completed,
                     onClick = onTogglePause,
                 )
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
-            SheetRow("取消订阅", danger = true, onClick = onRemove)
+            SheetRow(MobileStrings.subsCommonUnsubscribe(), danger = true, onClick = onRemove)
         }
     }
 }
@@ -613,7 +614,7 @@ private fun SeasonPickerSheet(
         Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
             if (seasons.isEmpty()) {
-                Text("这条订阅没有可选的季", fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(start = 20.dp))
+                Text(MobileStrings.subsDetailNoSelectableSeasons(), fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(start = 20.dp))
             }
             seasons.forEach { n ->
                 val on = n in selected
@@ -629,11 +630,11 @@ private fun SeasonPickerSheet(
                             modifier = Modifier.size(16.dp).alpha(if (on) 1f else 0f),
                         )
                     }
-                    Text(if (n == 0) "特别篇" else "第 $n 季", fontSize = 14.sp)
+                    Text(if (n == 0) MobileStrings.subsCommonSpecials() else MobileStrings.subsCommonSeasonNumber(n), fontSize = 14.sp)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onConfirm) { Text("保存", color = Accent, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = onConfirm) { Text(MobileStrings.subsCommonSave(), color = Accent, fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -654,7 +655,7 @@ private fun RuleSetPickerSheet(
         contentColor = TextPrimary,
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
-            Text("更换规则组", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
+            Text(MobileStrings.subsDetailChangeRuleSetTitle(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
             if (ruleSets.isEmpty()) {
                 CircularProgressIndicator(color = TextMuted, modifier = Modifier.padding(20.dp).size(18.dp))
             }
@@ -673,7 +674,7 @@ private fun RuleSetPickerSheet(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(rs.name, fontSize = 14.sp)
-                        if (rs.isDefault) Text("默认规则组", fontSize = 11.sp, color = TextFaint)
+                        if (rs.isDefault) Text(MobileStrings.subsDetailDefaultRuleSet(), fontSize = 11.sp, color = TextFaint)
                     }
                 }
             }

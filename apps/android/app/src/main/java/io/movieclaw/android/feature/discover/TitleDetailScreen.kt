@@ -104,6 +104,7 @@ import kotlinx.coroutines.launch
 import io.movieclaw.android.core.designsystem.CardMetrics
 import io.movieclaw.android.core.designsystem.mcGridCells
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 @HiltViewModel
 class TitleDetailViewModel @Inject constructor(
@@ -124,10 +125,7 @@ class TitleDetailViewModel @Inject constructor(
 
     /**
      * 这部作品**是否已订阅**（以及状态）。
-     *
-     * 以前按钮是拿"是否已入库"当"是否已订阅"用的（`libraryLinks`），于是库里已有的片会显示
-     * 「已订阅」，真正订阅了但还没入库的反而显示「订阅」，点了也没反应——用户报的
-     * "订阅按钮 UI 不对"就是这个。iOS 用的是订阅本体（`sub != nil` + `SubscriptionStatusMeta`）。
+     * iOS 用的是订阅本体（`sub != nil` + `SubscriptionStatusMeta`）。
      */
     private val _sub = MutableStateFlow<SubscriptionView?>(null)
     val sub = _sub.asStateFlow()
@@ -295,7 +293,7 @@ fun TitleDetailScreen(
                             .padding(horizontal = mcCards.pagePadding, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        McNavButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", onClick = onBack)
+                        McNavButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = MobileStrings.exploreCommonBack(), onClick = onBack)
                     }
                 }
 
@@ -322,7 +320,7 @@ fun TitleDetailScreen(
                                 if (title.mediaType == "tv") {
                                     title.extentLabel.takeIf { it.isNotBlank() }
                                 } else {
-                                    details.metadata.runtimeMinutes?.let { "${it} 分钟" }
+                                    details.metadata.runtimeMinutes?.let { MobileStrings.exploreDiscoverRuntimeMinutes(it) }
                                 },
                             ).joinToString(" · "),
                             fontSize = 15.sp, color = Color.White.copy(alpha = 0.8f),
@@ -353,7 +351,7 @@ fun TitleDetailScreen(
                     details.metadata.released.takeIf { it.isNotBlank() }?.let { d ->
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            (if (title.mediaType == "tv") "首播日期 · " else "上映日期 · ") + d,
+                            if (title.mediaType == "tv") MobileStrings.exploreDiscoverFirstAirDate(d) else MobileStrings.exploreDiscoverReleaseDate(d),
                             fontSize = 15.sp, color = Color.White.copy(alpha = 0.55f),
                         )
                     }
@@ -372,7 +370,7 @@ fun TitleDetailScreen(
                         ) {
                             Icon(Icons.Rounded.Folder, contentDescription = null, tint = Color(0xFF99F2CC), modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("在库", fontSize = 14.sp, color = Color(0xFF99F2CC))
+                            Text(MobileStrings.exploreDiscoverInLibrary(), fontSize = 14.sp, color = Color(0xFF99F2CC))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 link.libraryName,
@@ -397,8 +395,8 @@ fun TitleDetailScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (showSubscribe) {
                                 if (subscription == null) {
-                                    // 未订阅：按作品类型说"订阅影片 / 订阅剧集"（用户要的口径），强调样式
-                                    val label = if (title.mediaType == "tv") "订阅剧集" else "订阅影片"
+                                    // 未订阅：按作品类型说「订阅影片 / 订阅剧集」（用户要的口径），强调样式
+                                    val label = if (title.mediaType == "tv") MobileStrings.exploreDiscoverSubscribeSeries() else MobileStrings.exploreDiscoverSubscribeMovie()
                                     ActionPill(label, Icons.Rounded.NotificationsNone, filled = true) {
                                         onSubscribe(title.titleRef)
                                     }
@@ -406,7 +404,7 @@ fun TitleDetailScreen(
                                     // 已订阅：中性玻璃 + 对勾（颜色随状态），点它**同样打开订阅弹层**——
                                     // 弹层看到已有订阅会进管理态（iOS 同款行为）。以前这里 onClick 是空的。
                                     ActionPill(
-                                        label = "已订阅 · ${subscription.statusLabel()}",
+                                        label = MobileStrings.exploreDiscoverSubscribedStatus(subscription.statusLabel()),
                                         icon = Icons.Rounded.Check,
                                         filled = false,
                                         tint = subscription.statusColor(),
@@ -414,7 +412,7 @@ fun TitleDetailScreen(
                                 }
                             }
                             if (showSearch) {
-                                ActionPill("搜索资源", Icons.Rounded.Search, filled = false) { onSearch(title.title, title.mediaType) }
+                                ActionPill(MobileStrings.exploreDiscoverSearchReleases(), Icons.Rounded.Search, filled = false) { onSearch(title.title, title.mediaType) }
                             }
                         }
                     }
@@ -437,7 +435,7 @@ fun TitleDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            if (plotOpen) "收起" else "展开全文 ⌄",
+                            if (plotOpen) MobileStrings.exploreCommonCollapse() else MobileStrings.exploreDiscoverExpandPlot(),
                             fontSize = 14.sp, color = Color.White.copy(alpha = 0.62f),
                             modifier = Modifier.padding(top = 6.dp).clickable { plotOpen = !plotOpen },
                         )
@@ -447,7 +445,7 @@ fun TitleDetailScreen(
                 // 类型已在「国家 · 语言 ｜ 类型」行里，不再单列一行标签
 
                 if (details.metadata.cast.isNotEmpty()) {
-                    Text("演职员", style = McType.title3, color = TextPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    Text(MobileStrings.exploreDiscoverCastAndCrew(), style = McType.title3, color = TextPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -482,7 +480,7 @@ fun TitleDetailScreen(
                                 )
                                 Text(
                                     // 网页写「饰 角色」；有 character 用 character，否则用 role
-                                    (member.character ?: member.role)?.let { "饰 $it" } ?: "演员",
+                                    (member.character ?: member.role)?.let { MobileStrings.exploreDiscoverCharacterAs(it) } ?: MobileStrings.exploreDiscoverActorFallback(),
                                     fontSize = 13.sp,
                                     color = TextMuted,
                                     maxLines = 1,
@@ -502,10 +500,13 @@ fun TitleDetailScreen(
                         Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("剧照与海报", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text(MobileStrings.exploreDiscoverBackdropsAndPosters(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                         Spacer(Modifier.weight(1f))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("剧照 ${details.backdrops.size}" to true, "海报 ${details.posters.size}" to false).forEach { (label, isStills) ->
+                            listOf(
+                                MobileStrings.exploreDiscoverBackdropsCount(details.backdrops.size) to true,
+                                MobileStrings.exploreDiscoverPostersCount(details.posters.size) to false,
+                            ).forEach { (label, isStills) ->
                                 val on = showStills == isStills
                                 Text(
                                     label,
@@ -540,7 +541,7 @@ fun TitleDetailScreen(
                 }
 
                 if (details.recommendations.isNotEmpty()) {
-                    Text("相似推荐", style = McType.title3, color = TextPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    Text(MobileStrings.exploreDiscoverSimilarTitles(), style = McType.title3, color = TextPrimary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -576,7 +577,7 @@ fun TitleDetailScreen(
                                 "TMDB ↗" to "https://www.themoviedb.org/" +
                                     (if (title.mediaType == "tv") "tv/" else "movie/") + title.externalId
                             )
-                            "douban" -> add("豆瓣 ↗" to "https://movie.douban.com/subject/${title.externalId}/")
+                            "douban" -> add(MobileStrings.exploreDiscoverDoubanLink() to "https://movie.douban.com/subject/${title.externalId}/")
                         }
                     }
                 }
@@ -584,7 +585,7 @@ fun TitleDetailScreen(
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("相关链接", color = TextFaint, fontSize = 13.sp)
+                    Text(MobileStrings.exploreDiscoverRelatedLinks(), color = TextFaint, fontSize = 13.sp)
                     Spacer(Modifier.width(12.dp))
                     links.forEach { (label, url) ->
                         Text(
@@ -724,7 +725,7 @@ fun CollectionScreen(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.statusBarsPadding().padding(horizontal = 4.dp)) {
             McNavButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
+                contentDescription = MobileStrings.exploreCommonBack(),
                 onClick = onBack,
             )
             Spacer(Modifier.weight(1f))
@@ -742,7 +743,7 @@ fun CollectionScreen(
             )
             Text(
                 // 网页文案：已加载 20 / 46 部影片（总数服务端未给时只报已加载数）
-                "已加载 ${state.titles.size} 部影片" + if (state.hasMore) " · 还有更多" else "",
+                if (state.hasMore) MobileStrings.exploreDiscoverLoadedTitlesHasMore(state.titles.size) else MobileStrings.exploreDiscoverLoadedTitlesCount(state.titles.size),
                 fontSize = 15.sp, color = TextMuted, modifier = Modifier.padding(top = 6.dp),
             )
             // 搜索已加载片名（本地过滤，网页 .searchable 同语义）
@@ -764,7 +765,7 @@ fun CollectionScreen(
                     textStyle = androidx.compose.ui.text.TextStyle(color = TextPrimary, fontSize = 15.sp),
                     modifier = Modifier.weight(1f),
                     decorationBox = { inner ->
-                        if (query.isEmpty()) Text("搜索已加载片名", fontSize = 15.sp, color = Color.White.copy(alpha = 0.3f))
+                        if (query.isEmpty()) Text(MobileStrings.exploreDiscoverSearchLoadedTitles(), fontSize = 15.sp, color = Color.White.copy(alpha = 0.3f))
                         inner()
                     },
                 )
@@ -772,10 +773,10 @@ fun CollectionScreen(
             // 类型 chips（网页：已加载类型 + 全部 / 剧情 9 / 动作 7 …，点选本地过滤）
             val genreCounts = state.titles.flatMap { it.genres }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
             if (genreCounts.isNotEmpty()) {
-                Text("已加载类型", fontSize = 13.sp, color = TextFaint, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
+                Text(MobileStrings.exploreDiscoverLoadedGenres(), fontSize = 13.sp, color = TextFaint, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        GenreChip("全部", on = genre == null) { genre = null }
+                        GenreChip(MobileStrings.exploreCommonAll(), on = genre == null) { genre = null }
                     }
                     items(genreCounts) { (g, n) ->
                         GenreChip("$g $n", on = genre == g) { genre = if (genre == g) null else g }

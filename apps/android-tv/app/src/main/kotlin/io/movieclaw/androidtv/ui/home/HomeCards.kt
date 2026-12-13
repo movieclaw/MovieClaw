@@ -46,6 +46,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import io.movieclaw.androidtv.ui.components.Text
 import coil3.compose.AsyncImage
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.FocusCard
 import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.components.imageUrl
@@ -108,7 +109,7 @@ fun LibraryCard(name: String, image: String?, onClick: () -> Unit, modifier: Mod
                         horizontalArrangement = Arrangement.spacedBy(6.pt),
                     ) {
                         Icon(McIcons.Stack, null, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(20.pt))
-                        Text("合集", style = McType.size(20, FontWeight.SemiBold), color = Color.White.copy(alpha = 0.88f))
+                        Text(TvStrings.homeCollectionBadge(), style = McType.size(20, FontWeight.SemiBold), color = Color.White.copy(alpha = 0.88f))
                     }
                 }
             }
@@ -189,7 +190,7 @@ fun GenreCard(label: String, count: Long, mediaKind: String, cover: String?, onC
                 modifier = Modifier.align(Alignment.BottomStart).padding(start = 30.pt, bottom = 66.pt),
             )
             Text(
-                "$count 部${if (mediaKind == "tv") "剧集" else "电影"}",
+                if (mediaKind == "tv") TvStrings.homeGenreTvCount(count) else TvStrings.homeGenreMovieCount(count),
                 // 数字等宽即可（原先整行等宽字体：西文是 Droid Sans Mono，「12  部剧集」中间空出一大截）
                 style = McType.size(24).copy(fontFeatureSettings = "tnum"),
                 color = Color.White.copy(alpha = 0.72f),

@@ -69,6 +69,7 @@ function commonMetaLangs(t: ReturnType<typeof appTranslator>): ChipOption[] {
     { id: "ko-KR", name: t("settings.scrape.koreanLanguage") },
     { id: "fr-FR", name: t("settings.scrape.frenchLanguage") },
     { id: "de-DE", name: t("settings.scrape.germanLanguage") },
+    { id: "es-ES", name: t("settings.scrape.spanishLanguage") },
   ];
 }
 

@@ -1,13 +1,13 @@
 [plugin]
 id = "weixin-channel"
 title = "微信通道"
-title_localized = { en = "WeChat channel" }
+title_localized = { en = "WeChat channel", de = "WeChat-Kanal", es = "Canal de WeChat" }
 version = "1.1.0"
 entry = "weixin_channel"
 runtime = "process"
 sdk = "^1.2"
 description = "用微信扫码绑定：在微信里对话 AI 助手、接收推送（iLink 网关）"
-description_localized = { en = "Scan with WeChat to link an account for AI assistant conversations and push notifications through the iLink gateway." }
+description_localized = { en = "Scan with WeChat to link an account for AI assistant conversations and push notifications through the iLink gateway.", de = "Mit WeChat scannen, um ein Konto für Unterhaltungen mit dem KI-Assistenten und Push-Benachrichtigungen über das iLink-Gateway zu verknüpfen.", es = "Escanea con WeChat para vincular una cuenta y conversar con el asistente de IA o recibir notificaciones a través de la pasarela iLink." }
 
 [requires]
 "im-channels" = "^1.2"

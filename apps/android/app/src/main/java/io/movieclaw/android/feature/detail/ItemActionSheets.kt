@@ -76,8 +76,10 @@ import io.movieclaw.android.core.model.TransferStatusView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.Locale
 import io.movieclaw.android.core.designsystem.mcCards
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
 
 /*
  * 详情页「⋯」菜单各动作的面板（iOS 同名弹层的安卓版）。
@@ -115,9 +117,9 @@ fun AddToCollectionSheet(
     }
 
     SheetScaffold(busy = busy, onDismiss = onDismiss) {
-        SheetTitle("加入合集")
+        SheetTitle(MobileStrings.detailCollectionAddTitle())
         Text(
-            "手动合集不会自动收录新片，加进去的就是你挑的那些。",
+            MobileStrings.detailCollectionAddHint(),
             fontSize = 13.sp,
             color = TextFaint,
             lineHeight = 19.sp,
@@ -128,10 +130,10 @@ fun AddToCollectionSheet(
             list == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = TextFaint, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("正在读取合集…", fontSize = 14.sp, color = TextFaint)
+                Text(MobileStrings.detailCollectionLoading(), fontSize = 14.sp, color = TextFaint)
             }
 
-            list.isEmpty() -> Text("还没有手动合集。下面新建一个。", fontSize = 14.sp, color = TextFaint)
+            list.isEmpty() -> Text(MobileStrings.detailCollectionNoManual(), fontSize = 14.sp, color = TextFaint)
 
             else -> list.forEach { row ->
                 Row(
@@ -144,18 +146,18 @@ fun AddToCollectionSheet(
                                 busy = true
                                 addTo(row.id)
                                     .onSuccess {
-                                        feedback.success("《$title》已加入「${row.name}」")
+                                        feedback.success(MobileStrings.detailCollectionAdded(title, row.name))
                                         busy = false
                                         onDismiss()
                                     }
-                                    .onFailure { feedback.error(it.message ?: "加入失败，请稍后重试"); busy = false }
+                                    .onFailure { feedback.error(it.message ?: MobileStrings.detailCollectionAddFailed()); busy = false }
                             }
                         }
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(row.name, fontSize = 15.sp, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text("${row.itemCount} 部", fontSize = 12.sp, color = TextFaint)
+                    Text(MobileStrings.detailCollectionItemCount(row.itemCount), fontSize = 12.sp, color = TextFaint)
                 }
             }
         }
@@ -164,7 +166,7 @@ fun AddToCollectionSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                placeholder = { Text("新建合集，取个名字", fontSize = 14.sp, color = TextFaint) },
+                placeholder = { Text(MobileStrings.detailCollectionNewNamePlaceholder(), fontSize = 14.sp, color = TextFaint) },
                 singleLine = true,
                 colors = sheetFieldColors(),
                 modifier = Modifier.weight(1f),
@@ -177,17 +179,17 @@ fun AddToCollectionSheet(
                         busy = true
                         createAndAdd(trimmed)
                             .onSuccess {
-                                feedback.success("已新建「${it.name}」并加入《$title》")
+                                feedback.success(MobileStrings.detailCollectionCreatedAndAdded(it.name, title))
                                 busy = false
                                 onDismiss()
                             }
-                            .onFailure { feedback.error(it.message ?: "新建失败，请稍后重试"); busy = false }
+                            .onFailure { feedback.error(it.message ?: MobileStrings.detailCollectionCreateFailed()); busy = false }
                     }
                 },
                 enabled = !busy && name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f), contentColor = TextPrimary),
                 shape = RoundedCornerShape(999.dp),
-            ) { Text("新建并加入", fontSize = 14.sp) }
+            ) { Text(MobileStrings.detailCollectionCreateAndAdd(), fontSize = 14.sp) }
         }
         Spacer(Modifier.height(6.dp))
     }
@@ -195,7 +197,10 @@ fun AddToCollectionSheet(
 
 /* ---------------- 分享（iOS `LibraryShareSheet`） ---------------- */
 
-private val shareExpiryOptions = listOf(1 to "1 天", 3 to "3 天", 7 to "7 天", 30 to "30 天")
+private val shareExpiryOptions: List<Pair<Int, String>>
+    get() = listOf(1, 3, 7, 30).map { d ->
+        d to if (d == 1) MobileStrings.detailShareDaysOne() else MobileStrings.detailShareDays(d)
+    }
 private const val shareDefaultDays = 7
 private const val sharePasswordLength = 6
 private const val shareMinPassword = 4
@@ -212,7 +217,7 @@ private fun validateSharePassword(password: String): String? {
     val cleaned = password.trim()
     if (cleaned.isEmpty()) return null
     if (cleaned.length < shareMinPassword || cleaned.length > shareMaxPassword) {
-        return "密码长度须在 $shareMinPassword–$shareMaxPassword 位之间"
+        return MobileStrings.detailSharePasswordLength(shareMinPassword, shareMaxPassword)
     }
     return null
 }
@@ -257,9 +262,9 @@ fun ItemShareSheet(
         return if (url.startsWith("/")) base + url else "$base/$url"
     }
 
-    fun copy(text: String, what: String) {
+    fun copy(text: String, toast: String) {
         clipboard.setText(AnnotatedString(text))
-        feedback.success("已复制$what")
+        feedback.success(toast)
     }
 
     SheetScaffold(busy = busy, onDismiss = onDismiss) {
@@ -270,11 +275,11 @@ fun ItemShareSheet(
             }
 
             current != null -> {
-                SheetTitle("分享《$title》")
+                SheetTitle(MobileStrings.detailShareTitle(title))
                 val link = absolute(current.url)
-                CopyRow("链接", link, mono = false, locked = false) { copy(link, "链接") }
+                CopyRow(MobileStrings.detailShareLink(), link, mono = false, locked = false) { copy(link, MobileStrings.detailShareCopiedLink()) }
                 current.password?.let { pw ->
-                    CopyRow("密码", pw, mono = true, locked = true) { copy(pw, "密码") }
+                    CopyRow(MobileStrings.detailSharePassword(), pw, mono = true, locked = true) { copy(pw, MobileStrings.detailShareCopiedPassword()) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -286,7 +291,7 @@ fun ItemShareSheet(
                 if (isRelativeShareUrl(current.url)) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "链接用的是当前连接的服务器地址。在「设置 → 网络 → 外部访问」填写外网地址后，链接会用该地址生成。",
+                        MobileStrings.detailShareServerOriginHint(),
                         fontSize = 12.sp,
                         color = TextFaint,
                         lineHeight = 18.sp,
@@ -295,27 +300,25 @@ fun ItemShareSheet(
                 Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = {
-                        val text = buildString {
-                            append("《$title》 链接：$link")
-                            current.password?.let { append(" 密码：$it") }
-                        }
-                        copy(text, "链接和密码")
+                        val text = current.password?.let { MobileStrings.detailShareCopyProtectedPayload(title, link, it) }
+                            ?: MobileStrings.detailShareCopyLinkPayload(title, link)
+                        copy(text, if (current.password != null) MobileStrings.detailShareCopiedLinkAndPassword() else MobileStrings.detailShareCopiedLink())
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.14f), contentColor = TextPrimary),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (current.password != null) "复制链接和密码" else "复制链接", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                ) { Text(if (current.password != null) MobileStrings.detailShareCopyProtected() else MobileStrings.detailShareCopyLink(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
                 Spacer(Modifier.height(6.dp))
                 TextButton(
                     onClick = { confirmingRevoke = true },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("取消分享", color = Danger, fontSize = 14.sp) }
+                ) { Text(MobileStrings.detailShareRevoke(), color = Danger, fontSize = 14.sp) }
             }
 
             else -> {
-                SheetTitle("分享《$title》")
-                SheetFieldLabel("有效期")
+                SheetTitle(MobileStrings.detailShareTitle(title))
+                SheetFieldLabel(MobileStrings.detailShareExpiry())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     shareExpiryOptions.forEach { (d, label) ->
                         FilterChip(
@@ -332,14 +335,15 @@ fun ItemShareSheet(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "$days 天后自动失效（${expiryDateTime(days)}）；到期后可以再分享一次。",
+                    if (days == 1) MobileStrings.detailShareExpiresInOneDay(expiryDateTime(days))
+                    else MobileStrings.detailShareExpiresIn(days, expiryDateTime(days)),
                     fontSize = 12.sp,
                     color = TextFaint,
                     lineHeight = 18.sp,
                 )
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("密码保护", fontSize = 15.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                    Text(MobileStrings.detailShareProtection(), fontSize = 15.sp, color = TextPrimary, modifier = Modifier.weight(1f))
                     Switch(
                         checked = passwordOn,
                         onCheckedChange = { on ->
@@ -354,21 +358,21 @@ fun ItemShareSheet(
                         OutlinedTextField(
                             value = password,
                             onValueChange = { password = it.take(shareMaxPassword); error = null },
-                            placeholder = { Text("访问密码", fontSize = 14.sp, color = TextFaint) },
+                            placeholder = { Text(MobileStrings.detailShareAccessPassword(), fontSize = 14.sp, color = TextFaint) },
                             singleLine = true,
                             textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 15.sp),
                             colors = sheetFieldColors(),
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { password = generateSharePassword(); error = null }) {
-                            Text("换一个", color = TextMuted, fontSize = 14.sp)
+                            Text(MobileStrings.detailShareRegenerate(), color = TextMuted, fontSize = 14.sp)
                         }
                     }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (passwordOn) "访客打开链接时需要输入这个密码；密码之前不会显示片名和海报。"
-                    else "不设密码：拿到链接就能看。",
+                    if (passwordOn) MobileStrings.detailSharePasswordHint()
+                    else MobileStrings.detailShareNoPasswordHint(),
                     fontSize = 12.sp,
                     color = TextFaint,
                     lineHeight = 18.sp,
@@ -378,10 +382,10 @@ fun ItemShareSheet(
                     Text(it, fontSize = 13.sp, color = Danger)
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("访客的播放会出现在「活动」页，你随时可以取消分享。", fontSize = 12.sp, color = TextFaint, lineHeight = 18.sp)
+                Text(MobileStrings.detailShareActivityHint(), fontSize = 12.sp, color = TextFaint, lineHeight = 18.sp)
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextButton(onClick = onDismiss, enabled = !busy) { Text("取消", color = TextMuted, fontSize = 14.sp) }
+                    TextButton(onClick = onDismiss, enabled = !busy) { Text(MobileStrings.detailCancel(), color = TextMuted, fontSize = 14.sp) }
                     Spacer(Modifier.weight(1f))
                     Button(
                         onClick = {
@@ -392,10 +396,10 @@ fun ItemShareSheet(
                                     .onSuccess { (view, existed) ->
                                         share = view
                                         busy = false
-                                        feedback.success(if (existed) "这部影片已有一条有效分享" else "分享链接已生成")
+                                        feedback.success(if (existed) MobileStrings.detailShareExistingItem() else MobileStrings.detailShareCreated())
                                     }
                                     .onFailure {
-                                        error = it.message ?: "生成分享链接失败，请稍后重试"
+                                        error = it.message ?: MobileStrings.detailShareCreateFailed()
                                         busy = false
                                     }
                             }
@@ -408,7 +412,7 @@ fun ItemShareSheet(
                             CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text(if (busy) "正在生成…" else "生成链接", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (busy) MobileStrings.detailShareGenerating() else MobileStrings.detailShareGenerate(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -420,10 +424,10 @@ fun ItemShareSheet(
         AlertDialog(
             onDismissRequest = { confirmingRevoke = false },
             containerColor = Color(0xFF171A23),
-            title = { Text("取消《$title》的分享？", style = McType.bodySemibold, color = TextPrimary) },
+            title = { Text(MobileStrings.detailShareRevokeTitle(title), style = McType.bodySemibold, color = TextPrimary) },
             text = {
                 Text(
-                    "链接立即失效，正在播放的访客会在一分钟内中断。之后可以重新生成一条新链接。",
+                    MobileStrings.detailShareRevokeDetail(),
                     style = McType.sub,
                     color = TextMuted,
                 )
@@ -440,41 +444,42 @@ fun ItemShareSheet(
                                 passwordOn = false
                                 password = ""
                                 busy = false
-                                feedback.success("分享已取消")
+                                feedback.success(MobileStrings.detailShareRevoked())
                             }
-                            .onFailure { feedback.error(it.message ?: "取消分享失败，请稍后重试"); busy = false }
+                            .onFailure { feedback.error(it.message ?: MobileStrings.detailShareRevokeFailed()); busy = false }
                     }
-                }) { Text("取消分享", color = Danger) }
+                }) { Text(MobileStrings.detailShareRevoke(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { confirmingRevoke = false }) { Text("先不", color = TextMuted) } },
+            dismissButton = { TextButton(onClick = { confirmingRevoke = false }) { Text(MobileStrings.detailNotNow(), color = TextMuted) } },
         )
     }
 }
 
 /** 「N 天后失效（时间）· 已打开 N 次 · 最近 X 前」（同 iOS `facts`；最后一段没有「最近」就不出） */
 private fun shareFacts(share: ShareView): String {
-    val parts = mutableListOf("${expiryHint(share.expiresAt)}（${share.expiresAt.orEmpty().take(16).replace('T', ' ')}）")
-    parts += if (share.viewCount > 0) "已打开 ${share.viewCount} 次" else "还没有人打开"
-    if (share.lastAccessedAt != null && share.viewCount > 0) parts += "最近打开过"
+    val parts = mutableListOf(MobileStrings.detailShareExpiryWithTime(expiryHint(share.expiresAt), share.expiresAt.orEmpty().take(16).replace('T', ' ')))
+    parts += if (share.viewCount > 0) MobileStrings.detailShareViews(share.viewCount) else MobileStrings.detailShareNoViews()
+    if (share.lastAccessedAt != null && share.viewCount > 0) parts += MobileStrings.detailShareRecentlyOpened()
     return parts.joinToString(" · ")
 }
 
 /** 到期提示：「N 天后失效」/「N 小时后失效」/「N 分钟后失效」/「已失效」（同 iOS `expiryHint`） */
 private fun expiryHint(expiresAt: String?): String {
-    val millis = parseIsoMillis(expiresAt) ?: return "已失效"
+    val millis = parseIsoMillis(expiresAt) ?: return MobileStrings.detailShareExpired()
     val remainingMs = millis - System.currentTimeMillis()
-    if (remainingMs <= 0) return "已失效"
+    if (remainingMs <= 0) return MobileStrings.detailShareExpired()
     val hours = remainingMs / 3_600_000.0
     return when {
-        hours >= 47 -> "${Math.round(hours / 24).toInt()} 天后失效"
-        hours >= 1 -> "${hours.toInt()} 小时后失效"
-        else -> "${maxOf(1, (remainingMs / 60_000.0).toInt())} 分钟后失效"
+        hours >= 47 -> MobileStrings.detailShareExpiresDays(Math.round(hours / 24).toInt())
+        hours >= 1 -> MobileStrings.detailShareExpiresHours(hours.toInt())
+        else -> MobileStrings.detailShareExpiresMinutes(maxOf(1, (remainingMs / 60_000.0).toInt()))
     }
 }
 
 private fun expiryDateTime(days: Int): String {
     val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, days) }
     return "%04d-%02d-%02d %02d:%02d".format(
+        Locale.US,
         cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH),
         cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE),
     )
@@ -512,7 +517,7 @@ private fun CopyRow(label: String, value: String, mono: Boolean, locked: Boolean
             overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f),
         )
-        Text("复制", fontSize = 13.sp, color = Info)
+        Text(MobileStrings.detailCopy(), fontSize = 13.sp, color = Info)
     }
 }
 
@@ -549,7 +554,6 @@ fun ArtworkPickerSheet(
     val candidates = if (tab == "poster") data?.posters.orEmpty() else data?.backdrops.orEmpty()
     val locked = if (tab == "poster") data?.posterLocked == true else data?.backdropLocked == true
     val current = if (tab == "poster") data?.currentPoster else data?.currentBackdrop
-    val tabLabel = if (tab == "poster") "海报" else "背景"
 
     fun apply(filePath: String?) {
         scope.launch {
@@ -557,22 +561,22 @@ fun ArtworkPickerSheet(
             saveError = null
             select(tab, filePath)
                 .onSuccess { load() }
-                .onFailure { saveError = "保存失败：${it.message ?: "请稍后重试"}" }
+                .onFailure { saveError = MobileStrings.detailArtworkSaveFailedReason(it.message ?: MobileStrings.detailTryAgainLater()) }
             applying = null
         }
     }
 
     SheetScaffold(busy = applying != null, onDismiss = onDismiss) {
-        SheetTitle("更换图片")
+        SheetTitle(MobileStrings.detailArtworkTitle())
         Text(
-            "选中即生效，并同步写入媒体目录；此后刷新元数据不会覆盖你选的图",
+            MobileStrings.detailArtworkIntro(),
             fontSize = 13.sp,
             color = TextMuted,
             lineHeight = 19.sp,
         )
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("backdrop" to "背景", "poster" to "海报").forEach { (key, label) ->
+            listOf("backdrop" to MobileStrings.detailArtworkBackdrop(), "poster" to MobileStrings.detailArtworkPoster()).forEach { (key, label) ->
                 FilterChip(
                     selected = tab == key,
                     onClick = { tab = key },
@@ -596,13 +600,13 @@ fun ArtworkPickerSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "当前$tabLabel 由你手动选定，刷新元数据不会覆盖",
+                    if (tab == "poster") MobileStrings.detailArtworkManualPoster() else MobileStrings.detailArtworkManualBackdrop(),
                     fontSize = 13.sp,
                     color = Info,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { apply(null) }, enabled = applying == null) {
-                    Text("恢复自动选图", fontSize = 13.sp, color = TextPrimary)
+                    Text(MobileStrings.detailArtworkRestore(), fontSize = 13.sp, color = TextPrimary)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -614,23 +618,27 @@ fun ArtworkPickerSheet(
         when {
             data == null && failed -> {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("候选图加载失败（TMDB 可能不可达）", fontSize = 14.sp, color = TextMuted)
+                    Text(MobileStrings.detailArtworkLoadFailed(), fontSize = 14.sp, color = TextMuted)
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = { scope.launch { load() } },
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f), contentColor = TextPrimary),
                         shape = RoundedCornerShape(999.dp),
-                    ) { Text("重试", fontSize = 14.sp) }
+                    ) { Text(MobileStrings.detailRetry(), fontSize = 14.sp) }
                 }
             }
 
             data == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = TextFaint, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("正在拉取候选图…", fontSize = 14.sp, color = TextMuted)
+                Text(MobileStrings.detailArtworkLoading(), fontSize = 14.sp, color = TextMuted)
             }
 
-            candidates.isEmpty() -> Text("TMDB 上没有这个条目的$tabLabel", fontSize = 14.sp, color = TextMuted)
+            candidates.isEmpty() -> Text(
+                if (tab == "poster") MobileStrings.detailArtworkEmptyPoster() else MobileStrings.detailArtworkEmptyBackdrop(),
+                fontSize = 14.sp,
+                color = TextMuted,
+            )
 
             else -> Column(
                 Modifier
@@ -657,7 +665,7 @@ fun ArtworkPickerSheet(
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onDismiss, enabled = applying == null) { Text("完成", color = TextPrimary, fontSize = 14.sp) }
+            TextButton(onClick = onDismiss, enabled = applying == null) { Text(MobileStrings.detailDone(), color = TextPrimary, fontSize = 14.sp) }
         }
         Spacer(Modifier.height(6.dp))
     }
@@ -696,7 +704,7 @@ private fun ArtworkCell(
                     .clip(RoundedCornerShape(6.dp))
                     .background(Info)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
-            ) { Text("当前", fontSize = 10.sp, color = Color.White) }
+            ) { Text(MobileStrings.detailArtworkCurrent(), fontSize = 10.sp, color = Color.White) }
         }
     }
 }
@@ -744,7 +752,7 @@ fun TransferItemSheet(
             }
             .onFailure {
                 candidatesFailed = true
-                error = "读取媒体库列表失败，请稍后重试"
+                error = MobileStrings.detailTransferLoadLibrariesFailed()
             }
     }
 
@@ -755,7 +763,7 @@ fun TransferItemSheet(
         error = null
         loadPreview(id)
             .onSuccess { preview = it }
-            .onFailure { error = it.message ?: "计算转移计划失败，请稍后重试" }
+            .onFailure { error = it.message ?: MobileStrings.detailTransferPreviewFailed() }
         loadingPreview = false
     }
 
@@ -765,16 +773,16 @@ fun TransferItemSheet(
             delay(1000)
             pollStatus().onSuccess { next ->
                 status = next
-                if (!next.running && next.errors.isEmpty()) feedback.success("已转移到「${next.targetLibraryName ?: ""}」")
+                if (!next.running && next.errors.isEmpty()) feedback.success(MobileStrings.detailTransferMovedTo(next.targetLibraryName ?: ""))
             }
         }
     }
 
     SheetScaffold(busy = starting, onDismiss = onDismiss) {
-        SheetTitle("把「$title」转移到其他媒体库")
+        SheetTitle(MobileStrings.detailTransferSheetTitle(title))
         Text(
-            if (kind == "tv") "分错库时用它补救（例如韩剧被判进了「大陆华语剧」）。磁盘上的整个条目目录（视频、NFO、海报、字幕）会连同库存记录一起搬到目标库；目录名原样保留，需要规范化请到目标库运行「整理文件名」。"
-            else "放错库时用它补救。这个条目的文件（连同同名的 NFO、字幕）会连同库存记录一起搬到目标库；文件在库里的所在目录结构原样保留，同目录下别的条目留在原地不动。",
+            if (kind == "tv") MobileStrings.detailTransferIntroTv()
+            else MobileStrings.detailTransferIntroMovie(),
             fontSize = 13.sp,
             color = Color.White.copy(alpha = 0.8f),
             lineHeight = 19.sp,
@@ -786,27 +794,27 @@ fun TransferItemSheet(
             done -> {
                 val st = status!!
                 Text(
-                    if (st.errors.isEmpty()) "已转移到「${st.targetLibraryName ?: ""}」" else "部分转移完成",
+                    if (st.errors.isEmpty()) MobileStrings.detailTransferMovedTo(st.targetLibraryName ?: "") else MobileStrings.detailTransferPartial(),
                     fontSize = 16.sp,
                     color = if (st.errors.isEmpty()) TextPrimary else Danger,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(10.dp))
                 if (st.movedPaths.isEmpty()) {
-                    Text("没有搬运任何磁盘路径", fontSize = 13.sp, color = TextMuted)
+                    Text(MobileStrings.detailTransferNoPathsMoved(), fontSize = 13.sp, color = TextMuted)
                 } else {
                     PathBox(st.movedPaths)
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "已随迁 ${st.filesRelocated} 条库存记录（${McFormat.bytes(st.bytesMoved)}）" +
-                        if (st.removedDirs > 0) "，清理空目录 ${st.removedDirs} 个" else "",
+                    if (st.removedDirs > 0) MobileStrings.detailTransferRecordsMovedWithDirs(st.filesRelocated, McFormat.bytes(st.bytesMoved), st.removedDirs)
+                    else MobileStrings.detailTransferRecordsMoved(st.filesRelocated, McFormat.bytes(st.bytesMoved)),
                     fontSize = 13.sp,
                     color = TextMuted,
                 )
                 if (st.subscriptionMoved) {
                     Spacer(Modifier.height(6.dp))
-                    Text("该片的订阅已一并改挂到目标库，后续剧集直接入新库。", fontSize = 13.sp, color = TextMuted)
+                    Text(MobileStrings.detailTransferSubscriptionMoved(), fontSize = 13.sp, color = TextMuted)
                 }
                 st.errors.forEach {
                     Spacer(Modifier.height(4.dp))
@@ -814,13 +822,13 @@ fun TransferItemSheet(
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextButton(onClick = onDismiss) { Text("留在本页", color = TextMuted, fontSize = 14.sp) }
+                    TextButton(onClick = onDismiss) { Text(MobileStrings.detailTransferStay(), color = TextMuted, fontSize = 14.sp) }
                     Spacer(Modifier.weight(1f))
                     Button(
                         onClick = { st.targetLibraryId?.let(onOpenLibrary); onDismiss() },
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.14f), contentColor = TextPrimary),
                         shape = RoundedCornerShape(999.dp),
-                    ) { Text("去目标库查看", fontSize = 14.sp) }
+                    ) { Text(MobileStrings.detailTransferOpenTarget(), fontSize = 14.sp) }
                 }
             }
 
@@ -830,23 +838,24 @@ fun TransferItemSheet(
                     CircularProgressIndicator(color = Info, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "正在转移" + if (st.total > 0) "（${st.processed}/${st.total}）" else "" + "；跨盘转移需要完整复制文件，请勿关闭页面以外的操作",
+                        if (st.total > 0) MobileStrings.detailTransferMovingWithCount(st.processed, st.total)
+                        else MobileStrings.detailTransferMoving(),
                         fontSize = 13.sp,
                         color = TextMuted,
                     )
                 }
             }
 
-            list == null -> Text("正在读取媒体库…", fontSize = 14.sp, color = TextMuted)
+            list == null -> Text(MobileStrings.detailTransferLoadingLibraries(), fontSize = 14.sp, color = TextMuted)
 
             list.isEmpty() -> Text(
-                "没有其他${if (kind == "tv") "剧集" else "电影"}库可选——请先在「媒体库」页新建一个，再回来转移。",
+                if (kind == "tv") MobileStrings.detailTransferNoTvLibrary() else MobileStrings.detailTransferNoMovieLibrary(),
                 fontSize = 14.sp,
                 color = TextMuted,
             )
 
             candidatesFailed -> Text(
-                "读取媒体库列表失败，请稍后重试",
+                MobileStrings.detailTransferLoadLibrariesFailed(),
                 fontSize = 14.sp,
                 color = Danger,
             )
@@ -859,9 +868,9 @@ fun TransferItemSheet(
                 }
                 if (preview == null) {
                     if (loadingPreview) {
-                        Text("正在计算转移计划…", fontSize = 14.sp, color = TextMuted)
+                        Text(MobileStrings.detailTransferCalculating(), fontSize = 14.sp, color = TextMuted)
                     } else {
-                        Text("转移到", fontSize = 13.sp, color = TextFaint)
+                        Text(MobileStrings.detailTransferTarget(), fontSize = 13.sp, color = TextFaint)
                         Spacer(Modifier.height(6.dp))
                         list.forEach { lib ->
                             Row(
@@ -874,7 +883,7 @@ fun TransferItemSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(lib.name, fontSize = 15.sp, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
-                                if (lib.isDefault) Text("默认库", fontSize = 12.sp, color = TextFaint)
+                                if (lib.isDefault) Text(MobileStrings.detailTransferDefaultLibrary(), fontSize = 12.sp, color = TextFaint)
                             }
                         }
                     }
@@ -883,8 +892,8 @@ fun TransferItemSheet(
                 if (plan != null) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "${plan.moves.size} 个路径 · ${McFormat.bytes(plan.totalBytes)}" +
-                                if (plan.missingCount > 0) " · ${plan.missingCount} 个缺失记录随迁" else "",
+                            if (plan.missingCount > 0) MobileStrings.detailTransferPathsSummaryWithMissing(plan.moves.size, McFormat.bytes(plan.totalBytes), plan.missingCount)
+                            else MobileStrings.detailTransferPathsSummary(plan.moves.size, McFormat.bytes(plan.totalBytes)),
                             fontSize = 13.sp,
                             color = TextMuted,
                         )
@@ -895,7 +904,7 @@ fun TransferItemSheet(
                     if (plan.crossDevice) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "目标库与当前位置不在同一块盘：文件需要完整复制（${McFormat.bytes(plan.totalBytes)}），耗时取决于体积与盘速；复制会产生新文件，与下载器做种目录的硬链接关系将断开，两边各占一份空间。",
+                            MobileStrings.detailTransferCrossDeviceHint(McFormat.bytes(plan.totalBytes)),
                             fontSize = 12.sp,
                             color = TextMuted,
                             lineHeight = 18.sp,
@@ -903,7 +912,7 @@ fun TransferItemSheet(
                     }
                     plan.skips.forEach { skip ->
                         Spacer(Modifier.height(4.dp))
-                        Text("${skip.filePath}：${skip.reason}", fontSize = 11.sp, color = TextFaint, fontFamily = FontFamily.Monospace)
+                        Text(MobileStrings.detailTransferSkipLine(skip.filePath, skip.reason), fontSize = 11.sp, color = TextFaint, fontFamily = FontFamily.Monospace)
                     }
                     plan.blocked.forEach {
                         Spacer(Modifier.height(6.dp))
@@ -916,7 +925,7 @@ fun TransferItemSheet(
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TextButton(onClick = { preview = null; targetId = null; error = null }, enabled = !starting) {
-                            Text("取消", color = TextMuted, fontSize = 14.sp)
+                            Text(MobileStrings.detailCancel(), color = TextMuted, fontSize = 14.sp)
                         }
                         Spacer(Modifier.weight(1f))
                         Button(
@@ -933,7 +942,7 @@ fun TransferItemSheet(
                                             }
                                         }
                                         .onFailure {
-                                            error = it.message ?: "转移失败，请稍后重试"
+                                            error = it.message ?: MobileStrings.detailTransferFailed()
                                             starting = false
                                         }
                                     starting = false
@@ -947,7 +956,7 @@ fun TransferItemSheet(
                                 CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(8.dp))
                             }
-                            Text("确认转移", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(MobileStrings.detailTransferConfirm(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -979,22 +988,22 @@ fun ReidentifySheet(
     /** 已拍板的组：group.key → 结果文案（拍板后不再给按钮） */
     var settled by remember { mutableStateOf(mapOf<String, String>()) }
     val sourceLabels = mapOf(
-        "path_tag" to "目录名的 tmdbid 标记",
+        "path_tag" to MobileStrings.detailReidentifySourcePathTag(),
         "nfo" to "NFO",
-        "resolved" to "名称解析 + TMDB 收敛",
+        "resolved" to MobileStrings.detailReidentifySourceResolved(),
     )
     val codeLabels = mapOf(
-        "tmdb_unreachable" to "TMDB 不可达",
-        "kind_mismatch" to "类型与本库不符",
-        "ambiguous" to "候选之间分不出",
-        "no_match" to "TMDB 里没找到匹配",
-        "unparsable" to "从文件名认不出片名",
+        "tmdb_unreachable" to MobileStrings.detailReidentifyCodeUnreachable(),
+        "kind_mismatch" to MobileStrings.detailReidentifyCodeKindMismatch(),
+        "ambiguous" to MobileStrings.detailReidentifyCodeAmbiguous(),
+        "no_match" to MobileStrings.detailReidentifyCodeNoMatch(),
+        "unparsable" to MobileStrings.detailReidentifyCodeUnparsable(),
     )
 
     LaunchedEffect(Unit) {
         loadPreview()
             .onSuccess { preview = it }
-            .onFailure { error = it.message ?: "重新识别失败，请稍后重试" }
+            .onFailure { error = it.message ?: MobileStrings.detailReidentifyPreviewFailed() }
     }
 
     fun act(group: ReidentifyGroupView, message: String, work: suspend () -> Result<Unit>) {
@@ -1004,12 +1013,12 @@ fun ReidentifySheet(
                     settled = settled + (group.key to message)
                     feedback.success(message)
                 }
-                .onFailure { feedback.error(it.message ?: "操作失败，请稍后重试") }
+                .onFailure { feedback.error(it.message ?: MobileStrings.detailActionFailed()) }
         }
     }
 
     SheetScaffold(busy = false, onDismiss = onDismiss) {
-        SheetTitle("修正识别结果")
+        SheetTitle(MobileStrings.detailReidentifyTitle())
         val p = preview
         when {
             error != null -> {
@@ -1019,32 +1028,30 @@ fun ReidentifySheet(
                     onClick = { error = null; scope.launch { loadPreview().onSuccess { preview = it }.onFailure { error = it.message } } },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f), contentColor = TextPrimary),
                     shape = RoundedCornerShape(999.dp),
-                ) { Text("重试", fontSize = 14.sp) }
+                ) { Text(MobileStrings.detailRetry(), fontSize = 14.sp) }
             }
 
             p == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = TextFaint, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("正在重新识别…", fontSize = 14.sp, color = TextMuted)
+                Text(MobileStrings.detailReidentifyRunning(), fontSize = 14.sp, color = TextMuted)
             }
 
             else -> {
                 Text(
-                    "已重走识别链。下面是机器给出的结论——" +
-                        (if (p.movie) "电影" else "剧集") +
-                        "库按「名称解析 + TMDB 收敛」判定，改挂会记为人工身份、扫描不会再翻案，条目 NFO 里矛盾的 tmdbid 也会被一并改正；但目录名上的标记需要你自己改，否则下次整理/重扫的命名仍会带着旧 id。关掉这个窗口则不会有任何改动。",
+                    if (p.movie) MobileStrings.detailReidentifyIntroMovie() else MobileStrings.detailReidentifyIntroTv(),
                     fontSize = 12.sp,
                     color = TextMuted.copy(alpha = 0.8f),
                     lineHeight = 18.sp,
                 )
                 if (p.pinnedIdentity) {
                     Spacer(Modifier.height(8.dp))
-                    Text("改挂会记为人工身份，之后识别器升级不再自动翻案", fontSize = 12.sp, color = Info)
+                    Text(MobileStrings.detailReidentifyManualHint(), fontSize = 12.sp, color = Info)
                 }
                 if (p.unreachable) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "有文件因为 TMDB 不可达没能得出结论——那是网络问题不是识别问题。建议先修好网络再来，此刻的结论不足以据此拍板。",
+                        MobileStrings.detailReidentifyNetworkProblem(),
                         fontSize = 12.sp,
                         color = Danger,
                         lineHeight = 18.sp,
@@ -1053,7 +1060,7 @@ fun ReidentifySheet(
                 if (p.skippedMissing > 0) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "另有 ${p.skippedMissing} 个文件已从磁盘消失（缺失清单里那些），没有实体可供识别，保持原身份不参与。",
+                        MobileStrings.detailReidentifyMissingSkipped(p.skippedMissing),
                         fontSize = 12.sp,
                         color = TextFaint,
                         lineHeight = 18.sp,
@@ -1077,7 +1084,7 @@ fun ReidentifySheet(
                         modifier = Modifier.width(44.dp).height(64.dp).clip(RoundedCornerShape(8.dp)),
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("当前身份", fontSize = 12.sp, color = TextFaint)
+                        Text(MobileStrings.detailReidentifyCurrent(), fontSize = 12.sp, color = TextFaint)
                         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(p.current.title, fontSize = 14.sp, color = TextPrimary.copy(alpha = 0.95f), maxLines = 1, modifier = Modifier.weight(1f, fill = false))
                             p.current.year?.let { Text(it.toString(), fontSize = 14.sp, color = TextMuted) }
@@ -1103,10 +1110,10 @@ fun ReidentifySheet(
                             settledMessage = settled[group.key],
                             searchSeed = p.searchSeed,
                             onAssign = { ref, label ->
-                                act(group, "${group.fileCount} 个文件已改挂为《$label》") { assign(group.fileIds, ref) }
+                                act(group, MobileStrings.detailReidentifyAssigned(group.fileCount, label)) { assign(group.fileIds, ref) }
                             },
                             onExtras = {
-                                act(group, "${group.fileCount} 个文件已标为非独立作品") { markExtras(group.fileIds) }
+                                act(group, MobileStrings.detailReidentifyExtrasMarked(group.fileCount)) { markExtras(group.fileIds) }
                             },
                             onSearch = searchTitles,
                         )
@@ -1116,7 +1123,7 @@ fun ReidentifySheet(
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onDismiss) { Text("关闭", color = TextPrimary, fontSize = 14.sp) }
+            TextButton(onClick = onDismiss) { Text(MobileStrings.detailClose(), color = TextPrimary, fontSize = 14.sp) }
         }
         Spacer(Modifier.height(6.dp))
     }
@@ -1150,7 +1157,7 @@ private fun ReidentifyGroupCard(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("${group.fileCount} 个文件", fontSize = 12.sp, color = TextFaint)
+        Text(MobileStrings.detailReidentifyFileCount(group.fileCount), fontSize = 12.sp, color = TextFaint)
         group.sampleNames.take(3).forEach {
             Text(it, fontSize = 11.sp, color = TextFaint, fontFamily = FontFamily.Monospace, maxLines = 1)
         }
@@ -1169,14 +1176,14 @@ private fun ReidentifyGroupCard(
                             Text(outcome.title, fontSize = 14.sp, color = TextPrimary, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
                             outcome.year?.let { Text(it.toString(), fontSize = 13.sp, color = TextMuted) }
                         }
-                        outcome.source?.let { Text("依据：${sourceLabels[it] ?: it}", fontSize = 11.sp, color = TextFaint) }
+                        outcome.source?.let { Text(MobileStrings.detailReidentifyBasis(sourceLabels[it] ?: it), fontSize = 11.sp, color = TextFaint) }
                     }
                 }
                 if (outcome.sameAsCurrent) {
-                    Text("重新识别的结论：与当前一致", fontSize = 12.sp, color = TextMuted)
+                    Text(MobileStrings.detailReidentifySameResult(), fontSize = 12.sp, color = TextMuted)
                 }
                 outcome.candidates.takeIf { it.isNotEmpty() }?.let { list ->
-                    Text("「都不对？」候选", fontSize = 11.sp, color = TextFaint)
+                    Text(MobileStrings.detailReidentifyOtherCandidates(), fontSize = 11.sp, color = TextFaint)
                     list.take(4).forEach { c ->
                         Text("· ${c.title}${c.year?.let { " ($it)" } ?: ""}", fontSize = 12.sp, color = TextMuted, maxLines = 1)
                     }
@@ -1184,20 +1191,20 @@ private fun ReidentifyGroupCard(
             }
 
             else -> {
-                val code = outcome.code?.let { "（${codeLabels[it] ?: it}）" } ?: ""
-                Text("没能认出来$code${outcome.reason ?: ""}", fontSize = 13.sp, color = TextMuted)
+                val code = outcome.code?.let { MobileStrings.detailReidentifyCodeSuffix(codeLabels[it] ?: it) } ?: ""
+                Text(MobileStrings.detailReidentifyUnidentified(code, outcome.reason ?: ""), fontSize = 13.sp, color = TextMuted)
             }
         }
         if (settledMessage == null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (outcome.tmdbId != null && !outcome.sameAsCurrent) {
                     TextButton(onClick = { onAssign("tmdb:${if (movie) "movie" else "tv"}:${outcome.tmdbId}", outcome.title ?: "") }) {
-                        Text("改挂到这里", fontSize = 13.sp, color = Info)
+                        Text(MobileStrings.detailReidentifyApply(), fontSize = 13.sp, color = Info)
                     }
                 }
-                TextButton(onClick = onExtras) { Text("标为非独立作品", fontSize = 13.sp, color = TextMuted) }
+                TextButton(onClick = onExtras) { Text(MobileStrings.detailReidentifyMarkExtras(), fontSize = 13.sp, color = TextMuted) }
                 TextButton(onClick = { searching = !searching; results = null }) {
-                    Text("都不对，自己搜…", fontSize = 13.sp, color = TextMuted)
+                    Text(MobileStrings.detailReidentifySearchOwn(), fontSize = 13.sp, color = TextMuted)
                 }
             }
         }
@@ -1206,7 +1213,7 @@ private fun ReidentifyGroupCard(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("片名", fontSize = 14.sp, color = TextFaint) },
+                    placeholder = { Text(MobileStrings.detailReidentifyTitlePlaceholder(), fontSize = 14.sp, color = TextFaint) },
                     singleLine = true,
                     colors = sheetFieldColors(),
                     modifier = Modifier.weight(1f),
@@ -1217,7 +1224,7 @@ private fun ReidentifyGroupCard(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f), contentColor = TextPrimary),
                     shape = RoundedCornerShape(999.dp),
-                ) { Text("搜索", fontSize = 13.sp) }
+                ) { Text(MobileStrings.detailSearch(), fontSize = 13.sp) }
             }
             results?.forEach { t ->
                 Row(
@@ -1266,19 +1273,19 @@ fun DeleteItemSheet(
     SheetScaffold(busy = busy || result != null, onDismiss = onDismiss) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Rounded.Delete, contentDescription = null, tint = Danger, modifier = Modifier.size(18.dp))
-            Text("删除「${detail.title}」", style = McType.bodySemibold, color = TextPrimary)
+            Text(MobileStrings.detailDeleteItemHeading(detail.title), style = McType.bodySemibold, color = TextPrimary)
         }
         Spacer(Modifier.height(12.dp))
         val done = result
         if (done != null) {
             Text(
-                if (done.errors.isEmpty()) "已从磁盘彻底删除" else "部分删除完成",
+                if (done.errors.isEmpty()) MobileStrings.detailDeleteItemDeletedPermanently() else MobileStrings.detailDeleteItemPartial(),
                 style = McType.bodySemibold,
                 color = if (done.errors.isEmpty()) TextPrimary else Danger,
             )
             Spacer(Modifier.height(12.dp))
             if (done.removedPaths.isEmpty()) {
-                Text("没有删除任何磁盘路径", fontSize = 13.sp, color = TextMuted)
+                Text(MobileStrings.detailDeleteNoPathsDeleted(), fontSize = 13.sp, color = TextMuted)
             } else {
                 PathBox(done.removedPaths)
             }
@@ -1287,33 +1294,32 @@ fun DeleteItemSheet(
                 Text(it, fontSize = 13.sp, color = Danger)
             }
             Spacer(Modifier.height(10.dp))
-            Text("已清理 ${done.rowsDeleted} 条台账，释放 ${McFormat.bytes(done.freedBytes)}。", fontSize = 13.sp, color = TextMuted)
+            Text(MobileStrings.detailDeleteResultSummary(done.rowsDeleted, McFormat.bytes(done.freedBytes)), fontSize = 13.sp, color = TextMuted)
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Button(
                     onClick = onDeleted,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.14f), contentColor = TextPrimary),
                     shape = RoundedCornerShape(999.dp),
-                ) { Text("回到库存页", fontSize = 14.sp) }
+                ) { Text(MobileStrings.detailDeleteItemBackToInventory(), fontSize = 14.sp) }
             }
         } else {
             Text(
-                "这不是「从列表移除」——将把下列目录从磁盘彻底删除，包括视频文件、NFO、海报、字幕等全部刮削产物，" +
-                    "共 ${detail.fileCount} 个媒体文件、${McFormat.bytes(detail.totalSizeBytes)}。此操作不可恢复。",
+                MobileStrings.detailDeleteItemWarning(detail.fileCount, McFormat.bytes(detail.totalSizeBytes)),
                 fontSize = 14.sp,
                 color = Color.White.copy(alpha = 0.8f),
                 lineHeight = 20.sp,
             )
             Spacer(Modifier.height(14.dp))
             if (paths.isEmpty()) {
-                Text("没有可列的磁盘路径", fontSize = 13.sp, color = TextMuted)
+                Text(MobileStrings.detailDeleteItemNoPathsToList(), fontSize = 13.sp, color = TextMuted)
             } else {
                 PathBox(paths)
             }
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = confirmed, onCheckedChange = { confirmed = it })
-                Text("我已明白：以上目录及其中全部文件将被永久删除，无法恢复。", fontSize = 13.sp, color = TextMuted, lineHeight = 18.sp)
+                Text(MobileStrings.detailDeleteItemAcknowledge(), fontSize = 13.sp, color = TextMuted, lineHeight = 18.sp)
             }
             error?.let {
                 Spacer(Modifier.height(10.dp))
@@ -1322,7 +1328,7 @@ fun DeleteItemSheet(
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 SheetDangerButton(
-                    text = if (busy) "正在删除…" else "彻底删除",
+                    text = if (busy) MobileStrings.detailDeleteDeleting() else MobileStrings.detailDeleteItemDeletePermanently(),
                     enabled = confirmed,
                     busy = busy,
                 ) {
@@ -1331,7 +1337,7 @@ fun DeleteItemSheet(
                         error = null
                         run()
                             .onSuccess { result = it }
-                            .onFailure { error = it.message ?: "删除失败，请稍后重试" }
+                            .onFailure { error = it.message ?: MobileStrings.detailDeleteFailedRetry() }
                         busy = false
                     }
                 }
@@ -1351,20 +1357,20 @@ fun RefreshMetadataDialog(
     onConfirm: () -> Unit,
 ) {
     val readsNfo = detail.kind == "video"
-    val title = if (readsNfo) "重新读取《${detail.title}》的 NFO 与封面？" else "刷新《${detail.title}》的元数据？"
-    val header = if (readsNfo) "本次会：" else "本次刷新会："
+    val title = if (readsNfo) MobileStrings.detailRefreshDialogTitleNfo(detail.title) else MobileStrings.detailRefreshDialogTitleScraped(detail.title)
+    val header = if (readsNfo) MobileStrings.detailRefreshDialogHeaderNfo() else MobileStrings.detailRefreshDialogHeaderScraped()
     val bullets = if (readsNfo) {
         listOf(
-            "重新读取视频旁同名的 NFO 文件，标题、简介、系列等以 NFO 为准",
-            "重新生成封面",
-            "不联网，不会改动你的文件",
+            MobileStrings.detailRefreshDialogNfoBullet1(),
+            MobileStrings.detailRefreshDialogNfoBullet2(),
+            MobileStrings.detailRefreshDialogNfoBullet3(),
         )
     } else {
         listOf(
-            "重新获取这部作品的简介、评分和演职员",
-            "重新下载海报和背景图（你手动锁定的不动）",
-            "同步更新影片文件夹里的海报和 NFO 信息文件",
-            "不会改动你的视频文件",
+            MobileStrings.detailRefreshDialogScrapedBullet1(),
+            MobileStrings.detailRefreshDialogScrapedBullet2(),
+            MobileStrings.detailRefreshDialogScrapedBullet3(),
+            MobileStrings.detailRefreshDialogScrapedBullet4(),
         )
     }
     AlertDialog(
@@ -1377,8 +1383,8 @@ fun RefreshMetadataDialog(
                 bullets.forEach { Text("· $it", style = McType.sub, color = TextMuted) }
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text(if (readsNfo) "读取" else "刷新", color = Accent) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(if (readsNfo) MobileStrings.detailRefreshDialogConfirmNfo() else MobileStrings.detailRefresh(), color = Accent) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(MobileStrings.detailCancel(), color = TextMuted) } },
     )
 }
 
@@ -1392,16 +1398,16 @@ fun ClearHistoryDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF171A23),
-        title = { Text("清除《$title》的观看记录？", style = McType.bodySemibold, color = TextPrimary) },
+        title = { Text(MobileStrings.detailClearHistoryTitle(title), style = McType.bodySemibold, color = TextPrimary) },
         text = {
             Text(
-                "续播进度、已看标记和播放次数都会清除，无法恢复。只影响你自己的记录。",
+                MobileStrings.detailClearHistoryBody(),
                 style = McType.sub,
                 color = TextMuted,
             )
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("清除", color = Danger) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(MobileStrings.detailClearHistoryConfirm(), color = Danger) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(MobileStrings.detailCancel(), color = TextMuted) } },
     )
 }
 

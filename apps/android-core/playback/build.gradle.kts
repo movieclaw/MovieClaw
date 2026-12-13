@@ -18,6 +18,7 @@ android {
 }
 
 dependencies {
+    api(project(":core:i18n"))
     api(project(":core:network"))
     api(shared.media3.exoplayer)
     implementation(shared.media3.exoplayer.hls)

@@ -77,6 +77,10 @@ def _terminal_locale() -> str | None:
             return "zh-Hans"
         if value.startswith("en"):
             return "en"
+        if value.startswith("de"):
+            return "de"
+        if value.startswith("es"):
+            return "es"
     return None
 
 

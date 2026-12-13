@@ -45,6 +45,7 @@ def catalog(tmp_path):
             "zh-Hant": translation(source),
             "en": translation("%1$lld hr %2$lld min"),
             "de": translation("%1$lld Std. %2$lld Min."),
+            "es": translation("%1$lld h %2$lld min"),
         },
     }
     base = tmp_path / "apps/apple"
@@ -78,15 +79,12 @@ def test_catalog_maps_positional_printf_to_web_parameters(catalog):
     assert validate(root) == []
 
 
-def test_missing_german_apple_translation_warns_without_failing(catalog):
+def test_missing_german_or_spanish_apple_translation_fails(catalog):
     root, path, value, entry = catalog
     del entry["localizations"]["de"]
     path.write_text(json.dumps(value))
-    warnings = []
-    assert validate(root, warnings) == []
-    assert warnings == [
-        "Missing German Apple translation: Shared/Localizable.xcstrings:units.duration.hoursMinutes"
-    ]
+    errors = validate(root)
+    assert any("Apple required localizations differ" in error for error in errors)
 
 
 @pytest.mark.parametrize(

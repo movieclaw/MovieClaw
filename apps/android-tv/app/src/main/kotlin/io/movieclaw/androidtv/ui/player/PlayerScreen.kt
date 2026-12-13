@@ -55,6 +55,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.ContentFrame
 import io.movieclaw.androidtv.LocalGraph
 import io.movieclaw.androidtv.LocalSession
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.playback.MemberBackend
 import io.movieclaw.core.playback.PlaybackController
 import io.movieclaw.core.playback.PlaybackTarget
@@ -650,8 +651,8 @@ private fun PlayerContent(controller: PlaybackController, state: PlayerState, ht
         Box(Modifier.onFocusChanged { if (it.hasFocus) focus = Focus.Dialog else if (focus == Focus.Dialog) focus = Focus.None }) {
             val decision = state.pendingDecision
             when (dialogKind) {
-                1 -> PlayerDialog(state.infoError ?: "", null, "返回" to exit, null, dialogFocus)
-                2 -> PlayerDialog(state.errorMessage ?: "", state.errorSuggestion, "重试" to controller::retry, "返回" to exit, dialogFocus)
+                1 -> PlayerDialog(state.infoError ?: "", null, TvStrings.commonBack() to exit, null, dialogFocus)
+                2 -> PlayerDialog(state.errorMessage ?: "", state.errorSuggestion, TvStrings.commonRetry() to controller::retry, TvStrings.commonBack() to exit, dialogFocus)
                 3 -> if (decision != null) ConsentDialog(decision, controller::grantConsent, exit, dialogFocus)
             }
         }

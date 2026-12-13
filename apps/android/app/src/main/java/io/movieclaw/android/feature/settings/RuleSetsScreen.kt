@@ -79,6 +79,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
 
 /*
  * 设置 → 订阅规则（规则组；原生页，参照移动网页端 `rule-sets-panel.tsx`）：
@@ -116,13 +117,13 @@ class RuleSetsViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             val api = api() ?: run {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setbCommonNotConnected())
                 return@launch
             }
             _ui.value = _ui.value.copy(loading = true, error = null)
             runCatching { api.ruleSets().dataOrThrow() }
                 .onSuccess { _ui.value = _ui.value.copy(loading = false, list = it) }
-                .onFailure { _ui.value = _ui.value.copy(loading = false, error = it.message ?: "加载失败，请稍后重试") }
+                .onFailure { _ui.value = _ui.value.copy(loading = false, error = it.message ?: MobileStrings.setbRulesLoadFailed()) }
         }
     }
 
@@ -151,66 +152,93 @@ class RuleSetsViewModel @Inject constructor(
 
     fun saveSmart(kind: String, prefs: SmartPreferences, onDone: (String?) -> Unit) {
         viewModelScope.launch {
-            val api = api() ?: return@launch onDone("还没有连上服务器")
+            val api = api() ?: return@launch onDone(MobileStrings.setbCommonNotConnected())
             val revision = _ui.value.smart[kind]?.revision ?: 0
             runCatching { api.saveSmartProfile(kind, SmartProfilePayload(revision, prefs)).dataOrThrow() }
                 .onSuccess { view ->
                     _ui.value = _ui.value.copy(smart = _ui.value.smart + (kind to view))
                     onDone(null)
                 }
-                .onFailure { onDone(it.message ?: "保存失败，请稍后重试") }
+                .onFailure { onDone(it.message ?: MobileStrings.setbRulesSaveFailed()) }
         }
     }
 
     fun save(editingId: Long?, payload: RuleSetPayload, onDone: (String?) -> Unit) {
         viewModelScope.launch {
-            val api = api() ?: return@launch onDone("还没有连上服务器")
+            val api = api() ?: return@launch onDone(MobileStrings.setbCommonNotConnected())
             runCatching {
                 if (editingId == null) api.createRuleSet(payload).dataOrThrow()
                 else api.updateRuleSet(editingId, payload).dataOrThrow()
             }.onSuccess { onDone(null); load() }
-                .onFailure { onDone(it.message ?: "保存失败，请稍后重试") }
+                .onFailure { onDone(it.message ?: MobileStrings.setbRulesSaveFailed()) }
         }
     }
 
     fun setDefault(item: RuleSetView, onDone: (String?) -> Unit) {
         viewModelScope.launch {
-            val api = api() ?: return@launch onDone("还没有连上服务器")
+            val api = api() ?: return@launch onDone(MobileStrings.setbCommonNotConnected())
             runCatching { api.setDefaultRuleSet(item.id).dataOrThrow() }
                 .onSuccess {
                     onDone(null)
                     load()
                 }
-                .onFailure { onDone(it.message ?: "设置失败，请稍后重试") }
+                .onFailure { onDone(it.message ?: MobileStrings.setbRulesDefaultFailed()) }
         }
     }
 
     fun delete(item: RuleSetView, onDone: (String?) -> Unit) {
         viewModelScope.launch {
-            val api = api() ?: return@launch onDone("还没有连上服务器")
+            val api = api() ?: return@launch onDone(MobileStrings.setbCommonNotConnected())
             runCatching { api.deleteRuleSet(item.id).dataOrThrow() }
                 .onSuccess { _ui.value = _ui.value.copy(list = _ui.value.list.filterNot { it.id == item.id }); onDone(null) }
-                .onFailure { onDone(it.message ?: "删除失败，请稍后重试") }
+                .onFailure { onDone(it.message ?: MobileStrings.setbRulesDeleteFailed()) }
         }
     }
 }
 
 private val RESOLUTIONS = listOf("2160p", "1080p", "720p")
-private val SOURCES = listOf("remux" to "Remux", "blu-ray" to "蓝光", "web-dl" to "WEB-DL", "rip" to "Rip 类", "tv" to "电视录制类")
+private val SOURCES: List<Pair<String, String>>
+    get() = listOf(
+        "remux" to "Remux",
+        "blu-ray" to MobileStrings.setbRulesSourceBluray(),
+        "web-dl" to "WEB-DL",
+        "rip" to MobileStrings.setbRulesSourceRip(),
+        "tv" to MobileStrings.setbRulesSourceTv(),
+    )
 private val CODECS = listOf("H.265" to listOf("x265", "H.265", "HEVC"), "H.264" to listOf("x264", "H.264", "AVC"), "AV1" to listOf("AV1"))
 private val HDRS = listOf("DV", "HDR10+", "HDR10", "HLG", "SDR")
 // 只能「排除」的 HDR 项：「DV P5」= 只标 DV、没有 HDR10 兼容层的杜比视界（Profile 5），转码会偏色。
 // 后端按命名约定与站点标记判定，「只要 P5」没有意义，所以不进三态循环。
 private val HDR_BLOCK_ONLY = listOf("DV P5")
-private val PLATFORMS = listOf(
-    "netflix" to "Netflix", "disney_plus" to "Disney+", "amazon" to "Prime Video", "hbo_max" to "HBO Max",
-    "apple_tv_plus" to "Apple TV+", "hulu" to "Hulu", "paramount_plus" to "Paramount+", "peacock" to "Peacock",
-    "iqiyi" to "爱奇艺", "wetv" to "腾讯视频", "youku" to "优酷", "mangotv" to "芒果 TV",
-    "bilibili" to "哔哩哔哩", "viu" to "Viu", "crunchyroll" to "Crunchyroll", "hotstar" to "Hotstar",
-)
-private val SUB_LANGS = listOf("zh" to "中文（不限简繁）", "zh-Hans" to "简体中文", "zh-Hant" to "繁体中文", "en" to "英文")
-private val AUDIO_LANGS = listOf("cmn" to "国语", "yue" to "粤语", "ja" to "日语", "en" to "英语")
-private val UPGRADE_TARGETS = listOf("" to "不洗版", "web-dl" to "洗到 WEB-DL", "blu-ray" to "洗到蓝光", "remux" to "洗到 Remux")
+private val PLATFORMS: List<Pair<String, String>>
+    get() = listOf(
+        "netflix" to "Netflix", "disney_plus" to "Disney+", "amazon" to "Prime Video", "hbo_max" to "HBO Max",
+        "apple_tv_plus" to "Apple TV+", "hulu" to "Hulu", "paramount_plus" to "Paramount+", "peacock" to "Peacock",
+        "iqiyi" to MobileStrings.setbRulesPlatformIqiyi(), "wetv" to MobileStrings.setbRulesPlatformWetv(),
+        "youku" to MobileStrings.setbRulesPlatformYouku(), "mangotv" to MobileStrings.setbRulesPlatformMangotv(),
+        "bilibili" to MobileStrings.setbRulesPlatformBilibili(), "viu" to "Viu", "crunchyroll" to "Crunchyroll", "hotstar" to "Hotstar",
+    )
+private val SUB_LANGS: List<Pair<String, String>>
+    get() = listOf(
+        "zh" to MobileStrings.setbRulesSubChineseAny(),
+        "zh-Hans" to MobileStrings.setbRulesSubChineseSimplified(),
+        "zh-Hant" to MobileStrings.setbRulesSubChineseTraditional(),
+        "en" to MobileStrings.setbRulesSubEnglish(),
+    )
+private val AUDIO_LANGS: List<Pair<String, String>>
+    get() = listOf(
+        "cmn" to MobileStrings.setbRulesAudioMandarin(),
+        "yue" to MobileStrings.setbRulesAudioCantonese(),
+        "ja" to MobileStrings.setbRulesAudioJapanese(),
+        "en" to MobileStrings.setbRulesAudioEnglish(),
+    )
+private val UPGRADE_TARGETS: List<Pair<String, String>>
+    get() = listOf(
+        "" to MobileStrings.setbRulesUpgradeOff(),
+        "web-dl" to MobileStrings.setbRulesUpgradeWeb(),
+        "blu-ray" to MobileStrings.setbRulesUpgradeBluray(),
+        "remux" to MobileStrings.setbRulesUpgradeRemux(),
+    )
 
 private fun JsonObject.strList(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
@@ -369,7 +397,7 @@ fun RuleSetsScreen(onBack: () -> Unit, vm: RuleSetsViewModel = hiltViewModel()) 
     var editingSmart by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().background(io.movieclaw.android.core.designsystem.Bg)) {
-        SettingsTopBar(title = "订阅规则", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setbRulesTitle(), onBack = onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -380,7 +408,7 @@ fun RuleSetsScreen(onBack: () -> Unit, vm: RuleSetsViewModel = hiltViewModel()) 
 
             if (tab == "smart") {
                 Text(
-                    "按品质目标和等待耐心自动选择版本，电影和剧集分别设置。后续订阅复用对应设置；已有订阅保持创建时的设置。",
+                    MobileStrings.setbRulesSmartIntro(),
                     style = McType.caption, color = TextMuted, lineHeight = 19.sp,
                 )
                 SmartProfileCard(
@@ -396,21 +424,21 @@ fun RuleSetsScreen(onBack: () -> Unit, vm: RuleSetsViewModel = hiltViewModel()) 
                     onEdit = { editingSmart = "tv" },
                 )
                 Text(
-                    "优先比较分辨率，再比较片源；后续洗版不会降低任一项品质。等待上限指选择下载版本的时间，不是可观看时间。",
+                    MobileStrings.setbRulesSmartFootnote(),
                     style = McType.caption, color = TextFaint, lineHeight = 18.sp,
                 )
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("规则组", style = McType.title3, color = TextPrimary)
+                        Text(MobileStrings.setbRulesGroupTitle(), style = McType.title3, color = TextPrimary)
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            "规则组定义「什么样的资源可接受」——硬性条件（分辨率、编码、体积、免费等）与偏好顺序。",
+                            MobileStrings.setbRulesGroupDescription(),
                             style = McType.footnote, color = TextMuted, lineHeight = 19.sp,
                         )
                     }
                     Text(
-                        "+ 新建规则组", style = McType.caption, color = Accent,
+                        MobileStrings.setbRulesAddGroup(), style = McType.caption, color = Accent,
                         modifier = Modifier.clip(RoundedCornerShape(999.dp))
                             .background(Color.White.copy(alpha = 0.06f))
                             .clickable { creating = true }
@@ -421,9 +449,9 @@ fun RuleSetsScreen(onBack: () -> Unit, vm: RuleSetsViewModel = hiltViewModel()) 
                 if (ui.list.isEmpty() && !ui.loading) {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
-                            Text("还没有规则组", style = McType.subheadlineSemibold, color = TextPrimary)
+                            Text(MobileStrings.setbRulesEmptyTitle(), style = McType.subheadlineSemibold, color = TextPrimary)
                             Spacer(Modifier.height(4.dp))
-                            Text("点「新建规则组」创建。", style = McType.footnote, color = TextMuted)
+                            Text(MobileStrings.setbRulesEmptyHint(), style = McType.footnote, color = TextMuted)
                         }
                     }
                 } else {
@@ -437,7 +465,7 @@ fun RuleSetsScreen(onBack: () -> Unit, vm: RuleSetsViewModel = hiltViewModel()) 
                                     onCopy = { copySource = item },
                                     onDefault = {
                                         vm.setDefault(item) { err ->
-                                            if (err != null) feedback.error(err) else feedback.success("「${item.name}」已设为默认规则组")
+                                            if (err != null) feedback.error(err) else feedback.success(MobileStrings.setbRulesDefaultSaved(item.name))
                                         }
                                     },
                                     onDelete = { deleting = item },
@@ -448,7 +476,7 @@ fun RuleSetsScreen(onBack: () -> Unit, vm: RuleSetsViewModel = hiltViewModel()) 
                     }
                 }
                 Text(
-                    "给规则组设置「适用范围」（电影/剧集、区域、类型）后，订阅时会自动选中匹配的组：多个组都匹配时条件更多的优先，都不匹配时用标「默认」的组。修改只影响之后的资源评估，已下载的内容不受影响。",
+                    MobileStrings.setbRulesFootnote(),
                     style = McType.caption, color = TextFaint, lineHeight = 18.sp,
                 )
             }
@@ -477,19 +505,19 @@ fun RuleSetsScreen(onBack: () -> Unit, vm: RuleSetsViewModel = hiltViewModel()) 
         AlertDialog(
             onDismissRequest = { deleting = null },
             containerColor = Color(0xFF171A23),
-            title = { Text("删除规则组「${item.name}」？", style = McType.bodySemibold, color = TextPrimary) },
+            title = { Text(MobileStrings.setbRulesDeleteTitle(item.name), style = McType.bodySemibold, color = TextPrimary) },
             text = {
-                if (item.referenceCount > 0) Text("${item.referenceCount} 个订阅在使用它，先换绑后再删。", style = McType.sub, color = TextMuted)
+                if (item.referenceCount > 0) Text(MobileStrings.setbRulesDeleteInUseHint(item.referenceCount), style = McType.sub, color = TextMuted)
             },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     vm.delete(item) { err ->
-                        if (err != null) feedback.error(err) else feedback.success("已删除")
+                        if (err != null) feedback.error(err) else feedback.success(MobileStrings.setbCommonDeleted())
                     }
-                }) { Text("删除", color = Danger) }
+                }) { Text(MobileStrings.setbCommonDelete(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消", color = TextMuted) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(MobileStrings.setbCommonCancel(), color = TextMuted) } },
         )
     }
 }
@@ -508,7 +536,7 @@ private fun RuleSetRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(item.name, style = McType.subheadlineSemibold, color = TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
             if (item.isDefault) {
-                Text("默认", style = McType.caption, color = TextFaint,
+                Text(MobileStrings.setbRulesDefaultBadge(), style = McType.caption, color = TextFaint,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.08f))
                         .padding(horizontal = 6.dp, vertical = 1.dp))
                 Spacer(Modifier.width(6.dp))
@@ -518,10 +546,10 @@ private fun RuleSetRow(
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { menu = true }
                         .padding(horizontal = 10.dp, vertical = 4.dp))
                 androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    RuleMenuItem("编辑") { menu = false; onEdit() }
-                    RuleMenuItem("复制为新组") { menu = false; onCopy() }
-                    RuleMenuItem(if (item.isDefault) "已是默认组" else "设为默认组", enabled = !item.isDefault) { menu = false; onDefault() }
-                    RuleMenuItem("删除", enabled = !item.isDefault && item.referenceCount == 0, danger = true) { menu = false; onDelete() }
+                    RuleMenuItem(MobileStrings.setbCommonEdit()) { menu = false; onEdit() }
+                    RuleMenuItem(MobileStrings.setbRulesCopyAsNew()) { menu = false; onCopy() }
+                    RuleMenuItem(if (item.isDefault) MobileStrings.setbRulesAlreadyDefault() else MobileStrings.setbRulesMakeDefault(), enabled = !item.isDefault) { menu = false; onDefault() }
+                    RuleMenuItem(MobileStrings.setbCommonDelete(), enabled = !item.isDefault && item.referenceCount == 0, danger = true) { menu = false; onDelete() }
                 }
             }
         }
@@ -535,7 +563,7 @@ private fun RuleSetRow(
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
             if (chips.isEmpty()) {
-                Text("全不限：任何识别为本条目的资源都可接受", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setbRulesUnrestricted(), style = McType.caption, color = TextFaint)
             } else {
                 chips.forEach {
                     Text(it, style = McType.caption, color = TextMuted,
@@ -546,7 +574,7 @@ private fun RuleSetRow(
         }
         if (item.referenceCount > 0) {
             Spacer(Modifier.height(4.dp))
-            Text("${item.referenceCount} 个订阅使用中", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbRulesInUseCount(item.referenceCount), style = McType.caption, color = TextFaint)
         }
     }
 }
@@ -554,7 +582,7 @@ private fun RuleSetRow(
 @Composable
 private fun PageTabs(selected: String, onSelect: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-        listOf("smart" to "智能选择", "rules" to "自定义规则").forEach { (key, label) ->
+        listOf("smart" to MobileStrings.setbRulesSmartTab(), "rules" to MobileStrings.setbRulesCustomTab()).forEach { (key, label) ->
             val active = selected == key
             Column(
                 Modifier.weight(1f).clickable { onSelect(key) }.padding(top = 6.dp),
@@ -576,14 +604,14 @@ private fun matchValues(item: RuleSetView, field: String): List<String> =
 
 /** 适用范围一句话摘要（「适用范围 · 剧集 · 日韩 · 动画」；未声明返回说明文案） */
 private fun ruleScopeSummary(item: RuleSetView, routing: RoutingOptionsView?): String {
-    if (item.matchRules.isEmpty()) return "未设适用范围，仅手动选用"
+    if (item.matchRules.isEmpty()) return MobileStrings.setbRulesManualScope()
     val kind = matchValues(item, "kind").firstOrNull()
     val regions = matchValues(item, "origin_countries")
     val genres = matchValues(item, "genres").mapNotNull { it.toIntOrNull() }
     val parts = buildList {
         when (kind) {
-            "movie" -> add("电影")
-            "tv" -> add("剧集")
+            "movie" -> add(MobileStrings.setbRulesKindMovie())
+            "tv" -> add(MobileStrings.setbRulesKindTv())
         }
         if (regions.isNotEmpty()) add(regionLabels(regions, routing))
         if (genres.isNotEmpty()) {
@@ -598,11 +626,11 @@ private fun ruleScopeSummary(item: RuleSetView, routing: RoutingOptionsView?): S
             )
         }
     }
-    return if (parts.isEmpty()) "未设适用范围，仅手动选用" else "适用范围 · " + parts.joinToString(" · ")
+    return if (parts.isEmpty()) MobileStrings.setbRulesManualScope() else MobileStrings.setbRulesScopeSummary(parts.joinToString(" · "))
 }
 
 private fun regionLabels(regions: List<String>, routing: RoutingOptionsView?): String {
-    if (routing == null) return "${regions.size} 个区域"
+    if (routing == null) return MobileStrings.setbRulesRegionCount(regions.size)
     var rest = regions
     val parts = mutableListOf<String>()
     routing.regionPresets.forEach { preset ->
@@ -619,7 +647,7 @@ private fun resLabel(res: String): String = if (res == "2160p") "4K" else res
 
 private fun sourceLabel(source: String): String = when (source) {
     "web-dl" -> "WEB-DL"
-    "blu-ray" -> "蓝光"
+    "blu-ray" -> MobileStrings.setbRulesSourceBluray()
     "remux" -> "Remux"
     else -> source
 }
@@ -627,10 +655,10 @@ private fun sourceLabel(source: String): String = when (source) {
 private fun smartSummary(p: SmartPreferences): String = "${resLabel(p.resolution)} ${sourceLabel(p.source)}"
 
 private fun waitLabel(seconds: Int): String = when {
-    seconds <= 0 -> "尽快下载"
-    seconds % 86400 == 0 -> "最多等 ${seconds / 86400} 天"
-    seconds % 3600 == 0 -> "最多等 ${seconds / 3600} 小时"
-    else -> "最多等 ${(seconds + 59) / 60} 分钟"
+    seconds <= 0 -> MobileStrings.setbRulesWaitAsap()
+    seconds % 86400 == 0 -> MobileStrings.setbRulesWaitDays(seconds / 86400)
+    seconds % 3600 == 0 -> MobileStrings.setbRulesWaitHours(seconds / 3600)
+    else -> MobileStrings.setbRulesWaitMinutes((seconds + 59) / 60)
 }
 
 @Composable
@@ -640,18 +668,19 @@ private fun SmartProfileCard(
     loading: Boolean,
     onEdit: () -> Unit,
 ) {
-    val label = if (kind == "movie") "电影" else "剧集"
+    val isMovie = kind == "movie"
     val prefs = profile?.preferences
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${label}智能设置", style = McType.subheadlineSemibold, color = TextPrimary,
+                    if (isMovie) MobileStrings.setbRulesSmartMovieTitle() else MobileStrings.setbRulesSmartTvTitle(),
+                    style = McType.subheadlineSemibold, color = TextPrimary,
                     modifier = Modifier.weight(1f),
                 )
                 if (!loading) {
                     Text(
-                        if (prefs == null) "设置" else "修改设置",
+                        if (prefs == null) MobileStrings.setbRulesSetAction() else MobileStrings.setbRulesEditSettings(),
                         style = McType.caption, color = Accent,
                         modifier = Modifier.clip(RoundedCornerShape(999.dp))
                             .background(Color.White.copy(alpha = 0.06f))
@@ -662,22 +691,22 @@ private fun SmartProfileCard(
             }
             Spacer(Modifier.height(6.dp))
             when {
-                loading -> Text("正在读取设置…", style = McType.caption, color = TextFaint)
+                loading -> Text(MobileStrings.setbRulesReadingSettings(), style = McType.caption, color = TextFaint)
                 prefs == null -> Text(
-                    "还没设置。只需设置一次，后续${label}订阅自动复用。",
+                    if (isMovie) MobileStrings.setbRulesSmartMovieEmpty() else MobileStrings.setbRulesSmartTvEmpty(),
                     style = McType.caption, color = TextMuted, lineHeight = 18.sp,
                 )
                 else -> {
-                    Text("优先 ${smartSummary(prefs)}", style = McType.title3, color = TextPrimary)
+                    Text(MobileStrings.setbRulesSmartPrefer(smartSummary(prefs)), style = McType.title3, color = TextPrimary)
                     Spacer(Modifier.height(3.dp))
                     Text(
                         waitLabel(prefs.waitSeconds) + " · " +
-                            if (prefs.allowUpgrade) "达标后停止洗版" else "入库后不洗版",
+                            if (prefs.allowUpgrade) MobileStrings.setbRulesStopUpgradeOnTarget() else MobileStrings.setbRulesNoUpgradeAfterImport(),
                         style = McType.caption, color = TextMuted, lineHeight = 18.sp,
                     )
                     if (prefs.strictResolution) {
                         Text(
-                            "只接受 ${resLabel(prefs.resolution)}，到期也不降低要求。",
+                            MobileStrings.setbRulesStrictResolutionSummary(resLabel(prefs.resolution)),
                             style = McType.caption, color = TextMuted,
                         )
                     }
@@ -695,7 +724,7 @@ private fun SmartProfileSheet(
     onDismiss: () -> Unit,
     onSave: (SmartPreferences, (String?) -> Unit) -> Unit,
 ) {
-    val label = if (kind == "movie") "电影" else "剧集"
+    val isMovie = kind == "movie"
     val p = profile?.preferences
     var resolution by remember { mutableStateOf(p?.resolution ?: "2160p") }
     var source by remember { mutableStateOf(p?.source ?: "web-dl") }
@@ -725,50 +754,50 @@ private fun SmartProfileSheet(
                 .padding(horizontal = 18.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Text("${label}智能设置", style = McType.title3, color = TextPrimary)
+            Text(if (isMovie) MobileStrings.setbRulesSmartMovieTitle() else MobileStrings.setbRulesSmartTvTitle(), style = McType.title3, color = TextPrimary)
             Text(
-                if (p != null) "修改只影响之后新建的订阅。"
-                else "只需设置一次，后续${label}订阅自动复用。",
+                if (p != null) MobileStrings.setbRulesSmartEditNotice()
+                else if (isMovie) MobileStrings.setbRulesSmartMovieReuseHint() else MobileStrings.setbRulesSmartTvReuseHint(),
                 style = McType.caption, color = TextFaint,
             )
 
-            SectionLabel("优先分辨率")
+            SectionLabel(MobileStrings.setbRulesPreferredResolution())
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("2160p" to "4K", "1080p" to "1080p").forEach { (v, text) ->
                     PickerChip(text, selected = resolution == v) { resolution = v }
                 }
             }
-            SectionLabel("优先片源")
+            SectionLabel(MobileStrings.setbRulesPreferredSource())
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("web-dl" to "WEB-DL", "blu-ray" to "蓝光", "remux" to "Remux").forEach { (v, text) ->
+                listOf("web-dl" to "WEB-DL", "blu-ray" to MobileStrings.setbRulesSourceBluray(), "remux" to "Remux").forEach { (v, text) ->
                     PickerChip(text, selected = source == v) { source = v }
                 }
             }
-            SectionLabel("等待耐心")
+            SectionLabel(MobileStrings.setbRulesPatience())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PickerChip("尽快下载 · 不等待", selected = !custom && waitSeconds == 0) {
+                PickerChip(MobileStrings.setbRulesWaitNow(), selected = !custom && waitSeconds == 0) {
                     custom = false; waitSeconds = 0
                 }
-                PickerChip("可以等 · 最多 3 小时", selected = !custom && waitSeconds == 10800) {
+                PickerChip(MobileStrings.setbRulesWaitThreeHours(), selected = !custom && waitSeconds == 10800) {
                     custom = false; waitSeconds = 10800
                 }
-                PickerChip("更有耐心 · 最多 1 天", selected = !custom && waitSeconds == 86400) {
+                PickerChip(MobileStrings.setbRulesWaitOneDay(), selected = !custom && waitSeconds == 86400) {
                     custom = false; waitSeconds = 86400
                 }
                 legacyWait?.let { legacy ->
-                    PickerChip("原有设置 · ${waitLabel(legacy)}", selected = !custom && waitSeconds == legacy) {
+                    PickerChip(MobileStrings.setbRulesLegacyWait(waitLabel(legacy)), selected = !custom && waitSeconds == legacy) {
                         custom = false
                         waitSeconds = legacy
                     }
                 }
-                PickerChip("自定义", selected = custom) {
+                PickerChip(MobileStrings.setbCommonCustom(), selected = custom) {
                     custom = true
                     waitSeconds = (customDays.toIntOrNull() ?: 1).coerceIn(1, 7) * 86400
                 }
             }
             if (custom) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("最多等待", style = McType.caption, color = TextFaint, modifier = Modifier.weight(1f))
+                    Text(MobileStrings.setbRulesWaitLimit(), style = McType.caption, color = TextFaint, modifier = Modifier.weight(1f))
                     TextField(
                         value = customDays,
                         onValueChange = { v ->
@@ -779,27 +808,27 @@ private fun SmartProfileSheet(
                         modifier = Modifier.width(90.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("天（1–7）", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setbRulesDaysRange(), style = McType.caption, color = TextFaint)
                 }
             }
             Text(
-                "优先比较分辨率，再比较片源；后续洗版不会降低任一项品质。已有资源的发布时间会计入等待。等待上限指选择下载版本的时间，不是可观看时间。",
+                MobileStrings.setbRulesSmartSheetFootnote(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
-            ToggleRow("允许后续洗版", "达到目标并完成入库核验后停止洗版", allowUpgrade) { allowUpgrade = it }
-            ToggleRow("只接受 ${resLabel(resolution)}", "到期也不降低分辨率", strict) { strict = it }
+            ToggleRow(MobileStrings.setbRulesAllowUpgrade(), MobileStrings.setbRulesAllowUpgradeHint(), allowUpgrade) { allowUpgrade = it }
+            ToggleRow(MobileStrings.setbRulesOnlyResolution(resLabel(resolution)), MobileStrings.setbRulesStrictResolutionHint(), strict) { strict = it }
 
             error?.let { Text(it, style = McType.caption, color = Color(0xFFFF8A80)) }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss, enabled = !busy) { Text("取消", color = TextMuted) }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text(MobileStrings.setbCommonCancel(), color = TextMuted) }
                 Spacer(Modifier.weight(1f))
                 Button(
                     enabled = !busy && (!custom || daysValid),
                     onClick = {
                         if (custom && !daysValid) {
-                            error = "自定义等待需为 1–7 天"
+                            error = MobileStrings.setbRulesCustomDaysError()
                             return@Button
                         }
                         busy = true
@@ -825,7 +854,11 @@ private fun SmartProfileSheet(
                         CircularProgressIndicator(color = Color(0xFF141821), strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (busy) "正在保存…" else "保存${label}设置", fontSize = 14.sp)
+                    Text(
+                        if (busy) MobileStrings.setbRulesSavingAlt()
+                        else if (isMovie) MobileStrings.setbRulesSmartMovieSave() else MobileStrings.setbRulesSmartTvSave(),
+                        fontSize = 14.sp,
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -857,7 +890,7 @@ private fun RuleSetEditor(
     onDismiss: () -> Unit,
     onSave: (RuleSetPayload, (String?) -> Unit) -> Unit,
 ) {
-    var d by remember(view) { mutableStateOf(RuleDraft.from(view, copyName = if (isNew && view != null) "${view.name} 副本" else null)) }
+    var d by remember(view) { mutableStateOf(RuleDraft.from(view, copyName = if (isNew && view != null) MobileStrings.setbRulesCopyName(view.name) else null)) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -873,28 +906,28 @@ private fun RuleSetEditor(
                 .padding(horizontal = 18.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Text(if (isNew) "新建规则组" else "编辑规则组", style = McType.title3, color = TextPrimary)
+            Text(if (isNew) MobileStrings.setbRulesCreateTitle() else MobileStrings.setbRulesEditTitle(), style = McType.title3, color = TextPrimary)
             Text(
-                "所有条件都可以留空 = 不限该维度；条件之间是「且」的关系。",
+                MobileStrings.setbRulesEditorHint(),
                 style = McType.caption, color = TextFaint,
             )
             if (!isNew && (view?.referenceCount ?: 0) > 0) {
                 Text(
-                    "此组正被 ${view!!.referenceCount} 个订阅使用，保存后对它们之后的资源评估立即生效（已下载的内容不受影响）。",
+                    MobileStrings.setbRulesReferencesWarning(view!!.referenceCount),
                     style = McType.caption, color = Color(0xFFFFD180), lineHeight = 17.sp,
                 )
             }
 
-            Text("名称", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbRulesNameLabel(), style = McType.caption, color = TextFaint)
             TextField(
                 value = d.name, onValueChange = { d = d.copy(name = it); error = null }, singleLine = true,
-                placeholder = { Text("如：4K 免费、追剧省流", style = McType.caption, color = TextFaint) },
+                placeholder = { Text(MobileStrings.setbRulesNamePlaceholder(), style = McType.caption, color = TextFaint) },
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text("适用范围 · 作品类型", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbRulesScopeKindLabel(), style = McType.caption, color = TextFaint)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("" to "不限", "movie" to "电影", "tv" to "剧集").forEach { (v, label) ->
+                listOf("" to MobileStrings.setbRulesUnlimited(), "movie" to MobileStrings.setbRulesKindMovie(), "tv" to MobileStrings.setbRulesKindTv()).forEach { (v, label) ->
                     PickerChip(label, selected = d.kind == v) {
                         val allowed = when (v) {
                             "movie" -> routing?.movieGenres
@@ -910,11 +943,11 @@ private fun RuleSetEditor(
                 }
             }
             Text(
-                "订阅的作品符合这里的条件时自动选用本组；多个组都符合时条件更多的优先，都不符合时用默认组。",
+                MobileStrings.setbRulesScopeAutoHint(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
             if (routing != null) {
-                SectionLabel("区域（勾选任一即匹配；不选 = 不限）")
+                SectionLabel(MobileStrings.setbRulesScopeRegionsLabel())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     routing.regionPresets.forEach { preset ->
                         val active = preset.countries.isNotEmpty() && preset.countries.all { it in d.regions }
@@ -936,7 +969,7 @@ private fun RuleSetEditor(
                         PickerChip(code, selected = true) { d = d.copy(regions = d.regions - code) }
                     }
                 }
-                SectionLabel("类型（勾选任一即匹配；不选 = 不限）")
+                SectionLabel(MobileStrings.setbRulesScopeGenresLabel())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val genreOptions = when (d.kind) {
                         "movie" -> routing.movieGenres
@@ -952,10 +985,10 @@ private fun RuleSetEditor(
                     }
                 }
             } else {
-                Text("区域/类型选项加载失败，保存时会保留原有适用范围。", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setbRulesRoutingLoadFallback(), style = McType.caption, color = TextFaint)
             }
 
-            SectionLabel("分辨率（点击依次选择，先选的优先；不选 = 不限）")
+            SectionLabel(MobileStrings.setbRulesResolutionsLabel())
             DragReorderList(
                 items = d.resolutions,
                 label = { it },
@@ -966,7 +999,7 @@ private fun RuleSetEditor(
                 d = d.copy(resolutions = d.resolutions + v)
             }
 
-            SectionLabel("片源（顺序即偏好；不选 = 不限）")
+            SectionLabel(MobileStrings.setbRulesSourcesLabel())
             DragReorderList(
                 items = d.sources,
                 label = { s -> SOURCES.firstOrNull { it.first == s }?.second ?: s },
@@ -977,14 +1010,14 @@ private fun RuleSetEditor(
                 d = d.copy(sources = d.sources + v)
             }
 
-            SectionLabel("视频编码（按家族；不选 = 不限）")
+            SectionLabel(MobileStrings.setbRulesCodecsLabel())
             MultiChips(CODECS.map { it.first to it.first }, d.codecs) { v ->
                 d = d.copy(codecs = if (v in d.codecs) d.codecs - v else d.codecs + v)
             }
 
-            SectionLabel("HDR（点一下「要」，再点「排除」，第三下取消；都不选 = 不限）")
+            SectionLabel(MobileStrings.setbRulesHdrLabel())
             Text(
-                "「DV P5」是只标了 DV、没有 HDR10 兼容层的杜比视界，转码会偏色；只能排除，点一下即排除。",
+                MobileStrings.setbRulesDvP5Hint(),
                 style = McType.caption, color = TextFaint, lineHeight = 16.sp,
             )
             TriChips((HDRS + HDR_BLOCK_ONLY).map { it to it }, d.hdrAllow, d.hdrBlock, blockOnly = HDR_BLOCK_ONLY) { v, state ->
@@ -995,7 +1028,7 @@ private fun RuleSetEditor(
                 }
             }
 
-            SectionLabel("流媒体平台（同上，三态）")
+            SectionLabel(MobileStrings.setbRulesPlatformsLabel())
             TriChips(PLATFORMS, d.platformsAllow, d.platformsBlock) { v, state ->
                 d = when (state) {
                     1 -> d.copy(platformsAllow = d.platformsAllow + v, platformsBlock = d.platformsBlock - v)
@@ -1004,42 +1037,42 @@ private fun RuleSetEditor(
                 }
             }
 
-            Text("制作组白名单（逗号或空格分隔，留空不限）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbRulesGroupsAllowLabel(), style = McType.caption, color = TextFaint)
             TextField(value = d.groupsAllow, onValueChange = { d = d.copy(groupsAllow = it) }, singleLine = true,
-                placeholder = { Text("如 FRDS, WiKi", style = McType.caption, color = TextFaint) },
+                placeholder = { Text(MobileStrings.setbRulesGroupsAllowPlaceholder(), style = McType.caption, color = TextFaint) },
                 modifier = Modifier.fillMaxWidth())
-            Text("制作组黑名单（这些组的资源一律不要）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbRulesGroupsBlockLabel(), style = McType.caption, color = TextFaint)
             TextField(value = d.groupsBlock, onValueChange = { d = d.copy(groupsBlock = it) }, singleLine = true,
-                placeholder = { Text("留空不启用", style = McType.caption, color = TextFaint) },
+                placeholder = { Text(MobileStrings.setbRulesBlankDisabled(), style = McType.caption, color = TextFaint) },
                 modifier = Modifier.fillMaxWidth())
 
-            SectionLabel("字幕语言（任一命中即通过；不选 = 不限）")
+            SectionLabel(MobileStrings.setbRulesSubLangsLabel())
             MultiChips(SUB_LANGS, d.subs) { v ->
                 d = d.copy(subs = if (v in d.subs) d.subs - v else d.subs + v)
             }
-            SectionLabel("音轨语言")
+            SectionLabel(MobileStrings.setbRulesAudioLangsLabel())
             MultiChips(AUDIO_LANGS, d.audios) { v ->
                 d = d.copy(audios = if (v in d.audios) d.audios - v else d.audios + v)
             }
 
-            ToggleRow("只要免费资源", "促销状态未知的按非免费处理", d.freeOnly) { d = d.copy(freeOnly = it) }
-            ToggleRow("排除 H&R 考核种子", "有做种考核要求的资源不下载", d.excludeHr) { d = d.copy(excludeHr = it) }
+            ToggleRow(MobileStrings.setbRulesFreeOnly(), MobileStrings.setbRulesFreeOnlyHint(), d.freeOnly) { d = d.copy(freeOnly = it) }
+            ToggleRow(MobileStrings.setbRulesExcludeHr(), MobileStrings.setbRulesExcludeHrHint(), d.excludeHr) { d = d.copy(excludeHr = it) }
             if (d.excludeHr) {
                 ToggleRow(
-                    "站点未提供 H&R 信息时，保守视作有考核而排除",
+                    MobileStrings.setbRulesHrStrictHint(),
                     "", d.hrStrict,
                 ) { d = d.copy(hrStrict = it) }
             }
 
-            NumberRow("做种数下限", d.minSeeders, { d = d.copy(minSeeders = it) })
-            NumberRow("单集体积下限 (MB)", d.sizeMin, { d = d.copy(sizeMin = it) })
-            NumberRow("单集体积上限 (MB)", d.sizeMax, { d = d.copy(sizeMax = it) })
+            NumberRow(MobileStrings.setbRulesMinSeeders(), d.minSeeders, { d = d.copy(minSeeders = it) })
+            NumberRow(MobileStrings.setbRulesMinSizeMb(), d.sizeMin, { d = d.copy(sizeMin = it) })
+            NumberRow(MobileStrings.setbRulesMaxSizeMb(), d.sizeMax, { d = d.copy(sizeMax = it) })
             Text(
-                "体积按「每集均摊」评估：整季包用总体积 ÷ 集数比较，整季合集不会被单集上限误杀。",
+                MobileStrings.setbRulesSizeHint(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
-            SectionLabel("洗版")
+            SectionLabel(MobileStrings.setbRulesUpgradeSection())
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 UPGRADE_TARGETS.forEach { (v, label) ->
                     PickerChip(label, selected = d.upgradeSource == v) { d = d.copy(upgradeSource = v) }
@@ -1047,15 +1080,15 @@ private fun RuleSetEditor(
             }
             if (d.upgradeSource.isNotBlank()) {
                 Text(
-                    "收齐后继续追更高版本，直到达到目标档位为止。新版本入库后旧版本进回收站保留 7 天；不开启 = 下到即止。",
+                    MobileStrings.setbRulesUpgradeHint(),
                     style = McType.caption, color = TextFaint, lineHeight = 17.sp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("", "2160p", "1080p", "720p").forEach { v ->
-                        PickerChip(if (v.isBlank()) "缺省目标" else v, selected = d.cutoff == v) { d = d.copy(cutoff = v) }
+                        PickerChip(if (v.isBlank()) MobileStrings.setbRulesDefaultCutoff() else v, selected = d.cutoff == v) { d = d.copy(cutoff = v) }
                     }
                 }
-                ToggleRow("洗到新版本后保留旧版本", "多版本共存（收藏家模式）；关闭 = 旧版本进回收站保留 7 天", d.keepOld) {
+                ToggleRow(MobileStrings.setbRulesKeepOld(), MobileStrings.setbRulesKeepOldHint(), d.keepOld) {
                     d = d.copy(keepOld = it)
                 }
             }
@@ -1063,7 +1096,7 @@ private fun RuleSetEditor(
             error?.let { Text(it, style = McType.caption, color = Color(0xFFFF8A80)) }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss, enabled = !busy) { Text("取消", color = TextMuted) }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text(MobileStrings.setbCommonCancel(), color = TextMuted) }
                 Spacer(Modifier.weight(1f))
                 Button(
                     enabled = !busy && d.name.isNotBlank(),
@@ -1071,7 +1104,7 @@ private fun RuleSetEditor(
                         val min = d.sizeMin.trim().toIntOrNull() ?: 0
                         val max = d.sizeMax.trim().toIntOrNull() ?: 0
                         if (min > 0 && max > 0 && min > max) {
-                            error = "体积下限不能大于上限"
+                            error = MobileStrings.setbRulesSizeInvalid()
                             return@Button
                         }
                         busy = true
@@ -1088,7 +1121,7 @@ private fun RuleSetEditor(
                         CircularProgressIndicator(color = Color(0xFF141821), strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (busy) "保存中…" else "保存", fontSize = 14.sp)
+                    Text(if (busy) MobileStrings.setbCommonSaving() else MobileStrings.setbCommonSave(), fontSize = 14.sp)
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -1195,7 +1228,7 @@ private fun NumberRow(label: String, value: String, onChange: (String) -> Unit) 
             value = value,
             onValueChange = { onChange(it.filter { c -> c.isDigit() }.take(6)) },
             singleLine = true,
-            placeholder = { Text("不限", style = McType.caption, color = TextFaint) },
+            placeholder = { Text(MobileStrings.setbRulesUnlimited(), style = McType.caption, color = TextFaint) },
             modifier = Modifier.width(110.dp),
         )
     }

@@ -15,11 +15,18 @@ def legacy_keys() -> dict[str, str]:
         if all(isinstance(node, str) for node in parse_message(source)):
             candidates.setdefault("".join(parse_message(source)), []).append(key)
     # Infer only when every candidate renders identically in all supported languages.
-    english = messages("en")
+    other_catalogs = []
+    for loc in ("en", "de", "es"):
+        try:
+            cat = messages(loc)
+        except KeyError:
+            continue
+        if cat:
+            other_catalogs.append(cat)
     return {
         source: keys[0]
         for source, keys in candidates.items()
-        if len({english.get(key, source) for key in keys}) == 1
+        if all(len({cat.get(key, source) for key in keys}) == 1 for cat in other_catalogs)
     }
 
 

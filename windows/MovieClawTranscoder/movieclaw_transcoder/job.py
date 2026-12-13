@@ -23,6 +23,7 @@ from typing import Any
 
 from . import winproc
 from .config import ffmpeg_env
+from .i18n import t
 from .probe import NO_WINDOW
 from .uploader import ArtifactClient, ProgressiveUploader, split_artifact_url
 
@@ -112,7 +113,7 @@ class StreamRelay:
                         continue
                     except OSError as exc:
                         if not self._stop.is_set():
-                            self._on_failure(f"读 ffmpeg 输出失败：{exc}")
+                            self._on_failure(t("job.error.read_output_failed", error=exc))
                         return
                     if not data:  # ffmpeg 收尾，连接关了
                         return
@@ -210,13 +211,13 @@ class Job:
     def _run(self) -> None:
         arguments = [str(arg) for arg in self._message.get("ffmpeg_args") or []]
         if not arguments:
-            raise RuntimeError("任务缺少 ffmpeg_args")
+            raise RuntimeError(t("job.error.missing_ffmpeg_args"))
         if "segment_seconds" in self._message:
             arguments = self._redirect_stream_output(arguments)
         self._started_at = self._last_progress = time.monotonic()
         self._mark("spawn")
         if DEBUG:
-            self._log(f"ffmpeg {self.job_id[-6:]}：{' '.join(arguments)}")
+            self._log(f"ffmpeg {self.job_id[-6:]}：{' '.join(arguments)}")  # i18n-ignore
         process = subprocess.Popen(
             [self._ffmpeg, *arguments],
             stdin=subprocess.DEVNULL,
@@ -251,7 +252,7 @@ class Job:
             if exit_code == 0 and not self.stop_requested and self._broken is None:
                 if not uploader.finish(UPLOAD_TIMEOUT_S):
                     uploader.cancel()
-                    self._broken = f"产物回传超过 {int(UPLOAD_TIMEOUT_S)} 秒没有传完"
+                    self._broken = t("job.error.upload_timeout", seconds=int(UPLOAD_TIMEOUT_S))
             else:
                 uploader.cancel()  # 失败或被叫停：不补收尾块，半截分片留给 NAS 补
         if self.stop_requested:
@@ -264,7 +265,7 @@ class Job:
         elif exit_code == 0:
             self._send(self._job_message("job.finished", exit_code=0))
         else:
-            self._fail(f"ffmpeg 退出码 {exit_code}", exit_code=exit_code)
+            self._fail(t("job.error.ffmpeg_exit_code", code=exit_code), exit_code=exit_code)
 
     def _redirect_stream_output(self, arguments: list[str]) -> list[str]:
         """把输出 ``…/artifacts/stream.mp4?token=…`` 换成本机回环口，并搭好回传。"""
@@ -277,7 +278,7 @@ class Job:
             None,
         )
         if index is None:
-            raise RuntimeError("渐进式任务里找不到 stream.mp4 的产物地址")
+            raise RuntimeError(t("job.error.missing_stream_url"))
         target = split_artifact_url(arguments[index])
         assert target is not None
         base, query = target
@@ -353,7 +354,8 @@ class Job:
             if not line:
                 continue
             if DEBUG:
-                self._log(f"ffmpeg {self.job_id[-6:]} +{time.monotonic() - self._t0:.2f}s：{line}")
+                elapsed = time.monotonic() - self._t0
+                self._log(f"ffmpeg {self.job_id[-6:]} +{elapsed:.2f}s：{line}")  # i18n-ignore
             with self._stderr_lock:
                 self._stderr.append(line)
                 if len(self._stderr) > STDERR_TAIL_LINES:
@@ -373,9 +375,12 @@ class Job:
                 STALL_BETWEEN_PROGRESS_S if self._first_progress else STALL_BEFORE_FIRST_PROGRESS_S
             )
             if idle > limit:
-                self._stall = f"ffmpeg {int(idle)} 秒没有新的进度" + (
-                    "" if self._first_progress else "（起转后一直没有出第一帧）"
+                key = (
+                    "job.error.stall"
+                    if self._first_progress
+                    else "job.error.stall_before_first_frame"
                 )
+                self._stall = t(key, seconds=int(idle))
                 with contextlib.suppress(OSError):
                     process.kill()
                 return
@@ -410,7 +415,7 @@ class Job:
 
     def _artifact_abandoned(self, name: str, status: int, reason: str) -> None:
         """产物重试用尽仍没传上去：告诉 NAS，由它按补片台账从这一片重启。"""
-        self._log(f"产物 {name} 回传失败（HTTP {status}）：{reason}")
+        self._log(f"产物 {name} 回传失败（HTTP {status}）：{reason}")  # i18n-ignore
         self._send(self._job_message("job.artifact_failed", name=name, status=status, error=reason))
 
     def _on_stream_broken(self, reason: str) -> None:

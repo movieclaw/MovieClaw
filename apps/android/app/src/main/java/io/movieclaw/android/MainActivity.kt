@@ -2,6 +2,7 @@ package io.movieclaw.android
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -13,12 +14,19 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
 import io.movieclaw.android.core.designsystem.MovieClawTheme
 import io.movieclaw.android.core.session.DeepLinkBus
 import io.movieclaw.android.core.playback.PlaybackSessionHolder
+import io.movieclaw.android.i18n.LocalAppLocale
+import io.movieclaw.android.i18n.PhoneLocale
 import io.movieclaw.android.routing.MovieClawRoot
+import io.movieclaw.core.i18n.AppLocale
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -40,8 +48,13 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* 拒绝则仅无通知,播放不受影响 */ }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(PhoneLocale.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PhoneLocale.init(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -50,8 +63,13 @@ class MainActivity : ComponentActivity() {
         deepLinkBus.parse(intent?.dataString)?.let(deepLinkBus::publish)
         if (!debugLaunch.handle(intent)) handleNotificationTab(intent)
         setContent {
-            MovieClawTheme {
-                MovieClawRoot()
+            val activeLocale by AppLocale.flow.collectAsState()
+            CompositionLocalProvider(LocalAppLocale provides activeLocale) {
+                key(activeLocale) {
+                    MovieClawTheme {
+                        MovieClawRoot()
+                    }
+                }
             }
         }
     }

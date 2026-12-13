@@ -1,42 +1,65 @@
 package io.movieclaw.android.core.playback
 
+import io.movieclaw.android.i18n.MobileStrings
+
 /**
- * 语言代码 → 中文名（对应 Web `lib/language-labels.ts` / iOS `LanguageLabel`）：
- * **同一条轨在详情页与播放器里必须叫同一个名字**，否则用户会觉得"跟服务端不一致"。
+ * 语言代码 → 本地化语言名（对应 Web `lib/language-labels.ts` / iOS `LanguageLabel`）：
+ * **同一条轨在详情页与播放器里必须叫同一个名字**，否则用户会觉得「跟服务端不一致」。
  */
 object LanguageLabel {
-    private val labels = mapOf(
-        "chs" to "简体中文", "cht" to "繁体中文", "chi" to "中文", "zho" to "中文", "cmn" to "中文",
-        "yue" to "粤语", "eng" to "英语", "jpn" to "日语", "kor" to "韩语", "fre" to "法语",
-        "fra" to "法语", "ger" to "德语", "deu" to "德语", "spa" to "西班牙语", "rus" to "俄语",
-        "ita" to "意大利语", "por" to "葡萄牙语", "tha" to "泰语", "hin" to "印地语",
-    )
-
     /** 未知语言（und）与空值返回 null，由调用方决定占位文案 */
     fun of(code: String?): String? {
         val c = code?.trim().orEmpty()
         if (c.isEmpty() || c.equals("und", ignoreCase = true)) return null
-        return labels[c.lowercase()] ?: c
+        return when (c.lowercase()) {
+            "chs" -> MobileStrings.coreLangChs()
+            "cht" -> MobileStrings.coreLangCht()
+            "chi", "zho", "cmn" -> MobileStrings.coreLangChi()
+            "yue" -> MobileStrings.coreLangYue()
+            "eng" -> MobileStrings.coreLangEng()
+            "jpn" -> MobileStrings.coreLangJpn()
+            "kor" -> MobileStrings.coreLangKor()
+            "fre", "fra" -> MobileStrings.coreLangFre()
+            "ger", "deu" -> MobileStrings.coreLangGer()
+            "spa" -> MobileStrings.coreLangSpa()
+            "rus" -> MobileStrings.coreLangRus()
+            "ita" -> MobileStrings.coreLangIta()
+            "por" -> MobileStrings.coreLangPor()
+            "tha" -> MobileStrings.coreLangTha()
+            "hin" -> MobileStrings.coreLangHin()
+            else -> c
+        }
     }
 }
 
 /**
  * 播放器里一条可选轨的名字与可用性，与 iOS `PlayerTracks` 同口径：
- *   · 音轨：`语言 · 编码 · 声道`（语言放最前——用户找的是"国语还是日语"）
+ *   · 音轨：`语言 · 编码 · 声道`（语言放最前——用户找的是「国语还是日语」）
  *   · 字幕：`语言 · 类型`（文本/特效/图形），语言缺失时退回轨引用
  *   · 放不了/拿不到的轨**不藏起来**，而是置灰写明原因：点了没反应比置灰更让人困惑
  */
 object TrackLabels {
 
-    private val channelLabels = mapOf(1 to "单声道", 2 to "立体声", 6 to "5.1", 8 to "7.1")
+    private fun channelLabel(channels: Int): String = when (channels) {
+        1 -> MobileStrings.coreTrackMono()
+        2 -> MobileStrings.coreTrackStereo()
+        6 -> "5.1"
+        8 -> "7.1"
+        else -> MobileStrings.coreTrackChannels(channels)
+    }
 
-    private val subtitleKindLabels = mapOf("vtt" to "文本", "ass" to "特效", "ssa" to "特效", "pgs" to "图形")
+    private fun subtitleKindLabel(kind: String?): String? = when (kind?.lowercase()) {
+        "vtt" -> MobileStrings.coreTrackSubText()
+        "ass", "ssa" -> MobileStrings.coreTrackSubStyled()
+        "pgs" -> MobileStrings.coreTrackSubImage()
+        else -> null
+    }
 
     fun audio(language: String?, codec: String?, channels: Int?, ref: String): String {
-        val name = LanguageLabel.of(language) ?: refLabel(ref, "音轨", "未知音轨")
+        val name = LanguageLabel.of(language) ?: refLabel(ref, MobileStrings.coreTrackAudioPrefix(), MobileStrings.coreTrackUnknownAudio())
         val rest = buildList {
             if (!codec.isNullOrBlank()) add(codec.uppercase())
-            if (channels != null && channels > 0) add(channelLabels[channels] ?: "${channels} 声道")
+            if (channels != null && channels > 0) add(channelLabel(channels))
         }
         return (listOf(name) + rest).joinToString(" · ")
     }
@@ -56,11 +79,14 @@ object TrackLabels {
     ): String {
         val name = title?.trim()?.takeIf { it.isNotEmpty() }
             ?: LanguageLabel.of(language)
-            ?: refLabel(ref, "内封轨", "未知语言")
-        val kindLabel = subtitleKindLabels[kind?.lowercase()]
+            ?: refLabel(ref, MobileStrings.coreTrackEmbeddedPrefix(), MobileStrings.coreTrackUnknownLanguage())
+        val kindLabel = subtitleKindLabel(kind)
         return (
             listOfNotNull(name, kindLabel) +
-                listOfNotNull(if (isAi) "AI 生成" else null, if (isForced) "强制" else null)
+                listOfNotNull(
+                    if (isAi) MobileStrings.coreTrackAiGenerated() else null,
+                    if (isForced) MobileStrings.coreTrackForced() else null,
+                )
             ).joinToString(" · ")
     }
 

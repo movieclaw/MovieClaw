@@ -53,6 +53,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import io.movieclaw.android.core.designsystem.McType
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 扫码批准设备登录的取景页（全屏，iOS `PairingScannerScreen` 的对应物）：
@@ -95,8 +96,8 @@ fun PairingScannerScreen(
                 }
             }
             askedOnce -> UnavailablePane(
-                title = "需要相机权限",
-                message = "扫码登录要用相机读取电视或终端上的二维码。请在系统设置里允许 MovieClaw 使用相机，或者改为手动输入配对码。",
+                title = MobileStrings.setaScannerCameraPermissionTitle(),
+                message = MobileStrings.setaScannerCameraPermissionMessage(),
                 onManualEntry = onManualEntry,
             )
             else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -112,8 +113,8 @@ fun PairingScannerScreen(
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            ScannerCircleButton(icon = Icons.Rounded.Close, label = "关闭", onClick = onClose)
-            ScannerCircleButton(icon = Icons.Rounded.Edit, label = "手输配对码", onClick = onManualEntry)
+            ScannerCircleButton(icon = Icons.Rounded.Close, label = MobileStrings.setaCommonClose(), onClick = onClose)
+            ScannerCircleButton(icon = Icons.Rounded.Edit, label = MobileStrings.setaScannerManualShort(), onClick = onManualEntry)
         }
         Column(
             Modifier
@@ -122,10 +123,10 @@ fun PairingScannerScreen(
                 .padding(bottom = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("对准电视或终端上的登录二维码", style = McType.title3, color = Color.White)
+            Text(MobileStrings.setaScannerAimHint(), style = McType.title3, color = Color.White)
             Spacer(Modifier.height(6.dp))
             Text(
-                "批准仍需在下一页核对设备信息后确认",
+                MobileStrings.setaScannerConfirmNextStepHint(),
                 style = McType.caption,
                 color = Color.White.copy(alpha = 0.65f),
             )
@@ -183,7 +184,7 @@ private fun CameraScanner(onCode: (code: String, host: String?) -> Unit) {
                                 } else if (text != lastRejected) {
                                     // 同一张码只提示一次：相机回调一秒十几次，别刷屏
                                     lastRejected = text
-                                    hint = "这不是 MovieClaw 的登录二维码"
+                                    hint = MobileStrings.setaScannerNotMovieClawQr()
                                 }
                             }
                             .addOnCompleteListener { proxy.close() }
@@ -263,7 +264,7 @@ private fun UnavailablePane(title: String, message: String, onManualEntry: () ->
                 .clickable(onClick = onManualEntry)
                 .padding(horizontal = 18.dp, vertical = 10.dp),
         ) {
-            Text("改为手动输入配对码", style = McType.sub, color = Color.White)
+            Text(MobileStrings.setaScannerManualFallbackButton(), style = McType.sub, color = Color.White)
         }
     }
 }

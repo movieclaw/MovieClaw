@@ -151,6 +151,10 @@ final class CoreSupervisor {
         send(.setMaxJobs(value))
     }
 
+    func setLanguage(_ preference: AppLanguagePreference) {
+        send(.setLanguage(preference))
+    }
+
     /// 睡眠唤醒、网络恢复：请内核立刻确认连接；内核正等着重启的话，直接提前重启。
     func reconnectNow() {
         guard isActive, transitionTask == nil else { return }
@@ -201,8 +205,8 @@ final class CoreSupervisor {
         do {
             try process.run()
         } catch {
-            AppLogger.shared.error("无法启动转码内核：\(error.localizedDescription)")
-            handleCrash(reason: "无法启动（\(error.localizedDescription)）")
+            AppLogger.shared.error("无法启动转码内核：\(error.localizedDescription)") // i18n-ignore
+            handleCrash(reason: I18n.coreCannotLaunchReason(error.localizedDescription))
             return
         }
         self.process = process
@@ -211,7 +215,7 @@ final class CoreSupervisor {
         if drainingForUpdate {
             send(.setDraining(true))
         }
-        AppLogger.shared.info("已启动转码内核：pid=\(process.processIdentifier)")
+        AppLogger.shared.info("已启动转码内核：pid=\(process.processIdentifier)") // i18n-ignore
     }
 
     private func send(_ command: CoreCommand) {
@@ -255,28 +259,28 @@ final class CoreSupervisor {
             switch code {
             case .normal:
                 // 没人让它停它却正常退出了：按崩溃处理，别让 Worker 悄悄掉线
-                handleCrash(reason: "意外退出")
+                handleCrash(reason: I18n.tr(.coreUnexpectedExit))
             case .invalidConfiguration, .ffmpegUnusable:
                 // 按设计退出：不重启。ffmpeg 不可用时内核退出前已经发过带原因的状态
-                AppLogger.shared.warning("转码内核按设计退出（退出码 \(status)），不自动重启")
+                AppLogger.shared.warning("转码内核按设计退出（退出码 \(status)），不自动重启") // i18n-ignore
                 isActive = false
                 watchdog?.invalidate()
                 watchdog = nil
                 if code == .invalidConfiguration {
-                    publishProblem(nil, message: "转码内核认为配置无效，请在设置里检查 NAS 地址和名称")
+                    publishProblem(nil, message: I18n.tr(.coreInvalidConfigProblem))
                 } else if lastStatus?.problem != .ffmpegUnusable {
-                    publishProblem(.ffmpegUnusable, message: "ffmpeg 不可用，转码内核已停止")
+                    publishProblem(.ffmpegUnusable, message: I18n.tr(.coreFFmpegUnusableProblem))
                 }
             }
             return
         }
         let detail: String
         if killedAsHung {
-            detail = "\(Int(Self.hangTimeout)) 秒无响应"
+            detail = I18n.coreHangReason(seconds: Int(Self.hangTimeout))
         } else if reason == .uncaughtSignal {
-            detail = "被信号 \(status) 终止"
+            detail = I18n.coreSignalReason(signal: status)
         } else {
-            detail = "退出码 \(status)"
+            detail = I18n.coreExitCodeReason(code: status)
         }
         handleCrash(reason: detail)
     }
@@ -287,10 +291,10 @@ final class CoreSupervisor {
         onRecoveriesChanged?()
         switch policy.recordCrash(at: Date()) {
         case let .restart(delay, attempt):
-            AppLogger.shared.warning("转码内核异常（\(reason)），\(Int(delay)) 秒后自动重启（第 \(attempt) 次）")
+            AppLogger.shared.warning("转码内核异常（\(reason)），\(Int(delay)) 秒后自动重启（第 \(attempt) 次）") // i18n-ignore
             publishProblem(
                 .coreRecovering(attempt: attempt),
-                message: "转码内核刚才\(reason)，\(Int(delay)) 秒后自动重启（第 \(attempt) 次）",
+                message: I18n.coreRecoveringStatus(reason: reason, delay: Int(delay), attempt: attempt),
                 state: .reconnecting
             )
             restartTask = Task { [weak self] in
@@ -300,8 +304,11 @@ final class CoreSupervisor {
                 self?.spawn()
             }
         case .giveUp:
-            let message = "转码内核 \(Int(CrashPolicy.window / 60)) 分钟内崩溃了 \(CrashPolicy.limit) 次"
-                + "（最近一次：\(reason)），已停止自动重启"
+            let message = I18n.coreCrashLoopStatus(
+                minutes: Int(CrashPolicy.window / 60),
+                limit: CrashPolicy.limit,
+                reason: reason
+            )
             AppLogger.shared.error(message)
             isActive = false
             watchdog?.invalidate()
@@ -338,15 +345,15 @@ final class CoreSupervisor {
     private func checkHealth() {
         guard isActive, !intentionalExit, let process, process.isRunning else { return }
         if Date().timeIntervalSince(lastMessageAt) > Self.hangTimeout {
-            AppLogger.shared.warning("转码内核 \(Int(Self.hangTimeout)) 秒没有任何响应，判定卡死，强制结束后重启")
+            AppLogger.shared.warning("转码内核 \(Int(Self.hangTimeout)) 秒没有任何响应，判定卡死，强制结束后重启") // i18n-ignore
             killedAsHung = true
             kill(process.processIdentifier, SIGKILL)
             return
         }
         if (lastStatus?.activeJobs ?? 0) == 0, let footprint = Self.footprint(of: process.processIdentifier),
            footprint > Self.memoryLimit {
-            AppLogger.shared.warning("转码内核占用内存 \(footprint >> 20) MB，超过上限，空闲时重启一次")
-            recoveries.append(CoreRecovery(at: Date(), reason: "内存占用过高（\(footprint >> 20) MB）"))
+            AppLogger.shared.warning("转码内核占用内存 \(footprint >> 20) MB，超过上限，空闲时重启一次") // i18n-ignore
+            recoveries.append(CoreRecovery(at: Date(), reason: I18n.coreHighMemoryReason(megabytes: footprint >> 20)))
             onRecoveriesChanged?()
             if let configuration { start(configuration) }
         }

@@ -70,12 +70,12 @@ struct PanelModel: Equatable {
         /// 卡片上带颜色的那几个字。
         var title: String {
             switch self {
-            case .starting: return "正在准备画面"
-            case .viewerPaused: return "观众暂停了"
-            case .ahead: return "已提前准备好"
-            case .smooth: return "播放流畅"
-            case .tight: return "刚好跟得上"
-            case .lagging: return "转码跟不上"
+            case .starting: return I18n.tr(.healthStarting)
+            case .viewerPaused: return I18n.tr(.healthViewerPaused)
+            case .ahead: return I18n.tr(.healthAhead)
+            case .smooth: return I18n.tr(.healthSmooth)
+            case .tight: return I18n.tr(.healthTight)
+            case .lagging: return I18n.tr(.healthLagging)
             }
         }
 
@@ -89,10 +89,7 @@ struct PanelModel: Equatable {
 
         /// 「3.4 倍」：一位小数，整数时不带「.0」。
         static func times(_ speed: Double) -> String {
-            let rounded = (speed * 10).rounded() / 10
-            return rounded == rounded.rounded()
-                ? "\(Int(rounded)) 倍"
-                : String(format: "%.1f 倍", rounded)
+            I18n.speedMultiplier(speed)
         }
     }
 
@@ -133,13 +130,13 @@ struct PanelModel: Equatable {
 
         var title: String {
             switch self {
-            case .connect: return "连接"
-            case .retry: return "重试"
-            case .reconnect: return "立即重连"
-            case .openSettings: return "打开设置"
-            case .pairAgain: return "重新配对"
-            case .copyDiagnostics: return "复制诊断"
-            case .openLog: return "查看日志"
+            case .connect: return I18n.tr(.actionConnect)
+            case .retry: return I18n.tr(.actionRetry)
+            case .reconnect: return I18n.tr(.actionReconnect)
+            case .openSettings: return I18n.tr(.actionOpenSettings)
+            case .pairAgain: return I18n.tr(.actionPairAgain)
+            case .copyDiagnostics: return I18n.tr(.actionCopyDiagnostics)
+            case .openLog: return I18n.tr(.actionOpenLog)
             }
         }
     }
@@ -217,16 +214,17 @@ struct PanelModel: Equatable {
 
         guard let status else {
             let notice = configured
-                ? Notice(symbol: "bolt.slash", title: "没有连接", detail: "连接后开始接收转码任务。",
+                ? Notice(symbol: "bolt.slash", title: I18n.tr(.noticeNotConnectedTitle),
+                         detail: I18n.tr(.noticeNotConnectedDetail),
                          tone: .neutral, actions: [.connect])
-                : Notice(symbol: "link", title: "还没有配对",
-                         detail: "打开设置，找到你的 movieclaw 并在网页上批准这台 Mac。",
+                : Notice(symbol: "link", title: I18n.tr(.noticeUnpairedTitle),
+                         detail: I18n.tr(.noticeUnpairedDetail),
                          tone: .neutral, actions: [.openSettings])
             return PanelModel(
                 presentation: presentation,
                 subtitle: configured
-                    ? (host.map { "已配对 · \($0)" } ?? "已配对")
-                    : "还没有连接任何 movieclaw",
+                    ? (host.map { I18n.subtitlePairedWithHost($0) } ?? I18n.tr(.subtitlePaired))
+                    : I18n.tr(.subtitleUnpaired),
                 body: .notice(notice),
                 resources: nil,
                 footnote: nil,
@@ -254,8 +252,8 @@ struct PanelModel: Equatable {
         case .starting, .connecting:
             body = .notice(Notice(
                 symbol: "antenna.radiowaves.left.and.right",
-                title: status.message.isEmpty ? "正在连接 NAS" : status.message,
-                detail: host.map { "movieclaw：\($0)" },
+                title: status.message.isEmpty ? I18n.tr(.noticeConnectingNAS) : status.message,
+                detail: host.map { I18n.noticeConnectingHost($0) },
                 tone: .neutral,
                 actions: [],
                 spinning: true
@@ -265,7 +263,7 @@ struct PanelModel: Equatable {
             let lines = [error, status.message == error ? nil : status.message].compactMap { $0 }
             body = .notice(Notice(
                 symbol: "arrow.triangle.2.circlepath",
-                title: "正在重连 NAS",
+                title: I18n.tr(.noticeReconnectingTitle),
                 detail: lines.isEmpty ? nil : lines.joined(separator: "\n"),
                 tone: .warning,
                 actions: [.reconnect, .copyDiagnostics]
@@ -274,7 +272,7 @@ struct PanelModel: Equatable {
         case .error:
             body = .notice(Notice(
                 symbol: "exclamationmark.triangle.fill",
-                title: "出错了",
+                title: I18n.tr(.noticeErrorTitle),
                 detail: error ?? status.message,
                 tone: .critical,
                 actions: [.reconnect, .openSettings, .openLog]
@@ -283,8 +281,8 @@ struct PanelModel: Equatable {
         case .stopped, .unconfigured:
             body = .notice(Notice(
                 symbol: "bolt.slash",
-                title: "已断开",
-                detail: "连接后重新开始接收转码任务。",
+                title: I18n.tr(.noticeDisconnectedTitle),
+                detail: I18n.tr(.noticeDisconnectedDetail),
                 tone: .neutral,
                 actions: [.connect]
             ))
@@ -313,34 +311,36 @@ struct PanelModel: Equatable {
         case .authRejected:
             return Notice(
                 symbol: "lock.slash",
-                title: "这台 Mac 的授权已失效",
-                detail: (error ?? status.message) + "\n重新配对后会立刻连上；在那之前每 5 分钟自动再试一次。",
+                title: I18n.tr(.problemAuthRejectedTitle),
+                detail: I18n.tr(.problemAuthRejectedDetail),
                 tone: .critical,
                 actions: [.pairAgain, .openLog]
             )
         case .remoteDisabled:
             return Notice(
                 symbol: "pause.circle",
-                title: "服务端还没打开远程转码",
-                detail: "在 movieclaw 网页「应用 → 远程转码」打开开关后会自动连上（每分钟重试一次）。",
+                title: I18n.tr(.problemRemoteDisabledTitle),
+                detail: I18n.tr(.problemRemoteDisabledDetail),
                 tone: .warning,
                 actions: [.reconnect]
             )
         case let .cooldown(until, failures):
-            let last = error.map { "\n最近一次：\($0)" } ?? ""
             return Notice(
                 symbol: "stethoscope",
-                title: "暂停接单，正在自检",
-                detail: "5 分钟内连续 \(failures) 个任务刚开始就失败，先停止接单并检查 ffmpeg，"
-                    + "\(DisplayText.timeOfDay(until)) 自动恢复。\(last)",
+                title: I18n.tr(.problemCooldownTitle),
+                detail: I18n.problemCooldownDetail(
+                    failures: failures,
+                    untilTime: DisplayText.timeOfDay(until),
+                    lastError: error
+                ),
                 tone: .warning,
                 actions: [.copyDiagnostics, .openLog]
             )
         case .coreRecovering:
             return Notice(
                 symbol: "arrow.clockwise",
-                title: "转码内核异常退出，正在自动恢复",
-                detail: status.message + "\n菜单栏 App 不受影响，恢复后会自动重新连上 NAS。",
+                title: I18n.tr(.problemCoreRecoveringTitle),
+                detail: status.message + "\n" + I18n.tr(.problemCoreRecoveringSuffix),
                 tone: .warning,
                 actions: [],
                 spinning: true
@@ -348,15 +348,15 @@ struct PanelModel: Equatable {
         case .coreCrashLoop:
             return Notice(
                 symbol: "xmark.octagon",
-                title: "转码内核反复崩溃，已停止自动重启",
-                detail: status.message + "\n可能是 ffmpeg 或系统环境出了问题；把诊断信息发给开发者能帮忙定位。",
+                title: I18n.tr(.problemCoreCrashLoopTitle),
+                detail: status.message + "\n" + I18n.tr(.problemCoreCrashLoopSuffix),
                 tone: .critical,
                 actions: [.retry, .copyDiagnostics, .openLog]
             )
         case .ffmpegUnusable:
             return Notice(
                 symbol: "shippingbox",
-                title: "ffmpeg 不可用",
+                title: I18n.tr(.problemFFmpegUnusableTitle),
                 detail: error ?? status.message,
                 tone: .critical,
                 actions: [.openSettings, .openLog]
@@ -367,7 +367,11 @@ struct PanelModel: Equatable {
     private static func recoveryNote(_ recoveries: [CoreRecovery], now: Date) -> String? {
         let recent = recoveries.filter { now.timeIntervalSince($0.at) < 86_400 }
         guard let last = recent.last else { return nil }
-        return "24 小时内自动恢复过 \(recent.count) 次 · 最近 \(DisplayText.timeOfDay(last.at)) \(last.reason)"
+        return I18n.recoveryNote(
+            count: recent.count,
+            time: DisplayText.timeOfDay(last.at),
+            reason: last.reason
+        )
     }
 
     // MARK: - 各部分
@@ -400,12 +404,12 @@ struct PanelModel: Equatable {
 
         var progress: String?
         if let watched {
-            progress = "看到 \(DisplayText.clock(milliseconds: watched))"
+            progress = I18n.jobWatched(DisplayText.clock(milliseconds: watched))
             if let duration = playback?.durationMS {
                 progress! += " / \(DisplayText.clock(milliseconds: duration))"
             }
         } else if let prepared {
-            progress = "已准备到 \(DisplayText.clock(milliseconds: prepared))"
+            progress = I18n.jobPreparedTo(DisplayText.clock(milliseconds: prepared))
         }
         var watchedFraction: Double?
         var preparedFraction: Double?
@@ -417,14 +421,14 @@ struct PanelModel: Equatable {
         var details: [String] = []
         if let name { details.append(name) }
         if let live = speed, !job.paused {
-            details.append(String(format: "实时转码速度 %.1f 倍（不含暂停）", live))
+            details.append(I18n.jobLiveSpeedTooltip(live))
         }
         if let prepared {
-            details.append("已准备到片中 \(DisplayText.clock(milliseconds: prepared))")
+            details.append(I18n.jobPreparedInMediaTooltip(DisplayText.clock(milliseconds: prepared)))
         }
         return JobCard(
             id: job.id,
-            title: name.map(DisplayText.withoutExtension) ?? "任务 \(job.id.prefix(8))",
+            title: name.map(DisplayText.withoutExtension) ?? I18n.jobFallbackTitle(job.id.prefix(8)),
             tooltip: details.isEmpty ? nil : details.joined(separator: "\n"),
             encoder: DisplayText.encoder(job.videoEncoder),
             progress: progress,
@@ -440,26 +444,26 @@ struct PanelModel: Equatable {
         let leadText = lead.flatMap { $0 >= 1_000 ? DisplayText.span(milliseconds: $0) : nil }
         switch health {
         case .starting:
-            return "几秒后就能开始播放。"
+            return I18n.tr(.explanationStarting)
         case .viewerPaused:
             if let prepared {
-                return "后面的画面已经准备到 \(DisplayText.clock(milliseconds: prepared))，继续播放不用等。"
+                return I18n.explanationViewerPausedPrepared(DisplayText.clock(milliseconds: prepared))
             }
-            return "继续播放后接着转。"
+            return I18n.tr(.explanationViewerPaused)
         case .ahead:
             if let leadText {
-                return "已经领先观众 \(leadText)，先歇一会儿，播放追上来就接着转。"
+                return I18n.explanationAheadWithLead(leadText)
             }
-            return "已经领先观众一两分钟，先歇一会儿，播放追上来就接着转。"
+            return I18n.tr(.explanationAhead)
         case let .smooth(speed):
             if let leadText {
-                return "转码比播放快 \(Health.times(speed))，已经领先观众 \(leadText)。"
+                return I18n.explanationSmoothWithLead(times: Health.times(speed), lead: leadText)
             }
-            return "转码比播放快 \(Health.times(speed))，正在提前准备后面的画面。"
+            return I18n.explanationSmooth(times: Health.times(speed))
         case .tight:
-            return "转码速度刚够跟上播放，Mac 再忙一点就可能缓冲。"
+            return I18n.tr(.explanationTight)
         case .lagging:
-            return "转码比播放慢，观众会遇到缓冲。关掉占用显卡的程序，或在设置里把「同时转码」调低。"
+            return I18n.tr(.explanationLagging)
         }
     }
 
@@ -471,23 +475,20 @@ struct PanelModel: Equatable {
         return Resources(
             cpu: .init(
                 value: percent(latest.transcoderCPU),
-                detail: "整机 \(percent(latest.systemCPU))",
+                detail: I18n.cpuGaugeDetail(percent(latest.systemCPU)),
                 series: history.samples.map(\.transcoderCPU),
                 background: history.samples.map(\.systemCPU),
-                tooltip: "转码：正在转码的 ffmpeg 占整台 Mac CPU 的比例"
-                    + "（\(history.cores) 个核合计 100%），蓝色是转码，灰色是整机。"
-                    + "视频编码在 Apple 芯片的媒体引擎上完成，不计入 CPU。\n"
-                    + "本 App 自身（界面 + 转码内核）：\(percent(latest.appCPU))，不算在转码里。"
+                tooltip: I18n.cpuGaugeTooltip(cores: history.cores, appPercent: percent(latest.appCPU))
             ),
             memory: .init(
                 value: DisplayText.bytes(latest.transcoderMemory),
-                detail: "整机 \(DisplayText.gigabytes(latest.systemMemory)) / "
-                    + "\(DisplayText.gigabytes(history.physicalMemory, decimals: 0)) GB",
+                detail: I18n.memoryGaugeDetail(
+                    usedGB: DisplayText.gigabytes(latest.systemMemory),
+                    totalGB: DisplayText.gigabytes(history.physicalMemory, decimals: 0)
+                ),
                 series: memories.map { $0 / memoryScale },
                 background: nil,
-                tooltip: "转码：正在转码的 ffmpeg 用的内存，和「活动监视器」的「内存」一栏同口径。"
-                    + "整机：已用 / 总内存。\n"
-                    + "本 App 自身（界面 + 转码内核）：\(DisplayText.bytes(latest.appMemory))，不算在转码里。"
+                tooltip: I18n.memoryGaugeTooltip(appMemory: DisplayText.bytes(latest.appMemory))
             )
         )
     }
@@ -516,21 +517,21 @@ struct PanelModel: Equatable {
             let lead: String
             switch record.outcome {
             case .failed:
-                lead = "失败"
+                lead = I18n.tr(.historyFailed)
             case .finished:
-                lead = "整部转完"
+                lead = I18n.tr(.historyFinished)
             case .stopped:
                 if let watched = record.watchedMS {
-                    lead = "看到 \(DisplayText.clock(milliseconds: watched))"
+                    lead = I18n.jobWatched(DisplayText.clock(milliseconds: watched))
                 } else if record.mediaMS < 60_000 {
-                    lead = "转出不到 1 分钟的片子"
+                    lead = I18n.tr(.historyUnderOneMinute)
                 } else {
-                    lead = "转出 \(DisplayText.duration(milliseconds: record.mediaMS))的片子"
+                    lead = I18n.historyTranscodedDuration(DisplayText.duration(milliseconds: record.mediaMS))
                 }
             }
             let name = record.name.flatMap { $0.isEmpty ? nil : $0 }
             return HistoryRow(
-                title: name.map(DisplayText.withoutExtension) ?? "任务 \(record.id.prefix(8))",
+                title: name.map(DisplayText.withoutExtension) ?? I18n.jobFallbackTitle(record.id.prefix(8)),
                 outcome: record.outcome,
                 detail: "\(lead) · \(DisplayText.relative(record.endedAt, now: now))",
                 tooltip: [name, record.error].compactMap { $0 }.joined(separator: "\n")
@@ -547,7 +548,7 @@ struct PanelModel: Equatable {
             version = String(version.dropLast("-Jellyfin".count))
         }
         let hardware = DisplayText.hardwareCodecs(status.encoders)
-        return (["ffmpeg \(version)"] + (hardware.isEmpty ? [] : ["硬件编码 " + hardware.joined(separator: " / ")]))
+        return (["ffmpeg \(version)"] + (hardware.isEmpty ? [] : [I18n.footnoteHardwareCodecs(hardware.joined(separator: " / "))]))
             .joined(separator: " · ")
     }
 }
@@ -571,9 +572,9 @@ extension DisplayText {
     /// ffmpeg 编码器名 → 给人看的说法。
     static func encoder(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
-        if raw == "copy" { return "原样转发，不重新编码" }
-        if let codec = videoToolboxCodec(raw) { return "用硬件转成 \(codec)" }
-        return "转成 \(raw)"
+        if raw == "copy" { return I18n.tr(.encoderCopy) }
+        if let codec = videoToolboxCodec(raw) { return I18n.encoderHardware(codec) }
+        return I18n.encoderSoftware(raw)
     }
 
     /// 编码器列表里的 VideoToolbox 硬件编码器，按固定顺序给出人读的名字。
@@ -594,12 +595,7 @@ extension DisplayText {
 
     /// 片长总量：满一小时用小时（一位小数，整数时不带「.0」），否则用分钟。
     static func duration(milliseconds: Int64) -> String {
-        let minutes = Double(max(0, milliseconds)) / 60_000
-        if minutes >= 60 {
-            let hours = (minutes / 6).rounded() / 10
-            return hours == hours.rounded() ? "\(Int(hours)) 小时" : String(format: "%.1f 小时", hours)
-        }
-        return "\(Int(minutes.rounded())) 分钟"
+        I18n.durationText(milliseconds: milliseconds)
     }
 
     /// 「23:10」
@@ -623,23 +619,11 @@ extension DisplayText {
 
     /// 一段时长的口语说法：「45 秒」「1 分 50 秒」「3 分钟」。
     static func span(milliseconds: Int64) -> String {
-        let seconds = Int(max(0, milliseconds) / 1_000)
-        if seconds < 60 { return "\(seconds) 秒" }
-        let minutes = seconds / 60, rest = seconds % 60
-        return rest == 0 ? "\(minutes) 分钟" : "\(minutes) 分 \(rest) 秒"
+        I18n.spanText(milliseconds: milliseconds)
     }
 
     /// 相对时间：刚刚 / N 分钟前 / N 小时前 / 昨天 / M月d日。
     static func relative(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
-        let seconds = now.timeIntervalSince(date)
-        if seconds < 60 { return "刚刚" }
-        if seconds < 3_600 { return "\(Int(seconds / 60)) 分钟前" }
-        if calendar.isDate(date, inSameDayAs: now) { return "\(Int(seconds / 3_600)) 小时前" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(date, inSameDayAs: yesterday) {
-            return "昨天"
-        }
-        let parts = calendar.dateComponents([.month, .day], from: date)
-        return "\(parts.month ?? 0)月\(parts.day ?? 0)日"
+        I18n.relativeDateText(date, now: now, calendar: calendar)
     }
 }

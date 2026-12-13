@@ -76,6 +76,7 @@ import io.movieclaw.android.core.model.TitleSearchRequest
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,12 +90,13 @@ import io.movieclaw.android.core.designsystem.formSheetScroll
  * + 台账清单（待处理 / 失败 / 已入库 / 已忽略，认领 / 忽略 / 恢复）。
  */
 
-private val ENTRY_TABS = listOf(
-    "pending" to "待处理",
-    "failed" to "失败",
-    "imported" to "已入库",
-    "ignored" to "已忽略",
-)
+private val ENTRY_TABS: List<Pair<String, String>>
+    get() = listOf(
+        "pending" to MobileStrings.setaImpTabPending(),
+        "failed" to MobileStrings.setaImpTabFailed(),
+        "imported" to MobileStrings.setaImpTabImported(),
+        "ignored" to MobileStrings.setaImpTabIgnored(),
+    )
 
 /** 认领确认所需的最小信息（搜索结果或直接粘贴的 TMDB ID） */
 private data class ClaimSeed(val tmdbId: Long, val title: String, val year: Int? = null)
@@ -122,7 +124,7 @@ class ImportWatchViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             val api = api() ?: run {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setaCommonNotConnectedToServer())
                 return@launch
             }
             _ui.value = _ui.value.copy(loading = true, error = null)
@@ -136,64 +138,64 @@ class ImportWatchViewModel @Inject constructor(
                 .onFailure {
                     _ui.value = _ui.value.copy(
                         loading = false, libraries = libs, downloaders = dls,
-                        error = it.message ?: "自动入库配置加载失败",
+                        error = it.message ?: MobileStrings.setaImpLoadFailed(),
                     )
                 }
         }
     }
 
     suspend fun browse(path: String?): FsBrowseView {
-        val api = api() ?: throw IllegalStateException("尚未连接服务器")
+        val api = api() ?: throw IllegalStateException(MobileStrings.setaCommonServerNotConnected())
         return api.fsBrowse(path).dataOrThrow()
     }
 
     fun save(editingId: Long?, payload: ImportWatchPayload, onDone: (String?) -> Unit) {
         viewModelScope.launch {
-            val api = api() ?: return@launch onDone("还没有连上服务器")
+            val api = api() ?: return@launch onDone(MobileStrings.setaCommonNotConnectedToServer())
             runCatching {
                 if (editingId == null) api.createImportWatch(payload).dataOrThrow()
                 else api.updateImportWatch(editingId, payload).dataOrThrow()
             }.onSuccess { onDone(null); load() }
-                .onFailure { onDone(it.message ?: "保存失败，请稍后重试") }
+                .onFailure { onDone(it.message ?: MobileStrings.setaCommonSaveFailedRetry()) }
         }
     }
 
     fun delete(item: ImportWatchView, onDone: (String?) -> Unit) {
         viewModelScope.launch {
-            val api = api() ?: return@launch onDone("还没有连上服务器")
+            val api = api() ?: return@launch onDone(MobileStrings.setaCommonNotConnectedToServer())
             runCatching { api.deleteImportWatch(item.id).dataOrThrow() }
                 .onSuccess {
                     _ui.value = _ui.value.copy(rules = _ui.value.rules.filterNot { it.id == item.id })
                     onDone(null)
                 }
-                .onFailure { onDone(it.message ?: "删除失败，请稍后重试") }
+                .onFailure { onDone(it.message ?: MobileStrings.setaCommonDeleteFailedRetry()) }
         }
     }
 
     suspend fun entries(ruleId: Long, status: String?): Result<IngestEntriesView> {
-        val api = api() ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+        val api = api() ?: return Result.failure(IllegalStateException(MobileStrings.setaCommonServerNotConnected()))
         return runCatching { api.importWatchEntries(ruleId, status).dataOrThrow() }
     }
 
     suspend fun ignore(entryId: Long): Result<IngestEntryView> {
-        val api = api() ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+        val api = api() ?: return Result.failure(IllegalStateException(MobileStrings.setaCommonServerNotConnected()))
         return runCatching { api.ignoreIngestEntry(entryId).dataOrThrow() }
     }
 
     suspend fun restore(entryId: Long): Result<IngestEntryView> {
-        val api = api() ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+        val api = api() ?: return Result.failure(IllegalStateException(MobileStrings.setaCommonServerNotConnected()))
         return runCatching { api.restoreIngestEntry(entryId).dataOrThrow() }
     }
 
     suspend fun claim(entryId: Long, tmdbId: Long, entryFile: String?): Result<IngestEntryView> {
-        val api = api() ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+        val api = api() ?: return Result.failure(IllegalStateException(MobileStrings.setaCommonServerNotConnected()))
         return runCatching {
             api.claimIngestEntry(entryId, ClaimPayload(tmdbId = tmdbId, entryFile = entryFile)).dataOrThrow()
         }
     }
 
     suspend fun search(query: String): Result<List<DiscoveredTitle>> {
-        val api = api() ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+        val api = api() ?: return Result.failure(IllegalStateException(MobileStrings.setaCommonServerNotConnected()))
         return runCatching {
             api.searchTitles(TitleSearchRequest(query = query, provider = "tmdb", saveHistory = false))
                 .dataOrThrow().titles
@@ -210,26 +212,26 @@ fun ImportWatchScreen(onBack: () -> Unit, vm: ImportWatchViewModel = hiltViewMod
     var deleting by remember { mutableStateOf<ImportWatchView?>(null) }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
-        SettingsTopBar(title = "自动入库", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setaImpTitle(), onBack = onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Spacer(Modifier.height(2.dp))
             Text(
-                "监听下载目录，其中下载完成的内容（下载器确认完成，或文件持续静默且探测通过）自动识别、按「标题 (年份)」规范命名搬进目标媒体库或你指定的自定义目录。源文件原地保留：硬链接零占用、可继续做种；复制适合跨盘。把下载器的保存目录设为这里的源目录，即可实现「下载完成自动整理入库」。",
+                MobileStrings.setaImpIntro(),
                 style = McType.caption, color = TextMuted, lineHeight = 19.sp,
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("自动入库规则", style = McType.title3, color = TextPrimary)
+                    Text(MobileStrings.setaImpRulesTitle(), style = McType.title3, color = TextPrimary)
                     if (ui.rules.isNotEmpty()) {
                         Spacer(Modifier.height(3.dp))
-                        Text("${ui.rules.size} 条规则", style = McType.caption, color = TextFaint)
+                        Text(MobileStrings.setaImpRuleCount(ui.rules.size), style = McType.caption, color = TextFaint)
                     }
                 }
                 Text(
-                    "＋ 添加规则", style = McType.caption, color = Color(0xFF141821),
+                    MobileStrings.setaImpAddRuleButton(), style = McType.caption, color = Color(0xFF141821),
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
                         .background(Accent)
                         .clickable { creating = true }
@@ -240,7 +242,7 @@ fun ImportWatchScreen(onBack: () -> Unit, vm: ImportWatchViewModel = hiltViewMod
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(message, style = McType.caption, color = Color(0xFFFF8A80), modifier = Modifier.weight(1f))
                     Text(
-                        "重试", style = McType.caption, color = Accent,
+                        MobileStrings.setaCommonRetry(), style = McType.caption, color = Accent,
                         modifier = Modifier.clip(RoundedCornerShape(999.dp))
                             .background(Color.White.copy(alpha = 0.06f))
                             .clickable { vm.load() }
@@ -261,10 +263,10 @@ fun ImportWatchScreen(onBack: () -> Unit, vm: ImportWatchViewModel = hiltViewMod
                 ui.rules.isEmpty() && ui.error == null -> {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp)) {
-                            Text("还没有自动入库规则", style = McType.subheadlineSemibold, color = TextPrimary)
+                            Text(MobileStrings.setaImpEmptyTitle(), style = McType.subheadlineSemibold, color = TextPrimary)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "不需要「下载区 → 库」自动搬运的话，这里保持为空即可。",
+                                MobileStrings.setaImpEmptyHint(),
                                 style = McType.footnote, color = TextMuted,
                             )
                         }
@@ -313,17 +315,17 @@ fun ImportWatchScreen(onBack: () -> Unit, vm: ImportWatchViewModel = hiltViewMod
         AlertDialog(
             onDismissRequest = { deleting = null },
             containerColor = Color(0xFF171A23),
-            title = { Text("删除对 ${rule.sourcePath} 的监听？", style = McType.bodySemibold, color = TextPrimary) },
-            text = { Text("源目录与已导入的文件都不受影响，只是停止监听。", style = McType.body, color = TextMuted) },
+            title = { Text(MobileStrings.setaImpDeleteTitle(rule.sourcePath), style = McType.bodySemibold, color = TextPrimary) },
+            text = { Text(MobileStrings.setaImpDeleteMessage(), style = McType.body, color = TextMuted) },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     vm.delete(rule) { err ->
-                        if (err != null) feedback.error(err) else feedback.success("已删除")
+                        if (err != null) feedback.error(err) else feedback.success(MobileStrings.setaImpDeletedToast())
                     }
-                }) { Text("删除", color = Danger) }
+                }) { Text(MobileStrings.setaCommonDelete(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消", color = TextMuted) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) } },
         )
     }
 }
@@ -355,8 +357,8 @@ private fun RuleCard(
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    (if (rule.strategy == "hardlink") "硬链接" else "复制") + " → " + rule.targetLabel +
-                        if (!rule.processExisting) "（跳过存量）" else "",
+                    (if (rule.strategy == "hardlink") MobileStrings.setaImpStrategyHardlink() else MobileStrings.setaImpStrategyCopy()) + " → " + rule.targetLabel +
+                        if (!rule.processExisting) MobileStrings.setaImpSkipExistingSuffix() else "",
                     style = McType.caption, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -368,11 +370,11 @@ private fun RuleCard(
                 )
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text("编辑", style = McType.body, color = TextPrimary) },
+                        text = { Text(MobileStrings.setaCommonEdit(), style = McType.body, color = TextPrimary) },
                         onClick = { menu = false; onEdit() },
                     )
                     DropdownMenuItem(
-                        text = { Text("删除", style = McType.body, color = Danger) },
+                        text = { Text(MobileStrings.setaCommonDelete(), style = McType.body, color = Danger) },
                         onClick = { menu = false; onDelete() },
                     )
                 }
@@ -412,9 +414,9 @@ private fun labelCount(rule: ImportWatchView, stats: Map<String, Int>, key: Stri
     val count = stats[key] ?: 0
     if (key != "imported" || rule.importedWorks <= 0) return "$label $count"
     val extra = if (rule.importedFiles > 0 && count > rule.importedWorks) {
-        "（$count 个条目 · ${rule.importedFiles} 个文件）"
+        MobileStrings.setaImpImportedDetail(count, rule.importedFiles)
     } else ""
-    return "$label ${rule.importedWorks} 部$extra"
+    return MobileStrings.setaImpImportedWorks(label, rule.importedWorks, extra)
 }
 
 @Composable
@@ -447,13 +449,13 @@ private fun RuleEntriesPanel(
     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val current = data
         when {
-            failed -> Text("清单加载失败，请重试。", style = McType.caption, color = TextMuted)
-            current == null -> Text("加载中…", style = McType.caption, color = TextFaint)
-            current.entries.isEmpty() -> Text("该状态下暂无条目。", style = McType.caption, color = TextFaint)
+            failed -> Text(MobileStrings.setaImpEntriesLoadFailed(), style = McType.caption, color = TextMuted)
+            current == null -> Text(MobileStrings.setaCommonLoading(), style = McType.caption, color = TextFaint)
+            current.entries.isEmpty() -> Text(MobileStrings.setaImpEntriesEmpty(), style = McType.caption, color = TextFaint)
             else -> {
                 if (status == "pending") {
                     Text(
-                        "这些条目无法自动识别，不会重复尝试也不会报错：搜索认领后立即整理入库；确认不需要整理的（花絮、自录、其他工具管理的内容）可忽略。",
+                        MobileStrings.setaImpPendingHint(),
                         style = McType.caption, color = TextFaint, lineHeight = 17.sp,
                     )
                 }
@@ -509,7 +511,7 @@ private fun EntryRow(
                     claimFile = null
                     onChanged()
                 }
-                .onFailure { error = it.message ?: "操作失败" }
+                .onFailure { error = it.message ?: MobileStrings.setaImpActionFailed() }
             busy = false
         }
     }
@@ -526,7 +528,7 @@ private fun EntryRow(
             )
             if (actionable && unresolved.isEmpty()) {
                 Text(
-                    "认领", style = McType.caption, color = if (searchOpen) TextPrimary else Accent,
+                    MobileStrings.setaImpClaim(), style = McType.caption, color = if (searchOpen) TextPrimary else Accent,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
                         .background(Color.White.copy(alpha = if (searchOpen) 0.14f else 0.05f))
                         .clickable(enabled = !busy) {
@@ -540,7 +542,7 @@ private fun EntryRow(
             if (actionable) {
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "忽略", style = McType.caption, color = TextMuted,
+                    MobileStrings.setaImpIgnore(), style = McType.caption, color = TextMuted,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable(enabled = !busy) {
                         act { ignore(entry.id) }
                     }.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -548,7 +550,7 @@ private fun EntryRow(
             }
             if (entry.status == "ignored") {
                 Text(
-                    "恢复处理", style = McType.caption, color = Accent,
+                    MobileStrings.setaImpRestore(), style = McType.caption, color = Accent,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.05f))
                         .clickable(enabled = !busy) { act { restore(entry.id) } }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -567,7 +569,7 @@ private fun EntryRow(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    "认领", style = McType.caption, color = if (open) TextPrimary else Accent,
+                    MobileStrings.setaImpClaim(), style = McType.caption, color = if (open) TextPrimary else Accent,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
                         .background(Color.White.copy(alpha = if (open) 0.14f else 0.05f))
                         .clickable(enabled = !busy) {
@@ -649,13 +651,13 @@ private fun ClaimSearch(
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text("片名关键词，或直接粘 TMDB ID", style = McType.caption, color = TextFaint) },
+                placeholder = { Text(MobileStrings.setaImpSearchPlaceholder(), style = McType.caption, color = TextFaint) },
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(6.dp))
             if (idOnly) {
                 Text(
-                    "查看该 ID", style = McType.caption, color = Color(0xFF141821),
+                    MobileStrings.setaImpLookupId(), style = McType.caption, color = Color(0xFF141821),
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Accent)
                         .clickable {
                             val id = query.trim().toLongOrNull() ?: return@clickable
@@ -665,7 +667,7 @@ private fun ClaimSearch(
                 )
             } else {
                 Text(
-                    if (searching) "搜索中…" else "搜索", style = McType.caption,
+                    if (searching) MobileStrings.setaImpSearching() else MobileStrings.setaCommonSearch(), style = McType.caption,
                     color = if (searching || query.isBlank()) TextMuted else Accent,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.05f))
                         .clickable(enabled = !searching && query.isNotBlank()) { runSearch() }
@@ -678,8 +680,7 @@ private fun ClaimSearch(
         when {
             list == null -> Unit
             list.isEmpty() -> Text(
-                "没有找到" + (if (movie) "电影" else "剧集") +
-                    "结果，换个关键词试试（TMDB 对中文名支持有限时可试英文/原名）。确认 TMDB 没收录的话，可以去 TMDB 补录该条目——它是维基式社区库，收录后回来搜索或粘 ID 即可认领。",
+                if (movie) MobileStrings.setaImpNoMovieResults() else MobileStrings.setaImpNoTvResults(),
                 style = McType.caption, color = TextMuted, lineHeight = 16.sp,
                 modifier = Modifier.padding(top = 6.dp),
             )
@@ -705,7 +706,7 @@ private fun ClaimSearch(
                             Text(
                                 listOfNotNull(
                                     item.releaseYear?.toString(),
-                                    item.mediaType?.let { if (it == "tv") "剧集" else "电影" },
+                                    item.mediaType?.let { if (it == "tv") MobileStrings.setaImpKindTv() else MobileStrings.setaImpKindMovie() },
                                 ).joinToString(" · "),
                                 style = McType.caption, color = TextMuted,
                             )
@@ -743,13 +744,13 @@ private fun ClaimConfirm(
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
             Text(
-                "在 TMDB 打开核对 ↗", style = McType.caption, color = TextMuted,
+                MobileStrings.setaImpOpenOnTmdb(), style = McType.caption, color = TextMuted,
                 modifier = Modifier.clickable {
                     uri.openUri("https://www.themoviedb.org/${if (movie) "movie" else "tv"}/${seed.tmdbId}")
                 },
             )
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onCancel, enabled = !busy) { Text("取消", color = TextMuted) }
+            TextButton(onClick = onCancel, enabled = !busy) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
             Button(
                 onClick = onConfirm, enabled = !busy,
                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF141821)),
@@ -760,7 +761,7 @@ private fun ClaimConfirm(
                     CircularProgressIndicator(color = Color(0xFF141821), strokeWidth = 2.dp, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(6.dp))
                 }
-                Text("认领", fontSize = 13.sp)
+                Text(MobileStrings.setaImpClaim(), fontSize = 13.sp)
             }
         }
     }
@@ -817,11 +818,11 @@ private fun RuleSheet(
                 .padding(horizontal = 18.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Text(if (rule == null) "添加自动入库规则" else "编辑自动入库规则", style = McType.title3, color = TextPrimary)
+            Text(if (rule == null) MobileStrings.setaImpAddRuleTitle() else MobileStrings.setaImpEditRuleTitle(), style = McType.title3, color = TextPrimary)
 
-            SectionHint("源目录（监听这里的下载）")
+            SectionHint(MobileStrings.setaImpSourceHeader())
             Text(
-                source.ifBlank { "浏览服务器目录并选择…" },
+                source.ifBlank { MobileStrings.setaCommonBrowseServerDir() },
                 style = if (source.isBlank()) McType.sub else McType.sub.copy(fontFamily = FontFamily.Monospace),
                 color = if (source.isBlank()) TextFaint else TextPrimary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -832,7 +833,7 @@ private fun RuleSheet(
             )
             if (quickDirs.isNotEmpty()) {
                 Text(
-                    "从下载器目录快速选择（选后可再浏览细化到子目录）：",
+                    MobileStrings.setaImpQuickPickDownloaderDir(),
                     style = McType.caption, color = TextFaint,
                 )
                 FlowRow(
@@ -845,23 +846,23 @@ private fun RuleSheet(
                 }
             }
             Text(
-                "不能与任何媒体库的根路径重叠（库根下的内容由库自己扫描管理）。订阅和手动下载会把种子投到这个目录（movieclaw 视角）；若下载器在另一个容器/主机上、看到的路径不同，请先到「设置 → 下载器」配置路径映射，否则会下载到错误位置。",
+                MobileStrings.setaImpSourceHint(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
-            SectionHint("搬运策略")
+            SectionHint(MobileStrings.setaImpStrategyHeader())
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("hardlink" to "硬链接", "copy" to "复制").forEach { (v, label) ->
+                listOf("hardlink" to MobileStrings.setaImpStrategyHardlink(), "copy" to MobileStrings.setaImpStrategyCopy()).forEach { (v, label) ->
                     PickerChip(label, selected = strategy == v) { strategy = v }
                 }
             }
             Text(
-                if (strategy == "hardlink") "保存时会检测源目录与整理落点（库主根或自定义目录）是否同一文件系统，跨盘会提示改用复制。"
-                else "复制适合源目录与落点不在同一块盘的部署。",
+                if (strategy == "hardlink") MobileStrings.setaImpHardlinkHint()
+                else MobileStrings.setaImpCopyHint(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
-            SectionHint("导入目标")
+            SectionHint(MobileStrings.setaImpTargetHeader())
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -870,23 +871,23 @@ private fun RuleSheet(
                     PickerChip(lib.name, selected = target == "lib:${lib.id}") { target = "lib:${lib.id}" }
                 }
                 listOf(
-                    "auto:movie" to "自动路由（电影）",
-                    "auto:tv" to "自动路由（剧集）",
-                    "auto:video" to "落入其他库",
+                    "auto:movie" to MobileStrings.setaImpTargetAutoMovie(),
+                    "auto:tv" to MobileStrings.setaImpTargetAutoTv(),
+                    "auto:video" to MobileStrings.setaImpTargetAutoVideo(),
                 ).forEach { (v, label) ->
                     PickerChip(label, selected = target == v) { target = v }
                 }
-                PickerChip("自定义目录…", selected = target == "path") {
+                PickerChip(MobileStrings.setaImpTargetCustomDir(), selected = target == "path") {
                     target = "path"
                     if (targetPath.isBlank()) pickingTarget = true
                 }
             }
             if (libraries.isEmpty()) {
-                Text("还没有媒体库，请先在「媒体库」页创建。", style = McType.sub, color = TextFaint)
+                Text(MobileStrings.setaImpNoLibrariesHint(), style = McType.sub, color = TextFaint)
             }
             if (target == "path") {
                 Text(
-                    targetPath.ifBlank { "选择整理结果的存放目录…" },
+                    targetPath.ifBlank { MobileStrings.setaImpPickCustomDir() },
                     style = if (targetPath.isBlank()) McType.sub else McType.sub.copy(fontFamily = FontFamily.Monospace),
                     color = if (targetPath.isBlank()) TextFaint else TextPrimary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -896,7 +897,7 @@ private fun RuleSheet(
                         .padding(horizontal = 10.dp, vertical = 11.dp),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("movie" to "电影", "tv" to "剧集", "video" to "其他").forEach { (v, label) ->
+                    listOf("movie" to MobileStrings.setaImpKindMovie(), "tv" to MobileStrings.setaImpKindTv(), "video" to MobileStrings.setaImpKindOther()).forEach { (v, label) ->
                         PickerChip(label, selected = pathKind == v) { pathKind = v }
                     }
                 }
@@ -904,33 +905,33 @@ private fun RuleSheet(
             Text(
                 when {
                     target.startsWith("auto:") && target != "auto:video" ->
-                        "自动路由：识别出作品后按各媒体库的「收藏范围」分流（如动画进动漫库），未命中进该类型的默认库；订阅投递的内容始终进订阅指定的库。每个类型至多一条自动路由规则。"
+                        MobileStrings.setaImpTargetHintAuto()
                     target == "auto:video" ->
-                        "落入其他库：不识别不改名，原样搬进默认的「其他」库；放什么由你定。"
+                        MobileStrings.setaImpTargetHintAutoVideo()
                     target == "path" && pathKind == "video" ->
-                        "自定义目录（其他）：不识别不改名，条目原样搬进该目录，不进入任何媒体库。文件后续出现在某个「其他」库的根目录时会被自动扫描入账。目录不得与库根或监听源重叠，每个类型至多一条。"
+                        MobileStrings.setaImpTargetHintCustomVideo()
                     target == "path" ->
-                        "自定义目录：下载整理（识别改名）后的文件放入该目录，不进入任何媒体库。适合整理结果还需外部流转（如上传网盘、转存、人工确认）再进入媒体库的场景——文件后续出现在某个库的根目录时会被自动扫描入账。目录不得与库根或监听源重叠，每个类型至多一条。"
-                    else -> "指定库：这个目录里的内容固定导入所选库（落其主根）。"
+                        MobileStrings.setaImpTargetHintCustom()
+                    else -> MobileStrings.setaImpTargetHintLibrary()
                 },
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
-            SectionHint("存量内容")
+            SectionHint(MobileStrings.setaImpExistingHeader())
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PickerChip("整理存量", selected = processExisting) { processExisting = true }
-                PickerChip("跳过存量", selected = !processExisting) { processExisting = false }
+                PickerChip(MobileStrings.setaImpProcessExisting(), selected = processExisting) { processExisting = true }
+                PickerChip(MobileStrings.setaImpSkipExisting(), selected = !processExisting) { processExisting = false }
             }
             Text(
-                if (processExisting) "目录里已有的内容也会被识别并整理入库；认不出的进入「待处理」清单，可逐个认领或忽略。"
-                else "规则生效时目录里已有的条目会被标记为「已忽略」（不整理、不报错），之后只处理新增的下载；忽略的条目随时可在清单中恢复处理。适合目录里有其他工具管理的存量内容的场景。",
+                if (processExisting) MobileStrings.setaImpProcessExistingHint()
+                else MobileStrings.setaImpSkipExistingHint(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
             error?.let { Text(it, style = McType.caption, color = Color(0xFFFF8A80)) }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss, enabled = !busy) { Text("取消", color = TextMuted) }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
                 Spacer(Modifier.weight(1f))
                 Button(
                     enabled = canSubmit,
@@ -970,7 +971,7 @@ private fun RuleSheet(
                         CircularProgressIndicator(color = Color(0xFF141821), strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (busy) "保存中…" else "保存", fontSize = 14.sp)
+                    Text(if (busy) MobileStrings.setaCommonSaving() else MobileStrings.setaCommonSave(), fontSize = 14.sp)
                 }
             }
             Spacer(Modifier.height(12.dp))

@@ -1,0 +1,16 @@
+{
+  "account": {
+    "pageTitle": "Configuración inicial",
+    "start": "Empezar",
+    "title": "Configurar este servidor",
+    "subtitle": "Este es un servidor nuevo. Crea a continuación su cuenta de superadministrador. Este paso solo aparece durante la configuración inicial.",
+    "username": "Nombre de usuario del administrador",
+    "password": "Contraseña (al menos 8 caracteres)",
+    "confirmPassword": "Confirmar contraseña",
+    "shortUsername": "El nombre de usuario debe tener al menos 3 caracteres",
+    "shortPassword": "Usa al menos 8 caracteres, preferiblemente combinando letras y números",
+    "passwordMismatch": "Las contraseñas no coinciden",
+    "pending": "Creando cuenta…",
+    "submit": "Crear cuenta y continuar"
+  }
+}

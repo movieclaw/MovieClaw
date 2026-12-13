@@ -30,7 +30,7 @@ object LabFaults {
                 eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?,
             ) {
                 stalled = format.sampleMimeType in mimes
-                if (stalled) EngineLog.add("lab", "实验台：${format.sampleMimeType} 的音频输出卡住")
+                if (stalled) EngineLog.add("lab", "实验台：${format.sampleMimeType} 的音频输出卡住") // i18n-ignore
             }
         }
 

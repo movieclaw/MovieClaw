@@ -61,6 +61,8 @@ import io.movieclaw.android.core.model.SubscriptionDownloadView
 import io.movieclaw.android.core.model.SubscriptionView
 import io.movieclaw.android.core.model.WantedView
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.core.i18n.AppLocale
 
 /*
  * 订阅详情的版面（数据与动作仍由 SubscriptionDetailScreen / ViewModel 提供）。
@@ -84,11 +86,11 @@ internal fun progressParts(sub: SubscriptionView): SubProgressParts {
 
 internal fun statusLabel(s: SubscriptionView): String {
     val base = when (s.status) {
-        "paused" -> "已暂停"
-        "completed" -> if (s.media.kind == "tv") "已收齐" else "已入库"
-        else -> "追踪中"
+        "paused" -> MobileStrings.subsStatusPaused()
+        "completed" -> if (s.media.kind == "tv") MobileStrings.subsStatusCollected() else MobileStrings.subsStatusInLibrary()
+        else -> MobileStrings.subsStatusTracking()
     }
-    return if (s.progress.upgrading > 0) "$base · 洗版中 ${s.progress.upgrading}" else base
+    return if (s.progress.upgrading > 0) MobileStrings.subsDetailStatusWithUpgrading(base, s.progress.upgrading) else base
 }
 
 internal fun statusColor(s: SubscriptionView): Color = when {
@@ -106,18 +108,27 @@ internal fun statusColor(s: SubscriptionView): Color = when {
 internal fun scopeLabel(s: SubscriptionView): String {
     val windows = s.episodeWindows.orEmpty().associateBy { it.seasonNumber }
     return when {
-        s.media.kind == "movie" -> "正片"
-        s.selectedSeasons.isEmpty() -> if (s.followFuture) "仅追新集" else "未选季"
-        windows.isEmpty() -> "第 " + s.selectedSeasons.sorted().joinToString("、") + " 季"
-        else -> s.selectedSeasons.sorted().joinToString("、") { season ->
-            val name = if (season == 0) "特别篇" else "第 $season 季"
-            val window = windows[season] ?: return@joinToString name
-            when {
-                window.end != null -> "$name（前 ${window.end} 集）"
-                window.airing ?: true -> "$name（最新 ${maxOf(1, window.total - window.start + 1)} 集）"
-                else -> "$name（第 ${window.start} 集起）"
+        s.media.kind == "movie" -> MobileStrings.subsScopeMainFeature()
+        s.selectedSeasons.isEmpty() -> if (s.followFuture) MobileStrings.subsScopeNewEpisodesOnly() else MobileStrings.subsScopeNoSeasonSelected()
+        windows.isEmpty() -> {
+            val sorted = s.selectedSeasons.sorted()
+            if (sorted.size == 1 && sorted.first() > 0) {
+                MobileStrings.subsCommonSeasonNumber(sorted.first())
+            } else {
+                MobileStrings.subsScopeSeasonsList(AppLocale.joinList(sorted.map { it.toString() }))
             }
         }
+        else -> AppLocale.joinList(
+            s.selectedSeasons.sorted().map { season ->
+                val name = if (season == 0) MobileStrings.subsCommonSpecials() else MobileStrings.subsCommonSeasonNumber(season)
+                val window = windows[season] ?: return@map name
+                when {
+                    window.end != null -> MobileStrings.subsScopeWindowFirstEpisodes(name, window.end)
+                    window.airing ?: true -> MobileStrings.subsScopeWindowLatestEpisodes(name, maxOf(1, window.total - window.start + 1))
+                    else -> MobileStrings.subsScopeWindowFromEpisode(name, window.start)
+                }
+            },
+        )
     }
 }
 
@@ -125,7 +136,10 @@ internal fun scopeLabel(s: SubscriptionView): String {
 internal fun fromWindowNotes(s: SubscriptionView): List<String> =
     s.episodeWindows.orEmpty()
         .filter { it.end == null && it.airing == false }
-        .map { "${if (it.seasonNumber == 0) "特别篇" else "第 ${it.seasonNumber} 季"}从第 ${it.start} 集起订阅，之前的集不会搜索也不会下载。" }
+        .map {
+            val seasonLabel = if (it.seasonNumber == 0) MobileStrings.subsCommonSpecials() else MobileStrings.subsCommonSeasonNumber(it.seasonNumber)
+            MobileStrings.subsDetailFromWindowNote(seasonLabel, it.start)
+        }
 
 /** 服务端 ISO 时间 → 「10-06 15:50」（同一年不写年份） */
 internal fun shortTime(iso: String?): String? {
@@ -161,17 +175,17 @@ internal fun SubscriptionDetailContent(
                     Spacer(Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (showSearchNow) {
-                            Pill("立即搜索", Icons.Rounded.Search, primary = true, modifier = Modifier.weight(1f), onClick = onSearchNow)
+                            Pill(MobileStrings.subsDetailSearchNow(), Icons.Rounded.Search, primary = true, modifier = Modifier.weight(1f), onClick = onSearchNow)
                         }
                         if (showManual) {
-                            Pill("手动选种", null, modifier = Modifier.weight(1f), onClick = onManual)
+                            Pill(MobileStrings.subsDetailManualSelect(), null, modifier = Modifier.weight(1f), onClick = onManual)
                         }
                         if (showMore) {
                             // 只有「更多」时也给整宽（成员只剩取消关注时，一颗孤零零的圆钮不好找）
                             if (showSearchNow || showManual) {
-                                RoundGlassButton(Icons.Rounded.MoreHoriz, "更多", onMore)
+                                RoundGlassButton(Icons.Rounded.MoreHoriz, MobileStrings.subsCommonMore(), onMore)
                             } else {
-                                Pill("管理订阅", Icons.Rounded.MoreHoriz, modifier = Modifier.weight(1f), onClick = onMore)
+                                Pill(MobileStrings.subsDetailManageSubscription(), Icons.Rounded.MoreHoriz, modifier = Modifier.weight(1f), onClick = onMore)
                             }
                         }
                     }
@@ -183,13 +197,13 @@ internal fun SubscriptionDetailContent(
                 // 智能选择：只列有智能等待状态的单元（等字幕、观察中…），其余沿用原有明细
                 val smartUnits = wanted.mapNotNull { w -> smartPresentation(w.selectionState, w.status)?.let { w to it } }
                 if (sub.selectionMode == "smart" && smartUnits.isNotEmpty()) {
-                    SectionTitle("智能选择")
+                    SectionTitle(MobileStrings.subsSmartTitle())
                     Card {
                         smartUnits.forEach { (w, presentation) ->
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        if (sub.media.kind == "movie") "正片" else "S%02dE%02d".format(w.seasonNumber, w.episodeNumber),
+                                        if (sub.media.kind == "movie") MobileStrings.subsScopeMainFeature() else "S%02dE%02d".format(java.util.Locale.ROOT, w.seasonNumber, w.episodeNumber),
                                         style = McType.sub, fontWeight = FontWeight.Medium, color = TextPrimary,
                                     )
                                     Spacer(Modifier.weight(1f))
@@ -210,7 +224,7 @@ internal fun SubscriptionDetailContent(
                     }
                 }
                 if (wanted.isNotEmpty() && sub.media.kind == "tv") {
-                    SectionTitle("追踪明细")
+                    SectionTitle(MobileStrings.subsDetailTrackingDetails())
                     wanted.groupBy { it.seasonNumber }.toSortedMap().forEach { (season, items) ->
                         SeasonCard(season, items, downloads, upgrading = sub.progress.upgrading)
                         Spacer(Modifier.height(10.dp))
@@ -219,12 +233,12 @@ internal fun SubscriptionDetailContent(
                     // 电影只有一个单元：在途时把实时进度放进一张卡里
                     val live = liveDownloads(wanted, downloads)
                     if (live.isNotEmpty()) {
-                        SectionTitle("下载进度")
+                        SectionTitle(MobileStrings.subsDetailDownloadProgress())
                         Card { live.forEach { (units, d) -> DownloadRow(units, d) } }
                     }
                 }
                 if (activities.isNotEmpty()) {
-                    SectionTitle("排查记录")
+                    SectionTitle(MobileStrings.subsDetailTroubleshootingHistory())
                     ActivityCard(activities)
                 }
             }
@@ -242,7 +256,7 @@ internal fun SubscriptionDetailContent(
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            McNavButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", onClick = onBack)
+            McNavButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = MobileStrings.subsCommonBack(), onClick = onBack)
             Spacer(Modifier.weight(1f))
             if (busy) CircularProgressIndicator(color = TextMuted, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
         }
@@ -283,7 +297,7 @@ private fun SubHero(sub: SubscriptionView, origin: String?) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (sub.media.kind == "tv") "剧集订阅" else "电影订阅",
+                    if (sub.media.kind == "tv") MobileStrings.subsCommonTvSubscriptions() else MobileStrings.subsCommonMovieSubscriptions(),
                     style = McType.microSemibold, letterSpacing = 2.sp, color = Color(0xFF9FB0C9),
                 )
                 Spacer(Modifier.height(4.dp))
@@ -338,7 +352,7 @@ private fun ProgressCard(sub: SubscriptionView, activities: List<SubActivityView
         Row(verticalAlignment = Alignment.Bottom) {
             Text("${parts.imported}", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Text(
-                if (sub.media.kind == "tv") " / ${parts.total} 集已入库" else if (parts.imported > 0) " 已入库" else " 未入库",
+                if (sub.media.kind == "tv") MobileStrings.subsDetailProgressTvImportedSuffix(parts.total) else if (parts.imported > 0) MobileStrings.subsDetailProgressMovieImportedSuffix() else MobileStrings.subsDetailProgressMovieNotImportedSuffix(),
                 style = McType.sub, color = TextMuted, modifier = Modifier.padding(bottom = 6.dp),
             )
             Spacer(Modifier.weight(1f))
@@ -355,10 +369,10 @@ private fun ProgressCard(sub: SubscriptionView, activities: List<SubActivityView
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 listOf(
-                    Triple(Ok, "已入库", parts.imported),
-                    Triple(Upgrading, "洗版中", parts.upgrading),
-                    Triple(Downloading, "下载中", parts.downloading),
-                    Triple(Color.White.copy(alpha = 0.35f), "缺失", parts.missing),
+                    Triple(Ok, MobileStrings.subsStatusInLibrary(), parts.imported),
+                    Triple(Upgrading, MobileStrings.subsStatusUpgrading(), parts.upgrading),
+                    Triple(Downloading, MobileStrings.subsStageDownloading(), parts.downloading),
+                    Triple(Color.White.copy(alpha = 0.35f), MobileStrings.subsStatusMissing(), parts.missing),
                 ).filter { it.third > 0 }.forEach { (c, label, n) -> Legend(c, "$label $n") }
             }
         }
@@ -369,7 +383,7 @@ private fun ProgressCard(sub: SubscriptionView, activities: List<SubActivityView
             Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("最近一次搜索", style = McType.microSemibold, color = TextFaint)
+                Text(MobileStrings.subsDetailLatestSearch(), style = McType.microSemibold, color = TextFaint)
                 shortTime(act.createdAt)?.let { Text("  ·  $it", style = McType.micro, color = TextFaint) }
             }
             Spacer(Modifier.height(4.dp))
@@ -402,21 +416,21 @@ private fun SegmentBar(segments: List<Pair<Color, Int>>, height: androidx.compos
 @Composable
 private fun FactsCard(sub: SubscriptionView) {
     val rows = buildList {
-        add("收录范围" to scopeLabel(sub))
-        if (sub.media.kind == "tv") add("自动续订" to if (sub.followFuture) "已开启" else "已关闭")
+        add(MobileStrings.subsDetailFactScope() to scopeLabel(sub))
+        if (sub.media.kind == "tv") add(MobileStrings.subsCommonAutoRenew() to if (sub.followFuture) MobileStrings.subsCommonOn() else MobileStrings.subsCommonOff())
         if (sub.selectionMode == "smart") {
             val policy = sub.smartPolicy
             val resolution = (policy?.get("resolution") as? kotlinx.serialization.json.JsonPrimitive)?.content
             val source = (policy?.get("source") as? kotlinx.serialization.json.JsonPrimitive)?.content
-            if (resolution != null) add("智能目标" to qualityText(resolution, source))
+            if (resolution != null) add(MobileStrings.subsDetailFactSmartTarget() to qualityText(resolution, source))
             val upgrade = (policy?.get("allow_upgrade") as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
-            add("后续洗版" to if (upgrade) "达标核验后停止" else "关闭")
-            sub.smartSubtitle?.let { add("字幕" to if (it.understood) "不需要" else it.line.substringAfter(" · ")) }
+            add(MobileStrings.subsDetailFactFutureUpgrades() to if (upgrade) MobileStrings.subsDetailUpgradeStopWhenVerified() else MobileStrings.subsCommonStatusOff())
+            sub.smartSubtitle?.let { add(MobileStrings.subsCommonSubtitles() to if (it.understood) MobileStrings.subsDetailNotNeeded() else it.line.substringAfter(" · ")) }
         } else {
             // 智能订阅的 rule_set_id 是 0（兼容旧客户端的整数契约），不是一个真实的规则组
-            sub.ruleSetId?.takeIf { it > 0 }?.let { add("规则组" to "#$it") }
+            sub.ruleSetId?.takeIf { it > 0 }?.let { add(MobileStrings.subsDetailFactRuleSet() to "#$it") }
         }
-        shortTime(sub.createdAt)?.let { add("订阅于" to (sub.createdAt!!.take(4) + "-" + it)) }
+        shortTime(sub.createdAt)?.let { add(MobileStrings.subsDetailFactSubscribedOn() to (sub.createdAt!!.take(4) + "-" + it)) }
     }
     Column(Modifier.fillMaxWidth().clip(CardShape).background(FillCard).border(1.dp, LineSoft, CardShape)) {
         rows.forEachIndexed { i, (k, v) ->
@@ -441,9 +455,9 @@ private fun SeasonCard(season: Int, items: List<WantedView>, downloads: Map<Stri
     val missing = items.count { it.status == "wanted" && it.grabbedAt == null }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (season == 0) "特别篇" else "第 $season 季", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+            Text(if (season == 0) MobileStrings.subsCommonSpecials() else MobileStrings.subsCommonSeasonNumber(season), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
             Spacer(Modifier.weight(1f))
-            Text("$imported / ${items.size} 集", fontSize = 14.sp, color = TextMuted)
+            Text(MobileStrings.subsDetailSeasonImportedOfTotal(imported, items.size), fontSize = 14.sp, color = TextMuted)
         }
         Spacer(Modifier.height(10.dp))
         SegmentBar(
@@ -451,13 +465,13 @@ private fun SeasonCard(season: Int, items: List<WantedView>, downloads: Map<Stri
             height = 5.dp,
         )
         val chips = listOfNotNull(
-            if (missing > 0) Triple("缺 $missing 集", Warn, Warn.copy(alpha = 0.12f)) else null,
-            if (downloading > 0) Triple("$downloading 集下载中", Downloading, Downloading.copy(alpha = 0.12f)) else null,
-            if (upgrading > 0) Triple("洗版 $upgrading", Upgrading, Upgrading.copy(alpha = 0.12f)) else null,
+            if (missing > 0) Triple(MobileStrings.subsStatusMissingEpisodes(missing), Warn, Warn.copy(alpha = 0.12f)) else null,
+            if (downloading > 0) Triple(MobileStrings.subsDetailEpisodesDownloadingChip(downloading), Downloading, Downloading.copy(alpha = 0.12f)) else null,
+            if (upgrading > 0) Triple(MobileStrings.subsDetailUpgradingCountChip(upgrading), Upgrading, Upgrading.copy(alpha = 0.12f)) else null,
         )
         Spacer(Modifier.height(12.dp))
         if (chips.isEmpty()) {
-            Text(if (imported == items.size) "本季已收齐" else "等待新集播出", fontSize = 12.5.sp, color = TextMuted)
+            Text(if (imported == items.size) MobileStrings.subsDetailSeasonCollected() else MobileStrings.subsDetailWaitingForNewEpisodes(), fontSize = 12.5.sp, color = TextMuted)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 chips.forEach { (t, fg, bg) ->
@@ -496,7 +510,7 @@ internal fun downloadUnitsLabel(units: List<WantedView>): String {
     val eps = units.filter { it.episodeNumber > 0 }.map { it.episodeNumber }
     if (eps.isEmpty()) return unitLabel(units.first())
     val ranges = episodeRanges(eps).replace(Regex("E0*(\\d)"), "E$1")
-    return if (eps.size == 1) ranges else "$ranges · ${eps.size} 集"
+    return if (eps.size == 1) ranges else MobileStrings.subsDetailRangesWithEpisodeCount(ranges, eps.size)
 }
 
 /** 一个种子的下载：集号 + 细进度条 + 速度/剩余 */
@@ -562,7 +576,7 @@ private fun EpisodeProgressGrid(episodes: List<Pair<Int, Double>>) {
     }
     if (episodes.size > 24) {
         Text(
-            if (expanded) "收起" else "展开全部 ${episodes.size} 集",
+            if (expanded) MobileStrings.subsCommonCollapse() else MobileStrings.subsDetailExpandAllEpisodes(episodes.size),
             fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF9FB0C9),
             modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(6.dp)).clickable { expanded = !expanded }.padding(vertical = 2.dp),
         )
@@ -591,7 +605,7 @@ private fun ActivityCard(activities: List<SubActivityView>) {
         if (activities.size > 4) {
             Spacer(Modifier.height(12.dp))
             Text(
-                if (expanded) "收起" else "查看全部 ${minOf(activities.size, 50)} 条",
+                if (expanded) MobileStrings.subsCommonCollapse() else MobileStrings.subsDetailViewAllActivities(minOf(activities.size, 50)),
                 fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF9FB0C9),
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { expanded = !expanded }.padding(vertical = 4.dp),
             )

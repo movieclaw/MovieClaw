@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 海报墙排序（iOS `WallSortMenu` / Web `lib/wall-sort.ts`）：
@@ -55,11 +56,11 @@ data class WallSortDirection(
     companion object {
         fun of(sort: String): WallSortDirection? = when (sort) {
             "title", "probing" -> WallSortDirection(naturalAsc = true, asc = "A→Z", desc = "Z→A")
-            "added_at", "release_date", "favorited_at" -> WallSortDirection(naturalAsc = false, asc = "旧→新", desc = "新→旧")
-            "rating" -> WallSortDirection(naturalAsc = false, asc = "低→高", desc = "高→低")
-            "runtime" -> WallSortDirection(naturalAsc = true, asc = "短→长", desc = "长→短")
-            "size" -> WallSortDirection(naturalAsc = false, asc = "小→大", desc = "大→小")
-            "last_played" -> WallSortDirection(naturalAsc = false, asc = "远→近", desc = "近→远")
+            "added_at", "release_date", "favorited_at" -> WallSortDirection(naturalAsc = false, asc = MobileStrings.coreSortDirOldToNew(), desc = MobileStrings.coreSortDirNewToOld())
+            "rating" -> WallSortDirection(naturalAsc = false, asc = MobileStrings.coreSortDirLowToHigh(), desc = MobileStrings.coreSortDirHighToLow())
+            "runtime" -> WallSortDirection(naturalAsc = true, asc = MobileStrings.coreSortDirShortToLong(), desc = MobileStrings.coreSortDirLongToShort())
+            "size" -> WallSortDirection(naturalAsc = false, asc = MobileStrings.coreSortDirSmallToLarge(), desc = MobileStrings.coreSortDirLargeToSmall())
+            "last_played" -> WallSortDirection(naturalAsc = false, asc = MobileStrings.coreSortDirFarToNear(), desc = MobileStrings.coreSortDirNearToFar())
             else -> null
         }
     }
@@ -70,16 +71,17 @@ data class WallSortOption(val value: String, val label: String, val direction: W
 data class WallSortState(val sort: String = "default", val reversed: Boolean = false)
 
 /** 我的收藏的档位表（iOS `FavoritesView.sortOptions`）：默认档叫「最近收藏」 */
-val FavoritesSortOptions: List<WallSortOption> = listOf(
-    WallSortOption("default", "最近收藏", WallSortDirection.of("favorited_at")),
-    WallSortOption("title", "按标题", WallSortDirection.of("title")),
-    WallSortOption("added_at", "最近添加", WallSortDirection.of("added_at")),
-    WallSortOption("release_date", "按上映时间", WallSortDirection.of("release_date")),
-    WallSortOption("rating", "按评分", WallSortDirection.of("rating")),
-    WallSortOption("runtime", "按片长", WallSortDirection.of("runtime")),
-    WallSortOption("size", "按体积", WallSortDirection.of("size")),
-    WallSortOption("last_played", "最近观看", WallSortDirection.of("last_played")),
-)
+val FavoritesSortOptions: List<WallSortOption>
+    get() = listOf(
+        WallSortOption("default", MobileStrings.coreHomeRowRecentlyFavorited(), WallSortDirection.of("favorited_at")),
+        WallSortOption("title", MobileStrings.coreSortByTitle(), WallSortDirection.of("title")),
+        WallSortOption("added_at", MobileStrings.coreHomeRowRecentlyAdded(), WallSortDirection.of("added_at")),
+        WallSortOption("release_date", MobileStrings.coreSortByReleaseDate(), WallSortDirection.of("release_date")),
+        WallSortOption("rating", MobileStrings.coreSortByRating(), WallSortDirection.of("rating")),
+        WallSortOption("runtime", MobileStrings.coreSortByRuntime(), WallSortDirection.of("runtime")),
+        WallSortOption("size", MobileStrings.coreSortBySize(), WallSortDirection.of("size")),
+        WallSortOption("last_played", MobileStrings.coreHomeRowRecentlyWatched(), WallSortDirection.of("last_played")),
+    )
 
 /** 默认档在请求里叫 `favorited_at`（iOS `effectiveSort`） */
 fun WallSortState.effectiveSort(): String = if (sort == "default") "favorited_at" else sort
@@ -106,7 +108,7 @@ fun WallSortMenu(
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(current?.label ?: "排序", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+            Text(current?.label ?: MobileStrings.coreSortDefaultLabel(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
             current?.direction?.let { direction ->
                 Spacer(Modifier.width(4.dp))
                 Icon(
@@ -157,7 +159,7 @@ fun WallSortMenu(
                 DropdownMenuItem(
                     text = {
                         Text(
-                            "方向：${direction.label(state.reversed)}",
+                            MobileStrings.coreSortDirectionPrefix(direction.label(state.reversed)),
                             fontSize = 14.sp, color = TextMuted,
                         )
                     },

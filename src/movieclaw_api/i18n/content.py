@@ -12,7 +12,7 @@ from movieclaw_api.i18n import current_locale
 
 #: 界面语言 → TMDB 语言标签；刮削时存下的译文语言与它对齐
 #: （movieclaw_media.library.CONTENT_LANGUAGES）
-READER_TMDB_LANGUAGE = {"zh-Hans": "zh-CN", "en": "en-US"}
+READER_TMDB_LANGUAGE = {"zh-Hans": "zh-CN", "en": "en-US", "de": "de-DE", "es": "es-ES"}
 
 
 def reader_language() -> str:

@@ -21,6 +21,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from movieclaw_transcoder.i18n import t
+
 RELEASE_API_URL = "https://api.github.com/repos/jellyfin/jellyfin-ffmpeg/releases/latest"
 
 #: 只认 Windows x64 的官方便携包（winarm64 与各 Linux 发行版都不匹配）
@@ -52,7 +54,7 @@ def latest_release(
     fetch = fetch_json or _fetch_json_default
     view = fetch(RELEASE_API_URL)
     if not isinstance(view, dict) or not isinstance(view.get("assets"), list):
-        raise FfmpegInstallError("Jellyfin 官方发布的格式不对，稍后再试")
+        raise FfmpegInstallError(t("ffmpeg_install.error.bad_release_format"))
     for asset in view["assets"]:
         if not isinstance(asset, dict):
             continue
@@ -62,14 +64,14 @@ def latest_release(
             continue
         digest = str(asset.get("digest") or "")
         if not digest.startswith("sha256:"):
-            raise FfmpegInstallError("发布页没有提供校验值，无法安全下载，稍后再试")
+            raise FfmpegInstallError(t("ffmpeg_install.error.missing_digest"))
         return FFmpegRelease(
             version=match.group(1),
             url=str(asset.get("browser_download_url") or ""),
             digest=digest.removeprefix("sha256:"),
             size=int(asset.get("size") or 0),
         )
-    raise FfmpegInstallError("最新发布里没有 Windows 版的 jellyfin-ffmpeg")
+    raise FfmpegInstallError(t("ffmpeg_install.error.no_windows_asset"))
 
 
 def _fetch_json_default(url: str) -> object:
@@ -111,9 +113,7 @@ def install(
                 done += len(chunk)
                 progress(done, total)
         if digest.hexdigest() != release.digest:
-            raise FfmpegInstallError(
-                "下载的 ffmpeg 校验不上（SHA256 与发布页不符），已丢弃；稍后再试"
-            )
+            raise FfmpegInstallError(t("ffmpeg_install.error.digest_mismatch"))
         target.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(archive) as bundle:
             bundle.extractall(target)  # zipfile 会滤掉路径里的 .. 与盘符
@@ -123,7 +123,7 @@ def install(
     ffmpeg = _ffmpeg_exe(target)
     if ffmpeg is None:
         shutil.rmtree(target, ignore_errors=True)
-        raise FfmpegInstallError("下载的压缩包里没有 ffmpeg.exe，稍后再试")
+        raise FfmpegInstallError(t("ffmpeg_install.error.missing_exe_in_zip"))
     (target / MARKER_NAME).write_text(
         json.dumps({"version": release.version, "digest": release.digest}), encoding="utf-8"
     )

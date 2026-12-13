@@ -35,7 +35,7 @@ final class JobExecution: @unchecked Sendable {
             return JobResult(
                 succeeded: false,
                 exitCode: -1,
-                error: "任务在 ffmpeg 启动前已取消",
+                error: I18n.tr(.jobCancelledBeforeStart),
                 stderrTail: stderrTail.value
             )
         }
@@ -70,7 +70,7 @@ final class JobExecution: @unchecked Sendable {
             return JobResult(
                 succeeded: false,
                 exitCode: -1,
-                error: "无法启动 ffmpeg：\(error.localizedDescription)",
+                error: I18n.jobCannotLaunchFFmpeg(error.localizedDescription),
                 stderrTail: stderrTail.value
             )
         }
@@ -104,7 +104,7 @@ final class JobExecution: @unchecked Sendable {
         return JobResult(
             succeeded: succeeded,
             exitCode: exitCode,
-            error: succeeded ? nil : "ffmpeg 退出码：\(exitCode)",
+            error: succeeded ? nil : I18n.jobFFmpegExitCode(exitCode),
             stderrTail: LogSanitizer.redact(stderrTail.value)
         )
     }

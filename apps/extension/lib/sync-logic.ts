@@ -6,13 +6,25 @@
  * 扩展推过 Cookie，以前按 `configured` 显示「重新同步」会让用户误以为已同步。
  */
 
+import {
+  type AppLocale,
+  type MessageKey,
+  type MessageParams,
+  isMessageKey,
+  t,
+} from './i18n.ts';
+
 /** 某站点最近一次同步结果（存于 storage.local 的 syncState[domain]）。 */
 export interface SyncState {
   ok: boolean;
   /** 最近一次尝试的时间戳（ms） */
   at: number;
-  /** 结果说明（成功站点名 / 失败原因） */
+  /** 结果说明（成功站点名 / 失败原因回退文案） */
   message?: string;
+  /** 失败原因的国际化键（切换语言时据此实时重译，优先于静态 message） */
+  errorKey?: MessageKey | string;
+  /** 失败原因的插值参数 */
+  errorParams?: MessageParams;
   /** 最近一次【成功】推送的时间戳；失败的尝试不会清掉它 */
   lastSuccessAt?: number;
   /** 最近一次成功时命中的站点展示名 */
@@ -49,8 +61,8 @@ export function hasPushed(state: SyncState | undefined): boolean {
 }
 
 /** 主按钮文案：推送成功过才叫「重新同步」 */
-export function syncActionLabel(state: SyncState | undefined): '立即同步' | '重新同步' {
-  return hasPushed(state) ? '重新同步' : '立即同步';
+export function syncActionLabel(state: SyncState | undefined, locale: AppLocale = 'zh-Hans'): string {
+  return t(hasPushed(state) ? 'popup.action.resync' : 'popup.action.syncNow', undefined, locale);
 }
 
 /** 写入新一次结果时保留上次成功时间（失败不覆盖成功记录） */
@@ -116,15 +128,124 @@ export function hostsFromOrigins(origins: readonly string[]): string[] {
   return [...hosts];
 }
 
+/** Cookie 读取条数徽标文案（区分单复数与 Firefox 容器标签页）。 */
+export function formatCookieCountStatus(
+  count: number,
+  inContainer: boolean,
+  locale: AppLocale = 'zh-Hans',
+): string {
+  if (inContainer) {
+    return t(
+      count === 1 ? 'popup.cookie.readCountContainerOne' : 'popup.cookie.readCountContainerOther',
+      { count },
+      locale,
+    );
+  }
+  return t(
+    count === 1 ? 'popup.cookie.readCountOne' : 'popup.cookie.readCountOther',
+    { count },
+    locale,
+  );
+}
+
 /** 时间展示：相对时间 + 具体时刻 */
-export function formatPushTime(at: number, now: number): string {
+export function formatPushTime(at: number, now: number, locale: AppLocale = 'zh-Hans'): string {
   const d = new Date(at);
   const pad = (n: number) => String(n).padStart(2, '0');
   const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const min = Math.floor((now - at) / 60000);
-  if (min < 1) return `刚刚 ${clock}`;
-  if (min < 60) return `${min} 分钟前 ${clock}`;
+  if (min < 1) return t('sync.time.justNow', { clock }, locale);
+  if (min < 60) {
+    return t(
+      min === 1 ? 'sync.time.minutesAgoOne' : 'sync.time.minutesAgoOther',
+      { count: min, clock },
+      locale,
+    );
+  }
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr} 小时前 ${clock}`;
+  if (hr < 24) {
+    return t(
+      hr === 1 ? 'sync.time.hoursAgoOne' : 'sync.time.hoursAgoOther',
+      { count: hr, clock },
+      locale,
+    );
+  }
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock}`;
+}
+
+/** 解析失败同步状态在指定语言下的错误原因（优先重译 errorKey，回退到服务端/原始 message）。 */
+export function resolveSyncErrorReason(state: SyncState, locale: AppLocale): string {
+  if (state.errorKey && isMessageKey(state.errorKey)) {
+    return t(state.errorKey, state.errorParams, locale);
+  }
+  return state.message || t('sync.error.unknown', undefined, locale);
+}
+
+/** 生成同步成功后的底部提示文案。 */
+export function formatSyncSuccessHint(input: {
+  siteName?: string;
+  at: number;
+  now: number;
+  autoSyncEnabled: boolean;
+  locale: AppLocale;
+}): string {
+  const time = formatPushTime(input.at, input.now, input.locale);
+  if (input.siteName) {
+    return t(
+      input.autoSyncEnabled ? 'sync.hint.syncedToAutoOn' : 'sync.hint.syncedToAutoOff',
+      { site: input.siteName, time },
+      input.locale,
+    );
+  }
+  return t(
+    input.autoSyncEnabled ? 'sync.hint.syncedAutoOn' : 'sync.hint.syncedAutoOff',
+    { time },
+    input.locale,
+  );
+}
+
+/** 根据本地存储的 SyncState 在任意目标语言下重绘提示文案（支持语言切换即时重译）。 */
+export function formatSyncStateHint(input: {
+  state: SyncState | undefined;
+  configured?: boolean;
+  autoSyncEnabled: boolean;
+  now: number;
+  locale: AppLocale;
+}): { text: string; kind: 'info' | 'ok' | 'error' } {
+  const { state, configured, autoSyncEnabled, now, locale } = input;
+  const success = lastSuccessAt(state);
+  if (state && !state.ok) {
+    const reason = resolveSyncErrorReason(state, locale);
+    if (success !== undefined) {
+      const time = formatPushTime(success, now, locale);
+      return {
+        text: t('sync.hint.failedWithLastOk', { reason, time }, locale),
+        kind: 'error',
+      };
+    }
+    return {
+      text: t('sync.hint.failed', { reason }, locale),
+      kind: 'error',
+    };
+  }
+  if (success !== undefined) {
+    return {
+      text: formatSyncSuccessHint({
+        siteName: state?.siteName,
+        at: success,
+        now,
+        autoSyncEnabled,
+        locale,
+      }),
+      kind: 'ok',
+    };
+  }
+  return {
+    text: t(
+      configured ? 'sync.hint.backendConfiguredNotPushed' : 'sync.hint.notSyncedYet',
+      undefined,
+      locale,
+    ),
+    kind: 'info',
+  };
 }

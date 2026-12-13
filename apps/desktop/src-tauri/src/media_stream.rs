@@ -64,13 +64,13 @@ fn start() -> Result<u16, String> {
         return Ok(*port);
     }
     let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .map_err(|_| "无法启动本地媒体传输")?;
+        .map_err(|_| crate::i18n::tr("stream.start_failed").to_owned())?;
     listener
         .set_nonblocking(true)
-        .map_err(|_| "无法配置本地媒体传输")?;
+        .map_err(|_| crate::i18n::tr("stream.configure_failed").to_owned())?;
     let port = listener
         .local_addr()
-        .map_err(|_| "无法读取本地媒体端口")?
+        .map_err(|_| crate::i18n::tr("stream.port_failed").to_owned())?
         .port();
     tauri::async_runtime::spawn(async move {
         let Ok(listener) = TcpListener::from_std(listener) else {
@@ -100,7 +100,7 @@ pub fn grant_native(value: &str) -> Result<StreamGrant, String> {
     let captured_generation = context.generation;
     let server = &context.server;
     if server.is_empty() {
-        return Err("未配置服务器".into());
+        return Err(crate::i18n::tr("stream.server_unconfigured").into());
     }
     let base = connect::validate_http_url(&server)?;
     let mut target = if value.starts_with("http://") || value.starts_with("https://") {
@@ -137,7 +137,7 @@ pub fn grant_native(value: &str) -> Result<StreamGrant, String> {
         api_proxy::CookieSnapshot::default()
     };
     if captured_generation != native_auth::generation() {
-        return Err("服务器或账号已更改".into());
+        return Err(crate::i18n::tr("proxy.context_changed").into());
     }
     let id = format!(
         "{}{}",
@@ -149,7 +149,7 @@ pub fn grant_native(value: &str) -> Result<StreamGrant, String> {
         let mut leases = LEASES.lock().unwrap();
         remove_expired_leases(&mut leases, Instant::now());
         if leases.len() >= 128 {
-            return Err("媒体传输句柄过多，请关闭旧播放后重试".into());
+            return Err(crate::i18n::tr("stream.too_many_leases").into());
         }
         leases.insert(
             id.clone(),

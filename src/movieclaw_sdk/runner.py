@@ -869,7 +869,9 @@ class Runner:
         call_token = rpc.current_call.set(headers.get(_CALL_HEADER, b"").decode("latin-1") or None)
         # The host sends a normalized locale. Missing headers preserve old-host behavior.
         language = headers.get(b"accept-language", b"zh-Hans").decode("latin-1")
-        locale_token = current_locale.set(language if language in {"en", "zh-Hans"} else "en")
+        locale_token = current_locale.set(
+            language if language in {"en", "zh-Hans", "de", "es"} else "en"
+        )
         try:
             if scope["path"].startswith("/_mc/"):
                 await self._control(scope, receive, send)

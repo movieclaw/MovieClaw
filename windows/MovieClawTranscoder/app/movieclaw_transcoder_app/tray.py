@@ -22,8 +22,10 @@ _ICON_CALLBACK = WM_APP + 1
 _WAKE_MESSAGE = single_instance.WAKE_MESSAGE
 _MENU_FIRST_ID = WM_APP + 3
 
-#: 窗口过程：`ctypes.wintypes` 没有 WNDPROC，要自己声明（返回值是 LRESULT）
-WNDPROC = ctypes.WINFUNCTYPE(
+#: 窗口过程：`ctypes.wintypes` 没有 WNDPROC，要自己声明（返回值是 LRESULT）；
+#: 非 Windows 回退 CFUNCTYPE 以便单测导入
+_FUNCTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+WNDPROC = _FUNCTYPE(
     ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM
 )
 
@@ -187,7 +189,7 @@ class TrayIcon:
         instance = kernel32.GetModuleHandleW(None)
         wnd_class.hInstance = instance
         if not user32.RegisterClassW(ctypes.byref(wnd_class)):
-            self._log("托盘注册失败，转码继续（界面菜单不可用）")
+            self._log("托盘注册失败，转码继续（界面菜单不可用）")  # i18n-ignore
             return
         self._hwnd = user32.CreateWindowExW(
             0, class_name, "MovieClawTranscoderTray", 0, 0, 0, 0, 0, None, None, instance, None
@@ -218,7 +220,7 @@ class TrayIcon:
             try:
                 self._on_close()
             except Exception as exc:
-                self._log(f"退出请求处理失败：{exc}")
+                self._log(f"退出请求处理失败：{exc}")  # i18n-ignore
             ctypes.windll.user32.DestroyWindow(hwnd)
         elif message == WM_DESTROY:
             ctypes.windll.user32.PostQuitMessage(0)
@@ -227,13 +229,13 @@ class TrayIcon:
             try:
                 self._on_open()
             except Exception as exc:
-                self._log(f"唤起窗口失败：{exc}")
+                self._log(f"唤起窗口失败：{exc}")  # i18n-ignore
         elif message == _ICON_CALLBACK:
             if lparam in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
                 try:
                     self._on_open()
                 except Exception as exc:  # 界面异常不该拖垮托盘线程
-                    self._log(f"打开窗口失败：{exc}")
+                    self._log(f"打开窗口失败：{exc}")  # i18n-ignore
             elif lparam == WM_RBUTTONUP:
                 self._popup_menu()
         return ctypes.windll.user32.DefWindowProcW(hwnd, message, wparam, lparam)
@@ -244,7 +246,7 @@ class TrayIcon:
         tip = self._tooltip
         nid.szTip = (tip + "\0" * 128)[:128]
         if not ctypes.windll.shell32.Shell_NotifyIconW(action, ctypes.byref(nid)):
-            self._log("托盘图标更新失败")
+            self._log("托盘图标更新失败")  # i18n-ignore
 
     def _popup_menu(self) -> None:  # pragma: no cover - Windows 界面线程
         user32 = ctypes.windll.user32
@@ -283,4 +285,4 @@ class TrayIcon:
             try:
                 self._on_menu(action)
             except Exception as exc:  # 界面异常不该拖垮托盘线程
-                self._log(f"托盘菜单动作失败：{exc}")
+                self._log(f"托盘菜单动作失败：{exc}")  # i18n-ignore

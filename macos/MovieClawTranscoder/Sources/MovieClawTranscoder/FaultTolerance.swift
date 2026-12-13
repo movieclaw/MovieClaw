@@ -86,11 +86,11 @@ enum JobWatchdog {
         if let lastProgressAt {
             let silent = now.timeIntervalSince(lastProgressAt)
             guard silent > progressLimit else { return nil }
-            return "ffmpeg 已经 \(Int(silent)) 秒没有任何进度（卡住了），Worker 已强制结束它"
+            return I18n.watchdogNoProgress(seconds: Int(silent))
         }
         let waited = now.timeIntervalSince(startedAt)
         guard waited > firstProgressLimit else { return nil }
-        return "ffmpeg 起转 \(Int(waited)) 秒仍没有任何进度（卡住了），Worker 已强制结束它"
+        return I18n.watchdogNoInitialProgress(seconds: Int(waited))
     }
 }
 
@@ -109,9 +109,28 @@ enum NASRejection: Equatable {
     case other
 
     init(reason: String) {
-        if reason.contains("凭证") || reason.contains("吊销") || reason.contains("注销") {
+        let lower = reason.lowercased()
+        let authKeywords = [
+            "凭证", "吊销", "注销", // i18n-ignore
+            "credential", "revoked", "invalid token",
+            "zugangsdaten", "widerrufen", "abgemeldet",
+            "credencial", "revocad",
+        ]
+        let remoteDisabledKeywords = [
+            "尚未启用远程转码", // i18n-ignore
+            "remote transcoding is not enabled",
+            "remote transcoding is turned off",
+            "remote transcoding disabled",
+            "ferntranskodierung ist auf dem server noch nicht aktiviert",
+            "ferntranskodierung ist noch nicht aktiviert",
+            "ferntranskodierung ist auf dem server deaktiviert",
+            "transcodificación remota aún no está habilitada",
+            "transcodificación remota no está activada",
+            "transcodificación remota no está habilitada",
+        ]
+        if authKeywords.contains(where: { lower.contains($0) }) {
             self = .authRejected
-        } else if reason.contains("尚未启用远程转码") {
+        } else if remoteDisabledKeywords.contains(where: { lower.contains($0) }) {
             self = .remoteDisabled
         } else {
             self = .other

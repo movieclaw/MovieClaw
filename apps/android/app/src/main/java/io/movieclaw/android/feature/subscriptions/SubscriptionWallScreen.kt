@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import io.movieclaw.android.core.designsystem.mcGridCells
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 订阅海报墙（订阅首页「剧集订阅 ›」「电影订阅 ›」或一排末尾的「查看全部」压栈进来的二级页；
@@ -98,7 +99,7 @@ class SubscriptionWallViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             val origin = repository.ui.value.origin
-            if (origin == null) { _ui.update { it.copy(loading = false, error = "尚未连接服务器") }; return@launch }
+            if (origin == null) { _ui.update { it.copy(loading = false, error = MobileStrings.subsCommonNotConnectedToServer()) }; return@launch }
             _ui.update { it.copy(loading = true, error = null, origin = origin) }
             try {
                 val all = apiFactory.forOrigin(origin).subscriptions().dataOrThrow()
@@ -118,7 +119,7 @@ fun SubscriptionWallScreen(
 ) {
     val state by vm.ui.collectAsStateWithLifecycle()
     val isMovie = vm.kind == "movie"
-    val title = if (isMovie) "电影订阅" else "剧集订阅"
+    val title = if (isMovie) MobileStrings.subsCommonMovieSubscriptions() else MobileStrings.subsCommonTvSubscriptions()
     val active = state.items.filter { it.status == "active" }
     val paused = state.items.filter { it.status == "paused" }
     val done = state.items.filterNot { it.status == "active" || it.status == "paused" }
@@ -146,16 +147,19 @@ fun SubscriptionWallScreen(
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            "${state.items.size} 部" +
-                                if (active.isNotEmpty()) " · ${active.size} 部进行中" else "",
+                            if (active.isNotEmpty()) {
+                                MobileStrings.subsWallTotalWithActiveCount(state.items.size, active.size)
+                            } else {
+                                MobileStrings.subsCommonTitleCount(state.items.size)
+                            },
                             style = McType.body,
                             color = TextMuted,
                             modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
                         )
                     }
-                    section("进行中", active, state.origin, onOpenSubscription)
-                    section("已暂停", paused, state.origin, onOpenSubscription)
-                    section(if (isMovie) "已入库" else "已收齐", done, state.origin, onOpenSubscription)
+                    section("active", MobileStrings.subsWallInProgress(), dim = false, active, state.origin, onOpenSubscription)
+                    section("paused", MobileStrings.subsStatusPaused(), dim = true, paused, state.origin, onOpenSubscription)
+                    section("done", if (isMovie) MobileStrings.subsStatusInLibrary() else MobileStrings.subsStatusCollected(), dim = true, done, state.origin, onOpenSubscription)
                 }
             }
         }
@@ -171,13 +175,15 @@ fun SubscriptionWallScreen(
 
 /** 一段（进行中 / 已暂停 / 已收齐）：段头「名字 + 计数」+ 两列海报 */
 private fun LazyGridScope.section(
+    sectionKey: String,
     name: String,
+    dim: Boolean,
     items: List<SubscriptionView>,
     origin: String?,
     onOpenSubscription: (Long) -> Unit,
 ) {
     if (items.isEmpty()) return
-    item(span = { GridItemSpan(maxLineSpan) }, key = "h-$name") {
+    item(span = { GridItemSpan(maxLineSpan) }, key = "h-$sectionKey") {
         Row(Modifier.padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Spacer(Modifier.width(6.dp))
@@ -185,7 +191,7 @@ private fun LazyGridScope.section(
         }
     }
     items(items, key = { it.id }) { sub ->
-        WallSubCard(sub = sub, dim = name != "进行中", origin = origin) { onOpenSubscription(sub.id) }
+        WallSubCard(sub = sub, dim = dim, origin = origin) { onOpenSubscription(sub.id) }
     }
 }
 
@@ -240,7 +246,7 @@ private fun WallSubCard(sub: SubscriptionView, dim: Boolean, origin: String?, on
         val meta = if (sub.media.kind == "tv") {
             tvShelfMeta(sub)
         } else {
-            listOfNotNull(sub.media.year?.toString(), if (sub.progress.imported > 0) "已入库" else "未入库").joinToString(" · ")
+            listOfNotNull(sub.media.year?.toString(), if (sub.progress.imported > 0) MobileStrings.subsStatusInLibrary() else MobileStrings.subsStatusNotInLibrary()).joinToString(" · ")
         }
         Text(meta, fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(top = 2.dp))
     }

@@ -69,6 +69,7 @@ import io.movieclaw.android.core.model.FsBrowseView
 import io.movieclaw.android.core.model.PathMapping
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,7 +112,7 @@ class DownloadersViewModel @Inject constructor(
     fun load() {
         viewModelScope.launch {
             val api = api() ?: run {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setaCommonNotConnectedToServer())
                 return@launch
             }
             _ui.value = _ui.value.copy(loading = true, error = null)
@@ -121,7 +122,7 @@ class DownloadersViewModel @Inject constructor(
                 .onFailure {
                     _ui.value = _ui.value.copy(
                         loading = false, types = types,
-                        error = it.message ?: "加载失败，请稍后重试",
+                        error = it.message ?: MobileStrings.setaCommonLoadFailedRetry(),
                     )
                 }
         }
@@ -147,7 +148,7 @@ class DownloadersViewModel @Inject constructor(
     }
 
     suspend fun browse(path: String?): FsBrowseView {
-        val api = api() ?: throw IllegalStateException("尚未连接服务器")
+        val api = api() ?: throw IllegalStateException(MobileStrings.setaCommonServerNotConnected())
         return api.fsBrowse(path).dataOrThrow()
     }
 
@@ -172,7 +173,7 @@ class DownloadersViewModel @Inject constructor(
             }.onSuccess {
                 onDone(null)
                 load()
-            }.onFailure { onDone(it.message ?: "保存失败，请稍后重试") }
+            }.onFailure { onDone(it.message ?: MobileStrings.setaCommonSaveFailedRetry()) }
         }
     }
 
@@ -183,7 +184,7 @@ class DownloadersViewModel @Inject constructor(
                     _ui.value = _ui.value.copy(list = _ui.value.list.map { if (it.id == fresh.id) fresh else it })
                     onResult(null)
                 }
-                .onFailure { onResult(it.message ?: "操作失败，请稍后重试") }
+                .onFailure { onResult(it.message ?: MobileStrings.setaCommonActionFailedRetry()) }
         }
     }
 
@@ -194,7 +195,7 @@ class DownloadersViewModel @Inject constructor(
                     onResult(null)
                     load()
                 }
-                .onFailure { onResult(it.message ?: "操作失败，请稍后重试") }
+                .onFailure { onResult(it.message ?: MobileStrings.setaCommonActionFailedRetry()) }
         }
     }
 
@@ -205,7 +206,7 @@ class DownloadersViewModel @Inject constructor(
                     _ui.value = _ui.value.copy(list = _ui.value.list.map { if (it.id == fresh.id) fresh else it })
                     onResult(null)
                 }
-                .onFailure { onResult(it.message ?: "操作失败，请稍后重试") }
+                .onFailure { onResult(it.message ?: MobileStrings.setaCommonActionFailedRetry()) }
         }
     }
 
@@ -216,27 +217,27 @@ class DownloadersViewModel @Inject constructor(
                     _ui.value = _ui.value.copy(list = _ui.value.list.filterNot { it.id == item.id })
                     onResult(null)
                 }
-                .onFailure { onResult(it.message ?: "删除失败，请稍后重试") }
+                .onFailure { onResult(it.message ?: MobileStrings.setaCommonDeleteFailedRetry()) }
         }
     }
 
     suspend fun limits(id: Long): Result<DownloaderLimits> {
-        val api = api() ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+        val api = api() ?: return Result.failure(IllegalStateException(MobileStrings.setaCommonServerNotConnected()))
         return runCatching { api.downloaderLimits(id).dataOrThrow() }
     }
 
     suspend fun saveLimits(id: Long, body: DownloaderLimits): Result<DownloaderLimits> {
-        val api = api() ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+        val api = api() ?: return Result.failure(IllegalStateException(MobileStrings.setaCommonServerNotConnected()))
         return runCatching { api.setDownloaderLimits(id, body).dataOrThrow() }
     }
 }
 
 private fun statusLabel(item: DownloaderView): String = when {
-    item.status == "active" && !item.pathsHealthy -> "路径异常"
-    item.status == "active" -> "已连接"
-    item.status == "verifying" -> "测试中"
-    item.status == "failed" -> "连接失败"
-    else -> "待测试"
+    item.status == "active" && !item.pathsHealthy -> MobileStrings.setaDlStatusPathError()
+    item.status == "active" -> MobileStrings.setaCommonConnected()
+    item.status == "verifying" -> MobileStrings.setaDlStatusTesting()
+    item.status == "failed" -> MobileStrings.setaDlStatusFailed()
+    else -> MobileStrings.setaDlStatusPending()
 }
 
 private fun statusColor(item: DownloaderView): Color = when {
@@ -260,7 +261,7 @@ fun DownloadersScreen(onBack: () -> Unit, vm: DownloadersViewModel = hiltViewMod
     LaunchedEffect(Unit) { vm.pollWhileVerifying() }
 
     Column(Modifier.fillMaxSize().background(io.movieclaw.android.core.designsystem.Bg)) {
-        SettingsTopBar(title = "下载器", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setaDlTitle(), onBack = onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -268,19 +269,19 @@ fun DownloadersScreen(onBack: () -> Unit, vm: DownloadersViewModel = hiltViewMod
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("已接入下载器", style = McType.title3, color = TextPrimary)
+                    Text(MobileStrings.setaDlConnectedTitle(), style = McType.title3, color = TextPrimary)
                     Spacer(Modifier.height(3.dp))
                     Text(
                         when {
-                            ui.loading -> "加载中…"
-                            ui.list.isEmpty() -> "接入你自己部署的下载软件，资源将由它们完成下载。"
-                            else -> "共 ${ui.list.size} 个，${ui.list.count { it.usable }} 个可用。保存后系统会自动测试连接。"
+                            ui.loading -> MobileStrings.setaCommonLoading()
+                            ui.list.isEmpty() -> MobileStrings.setaDlEmptySummary()
+                            else -> MobileStrings.setaDlCountSummary(ui.list.size, ui.list.count { it.usable })
                         },
                         style = McType.footnote, color = TextMuted, lineHeight = 19.sp,
                     )
                 }
                 Text(
-                    "+ 添加下载器", style = McType.caption, color = Accent,
+                    MobileStrings.setaDlAddButton(), style = McType.caption, color = Accent,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
                         .background(Color.White.copy(alpha = 0.06f))
                         .clickable { creating = true }
@@ -293,10 +294,10 @@ fun DownloadersScreen(onBack: () -> Unit, vm: DownloadersViewModel = hiltViewMod
             if (ui.list.isEmpty() && !ui.loading) {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp)) {
-                        Text("还没有接入任何下载器", style = McType.subheadlineSemibold, color = TextPrimary)
+                        Text(MobileStrings.setaDlEmptyCardTitle(), style = McType.subheadlineSemibold, color = TextPrimary)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "点「添加下载器」接入，支持 qBittorrent、Transmission；装下载器插件可以接入更多。",
+                            MobileStrings.setaDlEmptyCardHint(),
                             style = McType.footnote, color = TextMuted, lineHeight = 19.sp,
                         )
                     }
@@ -314,19 +315,19 @@ fun DownloadersScreen(onBack: () -> Unit, vm: DownloadersViewModel = hiltViewMod
                                 onToggleEnabled = {
                                     vm.toggleEnabled(item) { err ->
                                         if (err != null) feedback.error(err) else feedback.success(
-                                            if (item.enabled) "已停用「${item.name}」" else "已启用「${item.name}」",
+                                            if (item.enabled) MobileStrings.setaDlDisabledToast(item.name) else MobileStrings.setaDlEnabledToast(item.name),
                                         )
                                     }
                                 },
                                 onLimits = { limitsFor = item },
                                 onDefault = {
                                     vm.setDefault(item) { err ->
-                                        if (err != null) feedback.error(err) else feedback.success("已设为默认下载器")
+                                        if (err != null) feedback.error(err) else feedback.success(MobileStrings.setaDlDefaultSetToast())
                                     }
                                 },
                                 onVerify = {
                                     vm.verify(item) { err ->
-                                        if (err != null) feedback.error(err) else feedback.success("已重新发起连接测试")
+                                        if (err != null) feedback.error(err) else feedback.success(MobileStrings.setaDlRetestStartedToast())
                                     }
                                 },
                                 onDelete = { deleting = item },
@@ -366,7 +367,7 @@ fun DownloadersScreen(onBack: () -> Unit, vm: DownloadersViewModel = hiltViewMod
             onConfirm = {
                 deleting = null
                 vm.delete(item) { err ->
-                    if (err != null) feedback.error(err) else feedback.success("已删除「${item.name}」")
+                    if (err != null) feedback.error(err) else feedback.success(MobileStrings.setaDlDeletedToast(item.name))
                 }
             },
         )
@@ -397,7 +398,7 @@ private fun DownloaderRow(
                     Text(item.name, style = McType.subheadlineSemibold, color = TextPrimary, maxLines = 1)
                     if (item.isDefault) {
                         Spacer(Modifier.width(6.dp))
-                        Badge("默认", TextFaint)
+                        Badge(MobileStrings.setaCommonDefaultLabel(), TextFaint)
                     }
                     Spacer(Modifier.width(6.dp))
                     Box(Modifier.size(7.dp).clip(CircleShape).background(statusColor(item)))
@@ -405,7 +406,7 @@ private fun DownloaderRow(
                     Text(statusLabel(item), style = McType.caption, color = statusColor(item))
                     if (!item.enabled) {
                         Spacer(Modifier.width(6.dp))
-                        Badge("已停用", TextFaint)
+                        Badge(MobileStrings.setaCommonDisabled(), TextFaint)
                     }
                 }
                 Spacer(Modifier.height(3.dp))
@@ -421,7 +422,7 @@ private fun DownloaderRow(
                     Text(bad, style = McType.caption, color = Color(0xFFFF8A80), lineHeight = 17.sp)
                 }
             }
-            Text("编辑", style = McType.caption, color = Accent,
+            Text(MobileStrings.setaCommonEdit(), style = McType.caption, color = Accent,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.06f))
                     .clickable(enabled = !busy, onClick = onEdit).padding(horizontal = 10.dp, vertical = 5.dp))
             Spacer(Modifier.width(4.dp))
@@ -430,29 +431,29 @@ private fun DownloaderRow(
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { menu = true }
                         .padding(horizontal = 10.dp, vertical = 4.dp))
                 androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    MenuItem(if (item.enabled) "停用下载器" else "启用下载器", enabled = !busy) { menu = false; onToggleEnabled() }
-                    MenuItem("限速与队列…", enabled = !busy) { menu = false; onLimits() }
-                    MenuItem("设为默认", enabled = !busy && !item.isDefault) { menu = false; onDefault() }
+                    MenuItem(if (item.enabled) MobileStrings.setaDlDisableAction() else MobileStrings.setaDlEnableAction(), enabled = !busy) { menu = false; onToggleEnabled() }
+                    MenuItem(MobileStrings.setaDlLimitsAction(), enabled = !busy) { menu = false; onLimits() }
+                    MenuItem(MobileStrings.setaDlSetDefaultAction(), enabled = !busy && !item.isDefault) { menu = false; onDefault() }
                     MenuItem(
-                        "重新测试连接",
+                        MobileStrings.setaCommonRetestConnection(),
                         enabled = !busy && item.status != "pending" && item.status != "verifying",
                     ) { menu = false; onVerify() }
-                    MenuItem("删除配置", enabled = !busy, danger = true) { menu = false; onDelete() }
+                    MenuItem(MobileStrings.setaCommonDeleteConfig(), enabled = !busy, danger = true) { menu = false; onDelete() }
                 }
             }
         }
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
-                DetailLine("地址", item.url)
-                DetailLine("用户名", item.username?.takeIf { it.isNotBlank() } ?: "未设置")
-                DetailLine("版本", item.version?.takeIf { it.isNotBlank() } ?: "—")
-                DetailLine("默认保存目录", item.savePath?.takeIf { it.isNotBlank() } ?: "下载器默认")
+                DetailLine(MobileStrings.setaDlFieldUrl(), item.url)
+                DetailLine(MobileStrings.setaCommonUsername(), item.username?.takeIf { it.isNotBlank() } ?: MobileStrings.setaCommonNotSet())
+                DetailLine(MobileStrings.setaDlFieldVersion(), item.version?.takeIf { it.isNotBlank() } ?: "—")
+                DetailLine(MobileStrings.setaDlFieldSavePath(), item.savePath?.takeIf { it.isNotBlank() } ?: MobileStrings.setaDlSavePathDefault())
                 Spacer(Modifier.height(8.dp))
-                Text("路径映射", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setaDlFieldPathMappings(), style = McType.caption, color = TextFaint)
                 val maps = item.pathMappings.orEmpty()
                 if (maps.isEmpty()) {
                     Text(
-                        "未配置——MovieClaw 与下载器看到的是同一套路径。",
+                        MobileStrings.setaDlNoPathMappings(),
                         style = McType.caption, color = TextMuted, modifier = Modifier.padding(top = 3.dp),
                     )
                 } else {
@@ -544,11 +545,11 @@ private fun DownloaderFormSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                if (item == null) "添加下载器" else "编辑「${item.name}」",
+                if (item == null) MobileStrings.setaDlFormAddTitle() else MobileStrings.setaDlFormEditTitle(item.name),
                 style = McType.title3, color = TextPrimary,
             )
 
-            Text("下载器类型", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setaDlFormType(), style = McType.caption, color = TextFaint)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 types.ifEmpty {
                     listOf(DownloaderTypeInfo(type = "qbittorrent", title = "qBittorrent"),
@@ -566,26 +567,26 @@ private fun DownloaderFormSheet(
                 }
             }
 
-            Field("名称", name, { name = it; error = null }, placeholder = "如：家里的 qBittorrent")
+            Field(MobileStrings.setaDlFormName(), name, { name = it; error = null }, placeholder = MobileStrings.setaDlFormNamePlaceholder())
             Field(
-                typeInfo?.urlLabel ?: (if (type == "transmission") "RPC 地址" else "WebUI 地址"),
+                typeInfo?.urlLabel ?: (if (type == "transmission") MobileStrings.setaDlFormRpcUrl() else MobileStrings.setaDlFormWebuiUrl()),
                 url, { url = it; error = null },
                 placeholder = typeInfo?.urlPlaceholder ?: "http://192.168.1.10:8080",
             )
             typeInfo?.help?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = McType.caption, color = TextFaint, lineHeight = 17.sp)
             }
-            Field("用户名（可选）", username, { username = it }, placeholder = "")
+            Field(MobileStrings.setaDlFormUsernameOptional(), username, { username = it }, placeholder = "")
             Field(
-                "密码（可选）", password, { password = it },
-                placeholder = if (item != null) "出于安全，请重新填写" else "",
+                MobileStrings.setaDlFormPasswordOptional(), password, { password = it },
+                placeholder = if (item != null) MobileStrings.setaCommonReenterForSecurity() else "",
                 secret = true,
             )
 
-            Text("默认保存目录（可选）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setaDlFormSavePathOptional(), style = McType.caption, color = TextFaint)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    savePath?.takeIf { it.isNotBlank() } ?: "浏览服务器目录并选择…",
+                    savePath?.takeIf { it.isNotBlank() } ?: MobileStrings.setaCommonBrowseServerDir(),
                     style = McType.caption, color = if (savePath.isNullOrBlank()) TextMuted else TextPrimary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
@@ -595,20 +596,20 @@ private fun DownloaderFormSheet(
                 )
                 if (!savePath.isNullOrBlank()) {
                     Spacer(Modifier.width(6.dp))
-                    Text("清除", style = McType.caption, color = TextMuted,
+                    Text(MobileStrings.setaCommonClear(), style = McType.caption, color = TextMuted,
                         modifier = Modifier.clickable { savePath = null }.padding(6.dp))
                 }
             }
             Text(
-                "提交下载时文件的保存位置，从 movieclaw 能看到的目录里选择；下载器看到的路径不同时，配合下方「路径映射」翻译。留空则使用下载器自己设置的默认下载目录。",
+                MobileStrings.setaDlFormSavePathHint(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
-            Text("路径映射（可选）", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setaDlFormPathMappingsOptional(), style = McType.caption, color = TextFaint)
             mappings.forEachIndexed { idx, m ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        m.local.ifBlank { "movieclaw 上的路径…" },
+                        m.local.ifBlank { MobileStrings.setaDlFormLocalPathPlaceholder() },
                         style = McType.caption,
                         color = if (m.local.isBlank()) TextMuted else TextPrimary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -627,7 +628,7 @@ private fun DownloaderFormSheet(
                             mappings = mappings.toMutableList().also { it[idx] = it[idx].copy(remote = v) }
                         },
                         singleLine = true,
-                        placeholder = { Text("下载器上的路径，如 /downloads", style = McType.caption, color = TextFaint) },
+                        placeholder = { Text(MobileStrings.setaDlFormRemotePathPlaceholder(), style = McType.caption, color = TextFaint) },
                         modifier = Modifier.weight(1f),
                         textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
                     )
@@ -638,20 +639,20 @@ private fun DownloaderFormSheet(
                 }
             }
             Text(
-                "＋ 添加映射", style = McType.caption, color = Accent,
+                MobileStrings.setaDlFormAddMapping(), style = McType.caption, color = Accent,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.06f))
                     .clickable { mappings = mappings + PathMapping() }
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             )
             Text(
-                "movieclaw 与下载器同一块盘、路径一致时不需要映射；配了映射后，所有下载保存目录都必须被某条映射覆盖，否则会拒绝投递。",
+                MobileStrings.setaDlFormPathMappingsHint(),
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
 
             error?.let { Text(it, style = McType.caption, color = Color(0xFFFF8A80)) }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss, enabled = !busy) { Text("取消", color = TextMuted) }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
                 Spacer(Modifier.weight(1f))
                 Button(
                     enabled = !busy && name.isNotBlank() && url.startsWith("http"),
@@ -660,7 +661,7 @@ private fun DownloaderFormSheet(
                             mappings.distinctBy { it.local }.size != mappings.size ||
                             mappings.distinctBy { it.remote }.size != mappings.size
                         if (bad) {
-                            error = "每条映射两边都要填：左边浏览选择，右边填下载器上以 / 开头的绝对路径；不需要的行请删除。"
+                            error = MobileStrings.setaDlFormMappingInvalid()
                             return@Button
                         }
                         busy = true
@@ -687,7 +688,7 @@ private fun DownloaderFormSheet(
                         CircularProgressIndicator(color = Color(0xFF141821), strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (busy) "保存中…" else if (item == null) "添加" else "保存", fontSize = 14.sp)
+                    Text(if (busy) MobileStrings.setaCommonSaving() else if (item == null) MobileStrings.setaCommonAdd() else MobileStrings.setaCommonSave(), fontSize = 14.sp)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -767,7 +768,7 @@ private fun LimitsSheet(
             maxUp = l.maxActiveUploads?.toString() ?: ""
             maxTorrents = l.maxActiveTorrents?.toString() ?: ""
             shownTorrents = l.maxActiveTorrents != null
-        }.onFailure { error = it.message ?: "读取失败" }
+        }.onFailure { error = it.message ?: MobileStrings.setaCommonReadFailed() }
     }
 
     ModalBottomSheet(
@@ -779,23 +780,23 @@ private fun LimitsSheet(
             Modifier.fillMaxWidth().formSheetScroll().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("限速与队列 · ${item.name}", style = McType.title3, color = TextPrimary)
+            Text(MobileStrings.setaDlLimitsTitle(item.name), style = McType.title3, color = TextPrimary)
             Text(
-                "实时读写下载器的全局设置。限速留空 = 不限；队列上限决定同时活动的任务数，开着刷流大量做种时建议调大做种/活动上限，避免新任务排队。",
+                MobileStrings.setaDlLimitsHint(),
                 style = McType.caption, color = TextMuted, lineHeight = 18.sp,
             )
-            NumberField("全局下载限速", down, { down = it }, "KiB/s")
-            NumberField("全局上传限速", up, { up = it }, "KiB/s")
-            SwitchRow("备用限速档（计划任务/手动一键慢速时生效的那组限速）", altSpeed) { altSpeed = it }
-            SwitchRow("任务队列（超出上限的任务排队等待）", queue) { queue = it }
+            NumberField(MobileStrings.setaDlLimitsGlobalDown(), down, { down = it }, "KiB/s")
+            NumberField(MobileStrings.setaDlLimitsGlobalUp(), up, { up = it }, "KiB/s")
+            SwitchRow(MobileStrings.setaDlLimitsAltSpeed(), altSpeed) { altSpeed = it }
+            SwitchRow(MobileStrings.setaDlLimitsQueue(), queue) { queue = it }
             if (queue) {
-                NumberField("最大同时下载数", maxDown, { maxDown = it }, "")
-                NumberField("最大做种数", maxUp, { maxUp = it }, "")
-                if (shownTorrents || maxTorrents.isNotBlank()) NumberField("最大活动种子数", maxTorrents, { maxTorrents = it }, "")
+                NumberField(MobileStrings.setaDlLimitsMaxDown(), maxDown, { maxDown = it }, "")
+                NumberField(MobileStrings.setaDlLimitsMaxUp(), maxUp, { maxUp = it }, "")
+                if (shownTorrents || maxTorrents.isNotBlank()) NumberField(MobileStrings.setaDlLimitsMaxTorrents(), maxTorrents, { maxTorrents = it }, "")
             }
             error?.let { Text(it, style = McType.caption, color = Color(0xFFFF8A80)) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss, enabled = !busy) { Text("取消", color = TextMuted) }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
                 Spacer(Modifier.weight(1f))
                 Button(
                     enabled = !busy && data != null,
@@ -826,7 +827,7 @@ private fun LimitsSheet(
                                 busy = false
                                 onDismiss()
                             }
-                            .onFailure { busy = false; error = it.message ?: "保存失败，请稍后重试" }
+                            .onFailure { busy = false; error = it.message ?: MobileStrings.setaCommonSaveFailedRetry() }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF141821)),
@@ -836,7 +837,7 @@ private fun LimitsSheet(
                         CircularProgressIndicator(color = Color(0xFF141821), strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (busy) "保存中…" else "保存", fontSize = 14.sp)
+                    Text(if (busy) MobileStrings.setaCommonSaving() else MobileStrings.setaCommonSave(), fontSize = 14.sp)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -852,7 +853,7 @@ private fun NumberField(label: String, value: String, onChange: (String) -> Unit
             value = value,
             onValueChange = { onChange(it.filter { c -> c.isDigit() }.take(10)) },
             singleLine = true,
-            placeholder = { Text("不限", style = McType.caption, color = TextFaint) },
+            placeholder = { Text(MobileStrings.setaDlLimitsUnlimited(), style = McType.caption, color = TextFaint) },
             modifier = Modifier.weight(1f),
         )
         if (suffix.isNotEmpty()) {
@@ -876,13 +877,13 @@ private fun DeleteDownloaderDialog(item: DownloaderView, onDismiss: () -> Unit, 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF171A23),
-        title = { Text("删除下载器「${item.name}」？", style = McType.bodySemibold, color = TextPrimary) },
+        title = { Text(MobileStrings.setaDlDeleteTitle(item.name), style = McType.bodySemibold, color = TextPrimary) },
         text = {
             Column {
-                Text("下载器中的任务不受影响，只是 movieclaw 不再向它投递。", style = McType.sub, color = TextMuted)
+                Text(MobileStrings.setaDlDeleteMessage(), style = McType.sub, color = TextMuted)
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("删除", color = Danger) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(MobileStrings.setaCommonDelete(), color = Danger) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) } },
     )
 }

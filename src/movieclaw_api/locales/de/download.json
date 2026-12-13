@@ -1,0 +1,63 @@
+{
+  "operations": {
+    "targetPreviewed": "Release erkannt und Zielordner für den automatischen Import ermittelt",
+    "replacementStarted": "Tracker-übergreifende Suche nach einer Alternative gleicher Qualität gestartet. Die alte Aufgabe bleibt bestehen, bis die neue Quelle echten Fortschritt erzielt.",
+    "deletePreview": "Vorschau: Es wurde nichts gelöscht (Downloader „{name}“)",
+    "torrentAndFilesDeleted": "Torrent-Aufgabe und Datendateien gelöscht",
+    "torrentDeleted": "Torrent-Aufgabe gelöscht; Datendateien behalten",
+    "identityNeedsConfirmation": "Der Titel konnte nicht automatisch bestimmt werden. Bestätige einen Vorschlag, bevor du das automatische Ziel in der Mediathek wählst.",
+    "identityNotFound": "Dieses Release konnte nicht zuverlässig erkannt werden. Suche mit einem anderen Titel oder wähle den Speicherordner manuell.",
+    "alreadyAdded": "Dieser Torrent befindet sich bereits im Downloader und wurde nicht erneut hinzugefügt",
+    "submittedToLibrary": "An „{downloader}“ übergeben für Mediathek „{library}“",
+    "submitted": "An „{name}“ übergeben",
+    "routedLibrary": "{receipt} ({reason})"
+  },
+  "removal": {
+    "optionLabel": "Download-Aufgaben und Quelldateien ebenfalls löschen",
+    "optionHelp": "Löscht die zugehörigen Aufgaben im Downloader samt Daten im Download-Ordner, um Speicherplatz wirklich freizugeben. Gelöschte Quelldateien lassen sich nicht wiederherstellen.",
+    "noTask": "Keine passende Download-Aufgabe gefunden (Datei wurde per Scan erfasst oder Quelle ist unbekannt). Es werden nur Dateien in der Mediathek gelöscht.",
+    "sameItemFiles": "{count, plural, one {# weitere Datei} other {# weitere Dateien}} desselben Titels",
+    "workTitle": "„{title}“",
+    "titlesMore": "{titles} und weitere ({count} Titel)",
+    "unknownFiles": "{count, plural, one {# nicht identifizierte Datei} other {# nicht identifizierte Dateien}}",
+    "otherLibraryFiles": "andere Dateien in der Mediathek",
+    "skipNoDownloader": "Der Downloader wurde entfernt, daher ist diese Aufgabe nicht auffindbar",
+    "skipNotOwned": "Dieser Torrent wurde nicht von MovieClaw hinzugefügt",
+    "skipHitAndRun": "Für diesen Torrent gilt eine Hit-and-Run-Pflicht; das Löschen könnte gegen Tracker-Regeln verstoßen",
+    "skipSharedFiles": "Dieser Torrent stellt auch {others} bereit; beim Löschen würden sie ebenfalls entfernt",
+    "taskCount": "{text} ({count} Aufgaben)",
+    "kept": "„{name}“ wird behalten: {reason}",
+    "missingInDownloader": "„{name}“ ist nicht mehr im Downloader „{downloader}“ vorhanden",
+    "downloaderUnreachable": "Der Downloader „{downloader}“ ist nicht erreichbar, daher ist unklar, ob „{name}“ noch vorhanden ist; falls das Löschen fehlschlägt, versuche es unter „Aktivität → Aufgaben“ erneut",
+    "willDelete": "Downloader „{downloader}“: „{name}“ löschen",
+    "hardlinkedFreed": "Die Kopie im Download-Ordner wird ebenfalls gelöscht, sodass der Speicherplatz tatsächlich frei wird",
+    "sourceDeleted": "Quelldateien im Download-Ordner werden ebenfalls gelöscht",
+    "subscriptionTracking": "Das Abo für diesen Titel ist noch aktiv; gelöschte Folgen werden erneut heruntergeladen",
+    "irreversible": "Gelöschte Quelldateien lassen sich nicht wiederherstellen",
+    "removed": "{count, plural, one {# Download-Aufgabe} other {# Download-Aufgaben}} und zugehörige Quelldateien gelöscht: {names}",
+    "deleteFailed": "„{name}“ konnte nicht gelöscht werden: {error}",
+    "nothingToDelete": "Keine zu löschenden Download-Aufgaben",
+    "summary": "{parts}"
+  },
+  "preview": {
+    "downloaderMissing": "Downloader #{id} existiert nicht",
+    "defaultMissing": "Kein Standard-Downloader verfügbar. Füge unter „Einstellungen → Downloader“ einen hinzu und stelle sicher, dass der Verbindungstest besteht.",
+    "downloaderUnavailable": "Downloader „{name}“ ist nicht verfügbar (deaktiviert oder Verbindung nicht bestätigt).",
+    "noRoot": "Keine Mediathek oder kein Stammpfad verfügbar. Downloads landen im Standardordner des Downloaders und werden nicht automatisch zur Mediathek hinzugefügt.",
+    "noStagingLibrary": "Keine Mediathek verfügbar. Downloads werden zwar in den benutzerdefinierten Ordner organisiert, können aber keiner Mediathek zugeordnet werden, sodass Abos nicht abgeschlossen werden können. Erstelle zuerst eine Mediathek.",
+    "noWatchLibrary": "Keine Mediathek verfügbar. Torrents werden in den überwachten Importordner geladen, können nach Abschluss aber nicht automatisch zur Mediathek hinzugefügt werden. Erstelle zuerst eine Mediathek.",
+    "unmapped": "Der Ordner {path} wird nicht von den Pfadzuordnungen des Downloaders „{name}“ abgedeckt, sodass die Übergabe abgelehnt wird. Füge eine Pfadzuordnung für diesen Ordner oder ein gemeinsames übergeordnetes Verzeichnis hinzu oder richte eine überwachte Importregel für diese Mediathek ein."
+  },
+  "rescue": {
+    "trial": "Ersatzquelle gleicher Qualität wird geprüft; die alte Quelle wird erst abgelöst, wenn die neue mindestens 1 MiB echten Fortschritt erzielt",
+    "submitted": "Ersatzquelle gleicher Qualität wurde übergeben; warte auf echten Download-Fortschritt",
+    "searching": "Alte Quelle bleibt erhalten, während auf anderen Trackern nach Ersatz gleicher Qualität gesucht wird",
+    "backoff": "Noch kein Ersatz gleicher Qualität gefunden; die alte Quelle bleibt erhalten und andere Tracker werden nach Zeitplan erneut durchsucht",
+    "retained": "Quellenwechsel abgeschlossen; die alte Aufgabe wurde behalten, da ein sicheres Entfernen nicht möglich war",
+    "cleanupPending": "Die Ersatzquelle hat übernommen; alte Aufgabe wird sicher bereinigt",
+    "noProgress": "Seit 15 Minuten kein Download-Fortschritt. Du kannst die Quelle jetzt wechseln; nach 30 Minuten geschieht das automatisch",
+    "downloaderDisabled": "Der Downloader ist deaktiviert",
+    "downloaderUnverified": "Der Downloader hat die Verbindungsprüfung noch nicht bestanden",
+    "listFailed": "Aufgaben konnten nicht gelesen werden. Prüfe die Verbindung zum Downloader."
+  }
+}

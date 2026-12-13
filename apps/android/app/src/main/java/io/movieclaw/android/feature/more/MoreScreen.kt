@@ -86,6 +86,7 @@ import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.LocalPermissions
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -127,7 +128,17 @@ class MoreViewModel @Inject constructor(
     }
 
     /** 提醒组的两件事：待处理条数与「新版本 vX / 新识别模型 X」（都只对管理员有意义） */
-    data class Reminders(val noticeCount: Int = 0, val updateLabel: String? = null) {
+    data class Reminders(
+        val noticeCount: Int = 0,
+        val appVersion: String? = null,
+        val modelTag: String? = null,
+    ) {
+        val updateLabel: String?
+            get() = when {
+                appVersion != null -> MobileStrings.shellMoreNewAppVersion(appVersion)
+                modelTag != null -> MobileStrings.shellMoreNewModelVersion(modelTag)
+                else -> null
+            }
         val visible: Boolean get() = noticeCount > 0 || updateLabel != null
     }
 
@@ -182,11 +193,8 @@ class MoreViewModel @Inject constructor(
                 noticeCount = notices?.let { visibleNotices(it).size } ?: _reminders.value.noticeCount,
                 // 文案照 Web `app-update-entry` / iOS `ShellBadges.updateLabel`：
                 // 应用与模型都有更新时只说应用版本
-                updateLabel = when {
-                    pending?.appVersion != null -> "新版本 v${pending.appVersion}"
-                    pending?.modelTag != null -> "新识别模型 ${pending.modelTag}"
-                    else -> null
-                },
+                appVersion = pending?.appVersion,
+                modelTag = if (pending?.appVersion == null) pending?.modelTag else null,
             )
         }
     }
@@ -198,7 +206,7 @@ class MoreViewModel @Inject constructor(
         if (!isAdmin) { _sessions.value = Sessions(loading = false); return }
         viewModelScope.launch {
             val origin = origin ?: run {
-                _sessions.value = Sessions(loading = false, error = "尚未连接服务器")
+                _sessions.value = Sessions(loading = false, error = MobileStrings.shellMoreServerNotConnectedError())
                 return@launch
             }
             _sessions.value = _sessions.value.copy(loading = true, error = null)
@@ -235,7 +243,7 @@ class MoreViewModel @Inject constructor(
     fun titleOf(item: SessionSummary): String =
         item.title?.takeIf { it.isNotEmpty() }
             ?: item.lastPrompt?.takeIf { it.isNotEmpty() }
-            ?: "未命名会话"
+            ?: MobileStrings.shellMoreUntitledSession()
 
     fun rename(item: SessionSummary, title: String, onDone: (String?) -> Unit) {
         val name = title.trim().take(80)
@@ -383,7 +391,7 @@ fun MoreScreen(
                     FlatCard(Modifier.padding(horizontal = mcCards.pagePadding).fillMaxWidth()) {
                         if (reminders.noticeCount > 0) {
                             FlatRow(
-                                title = "待处理",
+                                title = MobileStrings.shellMorePendingNotices(),
                                 icon = Icons.Rounded.Notifications,
                                 titleColor = Danger,
                                 trailing = { NoticeCountBadge(reminders.noticeCount) },
@@ -405,18 +413,18 @@ fun MoreScreen(
 
             // 连接信息只出现一次；外观开关独立分组，客户端版本放到页尾。
             if (!isOffline) item(key = "server") {
-                GroupLabel("连接", modifier = Modifier.padding(top = 16.dp))
+                GroupLabel(MobileStrings.shellMoreGroupConnection(), modifier = Modifier.padding(top = 16.dp))
                 Box(Modifier.padding(horizontal = mcCards.pagePadding)) {
                     MoreConnectionCard(origin = ui.origin, savedCount = servers.size, onClick = onOpenSettings)
                 }
             }
             // ── 下载（iOS「我的」页有、安卓此前缺）：离线下载管理 ──
             if (permissions.canDownloadVideo || offlineItems.isNotEmpty()) item(key = "downloads") {
-                GroupLabel("下载", modifier = Modifier.padding(top = 20.dp))
+                GroupLabel(MobileStrings.shellMoreDownloads(), modifier = Modifier.padding(top = 20.dp))
                 Box(Modifier.padding(horizontal = mcCards.pagePadding)) {
                     FlatCard(Modifier.fillMaxWidth()) {
                         FlatRow(
-                            title = "下载",
+                            title = MobileStrings.shellMoreDownloads(),
                             icon = Icons.Rounded.Download,
                             trailing = if (doneBytes > 0) ({ Text(io.movieclaw.android.core.designsystem.McFormat.bytes(doneBytes), style = McType.caption, color = TextMuted) }) else null,
                             onClick = onOpenDownloads,
@@ -425,7 +433,7 @@ fun MoreScreen(
                 }
             }
             item(key = "appearance") {
-                GroupLabel("显示与外观", modifier = Modifier.padding(top = 20.dp))
+                GroupLabel(MobileStrings.shellMoreGroupAppearance(), modifier = Modifier.padding(top = 20.dp))
                 Box(Modifier.padding(horizontal = mcCards.pagePadding)) {
                     MoreAppearanceCard(liquidTabBar, vm::setLiquidTabBar)
                 }
@@ -434,14 +442,14 @@ fun MoreScreen(
             // ── 最近会话（仅管理员）：首行「新会话」是发起入口，下面是会话列表 ──
             if (permissions.isAdmin && !isOffline) {
                 item(key = "sessions") {
-                    GroupLabel("最近会话", modifier = Modifier.padding(top = 22.dp))
+                    GroupLabel(MobileStrings.shellMoreGroupRecentSessions(), modifier = Modifier.padding(top = 22.dp))
                     if (sessions.items.isEmpty() && !sessions.loading && sessions.error == null) {
                         Box(Modifier.padding(horizontal = mcCards.pagePadding)) {
                             MoreEmptySessions(onOpenNewSession)
                         }
                     } else FlatCard(Modifier.padding(horizontal = mcCards.pagePadding).fillMaxWidth()) {
                         FlatRow(
-                            title = "新会话",
+                            title = MobileStrings.shellMoreNewSession(),
                             icon = Icons.Rounded.Add,
                             titleColor = Accent,
                             onClick = onOpenNewSession,
@@ -458,7 +466,7 @@ fun MoreScreen(
                     }
                     when {
                         sessions.items.isEmpty() && sessions.loading -> Text(
-                            "正在读取会话…",
+                            MobileStrings.shellMoreLoadingSessions(),
                             style = McType.caption,
                             color = TextFaint,
                             modifier = Modifier.padding(start = mcCards.pagePadding + 4.dp, top = 12.dp),
@@ -483,7 +491,7 @@ fun MoreScreen(
             if (ui.cached) {
                 item(key = "cached-note") {
                     Text(
-                        "正在刷新账号信息…",
+                        MobileStrings.shellMoreRefreshingAccount(),
                         style = McType.micro,
                         color = TextFaint,
                         modifier = Modifier.padding(start = mcCards.pagePadding, top = 12.dp),
@@ -493,7 +501,7 @@ fun MoreScreen(
             item(key = "tail") {
                 Text(
                     // 「版本（构建号）」：反馈问题时据此认出装的是哪一次构建（iOS 关于页同口径）；点一下检查更新
-                    "MovieClaw Android · ${BuildInfo.DISPLAY_VERSION} · 检查更新",
+                    MobileStrings.shellMoreVersionFooter(BuildInfo.DISPLAY_VERSION),
                     style = McType.micro, color = TextFaint,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -507,14 +515,14 @@ fun MoreScreen(
         // 顶栏：大标题（同活动页 `largeTitle`）；右上角扫码钮 = 扫码批准设备登录（iOS 同款）
         McTopBar(
             variant = McTopBarVariant.Root,
-            title = "我的",
+            title = MobileStrings.shellTabMore(),
             largeTitle = true,
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             androidx.compose.material3.IconButton(onClick = onScanPairing) {
                 androidx.compose.material3.Icon(
                     androidx.compose.material.icons.Icons.Rounded.QrCodeScanner,
-                    contentDescription = "扫码批准设备登录",
+                    contentDescription = MobileStrings.shellMoreScanApproveLogin(),
                     tint = io.movieclaw.android.core.designsystem.TextPrimary,
                 )
             }
@@ -562,23 +570,23 @@ fun MoreScreen(
             onConfirm = { name ->
                 val t = target
                 renameTarget = null
-                vm.rename(t, name) { err -> if (err != null) actionError = "重命名失败：$err" }
+                vm.rename(t, name) { err -> if (err != null) actionError = MobileStrings.shellMoreRenameFailed(err) }
             },
         )
     }
     // 在（新会话中）继续：先确认（同 iOS 文案）
     forkTarget?.let { target ->
         ConfirmDialog(
-            title = "在新会话中继续「${vm.titleOf(target)}」？",
-            message = "会带上这段对话的上下文开一个新会话接着聊，原会话保留不变。",
-            confirmText = "创建新会话",
+            title = MobileStrings.shellMoreForkConfirmTitle(vm.titleOf(target)),
+            message = MobileStrings.shellMoreForkConfirmBody(),
+            confirmText = MobileStrings.shellMoreForkConfirmAction(),
             onConfirm = {
                 val t = target
                 forkTarget = null
                 vm.fork(
                     t,
                     onForked = { id -> onOpenAgentSession(id) },
-                    onFailed = { err -> actionError = "创建续接会话失败：$err" },
+                    onFailed = { err -> actionError = MobileStrings.shellMoreForkFailed(err) },
                 )
             },
             onDismiss = { forkTarget = null },
@@ -587,14 +595,14 @@ fun MoreScreen(
     // 彻底删除：不可恢复，红色（同 iOS 文案）
     deleteTarget?.let { target ->
         ConfirmDialog(
-            title = "彻底删除会话「${vm.titleOf(target)}」？",
-            message = "服务器上的完整对话记录将一并删除，此操作不可恢复。",
-            confirmText = "彻底删除",
+            title = MobileStrings.shellMoreDeleteSessionConfirmTitle(vm.titleOf(target)),
+            message = MobileStrings.shellMoreDeleteSessionConfirmBody(),
+            confirmText = MobileStrings.shellMoreDeleteSessionConfirmAction(),
             destructive = true,
             onConfirm = {
                 val t = target
                 deleteTarget = null
-                vm.delete(t) { err -> if (err != null) actionError = "删除失败：$err" }
+                vm.delete(t) { err -> if (err != null) actionError = MobileStrings.shellMoreDeleteSessionFailed(err) }
             },
             onDismiss = { deleteTarget = null },
         )
@@ -678,10 +686,10 @@ private fun SessionActionMenu(
             .border(1.dp, LineSoft, RoundedCornerShape(McMetrics.menuRadius))
             .padding(4.dp),
     ) {
-        MenuActionRow("在新会话中继续", onClick = onFork)
-        MenuActionRow("重命名", onClick = onRename)
+        MenuActionRow(MobileStrings.shellMoreMenuContinueInNewSession(), onClick = onFork)
+        MenuActionRow(MobileStrings.shellMoreMenuRename(), onClick = onRename)
         Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
-        MenuActionRow("删除会话", danger = true, onClick = onDelete)
+        MenuActionRow(MobileStrings.shellMoreMenuDeleteSession(), danger = true, onClick = onDelete)
     }
 }
 
@@ -706,13 +714,13 @@ private fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfir
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF1E212B),
-        title = { Text("重命名会话", color = TextPrimary) },
+        title = { Text(MobileStrings.shellMoreRenameDialogTitle(), color = TextPrimary) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { if (it.length <= 80) text = it },
                 singleLine = true,
-                placeholder = { Text("会话标题（最多 80 字）", style = McType.footnote, color = TextFaint) },
+                placeholder = { Text(MobileStrings.shellMoreRenamePlaceholder(), style = McType.footnote, color = TextFaint) },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
@@ -724,10 +732,10 @@ private fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfir
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(text) }) { Text("保存", color = Accent) }
+            TextButton(onClick = { onConfirm(text) }) { Text(MobileStrings.shellSave(), color = Accent) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) }
+            TextButton(onClick = onDismiss) { Text(MobileStrings.shellCancel(), color = TextMuted) }
         },
     )
 }
@@ -753,7 +761,7 @@ private fun ConfirmDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) }
+            TextButton(onClick = onDismiss) { Text(MobileStrings.shellCancel(), color = TextMuted) }
         },
     )
 }

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .i18n import t
+
 
 def _u32(data: bytes, at: int) -> int:
     return int.from_bytes(data[at : at + 4], "big")
@@ -79,7 +81,7 @@ class FragmentSegmenter:
                 return None
             size = _u64(buf, 8)
         if size < 8 or size > self.MAX_BOX_BYTES:
-            self.failure = f"分片化 MP4 里出现了长度不合理的盒子（{kind} {size} 字节）"
+            self.failure = t("segmenter.error.invalid_box_size", kind=kind, size=size)
             self._buffer = b""
             return None
         if len(buf) < size:

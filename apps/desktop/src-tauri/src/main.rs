@@ -4,6 +4,7 @@ mod about;
 mod api_proxy;
 mod connect;
 mod credential_vault;
+pub(crate) mod i18n;
 mod lan_discovery;
 mod media_stream;
 mod mpv_ipc;
@@ -17,6 +18,22 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 // 0 = running, 1 = JS flushing, 2 = cleanup queued, 3 = cleanup complete.
 static SHUTDOWN: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) struct TrayMenuHandles {
+    pub show: tauri::menu::MenuItem<tauri::Wry>,
+    pub reconnect: tauri::menu::MenuItem<tauri::Wry>,
+    pub check_update: tauri::menu::MenuItem<tauri::Wry>,
+    pub quit: tauri::menu::MenuItem<tauri::Wry>,
+}
+
+impl TrayMenuHandles {
+    pub fn refresh_texts(&self) {
+        let _ = self.show.set_text(i18n::tr("tray.show_main"));
+        let _ = self.reconnect.set_text(i18n::tr("tray.change_server"));
+        let _ = self.check_update.set_text(i18n::tr("tray.check_updates"));
+        let _ = self.quit.set_text(i18n::tr("tray.quit"));
+    }
+}
 
 fn shutdown_trace(phase: &str) {
     if std::env::var("MOVIECLAW_DIAGNOSTICS").as_deref() != Ok("1") {
@@ -115,7 +132,7 @@ fn native_ready(app: tauri::AppHandle) -> Result<&'static str, String> {
             connect::config_dir().join("native-ready.json"),
             serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"ready":true}).to_string(),
         )
-        .map_err(|_| "无法写入启动诊断")?;
+        .map_err(|_| i18n::tr("main.diag_write_failed").to_owned())?;
     }
     native_playback_platform::diagnostic_probe(app);
     Ok(env!("CARGO_PKG_VERSION"))
@@ -137,15 +154,15 @@ fn get_main_window_hwnd(window: tauri::WebviewWindow) -> Result<isize, String> {
                 if let RawWindowHandle::Win32(win32) = handle.as_raw() {
                     return Ok(win32.hwnd.get() as isize);
                 }
-                Err("无法获取窗口句柄".into())
+                Err(i18n::tr("main.hwnd_unavailable").into())
             }
-            Err(e) => Err(format!("获取窗口句柄失败: {e}")),
+            Err(e) => Err(i18n::tr_arg("main.hwnd_failed", e)),
         }
     }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = window;
-        Err("仅支持 Windows".into())
+        Err(i18n::tr("main.windows_only").into())
     }
 }
 
@@ -184,11 +201,17 @@ fn main() {
                 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
                 use tauri::menu::{Menu, MenuItem};
 
-                let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-                let reconnect = MenuItem::with_id(app, "reconnect", "更改服务器", true, None::<&str>)?;
-                let check_update = MenuItem::with_id(app, "check_update", "检查更新", true, None::<&str>)?;
-                let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+                let show = MenuItem::with_id(app, "show", i18n::tr("tray.show_main"), true, None::<&str>)?;
+                let reconnect = MenuItem::with_id(app, "reconnect", i18n::tr("tray.change_server"), true, None::<&str>)?;
+                let check_update = MenuItem::with_id(app, "check_update", i18n::tr("tray.check_updates"), true, None::<&str>)?;
+                let quit = MenuItem::with_id(app, "quit", i18n::tr("tray.quit"), true, None::<&str>)?;
                 let menu = Menu::with_items(app, &[&show, &reconnect, &check_update, &quit])?;
+                app.manage(TrayMenuHandles {
+                    show: show.clone(),
+                    reconnect: reconnect.clone(),
+                    check_update: check_update.clone(),
+                    quit: quit.clone(),
+                });
 
                 let _tray = TrayIconBuilder::with_id("main")
                     .icon(app.default_window_icon().unwrap().clone())
@@ -235,7 +258,7 @@ fn main() {
                                         use tauri::Emitter;
                                         let _ = app_handle.emit("update_check_result", serde_json::json!({
                                             "has_update": false,
-                                            "message": format!("检查更新失败: {e}")
+                                            "message": i18n::tr_arg("tray.update_check_failed", e)
                                         }));
                                     }
                                 }
@@ -311,6 +334,7 @@ fn main() {
             native_playback_platform::end_native_playback,
             native_playback_platform::set_native_picture_in_picture,
             native_ready,
+            i18n::set_app_locale,
             complete_shutdown,
             get_app_version,
             about::get_about_info,

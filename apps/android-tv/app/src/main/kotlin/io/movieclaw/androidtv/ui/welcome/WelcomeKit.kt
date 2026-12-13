@@ -61,6 +61,8 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.R
+import io.movieclaw.androidtv.i18n.TvStrings
+import io.movieclaw.core.i18n.AppLocale
 import io.movieclaw.core.network.ServerAddress
 import io.movieclaw.androidtv.core.session.SavedAccount
 import io.movieclaw.androidtv.ui.components.Avatar
@@ -87,7 +89,10 @@ import io.movieclaw.androidtv.ui.components.layerFocus
  */
 val WelcomeSerif = FontFamily(Font(R.font.welcome_serif))
 
-fun welcomeSerif(pt: Int) = TextStyle(fontFamily = WelcomeSerif, fontSize = pt.ptSp)
+fun welcomeSerif(pt: Int) = TextStyle(
+    fontFamily = if (AppLocale.current == AppLocale.ZH_HANS) WelcomeSerif else FontFamily.Serif,
+    fontSize = pt.ptSp,
+)
 
 /** tvOS 默认按钮字号（body 29 中等；模拟器截图量出，大号的主按钮另给 headline） */
 val ButtonText = McType.size(29, FontWeight.Medium)
@@ -305,7 +310,7 @@ fun ProfileTile(
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.pt)) {
             Text(saved.account.nickname, style = McType.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (current) "正在使用 · ${saved.server.hostLabel}" else saved.server.hostLabel,
+                if (current) TvStrings.welcomeInUseHost(saved.server.hostLabel) else saved.server.hostLabel,
                 style = McType.Caption,
                 color = McColors.Secondary,
                 maxLines = 1,
@@ -332,7 +337,7 @@ fun AddAccountTile(onClick: () -> Unit, modifier: Modifier = Modifier, captionLi
             Icon(McIcons.Plus, null, tint = Color.White, modifier = Modifier.size(80.pt))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.pt)) {
-            Text("添加账号", style = McType.Headline)
+            Text(TvStrings.welcomeAddAccount(), style = McType.Headline)
             if (captionLine) Text(" ", style = McType.Caption)
         }
     }
@@ -378,4 +383,4 @@ fun showNotice(context: android.content.Context, text: String) {
 
 /** 「已切换到「某某」」；换到另一台服务器时写上是哪台 */
 fun switchedNotice(nickname: String, server: ServerAddress, previous: ServerAddress?): String =
-    "已切换到「$nickname」" + if (server != previous) " · ${server.hostLabel}" else ""
+    if (server != previous) TvStrings.welcomeSwitchedAccountServer(nickname, server.hostLabel) else TvStrings.welcomeSwitchedAccount(nickname)

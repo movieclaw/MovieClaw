@@ -85,6 +85,7 @@ import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.playback.PlayTarget
 import io.movieclaw.android.core.playback.PlaybackSessionHolder
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -161,7 +162,7 @@ class ShareViewModel @Inject constructor(
                     loadContent()
                 }
                 .onFailure { e ->
-                    _ui.update { it.copy(loading = false, error = "密码不正确或分享已失效:${friendlyMessage(e)}") }
+                    _ui.update { it.copy(loading = false, error = MobileStrings.shellShareUnlockFailed(friendlyMessage(e))) }
                 }
         }
     }
@@ -212,7 +213,7 @@ class ShareViewModel @Inject constructor(
                 libraryId = 0,
                 kind = item.kind,
                 title = item.title,
-                subtitle = if (item.kind == "tv") "第 $season 季 第 $episodeNumber 集" else null,
+                subtitle = if (item.kind == "tv") MobileStrings.shellShareSeasonEpisodeSubtitle(season, episodeNumber) else null,
                 seasonNumber = if (item.kind == "tv") season else 0,
                 episodeNumber = if (item.kind == "tv") episodeNumber else 0,
             ),
@@ -235,11 +236,11 @@ fun ShareScreen(
         ) {
             McNavButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
+                contentDescription = MobileStrings.shellBack(),
                 onClick = onBack,
             )
             Column(Modifier.weight(1f)) {
-                Text("分享", style = McType.headline)
+                Text(MobileStrings.shellShareTitle(), style = McType.headline)
                 Text(
                     vm.origin.removePrefix("https://").removePrefix("http://"),
                     style = McType.caption,
@@ -247,7 +248,7 @@ fun ShareScreen(
                 )
             }
             state.probe?.expiresAt?.let {
-                Text("有效期至 ${McFormat.dateTime(it)}", style = McType.caption2, color = TextFaint)
+                Text(MobileStrings.shellShareExpiresAt(McFormat.dateTime(it)), style = McType.caption2, color = TextFaint)
             }
         }
 
@@ -262,7 +263,7 @@ fun ShareScreen(
             ) {
                 Text(state.error!!, style = McType.footnote, color = Danger, lineHeight = 20.sp)
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = vm::probe) { Text("重试", color = Accent) }
+                TextButton(onClick = vm::probe) { Text(MobileStrings.shellRetry(), color = Accent) }
             }
             state.probe?.requiresPassword == true && state.probe?.unlocked != true -> {
                 Column(
@@ -271,15 +272,15 @@ fun ShareScreen(
                 ) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = Accent, modifier = Modifier.size(30.dp))
                     Spacer(Modifier.height(10.dp))
-                    Text("这是一个加密分享", style = McType.title3)
+                    Text(MobileStrings.shellShareEncryptedTitle(), style = McType.title3)
                     Spacer(Modifier.height(6.dp))
-                    Text("请输入分享者提供的密码", style = McType.footnote, color = TextMuted)
+                    Text(MobileStrings.shellShareEncryptedSubtitle(), style = McType.footnote, color = TextMuted)
                     Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
                         value = state.password,
                         onValueChange = vm::onPassword,
                         singleLine = true,
-                        placeholder = { Text("密码", style = McType.footnote, color = TextFaint) },
+                        placeholder = { Text(MobileStrings.shellSharePasswordPlaceholder(), style = McType.footnote, color = TextFaint) },
                         visualTransformation = PasswordVisualTransformation(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = Color.White.copy(alpha = 0.055f),
@@ -300,7 +301,7 @@ fun ShareScreen(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF0A0E12)),
                         modifier = Modifier.fillMaxWidth().height(44.dp),
-                    ) { Text("解锁", style = McType.subheadlineSemibold) }
+                    ) { Text(MobileStrings.shellShareUnlockAction(), style = McType.subheadlineSemibold) }
                 }
             }
             state.collection != null -> SharedCollectionList(
@@ -328,7 +329,7 @@ private fun SharedCollectionList(collection: SharedCollection, imageUrl: (String
         modifier = Modifier.fillMaxSize(),
     ) {
         item {
-            Text(collection.name.ifEmpty { "分享合集" }, style = McType.title3)
+            Text(collection.name.ifEmpty { MobileStrings.shellShareDefaultCollectionName() }, style = McType.title3)
             collection.description?.takeIf { it.isNotEmpty() }?.let {
                 Spacer(Modifier.height(4.dp))
                 Text(it, style = McType.caption, color = TextMuted)
@@ -358,7 +359,7 @@ private fun SharedCollectionList(collection: SharedCollection, imageUrl: (String
                     Text(
                         listOfNotNull(
                             item.year?.toString(),
-                            if (item.kind == "tv") "剧集" else "电影",
+                            if (item.kind == "tv") MobileStrings.shellShareKindTv() else MobileStrings.shellShareKindMovie(),
                         ).joinToString(" · "),
                         style = McType.caption,
                         color = TextFaint,
@@ -442,10 +443,10 @@ private fun SharedItemDetail(
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (item.kind == "tv") "播放第一集" else "播放", style = McType.subheadlineSemibold)
+                Text(if (item.kind == "tv") MobileStrings.shellSharePlayFirstEpisode() else MobileStrings.shellSharePlay(), style = McType.subheadlineSemibold)
             }
             Spacer(Modifier.width(12.dp))
-            Text("访客播放 · 不记录到成员进度", style = McType.caption2, color = TextFaint)
+            Text(MobileStrings.shellShareGuestPlayFootnote(), style = McType.caption2, color = TextFaint)
         }
 
         item.localMeta?.plot?.takeIf { it.isNotEmpty() }?.let { plot ->
@@ -466,7 +467,7 @@ private fun SharedItemDetail(
             ) {
                 items(item.seasons) { season ->
                     Text(
-                        "第 $season 季",
+                        MobileStrings.shellShareSeasonNumber(season),
                         style = McType.footnote,
                         color = if (season == selectedSeason) Accent else TextMuted,
                         modifier = Modifier
@@ -488,7 +489,7 @@ private fun SharedItemDetail(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "第 ${episode.episodeNumber} 集" + (episode.name?.let { " · $it" } ?: ""),
+                            MobileStrings.shellShareEpisodeNumber(episode.episodeNumber) + (episode.name?.let { " · $it" } ?: ""),
                             style = McType.subheadlineSemibold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -506,7 +507,7 @@ private fun SharedItemDetail(
                     if (episode.played) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Success, modifier = Modifier.size(18.dp))
                     } else if (!episode.owned) {
-                        Text("缺集", style = McType.caption2, color = TextFaint)
+                        Text(MobileStrings.shellShareMissingEpisode(), style = McType.caption2, color = TextFaint)
                     }
                 }
             }
@@ -514,11 +515,10 @@ private fun SharedItemDetail(
 
         Spacer(Modifier.height(24.dp))
         GlassCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-            Text("分享说明", style = McType.subheadlineSemibold)
+            Text(MobileStrings.shellShareAboutTitle(), style = McType.subheadlineSemibold)
             Spacer(Modifier.height(5.dp))
             Text(
-                "你正在以访客身份观看分享内容。播放记录不会写入任何成员的观看进度,退出即结束会话;" +
-                    "分享链接有有效期,过期后需要分享者重新生成。",
+                MobileStrings.shellShareAboutBody(),
                 style = McType.caption,
                 color = TextMuted,
                 lineHeight = 18.sp,

@@ -85,7 +85,7 @@ struct FragmentSegmenter {
             size = buffer.readUInt64(at: start + 8)
         }
         guard size >= 8, size <= UInt64(Self.maxBoxBytes) else {
-            failure = "分片化 MP4 里出现了长度不合理的盒子（\(kind) \(size) 字节）"
+            failure = I18n.fmp4InvalidBoxSize(kind: kind, size: size)
             buffer.removeAll()
             return nil
         }

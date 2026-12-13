@@ -1,5 +1,7 @@
 package io.movieclaw.android.feature.settings
 
+import io.movieclaw.android.i18n.MobileStrings
+
 /**
  * 命名模板的纯逻辑（照 iOS `SettingsBScrapeModel` / 服务端 `naming.py` 的口径）：
  * 占位符集合、轻校验、以及「实时预览」用的样例渲染。
@@ -24,60 +26,78 @@ private val FILE_ATTRS = setOf(
     "site", "release_name",
 )
 
-val NAMING_FIELDS: List<NamingField> = listOf(
-    NamingField("naming_entry_dir", "条目目录", "{title} ({year})", COMMON),
-    NamingField("naming_movie_file", "电影文件名", "{title} ({year})", COMMON + FILE_ATTRS),
-    NamingField("naming_season_dir", "季目录", "Season {season:02d}", COMMON + setOf("season", "season_name")),
-    NamingField(
-        "naming_episode_file", "剧集文件名", "{title} ({year}) - S{season:02d}E{episode:02d}",
-        COMMON + FILE_ATTRS + setOf("season", "season_name", "episode", "episode_title"),
-    ),
-)
+val NAMING_FIELDS: List<NamingField>
+    get() = listOf(
+        NamingField("naming_entry_dir", MobileStrings.setbNamingEntryDir(), "{title} ({year})", COMMON),
+        NamingField("naming_movie_file", MobileStrings.setbNamingMovieFile(), "{title} ({year})", COMMON + FILE_ATTRS),
+        NamingField("naming_season_dir", MobileStrings.setbNamingSeasonDir(), "Season {season:02d}", COMMON + setOf("season", "season_name")),
+        NamingField(
+            "naming_episode_file", MobileStrings.setbNamingEpisodeFile(), "{title} ({year}) - S{season:02d}E{episode:02d}",
+            COMMON + FILE_ATTRS + setOf("season", "season_name", "episode", "episode_title"),
+        ),
+    )
 
 /** 占位符插入菜单的分组（与 iOS 同一套名称与顺序） */
-val NAMING_TOKEN_GROUPS: List<Pair<String, List<Pair<String, String>>>> = listOf(
-    "片名与编号" to listOf(
-        "title" to "片名", "original_title" to "原名", "english_title" to "英文名",
-        "year" to "年份", "tmdb_id" to "TMDB ID", "imdb_id" to "IMDb ID", "douban_id" to "豆瓣 ID",
-    ),
-    "季集" to listOf(
-        "season" to "季号", "season_name" to "季名", "episode" to "集号", "episode_title" to "集名",
-    ),
-    "文件规格" to listOf(
-        "resolution" to "分辨率", "media_source" to "片源", "video_codec" to "视频编码", "hdr" to "HDR",
-        "bit_depth" to "位深", "audio" to "音轨",
-    ),
-    "来源" to listOf(
-        "release_group" to "发布组", "site" to "站点", "release_name" to "原始文件名",
-    ),
-)
+val NAMING_TOKEN_GROUPS: List<Pair<String, List<Pair<String, String>>>>
+    get() = listOf(
+        MobileStrings.setbNamingGroupTitle() to listOf(
+            "title" to MobileStrings.setbNamingTokenTitle(),
+            "original_title" to MobileStrings.setbNamingTokenOriginalTitle(),
+            "english_title" to MobileStrings.setbNamingTokenEnglishTitle(),
+            "year" to MobileStrings.setbNamingTokenYear(),
+            "tmdb_id" to "TMDB ID",
+            "imdb_id" to "IMDb ID",
+            "douban_id" to MobileStrings.setbNamingTokenDoubanId(),
+        ),
+        MobileStrings.setbNamingGroupEpisode() to listOf(
+            "season" to MobileStrings.setbNamingTokenSeason(),
+            "season_name" to MobileStrings.setbNamingTokenSeasonName(),
+            "episode" to MobileStrings.setbNamingTokenEpisode(),
+            "episode_title" to MobileStrings.setbNamingTokenEpisodeTitle(),
+        ),
+        MobileStrings.setbNamingGroupFile() to listOf(
+            "resolution" to MobileStrings.setbNamingTokenResolution(),
+            "media_source" to MobileStrings.setbNamingTokenMediaSource(),
+            "video_codec" to MobileStrings.setbNamingTokenVideoCodec(),
+            "hdr" to "HDR",
+            "bit_depth" to MobileStrings.setbNamingTokenBitDepth(),
+            "audio" to MobileStrings.setbNamingTokenAudio(),
+        ),
+        MobileStrings.setbNamingGroupSource() to listOf(
+            "release_group" to MobileStrings.setbNamingTokenReleaseGroup(),
+            "site" to MobileStrings.setbNamingTokenSite(),
+            "release_name" to MobileStrings.setbNamingTokenReleaseName(),
+        ),
+    )
 
 private val TOKEN = Regex("""\{([a-z_]+)(?::([^}]*))?\}""")
 
 /** 空模板合法（= 用默认模板）；否则不许路径分隔符、不许当前字段用不了的占位符 */
 fun validateNaming(template: String, allowed: Set<String>): String? {
     if (template.isBlank()) return null
-    if (template.contains('/') || template.contains('\\')) return "不能包含路径分隔符（目录层级是固定的）"
+    if (template.contains('/') || template.contains('\\')) return MobileStrings.setbNamingNoPathSeparators()
     val bad = TOKEN.findAll(template).map { it.groupValues[1] }.filter { it !in allowed }.toList()
-    return if (bad.isEmpty()) null else "不可用的占位符：" + bad.joinToString("、") { "{$it}" }
+    return if (bad.isEmpty()) null else MobileStrings.setbNamingInvalidTokens(bad.joinToString(MobileStrings.setbListSeparator()) { "{$it}" })
 }
 
 /** 电影 / 剧集两条预览样例（值照 iOS 的示例片：沙丘：第二部、风筝） */
-private val MOVIE_VALUES = mapOf(
-    "title" to "沙丘：第二部", "original_title" to "Dune: Part Two", "english_title" to "Dune: Part Two",
-    "year" to "2024", "tmdb_id" to "693134", "imdb_id" to "tt15239678", "douban_id" to "36048208",
-    "resolution" to "2160p", "video_codec" to "HEVC", "hdr" to "DV", "bit_depth" to "10",
-    "audio" to "TrueHD Atmos", "media_source" to "BluRay", "release_group" to "FRDS", "site" to "M-Team",
-    "release_name" to "Dune.Part.Two.2024.2160p.BluRay.x265.10bit.TrueHD.Atmos-FRDS",
-    "season" to "", "season_name" to "", "episode" to "", "episode_title" to "",
-)
-private val EPISODE_VALUES = MOVIE_VALUES + mapOf(
-    "title" to "风筝", "original_title" to "风筝", "english_title" to "Kite",
-    "year" to "2017", "resolution" to "1080p", "video_codec" to "H.264", "hdr" to "SDR",
-    "bit_depth" to "", "audio" to "AAC", "media_source" to "WEB-DL", "release_group" to "CHDWEB",
-    "release_name" to "Kite.2017.S01E03.1080p.WEB-DL.AAC-CHDWEB",
-    "season" to "1", "season_name" to "第一季", "episode" to "3", "episode_title" to "风起",
-)
+private val MOVIE_VALUES: Map<String, String>
+    get() = mapOf(
+        "title" to MobileStrings.setbNamingSampleMovieTitle(), "original_title" to "Dune: Part Two", "english_title" to "Dune: Part Two",
+        "year" to "2024", "tmdb_id" to "693134", "imdb_id" to "tt15239678", "douban_id" to "36048208",
+        "resolution" to "2160p", "video_codec" to "HEVC", "hdr" to "DV", "bit_depth" to "10",
+        "audio" to "TrueHD Atmos", "media_source" to "BluRay", "release_group" to "FRDS", "site" to "M-Team",
+        "release_name" to "Dune.Part.Two.2024.2160p.BluRay.x265.10bit.TrueHD.Atmos-FRDS",
+        "season" to "", "season_name" to "", "episode" to "", "episode_title" to "",
+    )
+private val EPISODE_VALUES: Map<String, String>
+    get() = MOVIE_VALUES + mapOf(
+        "title" to MobileStrings.setbNamingSampleTvTitle(), "original_title" to MobileStrings.setbNamingSampleTvTitle(), "english_title" to "Kite",
+        "year" to "2017", "resolution" to "1080p", "video_codec" to "H.264", "hdr" to "SDR",
+        "bit_depth" to "", "audio" to "AAC", "media_source" to "WEB-DL", "release_group" to "CHDWEB",
+        "release_name" to "Kite.2017.S01E03.1080p.WEB-DL.AAC-CHDWEB",
+        "season" to "1", "season_name" to MobileStrings.setbNamingSampleSeasonName(), "episode" to "3", "episode_title" to MobileStrings.setbNamingSampleEpisodeTitle(),
+    )
 
 /** 渲染一条模板（取值、去重片名、丢空括号组、补零、清非法字符、收缩） */
 fun renderNaming(template: String, values: Map<String, String>): String {
@@ -106,7 +126,7 @@ fun renderNaming(template: String, values: Map<String, String>): String {
     text = text.trim().trim('.', ' ')
     // 非法字符
     text = text.replace(Regex("""[\/:*?"<>|]"""), "")
-    return text.trim().ifEmpty { "未命名" }
+    return text.trim().ifEmpty { MobileStrings.setbNamingUnnamed() }
 }
 
 private fun renderTokens(text: String, valueOf: (String) -> String): String =

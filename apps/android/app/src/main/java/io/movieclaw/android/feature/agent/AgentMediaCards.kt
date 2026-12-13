@@ -56,6 +56,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /*
  * Agent 生成式 UI：行内媒体卡片（对应 iOS `AgentMediaCards.swift` + Web `agent-media-cards.tsx`）。
@@ -224,7 +225,7 @@ internal object AgentMediaCards {
         val library = api.library(id).dataOrThrow()
         val meta = listOfNotNull(
             kindLabel(library.kind),
-            if (library.stats.itemCount > 0) "${library.stats.itemCount} 部" else null,
+            if (library.stats.itemCount > 0) MobileStrings.exploreAgentLibraryItemCount(library.stats.itemCount) else null,
             if (library.stats.totalSizeBytes > 0) McFormat.bytes(library.stats.totalSizeBytes) else null,
         ).joinToString(" · ")
         return AgentMediaCardView(
@@ -306,7 +307,7 @@ internal object AgentMediaCards {
                 if (tag.isNotEmpty() && tag !in tags) tags += tag
             }
         }
-        if (fileCount > 0) tags += "$fileCount 个文件"
+        if (fileCount > 0) tags += MobileStrings.exploreAgentFileCount(fileCount)
         if (sizeBytes > 0) tags += McFormat.bytes(sizeBytes)
         return tags.joinToString(" · ")
     }
@@ -314,9 +315,9 @@ internal object AgentMediaCards {
 
 /** 类型文案（照媒体库页既有口径：movie/tv/video） */
 internal fun kindLabel(kind: String?): String? = when (kind) {
-    "movie" -> "电影"
-    "tv" -> "剧集"
-    "video" -> "其他视频"
+    "movie" -> MobileStrings.exploreCommonKindMovie()
+    "tv" -> MobileStrings.exploreCommonKindTv()
+    "video" -> MobileStrings.exploreAgentKindOtherVideo()
     else -> null
 }
 
@@ -379,7 +380,7 @@ private fun AgentCardPlaceholder(card: AgentMediaCardView) {
         contentAlignment = Alignment.Center,
     ) {
         if (card.failed) {
-            Text("未找到", fontSize = 13.sp, color = TextFaint)
+            Text(MobileStrings.exploreAgentCardNotFound(), fontSize = 13.sp, color = TextFaint)
         } else {
             CircularProgressIndicator(color = TextFaint, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         }
@@ -441,7 +442,7 @@ private fun AgentWideCard(
             }
             if (card.played) {
                 Text(
-                    "已看完",
+                    MobileStrings.exploreAgentCardWatched(),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF0A1F14),
@@ -463,7 +464,7 @@ private fun AgentWideCard(
                 ) {
                     Icon(
                         Icons.Rounded.PlayArrow,
-                        contentDescription = "播放「${card.title}」",
+                        contentDescription = MobileStrings.exploreAgentCardPlayTitle(card.title),
                         tint = Color.White,
                         modifier = Modifier.size(22.dp),
                     )

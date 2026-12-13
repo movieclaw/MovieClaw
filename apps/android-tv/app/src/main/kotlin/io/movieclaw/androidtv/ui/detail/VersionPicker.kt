@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.ui.theme.McColors
@@ -85,7 +86,7 @@ internal fun VersionPicker(
             verticalArrangement = Arrangement.spacedBy(20.pt),
         ) {
             Column(Modifier.padding(horizontal = 16.pt), verticalArrangement = Arrangement.spacedBy(8.pt)) {
-                Text("选择版本", style = McType.size(38, FontWeight.Bold))
+                Text(TvStrings.detailChooseVersion(), style = McType.size(38, FontWeight.Bold))
                 subtitle?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = McType.size(24), color = McColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -97,7 +98,7 @@ internal fun VersionPicker(
                 verticalArrangement = Arrangement.spacedBy(8.pt),
             ) {
                 VersionOptionRow(
-                    label = "自动（服务端择优）",
+                    label = TvStrings.detailVersionAutoBest(),
                     checked = initialKey == null,
                     modifier = Modifier.focusRequester(req(null)).testTag("version-option:auto"),
                     onClick = { onPick(null) },

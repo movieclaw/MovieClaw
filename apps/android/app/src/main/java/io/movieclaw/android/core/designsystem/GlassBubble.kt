@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
  * 液态玻璃气泡（AGSL / API 33+）：把气泡下面那块**真实画面**按「透镜折射 + 边缘色散 +
  * 菲涅尔边缘光 + 定向高光」画出来 —— iOS 26 选中胶囊的材质。
  *
- * 为什么安卓能做得比网页"真"：网页的 WebGL 读不到 DOM 内容，只能「清透 CSS + WebGL 厚边」
+ * 为什么安卓能做得比网页「真」：网页的 WebGL 读不到 DOM 内容，只能「清透 CSS + WebGL 厚边」
  * （见 docs/design/web-themes-mobile/04）；安卓的 AGSL（RuntimeShader）能把实时内容当
  * shader 输入直接采样，而气泡只有一格宽 —— 每帧只算这一小块，成本 ≈ 一次小尺寸离屏绘制。
  *
@@ -146,6 +146,7 @@ fun Modifier.glassBubble(
  * 按压辉光按到触点的距离高斯衰减。
  * 输出前先按 s.a 去预乘（内容层通常不透明，去预乘对结果是恒等，防的是半透明内容）。
  */
+// i18n-ignore: AGSL shader source comments
 private const val AGSL_BUBBLE = """
 uniform shader content;
 uniform float2 size;

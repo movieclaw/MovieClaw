@@ -2,12 +2,13 @@
  * MovieClaw 后端 API 客户端（插件侧）。
  *
  * 说明：
- * - 所有插件侧接口都需带 `Authorization: Bearer <token>`。
+ * - 所有插件侧接口都需带 `Authorization: Bearer <token>` 与 `Accept-Language: <effectiveLocale>`。
  * - 跨域访问后端需要该源的 host 权限；插件用 optional_host_permissions 按需申请，
  *   拿到后 MV3 的 fetch 天然绕过 CORS，无需后端配置 CORS。
  */
 
-import type { BackendConfig } from './config';
+import type { BackendConfig } from './config.ts';
+import { I18nError, resolveLocale } from './i18n.ts';
 
 /** 由后端地址推导其 host 权限匹配模式，如 http://localhost:8000 → http://localhost/* */
 export function backendOriginPattern(backendUrl: string): string {
@@ -32,12 +33,13 @@ export function hasBackendPermission(backendUrl: string): Promise<boolean> {
   return chrome.permissions.contains({ origins: [backendOriginPattern(backendUrl)] });
 }
 
-/** 统一请求：拼 URL、带令牌、解包 ApiResponse、错误转为可读异常。 */
+/** 统一请求：拼 URL、带令牌与生效语言请求头、解包 ApiResponse、错误转为可读异常。 */
 async function request<T>(
   config: BackendConfig,
   path: string,
   init?: RequestInit,
 ): Promise<T> {
+  const effectiveLocale = resolveLocale(config.language);
   const url = new URL(path, config.backendUrl).toString();
   let res: Response;
   try {
@@ -46,19 +48,22 @@ async function request<T>(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.syncToken}`,
+        'Accept-Language': effectiveLocale,
         ...(init?.headers ?? {}),
       },
     });
   } catch {
     // 网络层失败（地址不可达、未授权该源、离线等）
-    throw new Error('无法连接后端，请检查地址与服务');
+    throw new I18nError('api.error.unreachable', undefined, effectiveLocale);
   }
 
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     // 后端统一错误信封：{ success:false, code, message }
-    const message = body?.message || `请求失败（HTTP ${res.status}）`;
-    throw new Error(message);
+    if (body?.message) {
+      throw new Error(String(body.message));
+    }
+    throw new I18nError('api.error.httpFailed', { status: res.status }, effectiveLocale);
   }
   return body.data as T;
 }

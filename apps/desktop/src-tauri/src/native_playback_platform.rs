@@ -97,8 +97,8 @@ async fn on_ui<T: Send + 'static>(
     app.run_on_main_thread(move || {
         let _ = send.send(operation());
     })
-    .map_err(|_| "平台服务已关闭")?;
-    receive.await.map_err(|_| "平台服务已关闭")?
+    .map_err(|_| crate::i18n::tr("platform.closed").to_owned())?;
+    receive.await.map_err(|_| crate::i18n::tr("platform.closed").to_owned())?
 }
 
 #[tauri::command]
@@ -110,27 +110,27 @@ pub async fn begin_native_playback(
     title: String,
 ) -> Result<PlatformStatus, String> {
     if instance_id.is_empty() || instance_id.len() > 128 || sequence == 0 {
-        return Err("播放身份无效".into());
+        return Err(crate::i18n::tr("platform.invalid_identity").into());
     }
     on_ui(app.clone(), move || {
         let mut state = STATE.lock().unwrap();
         if sequence <= state.latest_sequence {
-            return Err("播放请求已失效".into());
+            return Err(crate::i18n::tr("platform.request_stale").into());
         }
         if let Some(old) = state.session.take() {
             restore(&window, old);
         }
         state.latest_sequence = sequence;
-        let scale = window.scale_factor().map_err(|_| "无法读取窗口缩放")?;
+        let scale = window.scale_factor().map_err(|_| crate::i18n::tr("platform.read_scale_failed").to_owned())?;
         let on_top_before = window.is_always_on_top().unwrap_or(false);
         let session = Session {
             instance_id: instance_id.clone(),
             sequence,
             size_before: window
                 .inner_size()
-                .map_err(|_| "无法读取窗口大小")?
+                .map_err(|_| crate::i18n::tr("platform.read_size_failed").to_owned())?
                 .to_logical(scale),
-            position_before: window.outer_position().map_err(|_| "无法读取窗口位置")?,
+            position_before: window.outer_position().map_err(|_| crate::i18n::tr("platform.read_position_failed").to_owned())?,
             maximized_before: window.is_maximized().unwrap_or(false),
             fullscreen_before: window.is_fullscreen().unwrap_or(false),
             on_top_before,
@@ -179,13 +179,13 @@ pub async fn update_native_playback(
             .filter(|session| {
                 session.instance_id == update.instance_id && session.sequence == update.sequence
             })
-            .ok_or("播放请求已失效")?;
+            .ok_or_else(|| crate::i18n::tr("platform.request_stale").to_owned())?;
         let fullscreen = window.is_fullscreen().unwrap_or(false);
         let on_top = session.status.picture_in_picture || (update.always_on_top && !fullscreen);
         if on_top != session.status.on_top {
             window
                 .set_always_on_top(on_top)
-                .map_err(|_| "无法更改窗口置顶")?;
+                .map_err(|_| crate::i18n::tr("platform.set_on_top_failed").to_owned())?;
             session.status.on_top = on_top;
         }
         let dimensions = (update.width, update.height);
@@ -267,13 +267,13 @@ pub async fn set_native_picture_in_picture(
         let mut state = STATE.lock().unwrap();
         let session = state.session.as_mut()
             .filter(|s| s.instance_id == instance_id && s.sequence == sequence)
-            .ok_or("播放请求已失效")?;
+            .ok_or_else(|| crate::i18n::tr("platform.request_stale").to_owned())?;
         if enabled == session.status.picture_in_picture { return Ok(session.status.clone()); }
         if enabled {
-            let scale = window.scale_factor().map_err(|_| "无法读取窗口缩放")?;
+            let scale = window.scale_factor().map_err(|_| crate::i18n::tr("platform.read_scale_failed").to_owned())?;
             let before = PipWindow {
-                size: window.inner_size().map_err(|_| "无法读取窗口大小")?.to_logical(scale),
-                position: window.outer_position().map_err(|_| "无法读取窗口位置")?,
+                size: window.inner_size().map_err(|_| crate::i18n::tr("platform.read_size_failed").to_owned())?.to_logical(scale),
+                position: window.outer_position().map_err(|_| crate::i18n::tr("platform.read_position_failed").to_owned())?,
                 maximized: window.is_maximized().unwrap_or(false),
                 fullscreen: window.is_fullscreen().unwrap_or(false),
                 on_top: window.is_always_on_top().unwrap_or(false),
@@ -287,16 +287,16 @@ pub async fn set_native_picture_in_picture(
             #[cfg(windows)]
             PIP_SMALL_WINDOW.store(true, std::sync::atomic::Ordering::SeqCst);
             let result = (|| {
-                window.set_fullscreen(false).map_err(|_| "无法退出全屏")?;
-                window.unmaximize().map_err(|_| "无法恢复窗口")?;
-                window.set_min_size(Some(LogicalSize::new(320.0, 180.0))).map_err(|_| "无法设置小窗尺寸")?;
-                window.set_size(LogicalSize::new(480.0, height)).map_err(|_| "无法调整小窗")?;
-                window.set_always_on_top(true).map_err(|_| "无法置顶小窗")?;
+                window.set_fullscreen(false).map_err(|_| crate::i18n::tr("platform.exit_fullscreen_failed"))?;
+                window.unmaximize().map_err(|_| crate::i18n::tr("platform.restore_window_failed"))?;
+                window.set_min_size(Some(LogicalSize::new(320.0, 180.0))).map_err(|_| crate::i18n::tr("platform.set_pip_min_size_failed"))?;
+                window.set_size(LogicalSize::new(480.0, height)).map_err(|_| crate::i18n::tr("platform.resize_pip_failed"))?;
+                window.set_always_on_top(true).map_err(|_| crate::i18n::tr("platform.topmost_pip_failed"))?;
                 if let Ok(Some(monitor)) = window.current_monitor() {
                     let area = monitor.work_area();
                     let x = area.position.x + (area.size.width as i32 - (480.0 * scale) as i32 - 24).max(0);
                     let y = area.position.y + (area.size.height as i32 - (height * scale) as i32 - 24).max(0);
-                    window.set_position(PhysicalPosition::new(x, y)).map_err(|_| "无法定位小窗")?;
+                    window.set_position(PhysicalPosition::new(x, y)).map_err(|_| crate::i18n::tr("platform.position_pip_failed"))?;
                 }
                 Ok::<_, &str>(())
             })();
@@ -615,13 +615,13 @@ use windows::{
 
 #[cfg(windows)]
 fn window_placement(window: &WebviewWindow) -> Result<WINDOWPLACEMENT, String> {
-    let hwnd = window.hwnd().map_err(|_| "无法读取窗口句柄")?;
+    let hwnd = window.hwnd().map_err(|_| crate::i18n::tr("platform.read_hwnd_failed").to_owned())?;
     let mut placement = WINDOWPLACEMENT {
         length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
         ..Default::default()
     };
     unsafe { GetWindowPlacement(HWND(hwnd.0), &mut placement) }
-        .map_err(|_| "无法读取窗口还原状态")?;
+        .map_err(|_| crate::i18n::tr("platform.read_placement_failed").to_owned())?;
     Ok(placement)
 }
 

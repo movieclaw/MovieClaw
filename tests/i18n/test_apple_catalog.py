@@ -29,8 +29,15 @@ def test_generated_symbols_and_bundle_language(tmp_path, traditional_alias):
     source_catalog = tmp_path / "Shared/Localizable.xcstrings"
     source_catalog.parent.mkdir()
     source = json.loads(fixture.read_text())
+    source["strings"]["common.close"]["localizations"]["es"] = {
+        "stringUnit": {"state": "translated", "value": "Cerrar"}
+    }
+    source["strings"]["library.scan.progress"]["localizations"]["es"] = {
+        "stringUnit": {"state": "translated", "value": "%lld elementos cargados"}
+    }
     fallback = copy.deepcopy(source["strings"]["common.close"])
     del fallback["localizations"]["de"]
+    del fallback["localizations"]["es"]
     source["strings"]["common.fallback"] = fallback
     if traditional_alias:
         for entry in source["strings"].values():
@@ -48,7 +55,7 @@ def test_generated_symbols_and_bundle_language(tmp_path, traditional_alias):
         "CFBundleIdentifier": "io.movieclaw.i18n-probe",
         "CFBundleExecutable": "probe",
         "CFBundleDevelopmentRegion": "en",
-        "CFBundleLocalizations": ["zh-Hans", "en", "de"]
+        "CFBundleLocalizations": ["zh-Hans", "en", "de", "es"]
         + (["zh-Hant"] if traditional_alias else []),
     }
     (resources.parent / "Info.plist").write_bytes(plistlib.dumps(info))
@@ -101,7 +108,11 @@ print(String(data: try! JSONEncoder().encode(output), encoding: .utf8)!)
     for languages, expected in (
         ("en", ["en", "Close", "Loaded 3 items", "Close"]),
         ("ja", ["en", "Close", "Loaded 3 items", "Close"]),
+        ("fr", ["en", "Close", "Loaded 3 items", "Close"]),
         ("de-DE", ["de", "Schließen", "3 Einträge geladen", "Close"]),
+        ("de-AT", ["de", "Schließen", "3 Einträge geladen", "Close"]),
+        ("es", ["es", "Cerrar", "3 elementos cargados", "Close"]),
+        ("es-419", ["es", "Cerrar", "3 elementos cargados", "Close"]),
         ("zh-Hans", ["zh-Hans", "关闭", "已加载 3 项", "关闭"]),
     ):
         result = subprocess.check_output([str(binary), "-AppleLanguages", f"({languages})"])

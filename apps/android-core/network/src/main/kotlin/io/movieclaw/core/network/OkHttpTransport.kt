@@ -1,5 +1,6 @@
 package io.movieclaw.core.network
 
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.McJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -78,23 +79,24 @@ class OkHttpTransport(
         try {
             McJson.decodeFromJsonElement(response, data)
         } catch (e: SerializationException) {
-            throw ApiException(status, "DECODE_ERROR", "服务器返回的数据看不懂：${e.message}")
+            throw ApiException(status, "DECODE_ERROR", CoreStrings.networkDecodeError(e.message.toString()))
         } catch (e: IllegalArgumentException) {
-            throw ApiException(status, "DECODE_ERROR", "服务器返回的数据看不懂：${e.message}")
+            throw ApiException(status, "DECODE_ERROR", CoreStrings.networkDecodeError(e.message.toString()))
         }
     }
 
     private fun errorOf(status: Int, json: JsonElement?): ApiException {
         val obj = json as? JsonObject
         val code = obj?.get("code")?.jsonPrimitive?.contentOrNull
+        val messageKey = obj?.get("message_key")?.jsonPrimitive?.contentOrNull
         val message = obj?.get("message")?.jsonPrimitive?.contentOrNull
             ?: when (status) {
-                401 -> "登录已失效，请重新登录"
-                403 -> "没有权限"
-                404 -> "找不到"
-                else -> "服务器出错了（$status）"
+                401 -> CoreStrings.networkHttp401()
+                403 -> CoreStrings.networkHttp403()
+                404 -> CoreStrings.networkHttp404()
+                else -> CoreStrings.networkHttpError(status)
             }
-        return ApiException(status, code, message)
+        return ApiException(status, code, message, messageKey)
     }
 
     private companion object {

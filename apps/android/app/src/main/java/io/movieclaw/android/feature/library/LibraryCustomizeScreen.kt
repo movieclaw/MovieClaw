@@ -89,6 +89,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -290,14 +291,14 @@ fun LibraryCustomizeScreen(
     Column(Modifier.fillMaxSize().background(Bg)) {
         McTopBar(
             variant = McTopBarVariant.Sub,
-            title = "自定义首页",
+            title = MobileStrings.libCustomizeTitle(),
             onBack = back,
         ) {
             // iOS 这一颗是**导航栏右上角的纯文字按钮**（`ToolbarItem(.topBarTrailing) { Button("恢复默认") }`），
             // 没有任何底色 / 描边——玻璃胶囊（btn-glass）是网页那版的做法。
             // 点下去会弹确认（iOS 的 feedback.confirm / 网页的 window.confirm 都是这样），文案就是它原话。
             TextButton(onClick = { confirmRestore = true }) {
-                Text("恢复默认", style = McType.subheadline, color = Accent)
+                Text(MobileStrings.libCustomizeRestoreDefault(), style = McType.subheadline, color = Accent)
             }
         }
 
@@ -309,8 +310,8 @@ fun LibraryCustomizeScreen(
         ) {
             Spacer(Modifier.height(4.dp))
             Text(
-                if (ui.loading) "正在读取…"
-                else "${ui.rows.count { !it.hidden }} 行显示 · ${ui.rows.count { it.hidden }} 行隐藏",
+                if (ui.loading) MobileStrings.libCustomizeLoading()
+                else MobileStrings.libCustomizeRowCounts(ui.rows.count { !it.hidden }, ui.rows.count { it.hidden }),
                 fontSize = 14.sp, color = TextMuted,
             )
             if (ui.loadFailed) {
@@ -318,7 +319,7 @@ fun LibraryCustomizeScreen(
                 // 同 Web：读取失败时整张清单不画——残缺清单上点一下眼睛就会整份保存，
                 // 把认不出的库行/合集行永久丢掉
                 Text(
-                    "读取媒体库与合集失败，行清单可能不完整；退出重进重试。",
+                    MobileStrings.libCustomizeLoadFailed(),
                     fontSize = 14.sp, color = Warning,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -421,7 +422,7 @@ fun LibraryCustomizeScreen(
                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text("＋ 添加一行 · 从哪来？", fontSize = 13.sp, color = TextFaint)
+                Text(MobileStrings.libCustomizeAddRowPrompt(), fontSize = 13.sp, color = TextFaint)
                 Spacer(Modifier.height(8.dp))
                 AddRowSection(
                     libraries = ui.libraries.filter { it.viewerAccess },
@@ -438,7 +439,7 @@ fun LibraryCustomizeScreen(
             }
             Spacer(Modifier.height(14.dp))
             Text(
-                "改动即时生效，只影响你自己的首页；效果回首页看。",
+                MobileStrings.libCustomizeInstantEffectHint(),
                 fontSize = 13.sp, color = TextFaint,
             )
             Spacer(Modifier.height(28.dp))
@@ -449,17 +450,17 @@ fun LibraryCustomizeScreen(
         AlertDialog(
             onDismissRequest = { confirmRestore = false },
             containerColor = Color(0xFF1E212B),
-            title = { Text("恢复默认布局？", color = TextPrimary, fontSize = 16.sp) },
-            text = { Text("你自己加的行会被移除。", color = TextMuted, fontSize = 14.sp) },
+            title = { Text(MobileStrings.libCustomizeRestoreTitle(), color = TextPrimary, fontSize = 16.sp) },
+            text = { Text(MobileStrings.libCustomizeRestoreBody(), color = TextMuted, fontSize = 14.sp) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRestore = false
                     expanded = null
                     vm.restoreDefaults()
-                }) { Text("恢复默认", color = Danger) }
+                }) { Text(MobileStrings.libCustomizeRestoreDefault(), color = Danger) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRestore = false }) { Text("取消", color = TextMuted) }
+                TextButton(onClick = { confirmRestore = false }) { Text(MobileStrings.libCommonCancel(), color = TextMuted) }
             },
         )
     }
@@ -551,7 +552,7 @@ private fun CustomizeRow(
             ) {
                 Icon(
                     Icons.Rounded.DragHandle,
-                    contentDescription = "拖动调整「${row.title}」的顺序",
+                    contentDescription = MobileStrings.libCustomizeDragReorder(row.title),
                     tint = Color.White.copy(alpha = 0.35f),
                     modifier = Modifier.size(18.dp),
                 )
@@ -573,13 +574,13 @@ private fun CustomizeRow(
                 )
                 if (row.hidden) {
                     Spacer(Modifier.width(8.dp))
-                    Text("已隐藏", fontSize = 13.sp, color = TextFaint)
+                    Text(MobileStrings.libCollectionHidden(), fontSize = 13.sp, color = TextFaint)
                 }
                 if (editable) {
                     Spacer(Modifier.width(6.dp))
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (expanded) "收起" else "展开",
+                        contentDescription = if (expanded) MobileStrings.libCommonCollapse() else MobileStrings.libCommonExpand(),
                         tint = TextFaint,
                         modifier = Modifier
                             .size(14.dp)
@@ -597,7 +598,7 @@ private fun CustomizeRow(
             ) {
                 Icon(
                     if (row.hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = if (row.hidden) "显示「${row.title}」" else "隐藏「${row.title}」",
+                    contentDescription = if (row.hidden) MobileStrings.libCustomizeShowNamed(row.title) else MobileStrings.libCustomizeHideNamed(row.title),
                     tint = if (row.hidden) TextFaint else TextMuted,
                     modifier = Modifier.size(16.dp),
                 )
@@ -641,7 +642,11 @@ private fun CustomizeRow(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         if (libraryKind != null && showUnwatched) {
                             Column {
-                                listOf("" to "全部", "unwatched" to "未看", "unfinished" to "未看完").forEach { (watch, label) ->
+                                listOf(
+                                    "" to MobileStrings.libCommonAll(),
+                                    "unwatched" to MobileStrings.libCommonUnwatched(),
+                                    "unfinished" to MobileStrings.libCommonUnfinished(),
+                                ).forEach { (watch, label) ->
                                     val selected = if (libraryKind.unfinished) "unfinished" else if (libraryKind.unwatched) "unwatched" else ""
                                     Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable {
                                         onChange { r ->
@@ -671,7 +676,7 @@ private fun CustomizeRow(
                                     tint = TextMuted, modifier = Modifier.size(14.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("删除这一行", fontSize = 14.sp, color = TextMuted)
+                                Text(MobileStrings.libCustomizeDeleteRow(), fontSize = 14.sp, color = TextMuted)
                             }
                         }
                     }
@@ -707,7 +712,7 @@ private fun SortRow(
     var open by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it.key == row.sort && it.reversed == row.reversed }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("排序", fontSize = 14.sp, color = TextMuted, modifier = Modifier.width(32.dp))
+        Text(MobileStrings.libCommonSort(), fontSize = 14.sp, color = TextMuted, modifier = Modifier.width(32.dp))
         Box {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -719,7 +724,7 @@ private fun SortRow(
                     .clickable { open = true }
                     .padding(horizontal = 10.dp),
             ) {
-                Text(current?.label ?: "排序", fontSize = 14.sp, color = TextPrimary)
+                Text(current?.label ?: MobileStrings.libCommonSort(), fontSize = 14.sp, color = TextPrimary)
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     Icons.Rounded.KeyboardArrowDown,
@@ -772,7 +777,7 @@ private fun applySort(row: HomeRows.Row, option: SortOption): HomeRows.Row = whe
 private fun NameRow(hint: String, value: String, onName: (String) -> Unit) {
     var text by remember(value) { mutableStateOf(value) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("名字", fontSize = 14.sp, color = TextMuted, modifier = Modifier.width(32.dp))
+        Text(MobileStrings.libCustomizeRowName(), fontSize = 14.sp, color = TextMuted, modifier = Modifier.width(32.dp))
         BasicTextField(
             value = text,
             onValueChange = { text = it.take(40) },
@@ -790,7 +795,7 @@ private fun NameRow(hint: String, value: String, onName: (String) -> Unit) {
             decorationBox = { inner ->
                 Box {
                     if (text.isEmpty()) {
-                        Text(hint.ifBlank { "跟随推荐" }, fontSize = 14.sp, color = TextFaint)
+                        Text(hint.ifBlank { MobileStrings.libCustomizeFollowDefaultName() }, fontSize = 14.sp, color = TextFaint)
                     }
                     inner()
                 }
@@ -800,7 +805,7 @@ private fun NameRow(hint: String, value: String, onName: (String) -> Unit) {
             onClick = { text = text.trim(); onName(text) },
             modifier = Modifier.height(32.dp),
         ) {
-            Text("改", fontSize = 14.sp, color = Accent)
+            Text(MobileStrings.libCustomizeChangeName(), fontSize = 14.sp, color = Accent)
         }
     }
 }
@@ -822,13 +827,13 @@ private fun AddRowSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         libraries.forEach { lib ->
-            AddChip("${lib.name}库") { onAdd(HomeRows.newLibraryRow(lib)) }
+            AddChip(MobileStrings.libCustomizeLibraryChip(lib.name)) { onAdd(HomeRows.newLibraryRow(lib)) }
         }
         collections.forEach { collection ->
             val already = onHome.contains(collection.id)
             AddChip(
                 text = collection.name,
-                suffix = if (already) "已在首页" else "${collection.itemCount} 部",
+                suffix = if (already) MobileStrings.libCustomizeAlreadyOnHome() else MobileStrings.libCommonItemCount(collection.itemCount),
                 enabled = !already,
             ) { onAdd(HomeRows.newCollectionRow(collection)) }
         }

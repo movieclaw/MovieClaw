@@ -1,0 +1,234 @@
+{
+  "test": {
+    "title": "Notificación de prueba",
+    "body": "Si puedes ver esto, este dispositivo puede recibir notificaciones de este servidor."
+  },
+  "identitySkipped": {
+    "title": "Seguimos buscando una versión de «{title}»",
+    "body": "Algunas versiones comparten título con otra película y no se pudieron identificar, por lo que se omitieron. La suscripción seguirá buscando; no hace falta que hagas nada."
+  },
+  "stuck": {
+    "title": "La descarga de «{title}» {units} se ha estancado",
+    "body": "La descarga se ha estancado y no se encontró ninguna versión alternativa de la misma calidad. Se volverá a buscar en unas {hours} horas; también puedes elegir otra versión manualmente en la suscripción."
+  },
+  "subtitles": {
+    "title": "Aún no hay versión con subtítulos de «{title}» {units}",
+    "body": "Tras esperar {hours} horas, aún no hay ninguna versión con subtítulos en {acceptable}. Ya hay {count, plural, one {# versión} other {# versiones}} en versión original ({language}). Puedes seguir esperando o descargar una versión original desde la suscripción."
+  },
+  "moreEpisodes": {
+    "title": "La temporada {season} de «{title}» podría tener {count} episodios",
+    "body": "TMDB solo registra {count, plural, one {# episodio} other {# episodios}}, pero {source, select, site {han aparecido episodios posteriores en un tracker} other {Douban muestra más episodios}}. Confirma el número de episodios en la suscripción para seguir los siguientes."
+  },
+  "device": {
+    "title": "Un nuevo dispositivo ha iniciado sesión en tu cuenta",
+    "body": "Tu cuenta en «{server}» acaba de iniciar sesión en un nuevo dispositivo: «{device}» ({kind}){hasSource, select, yes {, desde {ip}} other {}}. Si no has sido tú, cierra su sesión en Cuenta → Dispositivos."
+  },
+  "update": {
+    "inApp": "Actualiza en Ajustes → Actualizaciones y mantenimiento.",
+    "docker": "Esta versión requiere actualizar la imagen de Docker. Consulta los pasos en Ajustes → Actualizaciones y mantenimiento.",
+    "title": "MovieClaw {version} está disponible"
+  },
+  "agent": {
+    "replied": "Respuesta lista. Toca para verla.",
+    "failed": "No se pudo completar: {reason}",
+    "unknown": "Motivo desconocido",
+    "title": "Asistente de IA"
+  },
+  "tips": {
+    "prewarmTitle": "Prepara clips para ver tráileres y clips con más fluidez",
+    "prewarmBody": "En casa ya se han visto clips o tráileres en el televisor. Activa «Preparar clips» en Ajustes → Reproducción para un inicio más rápido y una reproducción más fluida."
+  },
+  "preferences": {
+    "importedTitle": "Importación completada",
+    "importedDescription": "Cuando una película o serie suscrita o descargada manualmente se organiza en tu biblioteca",
+    "startedTitle": "Descarga iniciada",
+    "startedDescription": "Cuando se encuentra una versión para tu suscripción y se envía a un descargador",
+    "identitySkippedTitle": "Versión ambigua omitida",
+    "identitySkippedDescription": "Avisar una sola vez cuando no se pueda identificar una versión con el mismo título; no requiere ninguna acción",
+    "subtitlesTitle": "Sigue sin haber versión con subtítulos",
+    "subtitlesDescription": "Cuando vence el plazo de una suscripción inteligente sin subtítulos adecuados; las versiones originales no se descargan automáticamente",
+    "upgradedTitle": "Mejora de calidad completada",
+    "upgradedDescription": "Cuando el contenido suscrito se reemplaza por una versión mejor",
+    "completedTitle": "Suscripción completada",
+    "completedDescription": "Cuando todos los episodios suscritos ya están en la biblioteca; no se repite si la tarjeta de episodios ya anunció que estaba completa",
+    "stuckTitle": "Descarga estancada",
+    "stuckDescription": "Cuando se estanca una descarga suscrita y no se encuentra ninguna versión alternativa; una sola vez por descarga",
+    "moreEpisodesTitle": "Puede haber más episodios",
+    "moreEpisodesDescription": "Cuando un tracker o Douban muestra más episodios que TMDB en esta temporada; confirma la cantidad para seguirlos",
+    "libraryArrivedTitle": "Novedades en tu biblioteca",
+    "libraryArrivedDescription": "Cuando llegan nuevas películas o episodios a una biblioteca que sigues, sin importar quién los haya descargado",
+    "deviceSignedInTitle": "Inicio de sesión en nuevo dispositivo",
+    "deviceSignedInDescription": "Cuando una aplicación, reproductor, cliente de línea de comandos o transcodificador inicia sesión en tu cuenta",
+    "alertRaisedTitle": "Requiere atención",
+    "alertRaisedDescription": "Problemas con descargadores, trackers o importaciones que requieren la intervención de un administrador",
+    "alertResolvedTitle": "Problema resuelto",
+    "alertResolvedDescription": "Sustituye silenciosamente la notificación original por un aviso de resolución cuando el problema desaparece automáticamente",
+    "updateTitle": "Nueva versión disponible",
+    "updateDescription": "Avisar una sola vez por cada nueva versión de MovieClaw",
+    "tipTitle": "Recomendaciones",
+    "tipDescription": "Avisar una sola vez cuando un ajuste pueda mejorar tu experiencia, como preparar clips para explorar y ver tráileres en TV",
+    "agentFinishedTitle": "Respuesta de IA lista",
+    "agentFinishedDescription": "Cuando el asistente de IA termina de responder o falla en la app o el navegador, incluso si cambiaste de aplicación; las conversaciones de mensajería ya reciben sus respuestas en el chat"
+  },
+  "groups": {
+    "subscriptions": "Mis suscripciones",
+    "library": "Biblioteca",
+    "security": "Seguridad de la cuenta",
+    "admin": "Administrador",
+    "agent": "Asistente de IA",
+    "plugin": "Plugin · {title}",
+    "pluginDescription": "Del plugin «{title}»"
+  },
+  "alert": {
+    "resolvedTitle": "Resuelto: {title}",
+    "resolvedBody": "El problema se ha resuelto solo. No hace falta hacer nada.",
+    "pendingTitle": "{count, plural, one {# problema requiere atención} other {# problemas requieren atención}}",
+    "separator": "; ",
+    "summary": "{titles}{overflow, select, yes {; y más} other {}}",
+    "fromPlugin": "De {title}",
+    "subscriptionCompleteTitle": "Suscripción de «{title}» completada",
+    "subscriptionCompleteBody": "Todo el contenido de la suscripción ya está en la biblioteca; no queda nada pendiente.",
+    "upgradedTitle": "Mejora de calidad completada: {name}",
+    "upgradedBody": "Reemplazado por una versión mejor",
+    "untitledYear": "Un título de {year}",
+    "untitled": "Un título"
+  },
+  "downloader": {
+    "connectionTitle": "No se pudo conectar con el descargador «{name}»",
+    "connectionBody": "Falló la prueba de conexión del descargador «{name}»: {reason}"
+  },
+  "cards": {
+    "watch": "Toca para ver",
+    "startAt": "Toca para empezar por {episode}",
+    "continueAt": "Toca para seguir con {episode}",
+    "movieImported": "{title} ya está en tu biblioteca",
+    "partialTitle": "Ya puedes empezar a ver {title}",
+    "partialBody": "Ya puedes ver {episodes}; {count, plural, one {# episodio más sigue} other {# episodios más siguen}} descargándose",
+    "episodesImported": "{title}: ya puedes ver {episodes}",
+    "waitingBody": "Descargando {episodes}. Te avisaremos en cuanto termine la descarga",
+    "playEpisode": "Reproducir {episode}",
+    "allEpisodes": "Ver todos los episodios",
+    "mute": "{kind, select, movie {Silenciar notificaciones de esta película} other {Silenciar notificaciones de esta serie}}",
+    "newTitle": "{kind, select, video {Nuevo video} tv {Nueva serie} other {Nueva película}}: {title}",
+    "newBody": "{hasScope, select, yes {Añadido a «{library}»: {episodes}. {action}} other {Añadido a «{library}». {action}}}",
+    "startedTitle": "{upgrade, select, yes {Descargando una mejora de calidad para {title}} other {Descargando {title}}}",
+    "upgradeBody": "Obteniendo una versión mejor",
+    "startedBody": "{hasDetail, select, yes {{detail}. } other {}}{batch, select, yes {Te avisaremos cuando los primeros episodios estén listos} other {Te avisaremos cuando esté listo}}",
+    "seriesCompleteTitle": "{title}: la serie completa ya está en tu biblioteca",
+    "seriesCompleteBody": "{seasons, plural, =1 {Los {episodes} episodios están listos} other {Las {seasons} temporadas ({episodes} episodios) están listas}}. {action}",
+    "seasonCompleteTitle": "{title}: {season} al completo en tu biblioteca",
+    "seasonCompleteBody": "{count, plural, one {# episodio está listo} other {Los # episodios están listos}}. {action}",
+    "missingBody": "Aún no hemos encontrado versiones para {episodes}. Te avisaremos cuando las encontremos",
+    "updatedThrough": "{title}: ya disponible hasta {episode}",
+    "availableBody": "Ya puedes ver {episodes}. Toca para empezar por {episode}",
+    "arrivedTitle": "{title}: ya tienes {episodes}",
+    "behindBody": "Aún no has visto {episodes}. Toca para seguir con {episode}",
+    "caughtUpBody": "Viste hasta {episode}. Sigue justo donde lo dejaste",
+    "nextAir": "{body} · {episode} se estrena el {date}"
+  },
+  "summary": {
+    "separator": ", ",
+    "names": "{titles}{more, select, yes { y más} other {}}",
+    "libraryTitle": "{count, plural, one {# {kind, select, video {nuevo video} other {nuevo título}}} other {# {kind, select, video {nuevos videos} other {nuevos títulos}}}} en «{library}»",
+    "downloadTitle": "{count, plural, one {Tu {kind, select, video {video descargado ya está} other {título descargado ya está}}} other {Tus # {kind, select, video {videos descargados ya están} other {títulos descargados ya están}}}} en tu biblioteca",
+    "downloadBody": "{titles}. Toca para ver"
+  },
+  "pluginStartup": {
+    "title": "No se pudo iniciar «{title}»",
+    "body": "{reason}. El resto de funciones sigue disponible. Reinicia la aplicación tras solucionar el problema. Consulta Ajustes → Plugins para más detalles.",
+    "unknown": "Motivo desconocido"
+  },
+  "safeMode": {
+    "title": "El modo seguro de plugins está activo",
+    "body": "{reason}. Plugins omitidos: {plugins}. Tras investigar el problema, sal del modo seguro en Ajustes → Plugins para recargarlos de inmediato."
+  },
+  "callbackFailure": {
+    "title": "La verificación del callback del plugin {plugin} falla repetidamente",
+    "body": "El endpoint de callback {endpoint} no superó la verificación del plugin {count} veces seguidas. Puede que el token o la clave configurados en la plataforma no coincidan con los del plugin, o que alguien esté sondeando esta dirección. Si es necesario, cambia la dirección de callback en la página del plugin."
+  },
+  "siteVerification": {
+    "title": "Falló la verificación del tracker «{site}»",
+    "body": "Falló la verificación de las credenciales del tracker «{site}»: {reason}. Este tracker se ha excluido de las búsquedas y descargas. Actualiza sus credenciales en Ajustes → Trackers.",
+    "unknown": "Motivo desconocido"
+  },
+  "downloaderPaths": {
+    "title": "MovieClaw no puede ver el directorio de descargas de «{name}»",
+    "body": "La conexión funciona, pero {count, plural, one {# ruta local asignada no está disponible} other {# rutas locales asignadas no están disponibles}}. Las descargas completadas no se podrán importar. {detail}"
+  },
+  "siteSyncStopped": {
+    "title": "Se ha suspendido la sincronización del tracker «{site}»",
+    "body": "Tracker «{site}»: {reason}. Este tracker se ha excluido de las búsquedas y descargas. Revisa sus credenciales y vuelve a verificarlo en Ajustes → Trackers."
+  },
+  "channelStale": {
+    "title": "La cuenta de {channel} ha caducado; no se pueden enviar notificaciones por mensajería",
+    "body": "Las credenciales de inicio de sesión de {channel} han caducado. Vuelve a vincular la cuenta para restablecer las notificaciones y las conversaciones con IA."
+  },
+  "pluginUnhealthy": {
+    "title": "El plugin «{title}» presenta problemas"
+  },
+  "recycleHeld": {
+    "title": "Eliminación automática en pausa: demasiados archivos en la nube caducados en la papelera",
+    "body": "{count, plural, one {# archivo caducado está almacenado} other {# archivos caducados están almacenados}} en la nube (unos {size, number, 0.0} GB), lo que supera el límite de eliminación automática. Selecciona «Limpiar ahora» en la papelera para eliminarlos, o restáuralos para conservarlos."
+  },
+  "driveFailure": {
+    "title": "{status, select, auth_expired {Vuelve a iniciar sesión en el almacenamiento en la nube «{name}»} other {La API del almacenamiento en la nube «{name}» ha cambiado}}"
+  },
+  "landingGroup": {
+    "title": "MovieClaw no puede ver el directorio {path} del descargador «{name}»",
+    "body": "{detail}. {count, plural, one {# descarga completada está bloqueada} other {# descargas completadas están bloqueadas}} en este directorio ({size, number, 0.0} GB), lo que afecta a {subscriptions, plural, one {# suscripción} other {# suscripciones}}. El cambio automático de versión está en pausa para estas suscripciones hasta que el directorio sea accesible; descargar más versiones solo repetiría el mismo contenido."
+  },
+  "landingFailed": {
+    "title": "«{name}» terminó de descargarse, pero no se puede importar",
+    "body": "{healthy, select, yes {«{name}» terminó de descargarse. MovieClaw puede ver {path}, pero falta «{root}»; es posible que los archivos se hayan movido o renombrado en el descargador «{downloader}». Comprueba la ubicación de guardado de la tarea en el descargador o elimina la tarea y vuelve a descargarla.} other {«{name}» terminó de descargarse, pero MovieClaw no lo encuentra en {path}. {detail}}}"
+  },
+  "ingestFailed": {
+    "title": "{count, plural, one {# entrada no se pudo} other {# entradas no se pudieron}} importar desde la carpeta supervisada {path}",
+    "body": "Error al procesar {names}{overflow, select, yes { y otras entradas ({count} en total)} other {}}. MovieClaw volverá a intentarlo automáticamente con espera progresiva. Consulta la lista en Ajustes → Importación automática para ver los detalles.",
+    "names": "{count, plural, =1 {«{first}»} =2 {«{first}», «{second}»} other {«{first}», «{second}», «{third}»}}"
+  },
+  "pluginRollback": {
+    "title": "El plugin «{title}» se revirtió automáticamente"
+  },
+  "upgradePaused": {
+    "title": "Mejoras de calidad en pausa tras repetidas discrepancias en las especificaciones",
+    "body": "«{title}» {unit}: {count} versiones consecutivas no coincidieron con las especificaciones declaradas. Las mejoras de calidad quedan en pausa durante 30 días. Revisa la calidad de las candidatas o ajusta el grupo de reglas en los detalles de la suscripción."
+  },
+  "specMismatch": {
+    "title": "Las especificaciones del archivo importado no coinciden con lo declarado en la versión",
+    "body": "«{title}» {unit}: {detail}. {violation}. Revisa el archivo."
+  },
+  "removeSourceFailed": {
+    "title": "No se pudieron eliminar algunas tareas de descarga de «{title}»",
+    "body": "Se eliminaron los archivos de la biblioteca. {detail}. Reinténtalo en Actividad → Tareas."
+  },
+  "cloudSourceKept": {
+    "title": "Los archivos ya están en la nube, pero no se pudieron eliminar las tareas de descarga",
+    "body": "{detail}. Elimina las tareas manualmente en el descargador o desactiva la eliminación automática en Ajustes → Almacenamiento en la nube."
+  },
+  "details": {
+    "separator": "; "
+  },
+  "cloudRevoked": {
+    "title": "Este servidor se ha desconectado de MovieClaw Cloud",
+    "body": "{reason}. Se han detenido las notificaciones push oficiales en el móvil. Vuelve a conectarte en Ajustes → MovieClaw Cloud para reanudarlas.",
+    "reason": "Este servidor se ha desconectado de la cuenta de MovieClaw"
+  },
+  "cloudVersion": {
+    "title": "Notificaciones push oficiales en pausa: actualización necesaria",
+    "body": "{reason}. Las notificaciones push se reanudarán automáticamente tras actualizar, sin necesidad de volver a conectar.",
+    "reason": "Esta versión ya no es compatible con las notificaciones push oficiales de MovieClaw. Actualiza la aplicación."
+  },
+  "cloudUnreachable": {
+    "title": "No se puede conectar con MovieClaw Cloud",
+    "body": "{reason}. {expired, select, yes {El token ha caducado y las notificaciones push oficiales están en pausa.} other {El token caducará pronto, tras lo cual se pausarán las notificaciones push oficiales.}} Comprueba la conexión a internet de este servidor o configura un proxy para MovieClaw Cloud en Ajustes → Red."
+  },
+  "notices": {
+    "dismissed": "Se ha descartado este aviso"
+  },
+  "channels": {
+    "testSent": "Enviado a {count, plural, one {# cuenta} other {# cuentas}}"
+  },
+  "landingIgnored": {
+    "body": "«{name}» terminó de descargarse, pero el contenido descargado de {units} se omitió porque se encuentra en la entrada supervisada ignorada «{paths}» y no puede importarse automáticamente. Ve a Ajustes → Importación automática, restaura la entrada en la lista de la regla correspondiente y espera a la siguiente revisión. Si prefieres seguir ignorándola, gestiona estos archivos manualmente."
+  }
+}

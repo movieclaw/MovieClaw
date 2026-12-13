@@ -17,6 +17,7 @@ import io.movieclaw.android.core.network.SetupRequiredException
 import io.movieclaw.android.core.network.ServerAddress
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.newDeviceClientInfo
+import io.movieclaw.android.i18n.MobileStrings
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -89,7 +90,7 @@ class SessionRepository @Inject constructor(
 
     /**
      * 「Agent 会话列表变了」信号：新建会话成功、对话页拉到新轨迹时 +1。
-     * 「我的」页的最近会话订阅它立即重拉——替代之前的 5 秒轮询（实机反馈"新建完要等一会"）。
+     * 「我的」页的最近会话订阅它立即重拉——替代之前的 5 秒轮询（实机反馈「新建完要等一会」）。
      * iOS 那边是靠一个共享 store（AgentConversationStore）天然做到这一点，这里用信号达成同样效果。
      */
     private val _agentSessionsVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -208,14 +209,15 @@ class SessionRepository @Inject constructor(
         } catch (e: HttpException) {
             val detail = httpDetail(e)
             throw when (e.code()) {
-                401 -> ApiException("BAD_CREDENTIALS", "用户名或密码错误", 401)
-                429 -> ApiException("RATE_LIMITED", "尝试过于频繁,请稍后再试", 429)
-                404, 405 -> ApiException("SERVER_TOO_OLD", "服务器版本过旧,请先升级 MovieClaw", e.code())
+                401 -> ApiException("BAD_CREDENTIALS", detail ?: MobileStrings.coreSessionBadCredentials(), 401)
+                429 -> ApiException("RATE_LIMITED", detail ?: MobileStrings.coreSessionRateLimited(), 429)
+                404, 405 -> ApiException("SERVER_TOO_OLD", MobileStrings.coreSessionServerTooOldShort(), e.code())
                 else -> ApiException(
                     "HTTP_${e.code()}",
-                    buildString {
-                        append("登录失败(HTTP ${e.code()})")
-                        if (!detail.isNullOrEmpty()) append(":$detail")
+                    if (!detail.isNullOrEmpty()) {
+                        MobileStrings.coreSessionLoginFailedDetail(e.code(), detail)
+                    } else {
+                        MobileStrings.coreSessionLoginFailed(e.code())
                     },
                     e.code(),
                 )
@@ -344,7 +346,7 @@ class SessionRepository @Inject constructor(
             val isMovieClaw = r.isSuccessful &&
                 (body.contains("movieclaw", ignoreCase = true) || body.contains("spec_hash"))
             if (!isMovieClaw) {
-                throw ApiException("NOT_MOVIECLAW", "不是 MovieClaw 服务器或接口不可用(HTTP ${r.code})")
+                throw ApiException("NOT_MOVIECLAW", MobileStrings.coreSessionNotMovieClaw(r.code))
             }
             // App 独立发版后，兼容性只能靠运行时判断；v0.30.0 及更早没有 version 字段，交给登录接口的 404 兜底
             val version = runCatching {
@@ -353,7 +355,7 @@ class SessionRepository @Inject constructor(
             if (version != null && !serverVersionAtLeast(version, MIN_SERVER_VERSION)) {
                 throw ApiException(
                     "SERVER_TOO_OLD",
-                    "服务器版本 v$version 太旧,App 需要 v$MIN_SERVER_VERSION 或更新版本。请先在网页「设置 → 更新与维护」里把服务器升级到最新版",
+                    MobileStrings.coreSessionServerVersionTooOld(version, MIN_SERVER_VERSION),
                 )
             }
             val finalUrl = r.request.url
@@ -378,11 +380,11 @@ class SessionRepository @Inject constructor(
 
     private fun requireNormalized(serverInput: String): ServerAddress.Normalized {
         val address = ServerAddress.normalize(serverInput)
-            ?: throw ApiException("INVALID_SERVER", "服务器地址无法解析,请检查格式")
+            ?: throw ApiException("INVALID_SERVER", MobileStrings.coreSessionInvalidServerUrl())
         // 显式输入反向代理子路径时直接探测该目录；origin 仍保持严格的凭证边界。
         val text = serverInput.trim()
         val url = (if (text.startsWith("http", ignoreCase = true)) text else "http://$text").toHttpUrlOrNull()
-            ?: throw ApiException("INVALID_SERVER", "服务器地址无法解析,请检查格式")
+            ?: throw ApiException("INVALID_SERVER", MobileStrings.coreSessionInvalidServerUrl())
         val path = url.encodedPath.trimEnd('/')
         val apiPath = if (path.endsWith("/api/v1")) path else "$path/api/v1"
         return address.copy(apiBase = address.origin + apiPath)
@@ -503,16 +505,22 @@ class SessionRepository @Inject constructor(
         persistServers(servers)
     }
 
-    /** 透传 FastAPI 422 的校验详情(缺哪个字段/哪条规则没过),避免只报状态码 */
+    /** 透传服务端本地化错误消息或 FastAPI 422 的校验详情(缺哪个字段/哪条规则没过),避免只报状态码 */
     private fun httpDetail(e: HttpException): String? = runCatching {
-        val body = e.response()?.errorBody()?.string().orEmpty()
+        val body = e.response()?.errorBody()?.let { b ->
+            runCatching { b.source().peek().readUtf8() }.getOrNull() ?: b.string()
+        }.orEmpty()
         if (body.isEmpty()) return@runCatching null
         when (val root = json.parseToJsonElement(body)) {
-            is kotlinx.serialization.json.JsonObject -> when (val detail = root["detail"]) {
-                is kotlinx.serialization.json.JsonArray ->
-                    detail.firstOrNull()?.jsonObject?.get("msg")?.jsonPrimitive?.content
-                is kotlinx.serialization.json.JsonPrimitive -> detail.content
-                else -> null
+            is kotlinx.serialization.json.JsonObject -> {
+                val msg = (root["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                if (msg != null) return@runCatching msg
+                when (val detail = root["detail"]) {
+                    is kotlinx.serialization.json.JsonArray ->
+                        detail.firstOrNull()?.jsonObject?.get("msg")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                    is kotlinx.serialization.json.JsonPrimitive -> detail.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+                    else -> null
+                }
             }
             else -> null
         }

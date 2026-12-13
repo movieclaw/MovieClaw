@@ -16,6 +16,11 @@ def localized_text(default: str, translations: Any) -> str:
     candidates.extend(
         value for tag, value in translations.items() if normalize_locale(tag) == locale
     )
+    if locale not in ("zh-Hans", "en"):
+        candidates.append(translations.get("en"))
+        candidates.extend(
+            value for tag, value in translations.items() if normalize_locale(tag) == "en"
+        )
     for value in candidates:
         if isinstance(value, dict):
             value = value.get("value")

@@ -1,0 +1,13 @@
+{
+  "date": {
+    "monthDayPattern": "d MMM",
+    "absolutePattern": "d MMM yyyy, HH:mm"
+  },
+  "year": {
+    "parenthesized": " ({year})"
+  },
+  "duration": {
+    "days": "{count, plural, one {# día} other {# días}}",
+    "minutes": "{count, plural, one {# minuto} other {# minutos}}"
+  }
+}

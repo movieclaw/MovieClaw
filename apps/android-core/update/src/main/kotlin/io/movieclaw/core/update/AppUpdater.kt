@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.ClientReleaseView
 import io.movieclaw.core.network.generated.McApi
 import okhttp3.HttpUrl
@@ -109,7 +110,7 @@ class AppUpdater(
                 officialError = e
             }
         }
-        if (serverHttp == null || apiBase == null) throw officialError ?: java.io.IOException("没有可用的下载地址")
+        if (serverHttp == null || apiBase == null) throw officialError ?: java.io.IOException(CoreStrings.updateNoDownloadUrl())
         onSource(Source.Server)
         onProgress(0f)
         return try {
@@ -172,7 +173,7 @@ class AppUpdater(
                             onFailure = {
                                 runCatching { ctx.unregisterReceiver(this) }
                                 runCatching { installer.abandonSession(sessionId) }
-                                onStatus(InstallStatus.Failed("没能交给系统安装器：${it.message ?: it.javaClass.simpleName}"))
+                                onStatus(InstallStatus.Failed(CoreStrings.updateInstallerHandoffFailed(it.message ?: it.javaClass.simpleName)))
                             },
                         )
                     }
@@ -208,7 +209,7 @@ class AppUpdater(
         }.onFailure {
             runCatching { context.unregisterReceiver(receiver) }
             runCatching { installer.abandonSession(sessionId) }
-            onStatus(InstallStatus.Failed("没能交给系统安装器：${it.message ?: it.javaClass.simpleName}"))
+            onStatus(InstallStatus.Failed(CoreStrings.updateInstallerHandoffFailed(it.message ?: it.javaClass.simpleName)))
         }
     }
 
@@ -228,12 +229,12 @@ class AppUpdater(
     }.getOrNull()
 
     private fun failureText(status: Int, message: String?): String = when (status) {
-        PackageInstaller.STATUS_FAILURE_ABORTED -> "已取消安装"
-        PackageInstaller.STATUS_FAILURE_CONFLICT -> "和本机已装的版本签名不同，需要先卸载再装（会清掉登录和设置）"
-        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "这台设备不支持这个安装包"
-        PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足，清理后再试"
-        PackageInstaller.STATUS_FAILURE_BLOCKED -> "系统拦截了安装，请在设置里允许本应用安装未知应用"
-        else -> "安装失败" + (message?.let { "：$it" } ?: "")
+        PackageInstaller.STATUS_FAILURE_ABORTED -> CoreStrings.updateInstallAborted()
+        PackageInstaller.STATUS_FAILURE_CONFLICT -> CoreStrings.updateInstallConflict()
+        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> CoreStrings.updateInstallIncompatible()
+        PackageInstaller.STATUS_FAILURE_STORAGE -> CoreStrings.updateInstallStorage()
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> CoreStrings.updateInstallBlocked()
+        else -> if (message != null) CoreStrings.updateInstallFailedDetail(message) else CoreStrings.updateInstallFailed()
     }
 
     private companion object {

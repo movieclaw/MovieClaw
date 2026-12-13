@@ -1,5 +1,6 @@
 package io.movieclaw.core.playback
 
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.core.model.generated.PlaybackDecisionView
 import io.movieclaw.core.model.generated.PlaybackItemView
@@ -41,10 +42,10 @@ enum class Phase {
     /** 转圈时说清楚卡在哪一段 */
     val busyLabel: String
         get() = when (this) {
-            Deciding -> "正在判断播放方式…"
-            SessionStarting -> "正在准备视频流…"
-            Degrading -> "这一档放不出来，正在降档重试…"
-            else -> "正在缓冲…"
+            Deciding -> CoreStrings.playbackBusyDeciding()
+            SessionStarting -> CoreStrings.playbackBusySessionStarting()
+            Degrading -> CoreStrings.playbackBusyDegrading()
+            else -> CoreStrings.playbackBusyBuffering()
         }
 }
 
@@ -97,7 +98,7 @@ data class PlayerState(
     /** 片源帧率（解出来的格式优先，没有就用台账的）：界面层据此做自动帧率匹配 */
     val contentFrameRate: Float? = null,
 ) {
-    val title: String get() = info?.title ?: "正在播放"
+    val title: String get() = info?.title ?: CoreStrings.playbackNowPlaying()
 
     val nextEpisode: EpisodeView? get() = EpisodeNavigation.next(episodes, unit)
     val previousEpisode: EpisodeView? get() = EpisodeNavigation.previous(episodes, unit)

@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.ui.library
 
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.FacetValueView
 import io.movieclaw.core.model.generated.LibraryFacetsView
 import io.movieclaw.core.model.generated.LibraryIndexEntryView
@@ -76,23 +77,23 @@ object WallIndex {
             WallIndexEntry(
                 key,
                 label = if (decade) key.drop(2) else key,
-                title = if (decade) "${key.dropLast(1)} 年代" else key,
+                title = if (decade) TvStrings.wallDecade(key.dropLast(1)) else key,
                 count = group?.first ?: 0,
                 offset = group?.second,
             )
         }.toMutableList()
-        unknown?.let { entries += WallIndexEntry("unknown", "?", "未知年份", it.first, it.second) }
+        unknown?.let { entries += WallIndexEntry("unknown", "?", TvStrings.wallUnknownYear(), it.first, it.second) }
         return entries
     }
 
     /** 按评分：服务端给几档就几档（9+ / 8+ / 7+ / 更低 / 未评分） */
     private fun ratings(raw: List<LibraryIndexEntryView>): List<WallIndexEntry> = raw.map { entry ->
         val (label, title) = when (entry.initial) {
-            "9+" -> "9+" to "9 分以上"
-            "8+" -> "8+" to "8 分以上"
-            "7+" -> "7+" to "7 分以上"
-            "更低" -> "<7" to "7 分以下"
-            "未评分" -> "—" to "未评分"
+            "9+" -> "9+" to TvStrings.wallRating9Plus()
+            "8+" -> "8+" to TvStrings.wallRating8Plus()
+            "7+" -> "7+" to TvStrings.wallRating7Plus()
+            "更低" -> "<7" to TvStrings.wallRatingBelow7() // i18n-ignore
+            "未评分" -> "—" to TvStrings.wallUnrated() // i18n-ignore
             else -> entry.initial to entry.initial
         }
         WallIndexEntry(entry.initial, label, title, entry.count.toInt(), entry.offset.toInt())
@@ -138,7 +139,7 @@ object WallFilters {
 
     /** 年代档在电视上写成「2010 年代」（服务端的展示名是「2010s」） */
     fun decadeLabel(value: String, options: List<FacetValueView>? = null): String {
-        if (value.length == 5 && value.endsWith("s") && value.take(4).toIntOrNull() != null) return "${value.take(4)} 年代"
+        if (value.length == 5 && value.endsWith("s") && value.take(4).toIntOrNull() != null) return TvStrings.wallDecade(value.take(4))
         return options?.firstOrNull { it.value == value }?.label ?: value
     }
 
@@ -160,16 +161,16 @@ object WallFilters {
 
     /** 标题旁的条件摘要（「科幻 · 2010 年代 · 未看」），名字取服务端 facet 的展示名 */
     fun conditions(picks: WallPicks, unwatched: Boolean, facets: LibraryFacetsView?, unfinished: Boolean = false, actor: String? = null): List<String> = buildList {
-        actor?.let { add("演员：$it") }
-        picks.genre?.let { genre -> add(facets?.genres?.firstOrNull { it.value == genre.toString() }?.label ?: "类型") }
+        actor?.let { add(TvStrings.wallActorCondition(it)) }
+        picks.genre?.let { genre -> add(facets?.genres?.firstOrNull { it.value == genre.toString() }?.label ?: TvStrings.wallGenreFallback()) }
         picks.decade?.let { add(decadeLabel(it, facets?.decades)) }
         picks.quality?.let { add(qualityLabel(it, facets)) }
-        if (unfinished) add("未看完") else if (unwatched) add("未看")
+        if (unfinished) add(TvStrings.commonUnfinishedShort()) else if (unwatched) add(TvStrings.commonUnwatchedShort())
     }
 
     /** 「西部 · 4K · 49 部」；什么都没有时为 null */
     fun summary(conditions: List<String>, total: Long?): String? {
-        val parts = conditions + listOfNotNull(total?.let { "$it 部" })
+        val parts = conditions + listOfNotNull(total?.let { TvStrings.commonItemCount(it) })
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 
@@ -194,6 +195,6 @@ object WallFilters {
         if (added == null || added.length < 7) return null
         val year = added.take(4).toIntOrNull() ?: return null
         val month = added.substring(5, 7).toIntOrNull() ?: return null
-        return "$year 年 $month 月"
+        return TvStrings.wallAddedYearMonth(year, month)
     }
 }

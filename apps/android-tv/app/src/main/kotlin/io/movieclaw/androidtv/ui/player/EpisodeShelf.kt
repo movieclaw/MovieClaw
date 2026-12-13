@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Icon
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.FocusCard
 import io.movieclaw.androidtv.ui.components.ProgressStrip
 import io.movieclaw.androidtv.ui.components.RemoteImage
@@ -162,7 +163,7 @@ internal fun EpisodeShelf(
             when {
                 episodes == null -> Box(Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.Center) { Spinner() }
                 episodes.isEmpty() -> Box(Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.Center) {
-                    Text("分集信息加载失败，请稍后重试。", style = McType.size(26), color = Color.White.copy(alpha = 0.6f))
+                    Text(TvStrings.playerEpisodesLoadFailed(), style = McType.size(26), color = Color.White.copy(alpha = 0.6f))
                 }
                 else -> LazyRow(
                     state = listState,
@@ -230,6 +231,7 @@ private fun ShelfCard(
 ) {
     val width = McMetrics.LandscapeWidth
     val number = episode.episodeNumber
+    val epNumberText = TvStrings.commonEpisodeNumber(number)
     val caption = EpisodePickerText.caption(number, episode.name)
     Column(
         Modifier.alpha(if (episode.owned) 1f else 0.34f),
@@ -244,12 +246,12 @@ private fun ShelfCard(
                     canFocus = episode.owned
                     up?.let { this.up = it }
                 }
-                .semantics { contentDescription = if (current) "正在播放 $caption" else caption }
+                .semantics { contentDescription = if (current) TvStrings.playerNowPlayingSemantics(caption) else caption }
                 .testTag(if (current) "episode-current" else "episode-$number"),
             onFocus = onFocus,
         ) {
             Box(Modifier.fillMaxSize()) {
-                RemoteImage(episode.stillUrl, 416f, Modifier.fillMaxSize(), zoom = McMetrics.FocusZoom, placeholder = "第 $number 集")
+                RemoteImage(episode.stillUrl, 416f, Modifier.fillMaxSize(), zoom = McMetrics.FocusZoom, placeholder = epNumberText)
                 if (current) {
                     Row(
                         Modifier
@@ -261,7 +263,7 @@ private fun ShelfCard(
                         horizontalArrangement = Arrangement.spacedBy(8.pt),
                     ) {
                         Icon(Icons.Filled.GraphicEq, null, tint = Color.White, modifier = Modifier.size(22.pt))
-                        Text("正在播放", style = McType.size(21, FontWeight.SemiBold))
+                        Text(TvStrings.playerNowPlayingBadge(), style = McType.size(21, FontWeight.SemiBold))
                     }
                 }
                 val progress = if (current) EpisodePickerText.fraction(positionMs, durationMs) else EpisodePickerText.partial(episode)
@@ -283,11 +285,11 @@ private fun ShelfCard(
                     Text("$number", style = style, color = Color.White.copy(alpha = 0.45f), maxLines = 1)
                     Text(name, style = style, color = Color.White.copy(alpha = if (bright) 1f else 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
-                    Text("第 $number 集", style = style, color = Color.White.copy(alpha = if (bright) 1f else 0.72f), maxLines = 1)
+                    Text(epNumberText, style = style, color = Color.White.copy(alpha = if (bright) 1f else 0.72f), maxLines = 1)
                 }
             }
             val subline = when {
-                current && durationMs != null && durationMs > 0 -> "剩 ${EpisodePickerText.minutesLeft(positionMs, durationMs)} 分钟"
+                current && durationMs != null && durationMs > 0 -> TvStrings.formatRemainingMinutes(EpisodePickerText.minutesLeft(positionMs, durationMs))
                 current -> ""
                 else -> EpisodePickerText.meta(episode)?.first.orEmpty()
             }

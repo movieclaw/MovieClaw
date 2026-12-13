@@ -1,11 +1,14 @@
 package io.movieclaw.android.core.designsystem
 
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.core.i18n.AppLocale
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -46,15 +49,15 @@ object McFormat {
         }
     }
 
-    /** 按分钟:"1 小时 52 分" / "52 分钟" / "2 小时" */
+    /** 按分钟:「1 小时 52 分」 / 「52 分钟」 / 「2 小时」 */
     fun durationMinutes(minutes: Int?): String {
         if (minutes == null || minutes <= 0) return ""
         val h = minutes / 60
         val m = minutes % 60
         return when {
-            h == 0 -> "$m 分钟"
-            m == 0 -> "$h 小时"
-            else -> "$h 小时 $m 分"
+            h == 0 -> MobileStrings.coreFormatMinutes(m)
+            m == 0 -> MobileStrings.coreFormatHours(h)
+            else -> MobileStrings.coreFormatHoursMinutes(h, m)
         }
     }
 
@@ -78,11 +81,20 @@ object McFormat {
         val zoned = parse(iso) ?: return ""
         val day = zoned.toLocalDate()
         val today = LocalDate.now()
+        val loc = AppLocale.current
         return when {
-            day == today -> "今天早些时候"
-            day == today.minusDays(1) -> "昨天"
-            day.year == today.year -> "%d月%d日".format(day.monthValue, day.dayOfMonth)
-            else -> "%d年%d月%d日".format(day.year, day.monthValue, day.dayOfMonth)
+            day == today -> MobileStrings.coreFormatEarlierToday()
+            day == today.minusDays(1) -> MobileStrings.coreFormatYesterday()
+            day.year == today.year -> when (loc) {
+                AppLocale.ZH_HANS -> MobileStrings.coreFormatMonthDay(day.monthValue, day.dayOfMonth)
+                AppLocale.DE -> DateTimeFormatter.ofPattern("d. MMM", AppLocale.javaLocale(loc)).format(day)
+                AppLocale.ES -> DateTimeFormatter.ofPattern("d MMM", AppLocale.javaLocale(loc)).format(day)
+                else -> DateTimeFormatter.ofPattern("MMM d", AppLocale.javaLocale(loc)).format(day)
+            }
+            else -> when (loc) {
+                AppLocale.ZH_HANS -> MobileStrings.coreFormatYearMonthDay(day.year, day.monthValue, day.dayOfMonth)
+                else -> DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(AppLocale.javaLocale(loc)).format(day)
+            }
         }
     }
 
@@ -92,32 +104,47 @@ object McFormat {
         return zoned.format(dateTimeFormatter)
     }
 
-    /** dayjs fromNow(zh-cn)复刻:过去加「前」,未来加「内」 */
+    /** dayjs fromNow 复刻:过去 / 未来相对时间 */
     fun relative(iso: String?): String {
         val zoned = parse(iso) ?: return ""
         val diffMs = ZonedDateTime.now().toInstant().toEpochMilli() - zoned.toInstant().toEpochMilli()
         val future = diffMs < 0
-        val abs = abs(diffMs.toDouble())
-        val seconds = (abs / 1000).roundToInt()
-        val minutes = (abs / 60_000).roundToInt()
-        val hours = (abs / 3_600_000).roundToInt()
-        val days = (abs / 86_400_000).roundToInt()
+        val absMs = abs(diffMs.toDouble())
+        val seconds = (absMs / 1000).roundToInt()
+        val minutes = (absMs / 60_000).roundToInt()
+        val hours = (absMs / 3_600_000).roundToInt()
+        val days = (absMs / 86_400_000).roundToInt()
         val months = monthDiff(zoned.toInstant(), Instant.now()).roundToInt()
-        val suffix = if (future) "内" else "前"
-        val text = when {
-            seconds <= 44 -> "几秒"
-            seconds <= 89 -> "1 分钟"
-            minutes <= 44 -> "$minutes 分钟"
-            minutes <= 89 -> "1 小时"
-            hours <= 21 -> "$hours 小时"
-            hours <= 35 -> "1 天"
-            days <= 25 -> "$days 天"
-            days <= 45 -> "1 个月"
-            months <= 10 -> "$months 个月"
-            months <= 17 -> "1 年"
-            else -> "${(months / 12.0).roundToInt()} 年"
+        val years = (months / 12.0).roundToInt()
+        return if (future) {
+            when {
+                seconds <= 44 -> MobileStrings.coreRelInFewSeconds()
+                seconds <= 89 -> MobileStrings.coreRelInOneMinute()
+                minutes <= 44 -> MobileStrings.coreRelInMinutes(minutes)
+                minutes <= 89 -> MobileStrings.coreRelInOneHour()
+                hours <= 21 -> MobileStrings.coreRelInHours(hours)
+                hours <= 35 -> MobileStrings.coreRelInOneDay()
+                days <= 25 -> MobileStrings.coreRelInDays(days)
+                days <= 45 -> MobileStrings.coreRelInOneMonth()
+                months <= 10 -> MobileStrings.coreRelInMonths(months)
+                months <= 17 -> MobileStrings.coreRelInOneYear()
+                else -> MobileStrings.coreRelInYears(years)
+            }
+        } else {
+            when {
+                seconds <= 44 -> MobileStrings.coreRelFewSecondsAgo()
+                seconds <= 89 -> MobileStrings.coreRelOneMinuteAgo()
+                minutes <= 44 -> MobileStrings.coreRelMinutesAgo(minutes)
+                minutes <= 89 -> MobileStrings.coreRelOneHourAgo()
+                hours <= 21 -> MobileStrings.coreRelHoursAgo(hours)
+                hours <= 35 -> MobileStrings.coreRelOneDayAgo()
+                days <= 25 -> MobileStrings.coreRelDaysAgo(days)
+                days <= 45 -> MobileStrings.coreRelOneMonthAgo()
+                months <= 10 -> MobileStrings.coreRelMonthsAgo(months)
+                months <= 17 -> MobileStrings.coreRelOneYearAgo()
+                else -> MobileStrings.coreRelYearsAgo(years)
+            }
         }
-        return text + suffix
     }
 
     /** 「刚刚 / N 分钟前 / N 小时前 / N 天前」；解析不出来返回 null（卡片文案用） */
@@ -125,22 +152,28 @@ object McFormat {
         val zoned = parse(iso) ?: return null
         val mins = (System.currentTimeMillis() - zoned.toInstant().toEpochMilli()) / 60_000
         return when {
-            mins < 1 -> "刚刚"
-            mins < 60 -> "$mins 分钟前"
-            mins < 60 * 24 -> "${mins / 60} 小时前"
-            else -> "${mins / (60 * 24)} 天前"
+            mins < 1 -> MobileStrings.coreRelJustNow()
+            mins == 1L -> MobileStrings.coreRelOneMinuteAgo()
+            mins < 60 -> MobileStrings.coreRelMinutesAgo(mins)
+            mins / 60 == 1L -> MobileStrings.coreRelOneHourAgo()
+            mins < 60 * 24 -> MobileStrings.coreRelHoursAgo(mins / 60)
+            mins / (60 * 24) == 1L -> MobileStrings.coreRelOneDayAgo()
+            else -> MobileStrings.coreRelDaysAgo(mins / (60 * 24))
         }
     }
 
     /** 设备行专用(分钟粒度):刚刚活跃 / N 分钟前 / N 小时前 / N 天前 / 从未使用 */
     fun deviceRelative(iso: String?): String {
-        val zoned = parse(iso) ?: return "从未使用"
+        val zoned = parse(iso) ?: return MobileStrings.coreRelNeverUsed()
         val diffMinutes = (System.currentTimeMillis() - zoned.toInstant().toEpochMilli()) / 60_000
         return when {
-            diffMinutes < 1 -> "刚刚活跃"
-            diffMinutes < 60 -> "$diffMinutes 分钟前"
-            diffMinutes < 60 * 24 -> "${diffMinutes / 60} 小时前"
-            else -> "${diffMinutes / (60 * 24)} 天前"
+            diffMinutes < 1 -> MobileStrings.coreRelActiveJustNow()
+            diffMinutes == 1L -> MobileStrings.coreRelOneMinuteAgo()
+            diffMinutes < 60 -> MobileStrings.coreRelMinutesAgo(diffMinutes)
+            diffMinutes / 60 == 1L -> MobileStrings.coreRelOneHourAgo()
+            diffMinutes < 60 * 24 -> MobileStrings.coreRelHoursAgo(diffMinutes / 60)
+            diffMinutes / (60 * 24) == 1L -> MobileStrings.coreRelOneDayAgo()
+            else -> MobileStrings.coreRelDaysAgo(diffMinutes / (60 * 24))
         }
     }
 

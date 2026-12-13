@@ -1,6 +1,7 @@
 package io.movieclaw.android.core.network
 
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
@@ -38,7 +39,7 @@ class EventStream @Inject constructor(
         terminalEvents: Set<String> = DEFAULT_TERMINAL,
     ): Flow<SseEvent> = flow {
         val origin = sessionRepository.ui.value.origin
-            ?: throw ApiException("NO_SERVER", "尚未连接服务器")
+            ?: throw ApiException("NO_SERVER", MobileStrings.coreNetNoServer())
         val identity = sessionRepository.requestIdentity(origin)
         val boundClient = identityClient(client, identity)
         val base = apiFactory.apiBaseOf(origin) ?: "$origin/api/v1"
@@ -46,7 +47,7 @@ class EventStream @Inject constructor(
         var attempt = 0
         while (coroutineContext.isActive) {
             if (!sessionRepository.isCurrentIdentity(identity)) {
-                throw ApiException("SESSION_CHANGED", "账号已切换，实时连接已结束")
+                throw ApiException("SESSION_CHANGED", MobileStrings.coreSseSessionChanged())
             }
             var finished = false
             var failure: Throwable? = null
@@ -57,7 +58,7 @@ class EventStream @Inject constructor(
                     failure = error
                 }.collect { event ->
                     if (!sessionRepository.isCurrentIdentity(identity)) {
-                        throw ApiException("SESSION_CHANGED", "账号已切换，实时连接已结束")
+                        throw ApiException("SESSION_CHANGED", MobileStrings.coreSseSessionChanged())
                     }
                     emit(event)
                     event.id?.let { lastEventId = it }
@@ -66,7 +67,7 @@ class EventStream @Inject constructor(
             if (finished) return@flow
             attempt++
             if (attempt > MAX_ATTEMPTS) {
-                throw (failure ?: ApiException("SSE_INCOMPLETE", "实时连接结束但没有完成事件，请重试"))
+                throw (failure ?: ApiException("SSE_INCOMPLETE", MobileStrings.coreSseIncomplete()))
             }
             delay(backoffMs(attempt))
         }
@@ -90,7 +91,7 @@ class EventStream @Inject constructor(
                 val event = SseEvent(name = type ?: "message", data = data, id = id)
                 if (trySend(event).isFailure) {
                     // 有界缓冲满即断线，从最后已处理的 id 续传，禁止静默丢字/终态。
-                    close(ApiException("SSE_BACKPRESSURE", "实时事件过快，正在恢复连接"))
+                    close(ApiException("SSE_BACKPRESSURE", MobileStrings.coreSseBackpressure()))
                     eventSource.cancel()
                 } else if (event.name in terminalEvents) {
                     close()
@@ -101,7 +102,7 @@ class EventStream @Inject constructor(
             override fun onClosed(eventSource: EventSource) { close() }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                close(t ?: ApiException("SSE_FAILED", "实时连接中断(HTTP ${response?.code})"))
+                close(t ?: ApiException("SSE_FAILED", MobileStrings.coreSseFailed(response?.code?.toString() ?: "null")))
             }
         }
         val source = EventSources.createFactory(client).newEventSource(request, listener)

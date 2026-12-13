@@ -6,6 +6,9 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import io.movieclaw.android.core.session.TokenVault
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.core.i18n.AppLocale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Qualifier
@@ -32,7 +35,8 @@ object BuildInfo {
     val BUILD_NUMBER: Int = io.movieclaw.android.BuildConfig.VERSION_CODE
 
     /** 显示串「0.2.0（30000003）」——iOS 关于页 versionText 同口径 */
-    val DISPLAY_VERSION: String = "$APP_VERSION（$BUILD_NUMBER）"
+    val DISPLAY_VERSION: String
+        get() = MobileStrings.coreBuildDisplayVersion(APP_VERSION, BUILD_NUMBER)
 
     val USER_AGENT: String =
         "MovieClaw-Android/$APP_VERSION (${Build.MODEL}; Android ${Build.VERSION.RELEASE}; build $BUILD_NUMBER)"
@@ -62,11 +66,16 @@ annotation class LiveChannel
 annotation class PlaybackChannel
 
 private fun userAgentInterceptor() = Interceptor { chain ->
-    chain.proceed(
-        chain.request().newBuilder()
-            .header("User-Agent", BuildInfo.USER_AGENT)
-            .build()
-    )
+    val request = chain.request()
+    val builder = request.newBuilder()
+        .header("User-Agent", BuildInfo.USER_AGENT)
+    if (request.header("Accept-Language") == null) {
+        builder.header("Accept-Language", AppLocale.current)
+    }
+    if (request.header("X-MovieClaw-Timezone") == null) {
+        builder.header("X-MovieClaw-Timezone", TimeZone.getDefault().id)
+    }
+    chain.proceed(builder.build())
 }
 
 /** 仅对显式绑定身份且属于同一服务器的请求附带 Bearer；原始探测与分享保持匿名。 */

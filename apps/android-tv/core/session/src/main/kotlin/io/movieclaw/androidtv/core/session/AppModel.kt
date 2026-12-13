@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.core.session
 
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.DeviceClientInfo
 import io.movieclaw.core.model.generated.DeviceLoginRequest
 import io.movieclaw.core.model.generated.SessionView
@@ -189,8 +190,8 @@ class AppModel(
             throw when (e.status) {
                 404, 405 -> LoginException(serverTooOld(null))
                 // 服务端还不认识 androidtv 这种设备类型（升级前的版本）
-                422 -> LoginException("这台服务器还不认识Android TV 版 App：服务器版本太旧，请把服务器升级到最新版本后再登录（错误码 422）")
-                else -> LoginException(e.message ?: "登录失败")
+                422 -> LoginException(TvStrings.sessionLogin422())
+                else -> LoginException(e.message ?: TvStrings.sessionLoginFailed())
             }
         }
         store.saveToken(login.token, address, login.session.username)
@@ -210,9 +211,9 @@ class AppModel(
         val health = try {
             api.healthCheck()
         } catch (e: ApiException) {
-            throw LoginException("该地址能访问，但不是 MovieClaw 服务器（请填写浏览器打开 MovieClaw 时地址栏里的地址）", e)
+            throw LoginException(TvStrings.sessionNotMovieClawServer(), e)
         }
-        if (health.status != "ok") throw LoginException("服务器状态异常：${health.status}")
+        if (health.status != "ok") throw LoginException(TvStrings.sessionUnhealthyStatus(health.status))
         val version = health.version
         if (version != null && !Versions.atLeast(version, MIN_SERVER_VERSION)) throw LoginException(serverTooOld(version))
         return api.authBootstrapStatus().initialized
@@ -275,7 +276,7 @@ class AppModel(
 
     private fun unreachableAfterLogout(current: SessionView, nextToken: String): SessionView? {
         token = nextToken
-        launchError = "已退出「${current.nickname}」。服务器暂时连不上，恢复后点「重试」进入其他账号"
+        launchError = TvStrings.sessionLogoutUnreachable(current.nickname)
         _phase.value = Phase.Unreachable
         return null
     }
@@ -350,16 +351,18 @@ class AppModel(
         /** 最低服务器版本（同 Apple 端口径取 0.28.0 起；androidtv 设备类型更晚才认，由登录时的 422 说明） */
         const val MIN_SERVER_VERSION = "0.28.0"
 
-        fun serverTooOld(version: String?) =
-            "服务器版本${version?.let { " v$it " } ?: ""}太旧，App 需要 v$MIN_SERVER_VERSION 或更新版本。" +
-                "请先在网页「设置 → 更新与维护」里把服务器升级到最新版"
+        fun serverTooOld(version: String?) = if (version != null) {
+            TvStrings.sessionServerTooOldWithVersion(version, MIN_SERVER_VERSION)
+        } else {
+            TvStrings.sessionServerTooOldUnknown(MIN_SERVER_VERSION)
+        }
     }
 }
 
 class LoginException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 class NeedsPasswordException(val server: ServerAddress, val username: String) :
-    Exception("「$username」的登录已失效，请重新输入密码")
+    Exception(TvStrings.sessionNeedsPassword(username))
 
 internal object Versions {
     /** 比较 `0.33.0`、`0.33.1-dev.20261008` 这类版本号的数字部分 */

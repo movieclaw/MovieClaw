@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.min
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.theme.McType
@@ -35,7 +36,7 @@ import io.movieclaw.androidtv.ui.theme.pt
 enum class KeyMode(val keys: List<String>, val switchLabel: String) {
     Letters(('a'..'z').map(Char::toString), "123"),
     Digits("1234567890".map(Char::toString), "#+="),
-    Symbols(listOf("·", "'", "\"", ";", ":", "~", "=", "*", "+", "-", "_", ",", "。", "?", "!", "@", "#", "$", "%", "^", "&", "|", "/", "、", "(", ")", "【】", "{", "}", "《》"), "ABC"),
+    Symbols(listOf("·", "'", "\"", ";", ":", "~", "=", "*", "+", "-", "_", ",", "。", "?", "!", "@", "#", "$", "%", "^", "&", "|", "/", "、", "(", ")", "【】", "{", "}", "《》"), "ABC"), // i18n-ignore
     ;
 
     val next: KeyMode get() = entries[(ordinal + 1) % entries.size]
@@ -66,17 +67,17 @@ fun SearchKeyboard(
     val fixed = (40 + 24 + 60 + 30 + 88 + 28 + 26 + 44).pt
     val slot = min(54.pt, (1920.pt - 160.pt - fixed) / mode.keys.size)
     Row(modifier.fillMaxWidth().height(80.pt), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        IconKey(McIcons.Globe, "换输入法", 40.pt, 28.pt, onSystemInput)
+        IconKey(McIcons.Globe, TvStrings.searchSwitchInputMethod(), 40.pt, 28.pt, onSystemInput)
         Spacer(Modifier.width(24.pt))
         FnKey(mode.switchLabel, 60.pt, onSwitchMode)
         Spacer(Modifier.width(30.pt))
-        FnKey("空格", 88.pt, onSpace)
+        FnKey(TvStrings.searchSpaceKey(), 88.pt, onSpace)
         Spacer(Modifier.width(28.pt))
         mode.keys.forEachIndexed { index, key ->
             CharKey(key, slot, if (index == 0) firstKey else Modifier) { onKey(key) }
         }
         Spacer(Modifier.width(26.pt))
-        IconKey(McIcons.Backspace, "删除", 44.pt, 34.pt, onDelete, onLongClick = onClear)
+        IconKey(McIcons.Backspace, TvStrings.searchDeleteKey(), 44.pt, 34.pt, onDelete, onLongClick = onClear)
     }
 }
 

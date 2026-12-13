@@ -106,6 +106,7 @@ import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
 import io.movieclaw.android.core.session.WallPrefs
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
@@ -235,7 +236,7 @@ class FavoritesViewModel @Inject constructor(
 
     fun load() {
         viewModelScope.launch {
-            val origin = origin ?: run { _ui.update { it.copy(loading = false, error = "尚未连接服务器") }; return@launch }
+            val origin = origin ?: run { _ui.update { it.copy(loading = false, error = MobileStrings.libCommonServerNotConnected()) }; return@launch }
             // 已有内容时不回到转圈：点收藏会被信号叫醒重拉，转圈会让整墙闪一下
             if (_ui.value.items.isEmpty()) _ui.update { it.copy(loading = true, error = null) }
             try {
@@ -315,19 +316,19 @@ fun FavoritesScreen(
     var prefsMenu by remember { mutableStateOf(false) }
     val empty = state.items.isEmpty()
     Column(Modifier.fillMaxSize().background(Bg)) {
-        SubTopBar("我的收藏", onBack) {
+        SubTopBar(MobileStrings.libFavoritesTitle(), onBack) {
             if (!empty) {
                 // 图床浏览 / 回到海报墙（iOS FavoritesView 顶栏那颗）
                 io.movieclaw.android.core.designsystem.McNavButton(
                     if (state.galleryMode) Icons.Rounded.GridView else Icons.Rounded.PhotoLibrary,
-                    contentDescription = if (state.galleryMode) "回到海报墙" else "图床浏览",
+                    contentDescription = if (state.galleryMode) MobileStrings.libFavoritesBackToWall() else MobileStrings.libFavoritesGalleryView(),
                     onClick = { vm.setGalleryMode(!state.galleryMode) },
                 )
                 if (state.galleryMode) {
                     Box {
                         io.movieclaw.android.core.designsystem.McNavButton(
                             Icons.Rounded.Tune,
-                            contentDescription = "浏览设置",
+                            contentDescription = MobileStrings.libFavoritesBrowsingSettings(),
                             onClick = { prefsMenu = true },
                         )
                         DropdownMenu(
@@ -338,14 +339,18 @@ fun FavoritesScreen(
                         ) {
                             // 按作品分组（同 Web WallPrefItems；照片库没有分组一说，这里只有图床）
                             DropdownMenuItem(
-                                text = { Text("按作品分组", fontSize = 14.sp, color = TextMuted) },
+                                text = { Text(MobileStrings.libFavoritesGroupByTitle(), fontSize = 14.sp, color = TextMuted) },
                                 trailingIcon = {
-                                    Text(if (state.galleryGrouped) "开" else "关", fontSize = 13.sp, color = Accent)
+                                    Text(if (state.galleryGrouped) MobileStrings.libCommonStateOn() else MobileStrings.libCommonStateOff(), fontSize = 13.sp, color = Accent)
                                 },
                                 onClick = { vm.setGalleryGrouped(!state.galleryGrouped); prefsMenu = false },
                             )
                             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                            listOf("compact" to "紧凑", "standard" to "标准", "loose" to "宽松").forEach { (value, label) ->
+                            listOf(
+                                "compact" to MobileStrings.libFavoritesDensityCompact(),
+                                "standard" to MobileStrings.libFavoritesDensityStandard(),
+                                "loose" to MobileStrings.libFavoritesDensityLoose(),
+                            ).forEach { (value, label) ->
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -367,7 +372,7 @@ fun FavoritesScreen(
         when {
             state.loading && empty -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = TextMuted) }
             state.error != null -> EmptyHint(state.error!!)
-            empty -> EmptyHint("还没有收藏。在影片页点心，或在 Jellyfin 客户端里收藏，都会出现在这里。")
+            empty -> EmptyHint(MobileStrings.libFavoritesEmptyHint())
             state.galleryMode -> {
                 GalleryWall(
                     state = state,
@@ -382,7 +387,7 @@ fun FavoritesScreen(
             else -> {
                 Column(Modifier.padding(horizontal = mcCards.pagePadding)) {
                     Text(
-                        "${if (state.total > 0) state.total else state.items.size} 部作品 · 与 Jellyfin 客户端里点的心同一份",
+                        MobileStrings.libFavoritesSummary(if (state.total > 0) state.total else state.items.size),
                         fontSize = 15.sp, color = TextMuted,
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
@@ -422,7 +427,7 @@ fun FavoritesScreen(
                             Text(
                                 // iOS 收藏格副行是「库名 · 年份」
                                 listOfNotNull(
-                                    if ((item.libraryId ?: 0L) > 0) "库 · $libraryName" else null,
+                                    if ((item.libraryId ?: 0L) > 0) MobileStrings.libFavoritesLibraryMeta(libraryName) else null,
                                     item.year?.toString(),
                                 ).joinToString(" · "),
                                 fontSize = 12.sp, color = TextMuted, modifier = Modifier.padding(top = 2.dp),
@@ -564,7 +569,7 @@ private fun GalleryWall(
             }
             item(key = "hint", span = StaggeredGridItemSpan.FullLine) {
                 Text(
-                    "${if (state.total > 0) state.total else state.galleryGroups.size} 部作品的图 · 点心取消收藏",
+                    MobileStrings.libFavoritesGalleryFooter(if (state.total > 0) state.total else state.galleryGroups.size),
                     fontSize = 12.sp, color = TextFaint,
                     modifier = Modifier.padding(vertical = 10.dp),
                 )
@@ -576,10 +581,20 @@ private fun GalleryWall(
 /* ══════════ 全部合集（iOS AllCollectionsView） ══════════ */
 
 /** 类型筛选档（iOS kindOptions）：按**所属库的 kind** 分，跨库合集只在「全部」里 */
-private val collectionKindOptions = listOf("all" to "全部", "tv" to "剧集", "movie" to "电影")
+private val collectionKindOptions: List<Pair<String, String>>
+    get() = listOf(
+        "all" to MobileStrings.libCommonAll(),
+        "tv" to MobileStrings.libMediaKindTv(),
+        "movie" to MobileStrings.libMediaKindMovie(),
+    )
 
 /** 来源筛选档（iOS sourceOptions）：自建 = 用户创建；自动 = 系列 + 内置收藏 */
-private val collectionSourceOptions = listOf("all" to "全部", "user" to "自建", "auto" to "自动")
+private val collectionSourceOptions: List<Pair<String, String>>
+    get() = listOf(
+        "all" to MobileStrings.libCommonAll(),
+        "user" to MobileStrings.libCollectionsSourceCustom(),
+        "auto" to MobileStrings.libCollectionsSourceAuto(),
+    )
 
 /**
  * 「全部合集」的数据：合集数组 + 库表（类型筛选要按库的 kind 判）。
@@ -651,13 +666,13 @@ fun CollectionsScreen(
     val filtered = kindFilter != "all" || sourceFilter != "all"
 
     Column(Modifier.fillMaxSize().background(Bg)) {
-        SubTopBar("全部合集", onBack)
+        SubTopBar(MobileStrings.libCollectionsAllTitle(), onBack)
         Text(
             when {
-                ui.loading && all.isEmpty() -> "正在读取合集…"
-                all.isEmpty() -> "还没有合集"
-                filtered -> "${shown.size} / ${all.size} 个合集 · 按库分组"
-                else -> "${all.size} 个合集 · 按库分组"
+                ui.loading && all.isEmpty() -> MobileStrings.libCollectionLoading()
+                all.isEmpty() -> MobileStrings.libCollectionsEmptyShort()
+                filtered -> MobileStrings.libCollectionsFilteredSummary(shown.size, all.size)
+                else -> MobileStrings.libCollectionsGroupedSummary(all.size)
             },
             fontSize = 15.sp, color = TextMuted,
             modifier = Modifier.padding(horizontal = mcCards.pagePadding, vertical = 8.dp),
@@ -668,14 +683,14 @@ fun CollectionsScreen(
                     CircularProgressIndicator(color = TextMuted)
                 }
             all.isEmpty() -> EmptyHint(
-                if (ui.failed) "合集读取失败，返回重进再试。"
-                else "还没有合集。在某个库里筛出一批片，点「存为合集」就能把这组条件留下来。"
+                if (ui.failed) MobileStrings.libCollectionsLoadFailed()
+                else MobileStrings.libCollectionsEmptyLong()
             )
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 // 两组带计数的筛选（计数按 faceted 口径：带上另一个维度当前的筛选）
                 Column(Modifier.padding(horizontal = mcCards.pagePadding, vertical = 6.dp)) {
                     CollectionChipGroup(
-                        label = "类型",
+                        label = MobileStrings.libFilterMediaType(),
                         options = collectionKindOptions,
                         selection = kindFilter,
                         onSelect = { kindFilter = it },
@@ -683,7 +698,7 @@ fun CollectionsScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     CollectionChipGroup(
-                        label = "来源",
+                        label = MobileStrings.libCollectionsSourceLabel(),
                         options = collectionSourceOptions,
                         selection = sourceFilter,
                         onSelect = { sourceFilter = it },
@@ -692,7 +707,7 @@ fun CollectionsScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 if (cross.isNotEmpty()) {
-                    CollectionGroupHeader("跨库", "不属于任何一个库的手动名单")
+                    CollectionGroupHeader(MobileStrings.libCollectionCrossLibrary(), MobileStrings.libCollectionsCrossLibrarySubtitle())
                     CollectionGrid(cross, origin, onOpenCollection)
                 }
                 grouped.forEach { (lib, items) ->
@@ -778,11 +793,11 @@ private fun CollectionGrid(
     val both = mine.isNotEmpty() && series.isNotEmpty()
     Column(Modifier.padding(horizontal = mcCards.pagePadding)) {
         if (mine.isNotEmpty()) {
-            if (both) CollectionSegmentLabel("我的合集")
+            if (both) CollectionSegmentLabel(MobileStrings.libCollectionsMine())
             CollectionCells(mine, origin, onOpen)
         }
         if (series.isNotEmpty()) {
-            if (both) CollectionSegmentLabel("系列")
+            if (both) CollectionSegmentLabel(MobileStrings.libCollectionSeries())
             CollectionCells(series, origin, onOpen)
         }
     }
@@ -829,10 +844,10 @@ private fun CollectionCell(c: CollectionView, origin: String?, onClick: () -> Un
         )
         Text(
             listOfNotNull(
-                "${c.itemCount} 部",
-                if (c.kind == "series") "系列" else if (c.ruleDriven) "自动收录" else null,
-                if (c.visibility == "private") "只有我" else null,
-                if (c.hidden) "已隐藏" else null,
+                MobileStrings.libCommonItemCount(c.itemCount),
+                if (c.kind == "series") MobileStrings.libCollectionSeries() else if (c.ruleDriven) MobileStrings.libCollectionAutoRule() else null,
+                if (c.visibility == "private") MobileStrings.libCollectionOnlyMe() else null,
+                if (c.hidden) MobileStrings.libCollectionHidden() else null,
             ).joinToString(" · "),
             fontSize = 13.sp, color = TextFaint,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -855,7 +870,7 @@ internal fun CollectionCoverStack(covers: List<CollectionCover>, origin: String?
         val shown = covers.take(3)
         if (shown.isEmpty()) {
             Text(
-                "暂无封面", fontSize = 13.sp, color = TextFaint,
+                MobileStrings.libCollectionsNoCover(), fontSize = 13.sp, color = TextFaint,
                 modifier = Modifier.align(Alignment.Center),
             )
         } else {
@@ -944,13 +959,13 @@ data class ManageState(
             val tvs = libraries.filter { it.kind == "tv" }
             val others = libraries.filter { it.kind != "movie" && it.kind != "tv" }
             val size = libraries.sumOf { it.stats.totalSizeBytes }
-            return buildString {
-                append("${libraries.size} 个媒体库")
-                if (movies.isNotEmpty()) append(" · ${movies.sumOf { it.stats.itemCount }} 部电影")
-                if (tvs.isNotEmpty()) append(" · ${tvs.sumOf { it.stats.itemCount }} 部剧集")
-                if (others.isNotEmpty()) append(" · ${others.sumOf { it.stats.itemCount }} 个其他条目")
-                if (size > 0) append(" · ").append(formatBytesLocal(size))
-            }
+            return listOfNotNull(
+                MobileStrings.libManageLibrariesCount(libraries.size),
+                if (movies.isNotEmpty()) MobileStrings.libHomeGenreMovieCount(movies.sumOf { it.stats.itemCount }) else null,
+                if (tvs.isNotEmpty()) MobileStrings.libHomeGenreTvCount(tvs.sumOf { it.stats.itemCount }) else null,
+                if (others.isNotEmpty()) MobileStrings.libManageOtherItemsCount(others.sumOf { it.stats.itemCount }) else null,
+                if (size > 0) formatBytesLocal(size) else null,
+            ).joinToString(" · ")
         }
 }
 
@@ -1010,37 +1025,37 @@ class LibraryManageViewModel @Inject constructor(
     fun toggleScan(lib: io.movieclaw.android.core.model.LibraryView) = act { api ->
         if (lib.scanning) {
             api.stopLibraryScan(lib.id)
-            "已请求停止扫描「${lib.name}」"
+            MobileStrings.libManageScanStopRequested(lib.name)
         } else {
             api.scanLibrary(lib.id)
-            "已开始扫描「${lib.name}」"
+            MobileStrings.libManageScanStarted(lib.name)
         }
     }
 
     fun toggleMetadataRefresh(lib: io.movieclaw.android.core.model.LibraryView) = act { api ->
         if (lib.metadataRefresh != null) {
             api.stopLibraryMetadataRefresh(lib.id)
-            "已请求停止刷新「${lib.name}」"
+            MobileStrings.libManageRefreshStopRequested(lib.name)
         } else {
             api.refreshLibraryMetadata(lib.id)
-            "已开始刷新「${lib.name}」的元数据"
+            MobileStrings.libManageRefreshStarted(lib.name)
         }
     }
 
     fun organize(lib: io.movieclaw.android.core.model.LibraryView) = act { api ->
         api.organizeLibrary(lib.id)
-        "已开始整理「${lib.name}」的文件名"
+        MobileStrings.libManageOrganizeStarted(lib.name)
     }
 
     /** 生成章节：force = 已有的也重新生成（入口先用一次确认弹窗问清楚） */
     fun generateChapters(lib: io.movieclaw.android.core.model.LibraryView, force: Boolean) = act { api ->
         api.generateLibraryChapters(lib.id, force)
-        if (force) "已开始重新生成「${lib.name}」的全部章节" else "已开始生成「${lib.name}」的章节"
+        if (force) MobileStrings.libManageChaptersRegenAllStarted(lib.name) else MobileStrings.libManageChaptersGenStarted(lib.name)
     }
 
     fun setDefault(lib: io.movieclaw.android.core.model.LibraryView) = act { api ->
         api.setDefaultLibrary(lib.id)
-        "已把「${lib.name}」设为默认库"
+        MobileStrings.libManageDefaultSet(lib.name)
     }
 
     fun toggleHome(lib: io.movieclaw.android.core.model.LibraryView) = act { api ->
@@ -1048,12 +1063,12 @@ class LibraryManageViewModel @Inject constructor(
             lib.id,
             kotlinx.serialization.json.buildJsonObject { },
         )
-        if (lib.excludeFromHome) "已让「${lib.name}」回到首页" else "已把「${lib.name}」从首页移除"
+        if (lib.excludeFromHome) MobileStrings.libManageRestoredToHome(lib.name) else MobileStrings.libManageRemovedFromHome(lib.name)
     }
 
     fun delete(lib: io.movieclaw.android.core.model.LibraryView) = act { api ->
         api.deleteLibrary(lib.id)
-        "已删除媒体库「${lib.name}」（磁盘文件未动）"
+        MobileStrings.libManageDeletedKeepFiles(lib.name)
     }
 
     /** 调整顺序：面板里上下挪好、确认后整单提交（服务端要求给全所有 id） */
@@ -1066,7 +1081,7 @@ class LibraryManageViewModel @Inject constructor(
                 )
             },
         )
-        "已更新媒体库顺序"
+        MobileStrings.libManageOrderUpdated()
     }
 
     private fun loadTrash() {
@@ -1080,7 +1095,7 @@ class LibraryManageViewModel @Inject constructor(
                     Triple(
                         o["file_name"]?.jsonPrimitive?.contentOrNull ?: o["path"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         o["library_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        o["reason"]?.jsonPrimitive?.contentOrNull ?: "手动删除",
+                        o["reason"]?.jsonPrimitive?.contentOrNull ?: MobileStrings.libManageManualDelete(),
                     )
                 }
                 _ui.update { it.copy(trashed = rows) }
@@ -1144,7 +1159,7 @@ fun LibraryManageScreen(
     Column(Modifier.fillMaxSize().background(Bg)) {
         // 标题只在顶栏（与「我的收藏 / 全部合集」同一规矩，页内不再重复一遍）；
         // 「＋ 创建媒体库」放到顶栏右侧（iOS 把它摆在大标题那一行的右边）
-        SubTopBar("媒体库管理", onBack) {
+        SubTopBar(MobileStrings.libManageTitle(), onBack) {
             Box(
                 Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -1152,7 +1167,7 @@ fun LibraryManageScreen(
                     .clickable { onOpenForm(null) }
                     .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
-                Text("＋ 创建媒体库", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821))
+                Text(MobileStrings.libManageCreateWithPlus(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821))
             }
         }
         LazyColumn(
@@ -1171,7 +1186,7 @@ fun LibraryManageScreen(
                         if (state.busyCount > 0) {
                             ManageCapsule(
                                 dot = Info,
-                                text = "${state.busyCount} 个在跑任务",
+                                text = MobileStrings.libManageRunningTasks(state.busyCount),
                                 active = state.focusBusy,
                                 onClick = vm::toggleFocusBusy,
                             )
@@ -1179,13 +1194,13 @@ fun LibraryManageScreen(
                         if (state.attentionCount > 0) {
                             ManageCapsule(
                                 dot = Danger,
-                                text = "${state.attentionCount} 个库有待处理文件",
+                                text = MobileStrings.libManageAttentionLibraries(state.attentionCount),
                                 active = state.focusAttention,
                                 onClick = vm::toggleFocusAttention,
                             )
                         }
                         if (!state.loading && state.busyCount == 0 && state.attentionCount == 0) {
-                            Text("一切正常", fontSize = 13.sp, color = TextFaint)
+                            Text(MobileStrings.libManageAllClear(), fontSize = 13.sp, color = TextFaint)
                         }
                     }
                 }
@@ -1198,10 +1213,10 @@ fun LibraryManageScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val tabs = listOf(
-                        "媒体库" to state.libraries.size,
-                        "回收站" to state.trashed.size,
-                        "重复文件" to state.duplicates.size,
-                        "分享" to 0,
+                        MobileStrings.libCommonLibrary() to state.libraries.size,
+                        MobileStrings.libManageTabTrash() to state.trashed.size,
+                        MobileStrings.libManageTabDuplicates() to state.duplicates.size,
+                        MobileStrings.libManageTabShares() to 0,
                     )
                     tabs.forEachIndexed { i, (label, count) ->
                         val on = state.tab == i
@@ -1244,13 +1259,13 @@ fun LibraryManageScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
-                                    if (state.libraries.isEmpty()) "为收藏准备一个家" else "这些库都清闲着",
+                                    if (state.libraries.isEmpty()) MobileStrings.libManageEmptyHomeTitle() else MobileStrings.libManageIdleLibrariesTitle(),
                                     fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary,
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    if (state.libraries.isEmpty()) "创建电影库或剧集库，选好根目录后，订阅完成的内容会自动整理到这里。"
-                                    else "取消上方胶囊的筛选就能看到全部媒体库。",
+                                    if (state.libraries.isEmpty()) MobileStrings.libManageEmptyHomeBody()
+                                    else MobileStrings.libManageClearCapsuleFilterHint(),
                                     fontSize = 13.sp, color = TextMuted, lineHeight = 19.sp,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 )
@@ -1262,7 +1277,7 @@ fun LibraryManageScreen(
                                             .background(Brush.linearGradient(listOf(Color(0xFFF6F8FC), Color(0xFFCCD6E6))))
                                             .clickable { onOpenForm(null) }
                                             .padding(horizontal = 18.dp, vertical = 9.dp),
-                                    ) { Text("创建第一个媒体库", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821)) }
+                                    ) { Text(MobileStrings.libManageCreateFirstLibrary(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821)) }
                                 }
                             }
                         }
@@ -1287,7 +1302,7 @@ fun LibraryManageScreen(
                 }
                 1 -> {
                     if (state.trashed.isEmpty()) {
-                        item { EmptyHint("回收站是空的") }
+                        item { EmptyHint(MobileStrings.libManageTrashEmpty()) }
                     }
                     items(state.trashed) { (name, lib, reason) ->
                         Column(
@@ -1303,11 +1318,11 @@ fun LibraryManageScreen(
                     item(key = "dup-head") {
                         Row(Modifier.padding(horizontal = mcCards.pagePadding, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                if (state.busy) "扫描中…" else "一共 ${state.duplicates.size} 个单元有重复",
+                                if (state.busy) MobileStrings.libManageScanningEllipsis() else MobileStrings.libManageDuplicateUnitsCount(state.duplicates.size),
                                 fontSize = 15.sp, color = TextMuted,
                             )
                             Spacer(Modifier.weight(1f))
-                            Text("重新扫描", fontSize = 14.sp, color = TextPrimary, modifier = Modifier.clickable { vm.scanDuplicates() })
+                            Text(MobileStrings.libManageRescan(), fontSize = 14.sp, color = TextPrimary, modifier = Modifier.clickable { vm.scanDuplicates() })
                         }
                     }
                     items(state.duplicates) { (title, n) ->
@@ -1316,11 +1331,11 @@ fun LibraryManageScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(title, fontSize = 15.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text("$n 个文件", fontSize = 13.sp, color = TextFaint)
+                            Text(MobileStrings.libManageFileCount(n), fontSize = 13.sp, color = TextFaint)
                         }
                     }
                 }
-                else -> item { EmptyHint("分享管理只在管理员网页端提供") }
+                else -> item { EmptyHint(MobileStrings.libManageSharesWebOnly()) }
             }
         }
     }
@@ -1330,24 +1345,24 @@ fun LibraryManageScreen(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { chaptersTarget = null },
             containerColor = Color(0xFF1E212B),
-            title = { Text("为「${lib.name}」生成章节？", color = TextPrimary, fontSize = 16.sp) },
+            title = { Text(MobileStrings.libManageChaptersDialogTitle(lib.name), color = TextPrimary, fontSize = 16.sp) },
             text = {
                 Text(
-                    "按人物出现与场景切换抓取场景图，耗时随片数增长；已有的章节会保留。",
+                    MobileStrings.libManageChaptersDialogBody(),
                     color = TextMuted, fontSize = 14.sp, lineHeight = 20.sp,
                 )
             },
             confirmButton = {
                 TextButton(onClick = { vm.generateChapters(lib, false); chaptersTarget = null }) {
-                    Text("开始生成", color = Accent)
+                    Text(MobileStrings.libManageStartGenerating(), color = Accent)
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = { vm.generateChapters(lib, true); chaptersTarget = null }) {
-                        Text("已有的也重生成", color = TextMuted)
+                        Text(MobileStrings.libManageRegenerateExistingToo(), color = TextMuted)
                     }
-                    TextButton(onClick = { chaptersTarget = null }) { Text("取消", color = TextMuted) }
+                    TextButton(onClick = { chaptersTarget = null }) { Text(MobileStrings.libCommonCancel(), color = TextMuted) }
                 }
             },
         )
@@ -1358,17 +1373,17 @@ fun LibraryManageScreen(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = Color(0xFF1E212B),
-            title = { Text("删除媒体库「${lib.name}」？", color = TextPrimary, fontSize = 16.sp) },
+            title = { Text(MobileStrings.libManageDeleteDialogTitle(lib.name), color = TextPrimary, fontSize = 16.sp) },
             text = {
                 Text(
-                    "只删这个库的配置与台账，磁盘上的文件不动；它的订阅会回落到同类型的默认库。扫描或整理进行中时不能删。",
+                    MobileStrings.libManageDeleteDialogBody(),
                     color = TextMuted, fontSize = 14.sp, lineHeight = 20.sp,
                 )
             },
             confirmButton = {
-                TextButton(onClick = { vm.delete(lib); deleteTarget = null }) { Text("删除", color = Danger) }
+                TextButton(onClick = { vm.delete(lib); deleteTarget = null }) { Text(MobileStrings.libCommonDelete(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消", color = TextMuted) } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(MobileStrings.libCommonCancel(), color = TextMuted) } },
         )
     }
 
@@ -1452,23 +1467,25 @@ private fun ManageLibraryRow(
                     )
                     if (library.isDefault) {
                         Spacer(Modifier.width(6.dp))
-                        ManageBadge("默认")
+                        ManageBadge(MobileStrings.libCommonDefaultBadge())
                     }
                     if (library.accessMode == "selected") {
                         Spacer(Modifier.width(6.dp))
-                        ManageBadge(if (library.viewerAccess) "指定成员" else "仅管理", locked = !library.viewerAccess)
+                        ManageBadge(if (library.viewerAccess) MobileStrings.libManageSelectedMembers() else MobileStrings.libManageAdminOnly(), locked = !library.viewerAccess)
                     }
                 }
                 Text(
-                    buildString {
-                        append(if (library.kind == "tv") "剧集" else if (library.kind == "movie") "电影" else "其他")
-                        append(" · ")
-                        if (library.kind == "photo") append("${library.stats.fileCount} 张") else append("${library.stats.itemCount} 个条目")
-                        append(" · ${library.stats.fileCount} 个文件")
-                        if (library.stats.unidentifiedCount > 0) append(" · ${library.stats.unidentifiedCount} 个待识别")
-                        if (library.networkMount) append(" · 网络挂载")
-                        if (library.excludeFromHome) append(" · 不在首页")
-                    },
+                    listOfNotNull(
+                        if (library.kind == "tv") MobileStrings.libMediaKindTv()
+                        else if (library.kind == "movie") MobileStrings.libMediaKindMovie()
+                        else MobileStrings.libMediaKindOther(),
+                        if (library.kind == "photo") MobileStrings.libManagePhotoCount(library.stats.fileCount)
+                        else MobileStrings.libManageItemCount(library.stats.itemCount),
+                        MobileStrings.libManageFileCount(library.stats.fileCount),
+                        if (library.stats.unidentifiedCount > 0) MobileStrings.libManageUnidentifiedCount(library.stats.unidentifiedCount) else null,
+                        if (library.networkMount) MobileStrings.libManageNetworkMount() else null,
+                        if (library.excludeFromHome) MobileStrings.libManageExcludedFromHome() else null,
+                    ).joinToString(" · "),
                     fontSize = 12.sp, color = TextFaint, maxLines = 2,
                     modifier = Modifier.padding(top = 3.dp),
                 )
@@ -1476,18 +1493,18 @@ private fun ManageLibraryRow(
             Spacer(Modifier.width(6.dp))
             // 状态列：有事才带色（在跑任务 / 缺失）。点缺失胶囊 → 交给网页端的待处理清单
             when {
-                library.scanning -> ManageStatus("扫描中", Info)
-                library.organizing -> ManageStatus("整理中", Info)
-                library.metadataRefresh != null -> ManageStatus("刷新元数据", Info)
-                library.chapterJob != null -> ManageStatus("生成章节", Info)
-                library.stats.missingCount > 0 -> ManageStatus("缺 ${library.stats.missingCount} 个", Danger)
+                library.scanning -> ManageStatus(MobileStrings.libManageStatusScanning(), Info)
+                library.organizing -> ManageStatus(MobileStrings.libManageStatusOrganizing(), Info)
+                library.metadataRefresh != null -> ManageStatus(MobileStrings.libManageStatusRefreshingMeta(), Info)
+                library.chapterJob != null -> ManageStatus(MobileStrings.libManageStatusGeneratingChapters(), Info)
+                library.stats.missingCount > 0 -> ManageStatus(MobileStrings.libManageStatusMissingCount(library.stats.missingCount), Danger)
                 else -> Unit
             }
             Spacer(Modifier.width(6.dp))
             Box {
                 Icon(
                     Icons.Rounded.MoreHoriz,
-                    contentDescription = "更多操作",
+                    contentDescription = MobileStrings.libManageMoreActions(),
                     tint = TextMuted,
                     modifier = Modifier.size(28.dp).clip(RoundedCornerShape(999.dp)).clickable { menu = true }.padding(5.dp),
                 )
@@ -1496,16 +1513,16 @@ private fun ManageLibraryRow(
                     onDismissRequest = { menu = false },
                     containerColor = Color(0xFF1E212B),
                 ) {
-                    ManageMenuItem(if (library.scanning) "停止扫描" else "开始扫描") { menu = false; onScan() }
-                    ManageMenuItem(if (library.metadataRefresh != null) "取消刷新元数据" else "刷新元数据") { menu = false; onMetadata() }
-                    ManageMenuItem("整理文件") { menu = false; onOrganize() }
-                    ManageMenuItem("生成章节") { menu = false; onChapters() }
-                    ManageMenuItem("编辑媒体库…") { menu = false; onEdit() }
-                    if (!library.isDefault) ManageMenuItem("设为默认") { menu = false; onSetDefault() }
-                    ManageMenuItem(if (library.excludeFromHome) "显示在首页" else "从首页移除") { menu = false; onToggleHome() }
-                    ManageMenuItem("调整顺序…") { menu = false; onReorder() }
+                    ManageMenuItem(if (library.scanning) MobileStrings.libManageActionStopScan() else MobileStrings.libManageActionStartScan()) { menu = false; onScan() }
+                    ManageMenuItem(if (library.metadataRefresh != null) MobileStrings.libManageActionCancelRefreshMeta() else MobileStrings.libManageActionRefreshMeta()) { menu = false; onMetadata() }
+                    ManageMenuItem(MobileStrings.libManageActionOrganizeFiles()) { menu = false; onOrganize() }
+                    ManageMenuItem(MobileStrings.libManageActionGenerateChapters()) { menu = false; onChapters() }
+                    ManageMenuItem(MobileStrings.libManageActionEditLibrary()) { menu = false; onEdit() }
+                    if (!library.isDefault) ManageMenuItem(MobileStrings.libManageActionSetDefault()) { menu = false; onSetDefault() }
+                    ManageMenuItem(if (library.excludeFromHome) MobileStrings.libManageActionShowOnHome() else MobileStrings.libManageActionRemoveFromHome()) { menu = false; onToggleHome() }
+                    ManageMenuItem(MobileStrings.libManageActionReorder()) { menu = false; onReorder() }
                     Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
-                    ManageMenuItem("删除媒体库", danger = true) { menu = false; onDelete() }
+                    ManageMenuItem(MobileStrings.libManageActionDeleteLibrary(), danger = true) { menu = false; onDelete() }
                 }
             }
         }
@@ -1571,9 +1588,9 @@ private fun ManageReorderSheet(
         contentColor = TextPrimary,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-            Text("调整媒体库顺序", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(MobileStrings.libManageReorderTitle(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
-            Text("越靠前展示越靠前；这决定首页卡片与「最近添加」分区的排列。", fontSize = 12.sp, color = TextFaint)
+            Text(MobileStrings.libManageReorderHint(), fontSize = 12.sp, color = TextFaint)
             Spacer(Modifier.height(12.dp))
             order.forEachIndexed { index, id ->
                 val lib = libraries.firstOrNull { it.id == id }
@@ -1584,7 +1601,7 @@ private fun ManageReorderSheet(
                     Text(lib?.name ?: "#$id", fontSize = 14.sp, color = TextPrimary, modifier = Modifier.weight(1f))
                     Icon(
                         Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "上移",
+                        contentDescription = MobileStrings.libManageMoveUp(),
                         tint = if (index == 0) TextFaint else TextMuted,
                         modifier = Modifier.size(28.dp)
                             .clip(RoundedCornerShape(999.dp))
@@ -1595,7 +1612,7 @@ private fun ManageReorderSheet(
                     )
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "下移",
+                        contentDescription = MobileStrings.libManageMoveDown(),
                         tint = if (index == order.lastIndex) TextFaint else TextMuted,
                         modifier = Modifier.size(28.dp)
                             .clip(RoundedCornerShape(999.dp))
@@ -1613,13 +1630,13 @@ private fun ManageReorderSheet(
                         .background(Brush.linearGradient(listOf(Color(0xFFF6F8FC), Color(0xFFCCD6E6))))
                         .clickable { onConfirm(order) },
                     contentAlignment = Alignment.Center,
-                ) { Text("保存顺序", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821)) }
+                ) { Text(MobileStrings.libManageSaveOrder(), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821)) }
                 Box(
                     Modifier.width(110.dp).height(42.dp).clip(RoundedCornerShape(999.dp))
                         .background(Color.White.copy(alpha = 0.1f))
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center,
-                ) { Text("取消", fontSize = 14.5.sp, color = TextPrimary) }
+                ) { Text(MobileStrings.libCommonCancel(), fontSize = 14.5.sp, color = TextPrimary) }
             }
         }
     }

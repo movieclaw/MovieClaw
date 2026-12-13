@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -13,10 +13,10 @@
         <div class="brand">
           <img class="brand-logo" src="/icon/32.png" alt="" />
           <span class="brand-name">MovieClaw</span>
-          <span id="conn-chip" class="conn-chip">检测中…</span>
+          <span id="conn-chip" class="conn-chip" data-i18n="popup.conn.checking">Checking…</span>
         </div>
-        <button id="gear-btn" class="icon-btn" type="button" aria-label="设置">⚙</button>
-        <button id="back-btn" class="icon-btn hidden" type="button" aria-label="返回">←</button>
+        <button id="gear-btn" class="icon-btn" type="button" data-i18n-aria-label="popup.nav.settings" aria-label="Settings">⚙</button>
+        <button id="back-btn" class="icon-btn hidden" type="button" data-i18n-aria-label="common.back" aria-label="Back">←</button>
       </header>
 
       <!-- ============ 主视图：授权 + 立即同步 ============ -->
@@ -24,42 +24,43 @@
         <section class="card site-card">
           <div id="site-avatar" class="site-avatar">?</div>
           <div class="site-meta">
-            <div id="site-name" class="site-name">读取中…</div>
+            <div id="site-name" class="site-name" data-i18n="popup.site.loading">Loading…</div>
             <div id="site-url" class="site-url"></div>
           </div>
         </section>
 
         <div id="cookie-status" class="pill pill-neutral">
           <span class="pill-dot"></span>
-          <span id="cookie-status-text">检测中…</span>
+          <span id="cookie-status-text" data-i18n="popup.cookie.checking">Checking…</span>
         </div>
 
         <button id="action-btn" class="btn-primary" disabled>
-          <span id="action-label">立即同步</span>
+          <span id="action-label" data-i18n="popup.action.syncNow">Sync now</span>
         </button>
 
         <p id="hint" class="hint"></p>
       </section>
 
-      <!-- ============ 设置视图：后端连接 + 全局自动同步 ============ -->
+      <!-- ============ 设置视图：后端连接 + 全局自动同步 + 界面语言 ============ -->
       <section id="view-settings" class="hidden">
         <label class="field">
-          <span class="field-label">后端地址</span>
+          <span class="field-label" data-i18n="popup.settings.backendUrlLabel">Backend URL</span>
           <input id="backend-url" class="input" type="url" placeholder="http://localhost:8000"
             autocomplete="off" spellcheck="false" />
         </label>
 
         <label class="field">
-          <span class="field-label">同步令牌</span>
+          <span class="field-label" data-i18n="popup.settings.syncTokenLabel">Sync token</span>
           <input id="sync-token" class="input mono" type="text"
-            placeholder="在后台「浏览器扩展」中生成后粘贴到这里"
+            data-i18n-placeholder="popup.settings.syncTokenPlaceholder"
+            placeholder="Generate in MovieClaw under Browser extension and paste here"
             autocomplete="off" spellcheck="false" />
         </label>
 
         <div class="autosync">
           <div class="autosync-text">
-            <span class="autosync-title">自动同步</span>
-            <span class="autosync-desc">Cookie 变化时自动同步</span>
+            <span class="autosync-title" data-i18n="popup.settings.autoSyncTitle">Auto-sync</span>
+            <span class="autosync-desc" data-i18n="popup.settings.autoSyncDesc">Sync automatically when cookies change</span>
           </div>
           <label class="switch">
             <input id="autosync-toggle" type="checkbox" />
@@ -67,7 +68,18 @@
           </label>
         </div>
 
-        <button id="save-btn" class="btn-primary" type="button">保存并连接</button>
+        <label class="field">
+          <span class="field-label" data-i18n="popup.settings.languageLabel">Language</span>
+          <select id="language-select" class="input">
+            <option value="auto" data-i18n="popup.settings.languageAuto">Follow browser</option>
+            <option value="zh-Hans"></option>
+            <option value="en"></option>
+            <option value="de"></option>
+            <option value="es"></option>
+          </select>
+        </label>
+
+        <button id="save-btn" class="btn-primary" type="button" data-i18n="popup.settings.saveAndConnect">Save and connect</button>
 
         <p id="settings-status" class="hint"></p>
       </section>

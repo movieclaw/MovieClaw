@@ -80,28 +80,49 @@ async def test_context_reset_and_concurrent_requests():
         responses = await asyncio.gather(
             *[
                 client.get("/error", headers={"Accept-Language": language})
-                for language in ("en-US", "zh-CN", "ja", "zh-TW")
+                for language in ("en-US", "zh-CN", "ja", "zh-TW", "de-DE", "es-ES")
             ]
         )
-        for response, expected in zip(responses, ("en", "zh-Hans", "en", "zh-Hans"), strict=True):
+        with use_locale("en"):
+            expected_en = t("errors.auth.wrongPassword")
+        with use_locale("zh-Hans"):
+            expected_zh = t("errors.auth.wrongPassword")
+        with use_locale("de"):
+            expected_de = t("errors.auth.wrongPassword")
+        with use_locale("es"):
+            expected_es = t("errors.auth.wrongPassword")
+        expected_map = {
+            "en": expected_en,
+            "zh-Hans": expected_zh,
+            "de": expected_de,
+            "es": expected_es,
+        }
+        for response, expected in zip(
+            responses, ("en", "zh-Hans", "en", "zh-Hans", "de", "es"), strict=True
+        ):
             assert response.headers["content-language"] == expected
             assert "Cookie" in response.headers["vary"]
             body = response.json()
             assert body["message_key"] == "errors.auth.wrongPassword"
             assert body["params"] == {}
-            assert body["message"] == (
-                "Incorrect username or password" if expected == "en" else "用户名或密码错误"
-            )
+            assert body["message"] == expected_map[expected]
         cookie = await client.get(
             "/error", headers={"Cookie": "mc_locale=zh-Hans", "Accept-Language": "en"}
         )
         assert cookie.headers["content-language"] == "zh-Hans"
-        # German web UI on a Chinese browser: no server catalog yet, so English, not Chinese
+        # German and Spanish web UI cookies on a Chinese browser return de / es server messages
         german = await client.get(
             "/error", headers={"Cookie": "mc_locale=de", "Accept-Language": "zh-CN"}
         )
-        assert german.headers["content-language"] == "en"
-        assert german.json()["message"] == "Incorrect username or password"
+        assert german.headers["content-language"] == "de"
+        assert german.json()["message"] == expected_de
+        assert german.json()["message"] != expected_en
+        spanish = await client.get(
+            "/error", headers={"Cookie": "mc_locale=es", "Accept-Language": "zh-CN"}
+        )
+        assert spanish.headers["content-language"] == "es"
+        assert spanish.json()["message"] == expected_es
+        assert spanish.json()["message"] != expected_en
         legacy = await client.get("/legacy")
         assert legacy.json()["message"] == "旧版报错"
         assert "message_key" not in legacy.json()

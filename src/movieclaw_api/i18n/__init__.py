@@ -15,6 +15,7 @@ from movieclaw_kernel.observe import current_locale as current_locale
 
 current_timezone: ContextVar[str] = ContextVar("current_timezone", default="UTC")
 LOCALES = Path(__file__).resolve().parents[1] / "locales"
+SUPPORTED_LOCALES = ("zh-Hans", "en", "de", "es")
 
 
 def normalize_locale(value: str) -> str | None:
@@ -22,23 +23,20 @@ def normalize_locale(value: str) -> str | None:
         return "zh-Hans"
     if re.fullmatch(r"en(?:-[a-z0-9]{1,8})*", value, re.I):
         return "en"
+    if re.fullmatch(r"de(?:-[a-z0-9]{1,8})*", value, re.I):
+        return "de"
+    if re.fullmatch(r"es(?:-[a-z0-9]{1,8})*", value, re.I):
+        return "es"
     return None
-
-
-# Web UI languages the server has no catalog for yet: their server messages fall back to English
-# (not to the browser language, which could be Chinese when the UI is set to German).
-_UI_ONLY_LOCALE = re.compile(r"de(?:-[a-z0-9]{1,8})*", re.I)
 
 
 def ui_locale(value: str) -> str | None:
     """Server locale for a web UI language (the mc_locale cookie)."""
-    if locale := normalize_locale(value):
-        return locale
-    return "en" if _UI_ONLY_LOCALE.fullmatch(value) else None
+    return normalize_locale(value)
 
 
 def negotiate(accept_language: str | None) -> str:
-    # 不带语言头的是还没本地化的客户端（Android、桌面、鸿蒙、CLI、插件），保持原来的中文；
+    # 不带语言头的是还没本地化的客户端（鸿蒙、CLI、插件），保持原来的中文；
     # 带了头但都不支持（如 fr）才回落英文
     if not (accept_language or "").strip():
         return "zh-Hans"
@@ -66,7 +64,7 @@ def use_locale(locale: str, timezone: str | None = None):
         current_timezone.reset(timezone_token)
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=8)
 def messages(locale: str) -> dict[str, str]:
     result = {}
 
@@ -82,7 +80,7 @@ def messages(locale: str) -> dict[str, str]:
     return result
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=8192)
 def parse_message(message: str) -> list:
     return Parser().parse(message)
 
@@ -128,5 +126,7 @@ def render(message: str, locale: str, params: dict) -> str:
 def t(key: str, **params) -> str:
     locale = current_locale.get()
     source = messages("zh-Hans")
-    message = messages(locale).get(key, source[key])
-    return render(message, locale, params)
+    message = messages(locale).get(key)
+    if message is None and locale != "zh-Hans":
+        message = messages("en").get(key)
+    return render(message if message is not None else source[key], locale, params)

@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import io.movieclaw.core.i18n.CoreStrings
 import java.util.concurrent.ConcurrentHashMap
 
 /** `AudioManager.ACTION_HDMI_AUDIO_PLUG` 粘性广播快照（API < 29 时 Media3 判透传的主要依据） */
@@ -185,9 +186,9 @@ object HdmiPassthrough {
     ): String? {
         if (audioPassthrough) return null
         return when {
-            fallbackTriggered -> "HDMI 透传 强制透传不受支持，已回退本机解码"
-            forcedRequested && status.bluetoothActive -> "HDMI 透传 蓝牙输出中，已跳过强制透传"
-            !forcedRequested && status.unreportedLegacy -> "HDMI 透传 系统未上报能力（并非电视不支持；可在账号页开启强制透传）"
+            fallbackTriggered -> CoreStrings.diagHdmiFallbackLocalDecode()
+            forcedRequested && status.bluetoothActive -> CoreStrings.diagHdmiSkippedBluetooth()
+            !forcedRequested && status.unreportedLegacy -> CoreStrings.diagHdmiUnreportedLegacy()
             else -> null
         }
     }

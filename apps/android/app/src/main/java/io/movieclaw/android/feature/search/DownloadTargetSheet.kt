@@ -53,6 +53,7 @@ import io.movieclaw.android.core.model.DownloadTargetPrefView
 import io.movieclaw.android.core.model.ManualDownloadCandidateView
 import io.movieclaw.android.core.model.TorrentHit
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
 
 private val SheetSurface = Color(0xFF15161A)
 private val SheetCard = Color.White.copy(alpha = 0.05f)
@@ -106,7 +107,7 @@ fun TorrentActionsSheet(
                 listOfNotNull(
                     hit.siteName.takeIf { it.isNotBlank() },
                     hit.size?.takeIf { it.isNotBlank() },
-                    "${hit.seeders} 做种",
+                    MobileStrings.exploreSearchSeedersCount(hit.seeders),
                     hit.uploadTime?.takeIf { it.isNotBlank() },
                 ).joinToString(" · "),
                 fontSize = 12.sp,
@@ -116,7 +117,7 @@ fun TorrentActionsSheet(
 
             val detailUrl = hit.detailUrl?.takeIf { it.isNotBlank() }
             if (detailUrl != null) {
-                SheetWideButton("查看详情", Icons.Rounded.Language, onClick = { onViewDetail(detailUrl) })
+                SheetWideButton(MobileStrings.exploreSearchViewDetail(), Icons.Rounded.Language, onClick = { onViewDetail(detailUrl) })
                 Spacer(Modifier.height(10.dp))
             }
             if (grabTargetTitle != null && canGrabForSubscription && hit.downloadUrl != null) {
@@ -164,13 +165,13 @@ fun DownloadConfirmSheet(
         contentColor = TextPrimary,
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
-            Text("保存到", fontSize = 11.sp, color = TextFaint, letterSpacing = 1.sp)
+            Text(MobileStrings.exploreSearchConfirmSaveTo(), fontSize = 11.sp, color = TextFaint, letterSpacing = 1.sp)
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(categoryLabel, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                 Text(" · ", fontSize = 15.sp, color = TextFaint)
                 Text(
-                    if (pref.kind == "smart") "智能入库" else (pref.downloaderName ?: "默认下载器"),
+                    if (pref.kind == "smart") MobileStrings.exploreSearchSmartIngest() else (pref.downloaderName ?: MobileStrings.exploreSearchDefaultDownloader()),
                     fontSize = 14.sp,
                     color = TextMuted,
                 )
@@ -178,9 +179,9 @@ fun DownloadConfirmSheet(
             Spacer(Modifier.height(6.dp))
             Text(
                 when {
-                    pref.kind == "smart" -> "按作品身份自动选择媒体库与投递目录"
-                    pref.kind == "dir" -> pref.savePath ?: "由下载器决定"
-                    else -> "由下载器自身设置决定，不会自动整理入库"
+                    pref.kind == "smart" -> MobileStrings.exploreSearchConfirmSmartDetail()
+                    pref.kind == "dir" -> pref.savePath ?: MobileStrings.exploreSearchConfirmDecidedByDownloader()
+                    else -> MobileStrings.exploreSearchConfirmFallbackDetail()
                 },
                 fontSize = 12.sp,
                 color = TextFaint,
@@ -188,7 +189,7 @@ fun DownloadConfirmSheet(
             )
             Spacer(Modifier.height(16.dp))
             SheetWideButton(
-                if (busy) "提交中…" else "确认下载",
+                if (busy) MobileStrings.exploreSearchSubmitSubmitting() else MobileStrings.exploreSearchConfirmDownload(),
                 Icons.Rounded.TaskAlt,
                 prominent = true,
                 enabled = !busy,
@@ -197,10 +198,10 @@ fun DownloadConfirmSheet(
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) {
-                    SheetWideButton("更改", Icons.Rounded.Folder, enabled = !busy, onClick = onChange)
+                    SheetWideButton(MobileStrings.exploreSearchChange(), Icons.Rounded.Folder, enabled = !busy, onClick = onChange)
                 }
                 Box(Modifier.weight(1f)) {
-                    SheetWideButton("不再记住", Icons.Rounded.RadioButtonUnchecked, enabled = !busy, onClick = onForget)
+                    SheetWideButton(MobileStrings.exploreSearchForgetChoice(), Icons.Rounded.RadioButtonUnchecked, enabled = !busy, onClick = onForget)
                 }
             }
         }
@@ -249,7 +250,7 @@ fun DownloadTargetSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
         ) {
-            Text("选择保存位置", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+            Text(MobileStrings.exploreSearchSelectSaveLocation(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
             Spacer(Modifier.height(12.dp))
 
             request.reason?.let { reason ->
@@ -283,7 +284,7 @@ fun DownloadTargetSheet(
                     CircularProgressIndicator(color = TextMuted, modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        if (flow.selectedCandidate != null) "正在预演自动入库…" else "正在识别影视条目并预演智能入库…",
+                        if (flow.selectedCandidate != null) MobileStrings.exploreSearchPreviewingAutoIngest() else MobileStrings.exploreSearchIdentifyingAndPreviewing(),
                         fontSize = 12.sp,
                         color = TextFaint,
                     )
@@ -292,7 +293,7 @@ fun DownloadTargetSheet(
             }
             if (isAdmin && !flow.loadingTarget && flow.target != null && flow.target!!.status == "ready" && !flow.target!!.ok) {
                 SheetNotice(
-                    "已识别资源，但当前不能自动入库：${flow.target!!.warning ?: "请检查媒体库和自动入库配置。"}",
+                    MobileStrings.exploreSearchAutoIngestBlocked(flow.target!!.warning ?: MobileStrings.exploreSearchCheckAutoIngestConfig()),
                     Warning,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -305,7 +306,7 @@ fun DownloadTargetSheet(
                 ) {
                     CircularProgressIndicator(color = TextMuted, modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("正在读取可见的媒体库…", fontSize = 12.sp, color = TextFaint)
+                    Text(MobileStrings.exploreSearchLoadingMemberLibraries(), fontSize = 12.sp, color = TextFaint)
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -317,7 +318,7 @@ fun DownloadTargetSheet(
                 ) {
                     CircularProgressIndicator(color = TextMuted, modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("正在读取下载器目录…", fontSize = 12.sp, color = TextFaint)
+                    Text(MobileStrings.exploreSearchLoadingDownloaderDirs(), fontSize = 12.sp, color = TextFaint)
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -333,11 +334,11 @@ fun DownloadTargetSheet(
 
             if (isAdmin && !flow.showOther) {
                 Spacer(Modifier.height(2.dp))
-                SheetWideButton("其他保存位置", Icons.Rounded.Folder, onClick = onShowOther)
+                SheetWideButton(MobileStrings.exploreSearchOtherSaveLocations(), Icons.Rounded.Folder, onClick = onShowOther)
                 Spacer(Modifier.height(10.dp))
             }
             if (isAdmin && flow.showOther && flow.downloaders.size >= 2) {
-                Text("下载器", fontSize = 12.sp, color = TextFaint)
+                Text(MobileStrings.exploreSearchDownloaderHeading(), fontSize = 12.sp, color = TextFaint)
                 Spacer(Modifier.height(6.dp))
                 flow.downloaders.forEach { d ->
                     val on = flow.downloaderId == d.id
@@ -349,7 +350,7 @@ fun DownloadTargetSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            d.name + if (d.isDefault) "（默认）" else "",
+                            if (d.isDefault) MobileStrings.exploreSearchDownloaderDefaultName(d.name) else d.name,
                             fontSize = 14.sp,
                             color = if (on) TextPrimary else TextMuted,
                         )
@@ -366,13 +367,13 @@ fun DownloadTargetSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("记住本次选择", fontSize = 14.sp, color = TextPrimary)
+                        Text(MobileStrings.exploreSearchRememberChoice(), fontSize = 14.sp, color = TextPrimary)
                         Spacer(Modifier.height(2.dp))
                         Text(
                             if (flow.remember) {
-                                "之后点「下载」先给你确认一次落点，随时可以改，或在确认条上「不再记住」。"
+                                MobileStrings.exploreSearchRememberOnHint()
                             } else {
-                                "不勾选就只对这一次下载生效，不会留下默认位置。"
+                                MobileStrings.exploreSearchRememberOffHint()
                             },
                             fontSize = 11.5.sp,
                             color = TextFaint,
@@ -389,7 +390,7 @@ fun DownloadTargetSheet(
             }
             if (isAdmin && flow.showOther) {
                 Text(
-                    "movieclaw 与下载器不在同一容器/主机、看到的路径不同？到「设置 → 下载器」配置路径映射，提交时会自动翻译成下载器视角。",
+                    MobileStrings.exploreSearchPathMappingHint(),
                     fontSize = 11.sp,
                     color = TextFaint,
                     lineHeight = 16.sp,
@@ -398,7 +399,7 @@ fun DownloadTargetSheet(
             }
 
             SheetWideButton(
-                if (flow.busy) "提交中…" else confirmTitle(flow, options),
+                if (flow.busy) MobileStrings.exploreSearchSubmitSubmitting() else confirmTitle(flow, options),
                 Icons.Rounded.TaskAlt,
                 prominent = true,
                 enabled = !flow.busy && flow.selected != null,
@@ -411,24 +412,24 @@ fun DownloadTargetSheet(
 private fun confirmTitle(flow: DownloadFlow, options: List<TargetOption>): String {
     val selected = options.firstOrNull { it.id == flow.selected }
     if (selected?.kind == TargetOption.Kind.SMART) {
-        flow.target?.libraryName?.let { return "下载到「$it」" }
+        flow.target?.libraryName?.let { return MobileStrings.exploreSearchTargetDownloadToLibrary(it) }
     }
-    return "确认下载"
+    return MobileStrings.exploreSearchConfirmDownload()
 }
 
 private fun pickerCaption(flow: DownloadFlow): String {
     if (!flow.loadingTarget && flow.target?.status == "not_found") {
         val hint = flow.hint
         return if (hint != null) {
-            "没找到与「$hint」匹配的作品，换个片名试试（中文名搜不到时可试英文/原名）。"
+            MobileStrings.exploreSearchPickerNotFoundWithHint(hint)
         } else {
-            "输入片名搜索，确认后会自动分配媒体库。"
+            MobileStrings.exploreSearchPickerSearchPrompt()
         }
     }
     return if (flow.candidates.isEmpty()) {
-        "输入片名搜索，确认后会自动分配媒体库。"
+        MobileStrings.exploreSearchPickerSearchPrompt()
     } else {
-        "没能自动认出这条资源。点选正确的作品，媒体库会按收藏范围自动分配。"
+        MobileStrings.exploreSearchPickerUnrecognizedPrompt()
     }
 }
 
@@ -451,7 +452,7 @@ private fun CandidatePicker(
             .border(1.dp, Warning.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
             .padding(12.dp),
     ) {
-        Text("这是哪部作品？", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+        Text(MobileStrings.exploreSearchPickerHeading(), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
         Spacer(Modifier.height(2.dp))
         Text(caption, fontSize = 11.5.sp, color = TextFaint, lineHeight = 16.sp)
         if (candidates.isNotEmpty()) {
@@ -467,8 +468,8 @@ private fun CandidatePicker(
                 ) {
                     Text(
                         c.title + (c.year?.let { " ($it)" } ?: "") + " · " +
-                            (if (c.kind == "tv") "剧集" else "电影") +
-                            (c.episodeCount?.let { " · $it 集" } ?: ""),
+                            (if (c.kind == "tv") MobileStrings.exploreSearchKindTv() else MobileStrings.exploreSearchKindMovie()) +
+                            (c.episodeCount?.let { " · " + MobileStrings.exploreSearchEpisodeCount(it) } ?: ""),
                         fontSize = 12.5.sp,
                         color = if (on) TextPrimary else TextMuted,
                         maxLines = 1,
@@ -491,7 +492,7 @@ private fun CandidatePicker(
             ) {
                 if (hintDraft.isEmpty()) {
                     Text(
-                        if (candidates.isEmpty()) "输入片名" else "都不对？换个片名搜",
+                        if (candidates.isEmpty()) MobileStrings.exploreSearchEnterTitlePlaceholder() else MobileStrings.exploreSearchTryAnotherTitlePlaceholder(),
                         fontSize = 13.sp,
                         color = TextFaint,
                     )
@@ -508,7 +509,7 @@ private fun CandidatePicker(
                 )
             }
             TextButton(onClick = onSearch, enabled = hintDraft.isNotBlank() && !loading) {
-                Text("搜索", fontSize = 13.sp, color = SheetInfo)
+                Text(MobileStrings.exploreSearchAction(), fontSize = 13.sp, color = SheetInfo)
             }
         }
     }

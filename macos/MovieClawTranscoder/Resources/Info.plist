@@ -2,8 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>MovieClaw 转码器</string>
+	<string>MovieClaw Transcoder</string>
 	<key>CFBundleExecutable</key>
 	<string>movieclaw-transcoder</string>
 	<key>CFBundleIconFile</key>
@@ -12,8 +14,16 @@
 	<string>com.movieclaw.transcoder</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+		<string>zh-Hant</string>
+		<string>en</string>
+		<string>de</string>
+		<string>es</string>
+	</array>
 	<key>CFBundleName</key>
-	<string>MovieClaw 转码器</string>
+	<string>MovieClaw Transcoder</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -35,6 +45,6 @@
 	<!-- macOS 14 起，往局域网广播要用户授权一次；没有这条说明，
 	     系统弹的框不会告诉用户为什么，「在局域网中查找」会静默失效。 -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于在局域网中查找你的 movieclaw 服务器地址，省去手工输入。不查找也可以直接填写地址。</string>
+	<string>Used to find your movieclaw server address on the local network so you don't have to enter it manually. You can also enter the address directly without scanning.</string>
 </dict>
 </plist>

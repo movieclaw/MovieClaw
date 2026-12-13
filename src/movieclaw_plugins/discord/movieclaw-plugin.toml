@@ -1,13 +1,13 @@
 [plugin]
 id = "discord-channel"
 title = "Discord 通道"
-title_localized = { en = "Discord channel" }
+title_localized = { en = "Discord channel", de = "Discord-Kanal", es = "Canal de Discord" }
 version = "1.1.0"
 entry = "discord_channel"
 runtime = "process"
 sdk = "^1.2"
 description = "接入你在开发者后台创建的 bot：私信对话 AI 助手、接收推送"
-description_localized = { en = "Connect a bot created in the developer portal for private conversations with the AI assistant and push notifications." }
+description_localized = { en = "Connect a bot created in the developer portal for private conversations with the AI assistant and push notifications.", de = "Verbinde einen im Entwicklerportal erstellten Bot für private Unterhaltungen mit dem KI-Assistenten und Push-Benachrichtigungen.", es = "Conecta un bot creado en el portal de desarrolladores para conversar en privado con el asistente de IA y recibir notificaciones." }
 
 [requires]
 "im-channels" = "^1.2"

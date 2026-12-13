@@ -1,6 +1,7 @@
 package io.movieclaw.android.core.designsystem
 
 import androidx.compose.animation.core.animateFloatAsState
+import io.movieclaw.android.i18n.MobileStrings
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -135,18 +136,18 @@ fun Lightbox(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White)
+                        Icon(Icons.Rounded.Close, contentDescription = MobileStrings.coreUiClose(), tint = Color.White)
                     }
                     if (onOpenDetail != null) {
                         IconButton(onClick = onOpenDetail, modifier = Modifier.size(44.dp)) {
-                            Icon(Icons.Rounded.Info, contentDescription = "详情", tint = Color.White)
+                            Icon(Icons.Rounded.Info, contentDescription = MobileStrings.coreUiDetails(), tint = Color.White)
                         }
                     }
                     if (favorite != null && onToggleFavorite != null) {
                         IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
                             Icon(
                                 if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = if (favorite) "取消收藏" else "收藏",
+                                contentDescription = if (favorite) MobileStrings.coreUiUnfavorite() else MobileStrings.coreUiFavorite(),
                                 tint = if (favorite) Accent else Color.White,
                             )
                         }

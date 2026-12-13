@@ -116,7 +116,7 @@ actor WorkerClient {
     @discardableResult
     func runForever() async -> WorkerExit {
         fatalExit = nil
-        publish(.starting, message: "Worker 正在启动")
+        publish(.starting, message: I18n.tr(.workerStarting))
         let watchdog = Task { [weak self] in await self?.watchdogLoop() }
         let pathMonitor = startPathMonitor()
         defer {
@@ -125,15 +125,14 @@ actor WorkerClient {
         }
         var retryDelay: TimeInterval = 1
         while !Task.isCancelled && !stopRequested {
-            publish(.connecting, message: "正在连接 NAS")
+            publish(.connecting, message: I18n.tr(.workerConnectingNAS))
             do {
                 try await runConnection()
                 retryDelay = 1
             } catch {
                 if Task.isCancelled || stopRequested { break }
-                let message = sanitized(error.localizedDescription)
-                lastError = message
-                AppLogger.shared.warning("NAS 控制连接断开：\(message)", secret: configuration.workerToken)
+                let rawMessage = sanitized(error.localizedDescription)
+                AppLogger.shared.warning("NAS 控制连接断开：\(rawMessage)", secret: configuration.workerToken) // i18n-ignore
                 // 已经握手成功过的连接掉线，说明地址和令牌都是对的，只是链路断了：
                 // 退避要从头开始，否则一条挂了几小时的连接断开后会直接按上次遗留
                 // 的 30 秒等待，白白多离线半分钟。连不上的情况仍然继续指数退避。
@@ -145,6 +144,7 @@ actor WorkerClient {
                 if problem == .authRejected || problem == .remoteDisabled {
                     problem = nil
                 }
+                var message = rawMessage
                 switch (error as? NASRejectionError)?.kind {
                 case .authRejected?:
                     // 凭证被吊销或失效：多半得重新配对，但不停下——NAS 从备份恢复之类的
@@ -152,20 +152,30 @@ actor WorkerClient {
                     // 拒绝 10 分钟才记一行日志）；重新配对后内核带着新凭证重启，不用等
                     problem = .authRejected
                     retryDelay = 300
+                    if I18n.locale != .zhHans {
+                        message = I18n.tr(.workerAuthRejectedStatus)
+                    }
                 case .remoteDisabled?:
                     // 等管理员去网页打开开关：每分钟问一次就够了
                     problem = .remoteDisabled
                     retryDelay = 60
+                    if I18n.locale != .zhHans {
+                        message = I18n.tr(.workerRemoteDisabledStatus)
+                    }
                 case .other?:
                     retryDelay = max(retryDelay, 60)
+                    if I18n.locale != .zhHans, rawMessage.contains("协议版本") { // i18n-ignore
+                        message = I18n.tr(.workerProtocolMismatchStatus)
+                    }
                 case nil:
                     break
                 }
+                lastError = message
                 publish(.reconnecting, message: message, error: message)
             }
             stopAllJobs()
             guard !Task.isCancelled && !stopRequested else { break }
-            publish(.reconnecting, message: "\(Int(retryDelay)) 秒后重连")
+            publish(.reconnecting, message: I18n.workerReconnectingIn(seconds: Int(retryDelay)))
             guard await sleepUnlessWoken(seconds: retryDelay) else { break }
             if problem != .remoteDisabled {
                 retryDelay = min(retryDelay * 2, 30)
@@ -173,10 +183,10 @@ actor WorkerClient {
         }
         stopAllJobs()
         if let fatalExit {
-            publish(.error, message: lastError ?? "Worker 已停止", error: lastError)
+            publish(.error, message: lastError ?? I18n.tr(.workerStopped), error: lastError)
             return fatalExit
         }
-        publish(.stopped, message: "Worker 已停止")
+        publish(.stopped, message: I18n.tr(.workerStopped))
         return .stopped
     }
 
@@ -218,7 +228,7 @@ actor WorkerClient {
     private func dropIfSilent(_ candidate: URLSessionWebSocketTask, since probeStarted: Date) {
         // 探测期间旧连接可能已经断开并换成新连接，不能用旧探测结果取消新连接。
         guard socket === candidate, handshakeCompleted, lastServerMessageAt < probeStarted else { return }
-        AppLogger.shared.warning("唤醒后 NAS 5 秒没有回应，连接多半已失效，立刻重连")
+        AppLogger.shared.warning("唤醒后 NAS 5 秒没有回应，连接多半已失效，立刻重连") // i18n-ignore
         cancelConnection()
     }
 
@@ -226,7 +236,7 @@ actor WorkerClient {
     private func cancelConnection() {
         // 实测 URLSession 在某些半开连接上取消后仍不结束异步 receive。
         // 独立结束消息流，让重连不依赖系统接收回调什么时候返回。
-        connectionEvents?.finish(throwing: ConfigurationError.message("NAS 控制连接无响应，稍后自动重连"))
+        connectionEvents?.finish(throwing: ConfigurationError.message(I18n.tr(.workerControlNoResponse)))
         socket?.cancel()
         connectionSession?.invalidateAndCancel()
     }
@@ -257,7 +267,7 @@ actor WorkerClient {
             let satisfied = path.status == .satisfied
             defer { last.satisfied = satisfied }
             guard satisfied, !last.satisfied else { return }
-            AppLogger.shared.info("网络恢复，立刻重连 NAS")
+            AppLogger.shared.info("网络恢复，立刻重连 NAS") // i18n-ignore
             Task { await self?.reconnectNow() }
         }
         monitor.start(queue: DispatchQueue(label: "movieclaw.worker.path"))
@@ -269,6 +279,27 @@ actor WorkerClient {
         true
     }
 
+    func republishForLocaleChange() {
+        if problem == .authRejected {
+            lastError = I18n.tr(.workerAuthRejectedStatus)
+        } else if problem == .remoteDisabled {
+            lastError = I18n.tr(.workerRemoteDisabledStatus)
+        }
+        let message: String
+        switch state {
+        case .starting: message = I18n.tr(.workerStarting)
+        case .connecting: message = I18n.tr(.workerConnectingNAS)
+        case .ready: message = I18n.tr(.workerConnectedNAS)
+        case .busy: message = I18n.tr(.workerJobTranscoding)
+        case .paused: message = I18n.tr(.workerJobPaused)
+        case .draining: message = I18n.tr(.workerPausingNewJobs)
+        case .reconnecting: message = lastError ?? I18n.tr(.stateReconnecting)
+        case .stopped, .unconfigured: message = I18n.tr(.workerStopped)
+        case .error: message = lastError ?? I18n.tr(.stateError)
+        }
+        publish(state, message: message)
+    }
+
     func stop() async {
         stopRequested = true
         if socket != nil {
@@ -276,13 +307,13 @@ actor WorkerClient {
             socket?.cancel(with: .goingAway, reason: nil)
         }
         stopAllJobs()
-        publish(.stopped, message: "Worker 已停止")
+        publish(.stopped, message: I18n.tr(.workerStopped))
     }
 
     /// 界面要更新 ffmpeg 前暂停接单（手上的任务照常转完）。
     func setDraining(_ value: Bool) async {
         await updateDrain(.update, on: value)
-        publishCurrent(message: value ? "暂停接收新任务" : "恢复接收新任务")
+        publishCurrent(message: I18n.tr(value ? .workerPausingNewJobs : .workerResumingNewJobs))
     }
 
     private func updateDrain(_ reason: DrainReason, on: Bool) async {
@@ -296,10 +327,7 @@ actor WorkerClient {
         try? await send(["type": draining ? "worker.draining" : "worker.ready"])
     }
 
-    private func runConnection() async throws {
-        handshakeCompleted = false
-        handshakeTimedOut = false
-        lastServerMessageAt = Date()
+    static func makeWebSocketRequest(for configuration: WorkerConfiguration) throws -> URLRequest {
         var endpoint = configuration.nasURL
             .appendingPathComponent("api")
             .appendingPathComponent("v1")
@@ -311,13 +339,22 @@ actor WorkerClient {
         case "http":
             endpoint = endpoint.withScheme("ws")
         default:
-            throw ConfigurationError.message("NAS 地址协议无效，仅支持 HTTP 或 HTTPS")
+            throw ConfigurationError.message(I18n.tr(.workerInvalidScheme))
         }
         var request = URLRequest(url: endpoint)
         // 标准 Authorization: Bearer，与 CLI 走同一个验签入口
         // （docs/design/device-auth.md §5.4）。放 Header 而不是查询参数，
         // 避免长期令牌进反向代理访问日志与监控 URL。
         request.setValue("Bearer \(configuration.workerToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(I18n.acceptLanguage, forHTTPHeaderField: "Accept-Language")
+        return request
+    }
+
+    private func runConnection() async throws {
+        handshakeCompleted = false
+        handshakeTimedOut = false
+        lastServerMessageAt = Date()
+        let request = try Self.makeWebSocketRequest(for: configuration)
         let session = URLSession(configuration: .ephemeral)
         let socket = session.webSocketTask(with: request)
         self.socket = socket
@@ -419,7 +456,7 @@ actor WorkerClient {
     private func connectionError(_ error: Error, socket: URLSessionWebSocketTask) -> Error {
         if handshakeTimedOut {
             return ConfigurationError.message(
-                "连接 NAS 超时：\(Int(Self.handshakeTimeout)) 秒内没有完成握手，稍后自动重连"
+                I18n.workerHandshakeTimeout(seconds: Int(Self.handshakeTimeout))
             )
         }
         // 策略性关闭（1008）是服务端「我不接受你」的明确表态，理由由服务端写好，
@@ -437,22 +474,20 @@ actor WorkerClient {
         if let urlError = error as? URLError {
             switch urlError.code {
             case .notConnectedToInternet:
-                return ConfigurationError.message(
-                    "当前无法访问 NAS 网络，请检查网络连接及 macOS 本地网络权限，稍后自动重连"
-                )
+                return ConfigurationError.message(I18n.tr(.workerNetworkUnavailable))
             case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
-                return ConfigurationError.message("暂时无法连接 NAS，请检查地址和服务状态，稍后自动重连")
+                return ConfigurationError.message(I18n.tr(.workerCannotConnectNAS))
             case .timedOut:
-                return ConfigurationError.message("NAS 连接超时，稍后自动重连")
+                return ConfigurationError.message(I18n.tr(.workerConnectTimeout))
             case .networkConnectionLost:
-                return ConfigurationError.message("NAS 控制连接已中断，稍后自动重连")
+                return ConfigurationError.message(I18n.tr(.workerControlInterrupted))
             default:
                 break
             }
         }
         let detail = error as NSError
         if detail.domain == NSPOSIXErrorDomain {
-            return ConfigurationError.message("NAS 控制连接已断开（系统错误 \(detail.code)），稍后自动重连")
+            return ConfigurationError.message(I18n.workerControlDisconnectedPOSIX(code: detail.code))
         }
         return error
     }
@@ -463,19 +498,14 @@ actor WorkerClient {
         case 403:
             // 旧版服务端在 accept 之前就关连接，uvicorn 只回一个空的 403、理由丢了：
             // 凭证失效和开关没开分不出来，两种都得说
-            return NASRejectionError(
-                reason: "NAS 拒绝了连接（HTTP 403）：请确认网页「应用 → 远程转码」已经打开；"
-                    + "已经打开的话，说明这台 Mac 的授权已失效，请在网页「设置 → 设备」重新配对"
-            )
+            return NASRejectionError(reason: I18n.tr(.workerHandshake403))
         case 404:
-            return NASRejectionError(
-                reason: "NAS 上找不到远程转码接口（HTTP 404）：地址可能填错了，或 movieclaw 版本太旧"
-            )
+            return NASRejectionError(reason: I18n.tr(.workerHandshake404))
         case 500...:
             // 后端重启（比如 NAS 正在更新）时反向代理回 502 / 503，等一下就好，照常退避
-            return ConfigurationError.message("NAS 暂时不可用（HTTP \(status)），稍后自动重连")
+            return ConfigurationError.message(I18n.workerHandshake5xx(status))
         default:
-            return NASRejectionError(reason: "NAS 拒绝了连接（HTTP \(status)）")
+            return NASRejectionError(reason: I18n.workerHandshakeRejected(status))
         }
     }
 
@@ -493,7 +523,7 @@ actor WorkerClient {
             // 不会重连。这里用同样的窗口主动断开，把重连交给外层循环。
             if Date().timeIntervalSince(lastServerMessageAt) > Self.serverSilenceTimeout {
                 let seconds = Int(Self.serverSilenceTimeout)
-                AppLogger.shared.warning("NAS 超过 \(seconds) 秒没有任何响应，主动断开重连")
+                AppLogger.shared.warning("NAS 超过 \(seconds) 秒没有任何响应，主动断开重连") // i18n-ignore
                 cancelConnection()
                 return
             }
@@ -515,15 +545,15 @@ actor WorkerClient {
             if problem == .remoteDisabled || problem == .authRejected {
                 problem = nil
             }
-            publish(draining ? .draining : .ready, message: "Worker 已连接到 NAS")
-            AppLogger.shared.info("Worker 已连接到 NAS：\(configuration.workerID)")
+            publish(draining ? .draining : .ready, message: I18n.tr(.workerConnectedNAS))
+            AppLogger.shared.info("Worker 已连接到 NAS：\(configuration.workerID)") // i18n-ignore
         case "worker.config":
             if let limit = message["max_jobs"] as? Int, (1...4).contains(limit) {
                 maxJobs = limit
-                publishCurrent(message: "并发上限已同步")
+                publishCurrent(message: I18n.tr(.workerConcurrencySynced))
             }
         case "worker.config.error":
-            publish(state, message: "并发设置未保存", error: message["error"] as? String)
+            publish(state, message: I18n.tr(.workerConcurrencyNotSaved), error: message["error"] as? String)
         case "job.start":
             await startJob(message)
         case "job.stop":
@@ -544,17 +574,17 @@ actor WorkerClient {
                 // 只剩「上传代理已停止」，看不出是谁停的、为什么停。issue #286
                 // 里 NAS 每 2~3 秒杀一次任务，Worker 日志却完全无法自证清白。
                 AppLogger.shared.info(
-                    "NAS 要求停止任务：job=\(jobID) force=\(force) 在跑=\(job != nil)"
+                    "NAS 要求停止任务：job=\(jobID) force=\(force) 在跑=\(job != nil)" // i18n-ignore
                 )
                 job?.stop(force: force)
                 uploadProxy?.stop()
-                publishCurrent(message: "任务已停止")
+                publishCurrent(message: I18n.tr(.workerJobStopped))
             }
         case "job.pause":
             if let jobID = message["job_id"] as? String {
                 jobs[jobID]?.pause()
                 if jobs[jobID] != nil { pausedJobs.insert(jobID) }
-                publish(.paused, message: "任务已暂停")
+                publish(.paused, message: I18n.tr(.workerJobPaused))
             }
         case "job.resume":
             if let jobID = message["job_id"] as? String {
@@ -562,7 +592,7 @@ actor WorkerClient {
                 pausedJobs.remove(jobID)
                 // 暂停期间本来就没有进度，看门狗从恢复这一刻重新计时
                 tracks[jobID]?.lastProgressAt = Date()
-                publish(.busy, message: "任务已恢复")
+                publish(.busy, message: I18n.tr(.workerJobResumed))
             }
         case "job.playback":
             if let jobID = message["job_id"] as? String, tracks[jobID] != nil {
@@ -575,12 +605,12 @@ actor WorkerClient {
                     durationMS: milliseconds("duration_ms"),
                     preparedMS: milliseconds("prepared_ms")
                 )
-                publish(pausedJobs.isEmpty ? .busy : .paused, message: "播放位置更新")
+                publish(pausedJobs.isEmpty ? .busy : .paused, message: I18n.tr(.workerPlaybackUpdated))
             }
         case "worker.heartbeat.ack":
             break
         default:
-            AppLogger.shared.warning("忽略 NAS 未知控制消息：\(type)")
+            AppLogger.shared.warning("忽略 NAS 未知控制消息：\(type)") // i18n-ignore
         }
     }
 
@@ -590,7 +620,7 @@ actor WorkerClient {
         guard let jobID = message["job_id"] as? String,
               let arguments = message["ffmpeg_args"] as? [String]
         else {
-            await sendFailure(jobID: message["job_id"] as? String ?? "unknown", error: "任务缺少 job_id 或 ffmpeg_args")
+            await sendFailure(jobID: message["job_id"] as? String ?? "unknown", error: I18n.tr(.workerJobMissingArgs))
             return
         }
         let attemptID = message["attempt_id"] as? String ?? jobID
@@ -599,7 +629,7 @@ actor WorkerClient {
             jobNames[jobID] = name
         }
         if draining {
-            await sendFailure(jobID: jobID, attemptID: attemptID, error: "Worker 正在排空，不接受新任务")
+            await sendFailure(jobID: jobID, attemptID: attemptID, error: I18n.tr(.workerDrainingReject))
             return
         }
         if let existingAttempt = jobAttempts[jobID] {
@@ -616,7 +646,7 @@ actor WorkerClient {
             currentProgress.removeValue(forKey: jobID)
         }
         guard jobs.count < maxJobs else {
-            await sendFailure(jobID: jobID, attemptID: attemptID, error: "Worker 并发已满")
+            await sendFailure(jobID: jobID, attemptID: attemptID, error: I18n.tr(.workerMaxJobsFull))
             return
         }
         let execution = JobExecution(ffmpegPath: configuration.ffmpegPath)
@@ -664,17 +694,17 @@ actor WorkerClient {
                 uploadProxy = proxy
                 uploadProxies[jobID] = proxy
                 AppLogger.shared.info(
-                    "远程任务启用内存上传代理：job=\(jobID) NAS=\(remoteBaseURL.host ?? "unknown")"
+                    "远程任务启用内存上传代理：job=\(jobID) NAS=\(remoteBaseURL.host ?? "unknown")" // i18n-ignore
                 )
             } catch {
-                let message = sanitized("无法启动远程产物上传代理：\(error.localizedDescription)")
-                AppLogger.shared.error("远程任务无法启动：job=\(jobID) error=\(message)")
+                let message = sanitized(I18n.workerUploadProxyStartFailed(error.localizedDescription))
+                AppLogger.shared.error("远程任务无法启动：job=\(jobID) error=\(message)") // i18n-ignore
                 await sendFailure(jobID: jobID, attemptID: attemptID, error: message)
                 return
             }
         } else {
             // 兼容旧服务端或非 HLS 任务；当前远程播放任务应始终命中代理。
-            AppLogger.shared.warning("远程任务未找到产物地址，将由 ffmpeg 直接处理：job=\(jobID)")
+            AppLogger.shared.warning("远程任务未找到产物地址，将由 ffmpeg 直接处理：job=\(jobID)") // i18n-ignore
         }
         // 取源走本机代理（docs/design/transcode-latency.md §6）：连接复用、按块取、块缓存。
         // 起不来不影响转码，ffmpeg 照旧直连 NAS。代理随这一轮 ffmpeg 退出而停。
@@ -693,7 +723,7 @@ actor WorkerClient {
                 ffmpegArguments = proxy.rewrite(arguments: ffmpegArguments, localBaseURL: localBaseURL)
                 sourceProxy = proxy
             } catch {
-                AppLogger.shared.warning("取源代理起不来，改为直连 NAS：job=\(jobID) 原因=\(error)")
+                AppLogger.shared.warning("取源代理起不来，改为直连 NAS：job=\(jobID) 原因=\(error)") // i18n-ignore
             }
         }
         jobs[jobID] = execution
@@ -717,10 +747,10 @@ actor WorkerClient {
             tracks.removeValue(forKey: jobID)
             return
         }
-        publish(.busy, message: "任务已接收")
+        publish(.busy, message: I18n.tr(.workerJobAccepted))
         AppLogger.shared.info(
-            "开始转码任务：job=\(jobID) 片名=\(jobNames[jobID] ?? "-") " +
-            "起点=\(Self.formatStart(message["start_ms"])) 分片=\(Self.segmentType(in: arguments))"
+            "开始转码任务：job=\(jobID) 片名=\(jobNames[jobID] ?? "-") " + // i18n-ignore
+            "起点=\(Self.formatStart(message["start_ms"])) 分片=\(Self.segmentType(in: arguments))" // i18n-ignore
         )
 
         let activeFFmpegArguments = ffmpegArguments
@@ -817,13 +847,13 @@ actor WorkerClient {
             guard let activity = sleepActivity else { return }
             ProcessInfo.processInfo.endActivity(activity)
             sleepActivity = nil
-            AppLogger.shared.info("转码任务已全部结束，恢复系统空闲睡眠")
+            AppLogger.shared.info("转码任务已全部结束，恢复系统空闲睡眠") // i18n-ignore
         } else if sleepActivity == nil {
             sleepActivity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiated],
-                reason: "MovieClaw 正在转码，播放器在等分片"
+                reason: I18n.tr(.workerSleepReason)
             )
-            AppLogger.shared.info("有转码任务在进行，已阻止系统空闲睡眠与 App Nap")
+            AppLogger.shared.info("有转码任务在进行，已阻止系统空闲睡眠与 App Nap") // i18n-ignore
         }
     }
 
@@ -838,7 +868,7 @@ actor WorkerClient {
         let shouldSend = progress.phase == "end"
             || now.timeIntervalSince(lastProgressSent[jobID] ?? .distantPast) >= 0.8
         guard shouldSend else {
-            publishCurrent(message: "任务转码中")
+            publishCurrent(message: I18n.tr(.workerJobTranscoding))
             return
         }
         lastProgressSent[jobID] = now
@@ -850,7 +880,7 @@ actor WorkerClient {
         if let speed = progress.speed { payload["speed"] = speed }
         if let phase = progress.phase { payload["phase"] = phase }
         try? await send(payload)
-        publishCurrent(message: "任务转码中")
+        publishCurrent(message: I18n.tr(.workerJobTranscoding))
     }
 
     private func finish(
@@ -866,7 +896,7 @@ actor WorkerClient {
         // 「NAS 要求停止」和 ffmpeg 的真实退出对上。
         guard jobs[jobID] === execution else {
             AppLogger.shared.info(
-                "任务已不在登记表中，忽略其退出结果：job=\(jobID) exit_code=\(result.exitCode)"
+                "任务已不在登记表中，忽略其退出结果：job=\(jobID) exit_code=\(result.exitCode)" // i18n-ignore
             )
             return
         }
@@ -876,7 +906,7 @@ actor WorkerClient {
         recordEnd(
             jobID: jobID,
             outcome: succeeded ? .finished : .failed,
-            error: succeeded ? nil : sanitized(failure ?? "ffmpeg 转码失败")
+            error: succeeded ? nil : sanitized(failure ?? I18n.tr(.workerFFmpegFailed))
         )
         let attemptID = jobAttempts[jobID] ?? jobID
         // 终态之前把还没发的分段计时补上：NAS 收到终态就释放任务，之后的计时不再认
@@ -903,13 +933,13 @@ actor WorkerClient {
             if !diagnostic.isEmpty {
                 let diagnosticTail = String(diagnostic.suffix(2_000))
                 AppLogger.shared.warning(
-                    "远程任务完成但 ffmpeg 输出了诊断信息：job=\(jobID) stderr=\(diagnosticTail)",
+                    "远程任务完成但 ffmpeg 输出了诊断信息：job=\(jobID) stderr=\(diagnosticTail)", // i18n-ignore
                     secret: configuration.workerToken
                 )
             }
-            AppLogger.shared.info("远程任务完成：job=\(jobID)")
+            AppLogger.shared.info("远程任务完成：job=\(jobID)") // i18n-ignore
         } else {
-            let error = sanitized(failure ?? "ffmpeg 转码失败")
+            let error = sanitized(failure ?? I18n.tr(.workerFFmpegFailed))
             try? await send([
                 "type": "job.failed",
                 "job_id": jobID,
@@ -925,15 +955,15 @@ actor WorkerClient {
                 .suffix(10)
                 .joined(separator: "\n")
             AppLogger.shared.warning(
-                "远程任务失败：job=\(jobID) error=\(error)\n" +
-                "ffmpeg 退出码：\(result.exitCode)\n" +
-                "ffmpeg stderr 末尾：\n\(stderrTail.isEmpty ? "（无输出）" : stderrTail)\n" +
-                "ffmpeg 参数：\(arguments.joined(separator: " "))",
+                "远程任务失败：job=\(jobID) error=\(error)\n" + // i18n-ignore
+                "ffmpeg 退出码：\(result.exitCode)\n" + // i18n-ignore
+                "ffmpeg stderr 末尾：\n\(stderrTail.isEmpty ? "（无输出）" : stderrTail)\n" + // i18n-ignore
+                "ffmpeg 参数：\(arguments.joined(separator: " "))", // i18n-ignore
                 secret: configuration.workerToken
             )
             lastError = error
         }
-        publishCurrent(message: succeeded ? "任务完成" : "任务失败")
+        publishCurrent(message: I18n.tr(succeeded ? .workerJobFinished : .workerJobFailed))
     }
 
     private func sendFailure(jobID: String, attemptID: String? = nil, error: String) async {
@@ -1007,7 +1037,7 @@ actor WorkerClient {
                       )
                 else { continue }
                 tracks[jobID]?.watchdogReason = reason
-                AppLogger.shared.warning("任务卡死，强制结束：job=\(jobID) \(reason)")
+                AppLogger.shared.warning("任务卡死，强制结束：job=\(jobID) \(reason)") // i18n-ignore
                 execution.stop(force: true)
             }
         }
@@ -1021,16 +1051,16 @@ actor WorkerClient {
         let until = Date().addingTimeInterval(FailureBreaker.cooldown)
         problem = .cooldown(until: until, failures: failures)
         await updateDrain(.cooldown, on: true)
-        let reason = lastFailure.map { "（最近一次：\($0)）" } ?? ""
-        AppLogger.shared.warning("连续 \(failures) 个任务刚开始就失败\(reason)，暂停接单并自检 ffmpeg")
-        publishCurrent(message: "连续 \(failures) 个任务刚开始就失败，暂停接单并自检")
+        let reason = lastFailure.map { "（最近一次：\($0)）" } ?? "" // i18n-ignore
+        AppLogger.shared.warning("连续 \(failures) 个任务刚开始就失败\(reason)，暂停接单并自检 ffmpeg") // i18n-ignore
+        publishCurrent(message: I18n.workerBreakerStatus(failures: failures))
 
         let path = configuration.ffmpegPath
         let healthy = await Task.detached(priority: .utility) {
             (try? CapabilityProbe.run(ffmpegPath: path)) != nil
         }.value
         guard healthy else {
-            let message = "自检发现 ffmpeg 不可用（\(path)），已停止接单。请在设置的「转码」页重新下载或换一个 ffmpeg。"
+            let message = I18n.workerBreakerFFmpegUnusable(path: path)
             AppLogger.shared.error(message)
             lastError = message
             problem = .ffmpegUnusable
@@ -1040,7 +1070,7 @@ actor WorkerClient {
             socket?.cancel(with: .goingAway, reason: nil)
             return
         }
-        AppLogger.shared.info("ffmpeg 自检通过，\(Int(FailureBreaker.cooldown / 60)) 分钟后恢复接单")
+        AppLogger.shared.info("ffmpeg 自检通过，\(Int(FailureBreaker.cooldown / 60)) 分钟后恢复接单") // i18n-ignore
         try? await Task.sleep(nanoseconds: UInt64(FailureBreaker.cooldown * 1_000_000_000))
         await endCooldown()
     }
@@ -1052,8 +1082,8 @@ actor WorkerClient {
             problem = nil
         }
         await updateDrain(.cooldown, on: false)
-        AppLogger.shared.info("熔断冷却结束，恢复接单")
-        publishCurrent(message: "恢复接单")
+        AppLogger.shared.info("熔断冷却结束，恢复接单") // i18n-ignore
+        publishCurrent(message: I18n.tr(.workerResumedJobs))
     }
 
     /// 这一轮从片子的哪个位置起转：第一个 `-i` 之前的 `-ss`（输入侧 seek，秒，可带小数）。
@@ -1128,7 +1158,7 @@ actor WorkerClient {
         do {
             try await send(["type": "worker.configure", "max_jobs": value])
         } catch {
-            publish(state, message: "并发设置未保存", error: sanitized(error.localizedDescription))
+            publish(state, message: I18n.tr(.workerConcurrencyNotSaved), error: sanitized(error.localizedDescription))
         }
     }
 
@@ -1140,11 +1170,11 @@ actor WorkerClient {
         guard let socket,
               JSONSerialization.isValidJSONObject(object)
         else {
-            throw ConfigurationError.message("WebSocket 尚未连接或消息格式无效")
+            throw ConfigurationError.message(I18n.tr(.workerSocketNotConnected))
         }
         let data = try JSONSerialization.data(withJSONObject: object)
         guard let text = String(data: data, encoding: .utf8) else {
-            throw ConfigurationError.message("无法编码控制消息")
+            throw ConfigurationError.message(I18n.tr(.workerCannotEncodeControl))
         }
         try await socket.send(.string(text))
     }

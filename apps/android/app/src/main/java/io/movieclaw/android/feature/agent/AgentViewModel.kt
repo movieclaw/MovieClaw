@@ -19,6 +19,7 @@ import io.movieclaw.android.core.network.EventStream
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -106,7 +107,7 @@ class AgentConversationViewModel @Inject constructor(
         val loading: Boolean = true,
         val error: String? = null,
         val notice: McNotice? = null,
-        val title: String = "AI 助手",
+        val title: String = MobileStrings.exploreAgentTitle(),
         val running: Boolean = false,
         val streamingInFlight: Boolean = false,
         val bubbles: List<Bubble> = emptyList(),
@@ -218,7 +219,7 @@ class AgentConversationViewModel @Inject constructor(
                             loading = false,
                             error = null,
                             origin = origin,
-                            title = transcript.session.title?.takeIf { it.isNotEmpty() } ?: "AI 助手",
+                            title = transcript.session.title?.takeIf { it.isNotEmpty() } ?: MobileStrings.exploreAgentTitle(),
                             running = transcript.session.running,
                             bubbles = transcript.entries.mapNotNull { it.toBubble() },
                             // 技能清单用于 chip 门禁；失败不影响对话（allow 为 null 时全部按 token 画）
@@ -328,7 +329,7 @@ class AgentConversationViewModel @Inject constructor(
                                 bubbles = s.bubbles + Bubble(
                                     id = "user-${System.currentTimeMillis()}",
                                     role = "user",
-                                    text = text.ifEmpty { "(图片)" },
+                                    text = text.ifEmpty { MobileStrings.exploreAgentImagePlaceholder() },
                                 ),
                             )
                         }
@@ -352,7 +353,7 @@ class AgentConversationViewModel @Inject constructor(
         viewModelScope.launch {
             val origin = sessionRepository.ui.value.origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).stopAgentSession(sessionId).dataOrThrow() }
-            _ui.update { it.copy(notice = McNotice("已请求停止", FeedbackTone.Success)) }
+            _ui.update { it.copy(notice = McNotice(MobileStrings.exploreAgentStopRequested(), FeedbackTone.Success)) }
         }
     }
 
@@ -369,7 +370,7 @@ class AgentConversationViewModel @Inject constructor(
         viewModelScope.launch {
             val origin = sessionRepository.ui.value.origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).compactAgentContext(sessionId) }
-            _ui.update { it.copy(notice = McNotice("已请求压缩上下文", FeedbackTone.Success)) }
+            _ui.update { it.copy(notice = McNotice(MobileStrings.exploreAgentCompactRequested(), FeedbackTone.Success)) }
         }
     }
 
@@ -403,7 +404,7 @@ class AgentConversationViewModel @Inject constructor(
                                     state.copy(
                                         bubbles = state.bubbles.toMutableList().also {
                                             it[index] = old.copy(
-                                                text = "调用工具:${name ?: old.toolName.orEmpty()}",
+                                                text = MobileStrings.exploreAgentCallingTool(name ?: old.toolName.orEmpty()),
                                                 toolName = name ?: old.toolName,
                                                 mediaCards = cards ?: old.mediaCards,
                                             )
@@ -414,7 +415,7 @@ class AgentConversationViewModel @Inject constructor(
                                         bubbles = state.bubbles + Bubble(
                                             id = bubbleId,
                                             role = "tool",
-                                            text = "调用工具:${name ?: ""}",
+                                            text = MobileStrings.exploreAgentCallingTool(name.orEmpty()),
                                             toolName = name,
                                             streaming = true,
                                             mediaCards = cards,
@@ -431,8 +432,13 @@ class AgentConversationViewModel @Inject constructor(
                             state.copy(
                                 bubbles = state.bubbles.map { bubble ->
                                     if (bubble.role == "tool" && bubble.streaming && (targetId == null || bubble.id == targetId)) {
+                                        val toolLabel = (result?.name ?: bubble.toolName).orEmpty()
                                         bubble.copy(
-                                            text = "工具 ${result?.name ?: bubble.toolName} ${if (result?.isError == true) "失败" else "完成"}",
+                                            text = if (result?.isError == true) {
+                                                MobileStrings.exploreAgentToolFailed(toolLabel)
+                                            } else {
+                                                MobileStrings.exploreAgentToolCompleted(toolLabel)
+                                            },
                                             toolOutput = result?.output?.take(2000),
                                             toolError = result?.isError == true,
                                             streaming = false,
@@ -449,7 +455,7 @@ class AgentConversationViewModel @Inject constructor(
                                 bubbles = state.bubbles + Bubble(
                                     id = "compact-${System.currentTimeMillis()}",
                                     role = "system",
-                                    text = "上下文已压缩(${compaction?.tokensBefore ?: 0} → ${compaction?.tokensAfter ?: 0} tokens)",
+                                    text = MobileStrings.exploreAgentContextCompacted(compaction?.tokensBefore ?: 0, compaction?.tokensAfter ?: 0),
                                 ),
                             )
                         }
@@ -525,7 +531,7 @@ class AgentConversationViewModel @Inject constructor(
                     it.copy(uploading = false, attachments = it.attachments + outcome.attachment)
                 }
                 UploadOutcome.Unreadable -> _ui.update {
-                    it.copy(uploading = false, notice = McNotice("无法读取所选图片", FeedbackTone.Error))
+                    it.copy(uploading = false, notice = McNotice(MobileStrings.exploreAgentUnreadableImage(), FeedbackTone.Error))
                 }
                 is UploadOutcome.Failed -> _ui.update {
                     it.copy(uploading = false, notice = McNotice(friendlyMessage(outcome.error), FeedbackTone.Error))
@@ -550,14 +556,14 @@ private fun TranscriptEntry.toBubble(): AgentConversationViewModel.Bubble? {
         return AgentConversationViewModel.Bubble(
             id = compactionId,
             role = "system",
-            text = "上下文已压缩(${tokensBefore ?: 0} → ${tokensAfter ?: 0} tokens)",
+            text = MobileStrings.exploreAgentContextCompacted(tokensBefore ?: 0, tokensAfter ?: 0),
         )
     }
     if (handoffId != null) {
         return AgentConversationViewModel.Bubble(
             id = handoffId,
             role = "system",
-            text = "承接自会话:${sourceTitle ?: ""}",
+            text = MobileStrings.exploreAgentHandoffFromSession(sourceTitle.orEmpty()),
         )
     }
     val msg = message ?: return null
@@ -576,7 +582,7 @@ private fun TranscriptEntry.toBubble(): AgentConversationViewModel.Bubble? {
         return AgentConversationViewModel.Bubble(
             id = messageId ?: System.currentTimeMillis().toString(),
             role = "tool",
-            text = "工具 ${msg.name ?: ""} 返回",
+            text = MobileStrings.exploreAgentToolReturned(msg.name.orEmpty()),
             toolOutput = text.take(2000),
         )
     }

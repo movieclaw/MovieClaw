@@ -1,5 +1,6 @@
 package io.movieclaw.core.network
 
+import io.movieclaw.core.i18n.CoreStrings
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -9,10 +10,11 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 /** 服务端明确拒绝了请求（非 2xx）。[code] 是信封里的业务码，如 `AUTHORIZATION_DENIED`。 */
-class ApiException(
+class ApiException @JvmOverloads constructor(
     val status: Int,
     val code: String?,
     message: String,
+    val messageKey: String? = null,
 ) : IOException(message) {
     val isUnauthorized: Boolean get() = status == 401
 }
@@ -29,19 +31,18 @@ class UnreachableException(val host: String?, cause: Throwable) : IOException(ne
         private fun Throwable.isConnectTimeout(): Boolean = message?.contains("connect", ignoreCase = true) == true
 
         fun networkMessage(host: String?, error: Throwable): String {
-            val who = host?.let { "「$it」" } ?: "服务器"
             return tlsErrorMessage(host, error) ?: when (error) {
-                is UnknownHostException -> "找不到$who：域名无法解析，请检查地址拼写；内网域名需要这台设备与服务器在同一网络"
-                is NoRouteToHostException -> "这台设备没有联网：请检查 Wi-Fi 或有线网络"
-                is ConnectException -> "${who}拒绝连接：端口不对或服务器没在运行。请确认地址与浏览器里打开 MovieClaw 时的完全一致（包括端口）"
+                is UnknownHostException -> if (host != null) CoreStrings.networkUnknownHostHost(host) else CoreStrings.networkUnknownHostServer()
+                is NoRouteToHostException -> CoreStrings.networkNoRoute()
+                is ConnectException -> if (host != null) CoreStrings.networkConnectRefusedHost(host) else CoreStrings.networkConnectRefusedServer()
                 // 连上了只是等响应超时（同 Apple 端 .timeout）：不是地址的问题，别叫人去查地址
                 is SocketTimeoutException, is InterruptedIOException -> if (error.isConnectTimeout()) {
-                    "连接${who}超时，服务器没有响应：请确认地址和端口正确、服务器在运行；局域网地址需要这台设备连着同一个网络"
+                    if (host != null) CoreStrings.networkConnectTimeoutHost(host) else CoreStrings.networkConnectTimeoutServer()
                 } else {
-                    "服务器响应太慢，请求已取消——请稍后重试"
+                    CoreStrings.networkReadTimeout()
                 }
-                is SocketException -> "与${who}的连接中途断开：请重试；反复出现时检查网络是否稳定"
-                else -> "网络请求失败：请检查网络连接和服务器地址后重试"
+                is SocketException -> if (host != null) CoreStrings.networkSocketResetHost(host) else CoreStrings.networkSocketResetServer()
+                else -> CoreStrings.networkRequestFailed()
             }
         }
     }

@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.movieclaw.android.core.playback.PlaybackSessionHolder
 import io.movieclaw.android.core.playback.PlayTarget
+import io.movieclaw.android.i18n.MobileStrings
 import io.movieclaw.android.feature.agent.AgentConversationScreen
 import io.movieclaw.android.feature.agent.AgentNewSessionScreen
 import io.movieclaw.android.feature.agent.AgentSessionsScreen
@@ -685,7 +686,7 @@ fun AppNav() {
                         )
                     }
                     runCatching {
-                        context.startActivity(android.content.Intent.createChooser(intent, "分享影片"))
+                        context.startActivity(android.content.Intent.createChooser(intent, MobileStrings.coreNavShareTitle()))
                     }
                 },
             )
@@ -846,10 +847,10 @@ fun AppNav() {
             // 右边渲染选中的那个。窄窗口仍是一页一个视图（推进式）。
             if (LocalCardMetrics.current.isWide) {
                 val views = listOf(
-                    "active" to "进行中",
-                    "history" to "已结束",
-                    "plays" to "最近播放",
-                    "stats" to "观看统计",
+                    "active" to MobileStrings.coreNavActivityActive(),
+                    "history" to MobileStrings.coreNavActivityHistory(),
+                    "plays" to MobileStrings.coreNavActivityPlays(),
+                    "stats" to MobileStrings.coreNavActivityStats(),
                 )
                 val picked = androidx.compose.runtime.saveable.rememberSaveable {
                     androidx.compose.runtime.mutableStateOf(initialView)

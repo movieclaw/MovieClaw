@@ -1,5 +1,6 @@
 package io.movieclaw.android.core.model
 
+import io.movieclaw.android.i18n.MobileStrings
 import kotlin.random.Random
 
 /**
@@ -54,68 +55,68 @@ object HomeRows {
 
     fun preset(sort: String): Preset = when (sort) {
         "release_date" -> Preset(
-            name = { l, r -> if (r) "最早上映的$l" else "最近上映的$l" },
-            short = { r -> if (r) "最早上映" else "最近上映" },
-            direction = Direction(naturalAsc = false, asc = "旧→新", desc = "新→旧"),
-            hint = "上映时间",
+            name = { l, r -> if (r) MobileStrings.coreHomeRowEarliestReleaseIn(l) else MobileStrings.coreHomeRowRecentReleaseIn(l) },
+            short = { r -> if (r) MobileStrings.coreHomeRowEarliestRelease() else MobileStrings.coreHomeRowRecentRelease() },
+            direction = Direction(naturalAsc = false, asc = MobileStrings.coreSortDirOldToNew(), desc = MobileStrings.coreSortDirNewToOld()),
+            hint = MobileStrings.coreHomeRowHintReleaseDate(),
         )
         "last_played" -> Preset(
             // 反转 = 上次播放离现在最远的在前：「很久没看的」比「最早观看的」更像人话
-            name = { l, r -> if (r) "很久没看的$l" else "最近观看的$l" },
-            short = { r -> if (r) "很久没看" else "最近观看" },
-            direction = Direction(naturalAsc = false, asc = "远→近", desc = "近→远"),
-            hint = "我播放过的，按上次播放时间",
+            name = { l, r -> if (r) MobileStrings.coreHomeRowLongUnwatchedIn(l) else MobileStrings.coreHomeRowRecentlyWatchedIn(l) },
+            short = { r -> if (r) MobileStrings.coreHomeRowLongUnwatched() else MobileStrings.coreHomeRowRecentlyWatched() },
+            direction = Direction(naturalAsc = false, asc = MobileStrings.coreSortDirFarToNear(), desc = MobileStrings.coreSortDirNearToFar()),
+            hint = MobileStrings.coreHomeRowHintLastPlayed(),
         )
         "rating" -> Preset(
-            name = { l, r -> if (r) "评分最低的$l" else "评分最高的$l" },
-            short = { r -> if (r) "评分最低" else "评分最高" },
-            direction = Direction(naturalAsc = false, asc = "低→高", desc = "高→低"),
-            hint = "评分",
+            name = { l, r -> if (r) MobileStrings.coreHomeRowLowestRatedIn(l) else MobileStrings.coreHomeRowHighestRatedIn(l) },
+            short = { r -> if (r) MobileStrings.coreHomeRowLowestRated() else MobileStrings.coreHomeRowHighestRated() },
+            direction = Direction(naturalAsc = false, asc = MobileStrings.coreSortDirLowToHigh(), desc = MobileStrings.coreSortDirHighToLow()),
+            hint = MobileStrings.coreHomeRowHintRating(),
         )
         "random" -> Preset(
-            name = { l, _ -> "随便看看 · $l" },
-            short = { _ -> "随便看看" },
+            name = { l, _ -> MobileStrings.coreHomeRowRandomIn(l) },
+            short = { _ -> MobileStrings.coreHomeRowRandom() },
             direction = null,
-            hint = "每天换一批",
+            hint = MobileStrings.coreHomeRowHintRandom(),
         )
         "title" -> Preset(
             name = { l, r -> if (r) "$l Z–A" else "$l A–Z" },
             short = { r -> if (r) "Z–A" else "A–Z" },
             direction = Direction(naturalAsc = true, asc = "A→Z", desc = "Z→A"),
-            hint = "片名",
+            hint = MobileStrings.coreHomeRowHintTitle(),
         )
         else -> Preset(   // added_at
-            name = { l, r -> if (r) "最早添加的$l" else "最近添加的$l" },
-            short = { r -> if (r) "最早添加" else "最近添加" },
-            direction = Direction(naturalAsc = false, asc = "旧→新", desc = "新→旧"),
-            hint = "入库时间",
+            name = { l, r -> if (r) MobileStrings.coreHomeRowFirstAddedIn(l) else MobileStrings.coreHomeRowRecentlyAddedIn(l) },
+            short = { r -> if (r) MobileStrings.coreHomeRowFirstAdded() else MobileStrings.coreHomeRowRecentlyAdded() },
+            direction = Direction(naturalAsc = false, asc = MobileStrings.coreSortDirOldToNew(), desc = MobileStrings.coreSortDirNewToOld()),
+            hint = MobileStrings.coreHomeRowHintAddedAt(),
         )
     }
 
     fun favoritesPreset(sort: String): Preset = when (sort) {
         "favorited_at" -> Preset(
-            name = { _, r -> if (r) "最早收藏" else "最近收藏" },
-            short = { r -> if (r) "最早收藏" else "最近收藏" },
-            direction = Direction(naturalAsc = false, asc = "旧→新", desc = "新→旧"),
-            hint = "收藏时间",
+            name = { _, r -> if (r) MobileStrings.coreHomeRowFirstFavorited() else MobileStrings.coreHomeRowRecentlyFavorited() },
+            short = { r -> if (r) MobileStrings.coreHomeRowFirstFavorited() else MobileStrings.coreHomeRowRecentlyFavorited() },
+            direction = Direction(naturalAsc = false, asc = MobileStrings.coreSortDirOldToNew(), desc = MobileStrings.coreSortDirNewToOld()),
+            hint = MobileStrings.coreHomeRowHintFavoritedAt(),
         )
         "rating" -> Preset(
-            name = { _, r -> if (r) "评分最低" else "评分最高" },
-            short = { r -> if (r) "评分最低" else "评分最高" },
-            direction = Direction(naturalAsc = false, asc = "低→高", desc = "高→低"),
-            hint = "评分",
+            name = { _, r -> if (r) MobileStrings.coreHomeRowLowestRated() else MobileStrings.coreHomeRowHighestRated() },
+            short = { r -> if (r) MobileStrings.coreHomeRowLowestRated() else MobileStrings.coreHomeRowHighestRated() },
+            direction = Direction(naturalAsc = false, asc = MobileStrings.coreSortDirLowToHigh(), desc = MobileStrings.coreSortDirHighToLow()),
+            hint = MobileStrings.coreHomeRowHintRating(),
         )
         "title" -> Preset(
-            name = { _, r -> if (r) "片名 Z–A" else "片名 A–Z" },
-            short = { r -> if (r) "片名 Z–A" else "片名 A–Z" },
+            name = { _, r -> if (r) MobileStrings.coreHomeRowTitleZA() else MobileStrings.coreHomeRowTitleAZ() },
+            short = { r -> if (r) MobileStrings.coreHomeRowTitleZA() else MobileStrings.coreHomeRowTitleAZ() },
             direction = Direction(naturalAsc = true, asc = "A→Z", desc = "Z→A"),
-            hint = "片名",
+            hint = MobileStrings.coreHomeRowHintTitle(),
         )
         else -> Preset(   // unwatched_first
-            name = { _, _ -> "未看优先" },
-            short = { _ -> "未看优先" },
+            name = { _, _ -> MobileStrings.coreHomeRowUnwatchedFirst() },
+            short = { _ -> MobileStrings.coreHomeRowUnwatchedFirst() },
             direction = null,
-            hint = "没看完的在前，再按收藏时间",
+            hint = MobileStrings.coreHomeRowHintUnwatchedFirst(),
         )
     }
 
@@ -172,10 +173,10 @@ object HomeRows {
         /** 这一行显示的名字：用户起的优先，空则跟随默认（库行按排序推荐，合集行用合集名） */
         val title: String
             get() = when (val k = kind) {
-                Kind.UpNext -> "接下来继续"
-                is Kind.Favorites -> "我的收藏"
-                Kind.Libraries -> "我的媒体库"
-                is Kind.Genres -> if (k.kind == "tv") "按类型找剧集" else "按类型找电影"
+                Kind.UpNext -> MobileStrings.coreHomeRowTitleUpNext()
+                is Kind.Favorites -> MobileStrings.coreHomeRowTitleFavorites()
+                Kind.Libraries -> MobileStrings.coreHomeRowTitleLibraries()
+                is Kind.Genres -> if (k.kind == "tv") MobileStrings.coreHomeRowTitleGenresTv() else MobileStrings.coreHomeRowTitleGenresMovie()
                 is Kind.Library -> if (k.name.isEmpty()) preset(k.sort).name(k.library.name, k.reversed) else k.name
                 is Kind.Collection -> if (k.name.isEmpty()) k.collection.name else k.name
             }
@@ -183,16 +184,16 @@ object HomeRows {
         /** 自定义页里每行的小字：来源 · 排序 · 只看没看过的 */
         val meta: String
             get() = when (val k = kind) {
-                Kind.UpNext -> "内置 · 我正在看的"
-                is Kind.Favorites -> "内置 · ${favoritesPreset(k.sort).name("", k.reversed)}"
-                Kind.Libraries -> "内置 · 管理页的库顺序"
-                is Kind.Genres -> "内置 · 每个类型一格（${k.libraries.size} 个库）"
+                Kind.UpNext -> MobileStrings.coreHomeRowMetaUpNext()
+                is Kind.Favorites -> MobileStrings.coreHomeRowMetaBuiltin(favoritesPreset(k.sort).name("", k.reversed))
+                Kind.Libraries -> MobileStrings.coreHomeRowMetaLibraries()
+                is Kind.Genres -> MobileStrings.coreHomeRowMetaGenres(k.libraries.size)
                 is Kind.Library -> listOfNotNull(
-                    "${k.library.name}库",
+                    MobileStrings.coreHomeRowMetaLibrarySource(k.library.name),
                     preset(k.sort).short(k.reversed),
-                    if (k.unfinished) "未看完" else if (k.unwatched) "只看没看过的" else null,
+                    if (k.unfinished) MobileStrings.coreHomeRowMetaUnfinished() else if (k.unwatched) MobileStrings.coreHomeRowMetaUnwatchedOnly() else null,
                 ).joinToString(" · ")
-                is Kind.Collection -> "合集 · ${preset(k.sort).short(k.reversed)}"
+                is Kind.Collection -> MobileStrings.coreHomeRowMetaCollection(preset(k.sort).short(k.reversed))
             }
 
         /** 库行 / 合集行的默认名（改名输入框的占位） */

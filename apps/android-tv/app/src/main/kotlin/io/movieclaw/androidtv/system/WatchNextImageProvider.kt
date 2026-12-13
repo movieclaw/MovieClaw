@@ -16,7 +16,7 @@ class WatchNextImageProvider : ContentProvider() {
     override fun onCreate() = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != "r") throw SecurityException("只读")
+        if (mode != "r") throw SecurityException("只读") // i18n-ignore
         val name = uri.lastPathSegment?.takeIf { it.matches(Regex("[0-9]+-[0-9]+-[0-9]+\\.jpg")) } ?: throw FileNotFoundException()
         val file = File(File(requireNotNull(context).cacheDir, DIR), name)
         if (!file.exists()) throw FileNotFoundException()

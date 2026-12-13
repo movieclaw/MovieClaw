@@ -89,24 +89,24 @@ final class FFmpegStatusView: NSView {
         case .idle, .cancelled:
             if let installedVersion {
                 titleLabel.stringValue = "Jellyfin-ffmpeg \(installedVersion)"
-                detail = state == .cancelled ? "更新已取消，仍在使用当前版本。" : "由本 App 下载和管理，校验过硬件编码能力。"
+                detail = state == .cancelled ? I18n.tr(.ffmpegUpdateCancelledDetail) : I18n.tr(.ffmpegManagedDetail)
                 symbol = "checkmark.seal.fill"
                 tint = .systemGreen
-                setButton("检查更新", .start)
+                setButton(I18n.tr(.ffmpegCheckUpdatesButton), .start)
             } else {
-                titleLabel.stringValue = state == .cancelled ? "下载已取消" : "还没有下载 Jellyfin-ffmpeg"
-                detail = "硬件转码需要带 VideoToolbox 的 Jellyfin-ffmpeg，从 Jellyfin 官方下载。"
+                titleLabel.stringValue = state == .cancelled ? I18n.tr(.ffmpegDownloadCancelledTitle) : I18n.tr(.ffmpegNotDownloadedTitle)
+                detail = I18n.tr(.ffmpegNotDownloadedDetail)
                 symbol = "arrow.down.circle"
                 tint = .controlAccentColor
-                setButton("下载", .start)
+                setButton(I18n.tr(.commonDownload), .start)
             }
         case .checking:
-            titleLabel.stringValue = "正在检查 Jellyfin 官方版本"
+            titleLabel.stringValue = I18n.tr(.ffmpegCheckingTitle)
             symbol = "magnifyingglass"
             fraction = .some(nil)
-            setButton("取消", .cancel)
+            setButton(I18n.tr(.commonCancel), .cancel)
         case let .downloading(version, received, total):
-            titleLabel.stringValue = "正在下载 Jellyfin-ffmpeg \(version)"
+            titleLabel.stringValue = I18n.ffmpegDownloadingTitle(version)
             symbol = "arrow.down.circle"
             tint = .controlAccentColor
             if let total, total > 0 {
@@ -116,43 +116,43 @@ final class FFmpegStatusView: NSView {
                 detail = Self.bytes(received)
                 fraction = .some(nil)
             }
-            setButton("取消", .cancel)
+            setButton(I18n.tr(.commonCancel), .cancel)
         case let .installing(version):
-            titleLabel.stringValue = "正在校验并安装 \(version)"
-            detail = "校验 SHA-256 与硬件编码能力，不会写入 NAS 媒体目录。"
+            titleLabel.stringValue = I18n.ffmpegInstallingTitle(version)
+            detail = I18n.tr(.ffmpegInstallingDetail)
             symbol = "checkmark.shield"
             tint = .controlAccentColor
             fraction = .some(nil)
             button.isHidden = true
         case let .ready(version):
-            titleLabel.stringValue = "Jellyfin-ffmpeg \(version) 已安装"
-            detail = "已完成 SHA-256 与硬件编码能力校验。"
+            titleLabel.stringValue = I18n.ffmpegReadyTitle(version)
+            detail = I18n.tr(.ffmpegReadyDetail)
             symbol = "checkmark.seal.fill"
             tint = .systemGreen
-            setButton("检查更新", .start)
+            setButton(I18n.tr(.ffmpegCheckUpdatesButton), .start)
         case let .latest(version):
-            titleLabel.stringValue = "Jellyfin-ffmpeg \(version) 已是最新版本"
-            detail = "由本 App 下载和管理，校验过硬件编码能力。"
+            titleLabel.stringValue = I18n.ffmpegLatestTitle(version)
+            detail = I18n.tr(.ffmpegManagedDetail)
             symbol = "checkmark.seal.fill"
             tint = .systemGreen
-            setButton("检查更新", .start)
+            setButton(I18n.tr(.ffmpegCheckUpdatesButton), .start)
         case let .failed(message):
-            titleLabel.stringValue = "Jellyfin-ffmpeg 处理失败"
+            titleLabel.stringValue = I18n.tr(.ffmpegFailedTitle)
             detail = message
             detailLabel.textColor = .systemRed
             detailLabel.toolTip = message
             symbol = "exclamationmark.triangle.fill"
             tint = .systemRed
-            setButton("重试", .start)
+            setButton(I18n.tr(.commonRetry), .start)
         }
 
         if waitingForJobs, !state.isProcessing {
-            titleLabel.stringValue = "等当前转码任务结束后开始更新"
-            detail = "已暂停接收新任务，手上的任务转完就开始。"
+            titleLabel.stringValue = I18n.tr(.ffmpegWaitingJobsTitle)
+            detail = I18n.tr(.ffmpegWaitingJobsDetail)
             symbol = "hourglass"
             tint = .secondaryLabelColor
             fraction = .some(nil)
-            setButton("取消", .cancel)
+            setButton(I18n.tr(.commonCancel), .cancel)
         }
 
         icon.image = Symbols.image(symbol, pointSize: 15, weight: .medium)

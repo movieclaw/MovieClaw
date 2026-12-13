@@ -4,6 +4,7 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
+import io.movieclaw.android.i18n.MobileStrings
 import io.movieclaw.core.model.McJson
 import io.movieclaw.core.model.generated.AudioPlanView
 import io.movieclaw.core.model.generated.AudioTrackView
@@ -66,7 +67,7 @@ class OfflineLocalSource @Inject constructor(
             subtitles = subtitles.map {
                 SubtitlePlanView(trackRef = it.ref, kind = it.kind, language = it.language, isDefault = it.isDefault, isAi = it.isAi, title = it.title, isForced = it.isForced)
             },
-            reason = "播放${OfflineFormat.deviceName(context)}上的副本",
+            reason = MobileStrings.coreOfflinePlayingLocalCopy(OfflineFormat.deviceName(context)),
         )
         val session = PlaybackSessionView(
             decision = decision,

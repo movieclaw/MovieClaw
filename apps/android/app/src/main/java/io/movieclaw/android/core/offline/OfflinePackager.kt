@@ -2,6 +2,7 @@ package io.movieclaw.android.core.offline
 
 import io.movieclaw.android.core.designsystem.resolveImageUrl
 import io.movieclaw.android.core.model.OfflineManifest
+import io.movieclaw.android.i18n.MobileStrings
 import java.io.File
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -136,7 +137,7 @@ class OfflinePackager(
         val request = Request.Builder().url(url).build()
         val slow = client.newBuilder().readTimeout(600, java.util.concurrent.TimeUnit.SECONDS).build()
         slow.newCall(request).execute().use { resp ->
-            if (resp.code !in 200..299) throw OfflineHttpException(resp.code, "附件下载失败（HTTP ${resp.code}）")
+            if (resp.code !in 200..299) throw OfflineHttpException(resp.code, MobileStrings.coreOfflineAttachmentFailedHttp(resp.code))
             return resp.body.bytes()
         }
     }

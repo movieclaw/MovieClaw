@@ -49,6 +49,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import io.movieclaw.android.core.designsystem.mcGridCells
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 组合筛选的结果网格（iOS `DiscoverFilteredGrid` / 网页 `filtered-discovery-view.tsx`）。
@@ -195,12 +196,12 @@ fun DiscoverFilteredGridBody(
                         letterSpacing = 2.sp,
                         color = io.movieclaw.android.core.designsystem.Accent,
                     )
-                    Text("筛选结果", style = McType.title3, color = TextPrimary, modifier = Modifier.padding(top = 4.dp))
+                    Text(MobileStrings.exploreDiscoverFilterResults(), style = McType.title3, color = TextPrimary, modifier = Modifier.padding(top = 4.dp))
                     Text(
                         if (state.filteredTotal > 0) {
-                            "找到 ${state.filteredTotal} 部，已加载 ${state.filtered.size} 部"
+                            MobileStrings.exploreDiscoverResultsFoundLoaded(state.filteredTotal, state.filtered.size)
                         } else {
-                            "已启用 ${state.filters.activeCount} 项筛选"
+                            MobileStrings.exploreDiscoverActiveFilterCount(state.filters.activeCount)
                         },
                         style = McType.sub,
                         color = TextMuted,
@@ -208,7 +209,7 @@ fun DiscoverFilteredGridBody(
                     )
                 }
                 Text(
-                    "清空条件",
+                    MobileStrings.exploreDiscoverClearFilters(),
                     style = McType.subSemibold,
                     color = TextPrimary,
                     modifier = Modifier
@@ -258,7 +259,7 @@ fun DiscoverFilteredGridBody(
         if (!state.filteredLoading && state.filteredError == null && state.filtered.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "没有符合条件的影片",
+                    MobileStrings.exploreDiscoverNoMatches(),
                     style = McType.body,
                     color = TextMuted,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 60.dp),
@@ -273,7 +274,7 @@ fun DiscoverFilteredGridBody(
                 ) {
                     Text(error, style = McType.body, color = TextMuted)
                     Box(Modifier.height(10.dp))
-                    TextButton(onClick = onRetry) { Text("重试", color = TextPrimary) }
+                    TextButton(onClick = onRetry) { Text(MobileStrings.exploreCommonRetry(), color = TextPrimary) }
                 }
             }
         }
@@ -287,7 +288,7 @@ fun DiscoverFilteredGridBody(
         if (state.filteredPage >= state.filteredTotalPages && state.filtered.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "已加载全部 ${state.filtered.size} 部影片",
+                    MobileStrings.exploreDiscoverAllLoaded(state.filtered.size),
                     style = McType.caption2,
                     color = TextFaint,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),

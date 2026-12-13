@@ -87,6 +87,7 @@ import io.movieclaw.android.core.push.PushStreamPrefs
 import io.movieclaw.android.core.push.PushStreamState
 import io.movieclaw.android.core.push.PushStreamStatus
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -206,14 +207,14 @@ class NotifySettingsViewModel @Inject constructor(
             val api = api()
             if (on) {
                 val failure = when {
-                    api == null -> "请先登录账号"
+                    api == null -> MobileStrings.setaNotifySignInFirst()
                     else -> runCatching {
                         val permission = if (NotificationManagerCompat.from(app).areNotificationsEnabled()) "authorized" else "denied"
                         api.pushRegister(PushRegistrationBody(permission = permission, stream = true)).dataOrThrow()
                     }.fold(
                         onSuccess = { view ->
                             if (view.channelName == PushStreamState.STREAM_CHANNEL) null
-                            else "服务器版本不支持实时通知，请先更新 MovieClaw 服务器"
+                            else MobileStrings.setaNotifyServerUnsupported()
                         },
                         onFailure = { serverMessage(it) },
                     )
@@ -242,11 +243,11 @@ class NotifySettingsViewModel @Inject constructor(
         _ui.value = _ui.value.copy(testing = true, streamMessage = null)
         viewModelScope.launch {
             val api = api()
-            val message = if (api == null) "请先登录账号" else runCatching { api.pushTest().dataOrThrow() }.fold(
+            val message = if (api == null) MobileStrings.setaNotifySignInFirst() else runCatching { api.pushTest().dataOrThrow() }.fold(
                 onSuccess = { view ->
-                    if (view.results.isEmpty()) "这个账号还没有能收通知的设备"
+                    if (view.results.isEmpty()) MobileStrings.setaNotifyNoDevices()
                     else view.results.joinToString("\n") { r ->
-                        "${r.deviceName}：${r.message.ifBlank { r.result }}"
+                        MobileStrings.setaNotifyTestDeviceLine(r.deviceName, r.message.ifBlank { r.result })
                     }
                 },
                 onFailure = { serverMessage(it) },
@@ -274,7 +275,7 @@ class NotifySettingsViewModel @Inject constructor(
             val body = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
             val message = body?.let { Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
             if (!message.isNullOrBlank()) return message
-            if (e.code() == 404) return "服务器版本不支持实时通知，请先更新 MovieClaw 服务器"
+            if (e.code() == 404) return MobileStrings.setaNotifyServerUnsupported()
         }
         return friendlyMessage(e)
     }
@@ -318,7 +319,7 @@ fun NotifySettingsScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        SettingsTopBar(title = "通知", onBack = onBack) { }
+        SettingsTopBar(title = MobileStrings.setaNotifyTitle(), onBack = onBack) { }
         Column(
             Modifier
                 .fillMaxSize()
@@ -327,9 +328,9 @@ fun NotifySettingsScreen(
         ) {
             Spacer(Modifier.height(6.dp))
             NotifyRow(
-                title = "开启通知",
-                subtitle = if (state.stream) "实时连接断开较久时，在本机定时检查兜底提醒"
-                else "在本机检查下载、入库与今日更新，有变化时提醒",
+                title = MobileStrings.setaNotifyAllowTitle(),
+                subtitle = if (state.stream) MobileStrings.setaNotifyAllowSubtitleFallback()
+                else MobileStrings.setaNotifyAllowSubtitleLocal(),
                 checked = state.enabled,
                 onChange = { on ->
                     if (on && Build.VERSION.SDK_INT >= 33 &&
@@ -344,26 +345,26 @@ fun NotifySettingsScreen(
             // 开着实时通知时推什么由服务器偏好决定（见下方「推送哪些事」），本机分类开关只在兜底时用，收起免得混淆
             if (state.enabled && !state.stream) {
                 NotifyRow(
-                    title = "下载",
-                    subtitle = "下载完成或失败时",
+                    title = MobileStrings.setaNotifyChannelDownloads(),
+                    subtitle = MobileStrings.setaNotifyChannelDownloadsSub(),
                     checked = state.download,
                     onChange = { vm.setChannels(it, state.arrival, state.subscription, state.task) },
                 )
                 NotifyRow(
-                    title = "入库",
-                    subtitle = "整理完成、新内容进库时",
+                    title = MobileStrings.setaNotifyChannelArrival(),
+                    subtitle = MobileStrings.setaNotifyChannelArrivalSub(),
                     checked = state.arrival,
                     onChange = { vm.setChannels(state.download, it, state.subscription, state.task) },
                 )
                 NotifyRow(
-                    title = "订阅更新",
-                    subtitle = "订阅的作品今天有可看的时",
+                    title = MobileStrings.setaNotifyChannelSubscription(),
+                    subtitle = MobileStrings.setaNotifyChannelSubscriptionSub(),
                     checked = state.subscription,
                     onChange = { vm.setChannels(state.download, state.arrival, it, state.task) },
                 )
                 NotifyRow(
-                    title = "系统与任务",
-                    subtitle = "下载失败等需要处理的提醒",
+                    title = MobileStrings.setaNotifyChannelTask(),
+                    subtitle = MobileStrings.setaNotifyChannelTaskSub(),
                     checked = state.task,
                     onChange = { vm.setChannels(state.download, state.arrival, state.subscription, it) },
                 )
@@ -396,18 +397,17 @@ private fun StreamSection(
 ) {
     val status by vm.streamStatus.collectAsState()
     NotifyRow(
-        title = "实时通知（保持连接）",
-        subtitle = "直连你的 MovieClaw 服务器，入库、下载等通知即时送达，不经过谷歌或厂商推送。" +
-            "会常驻一条静音通知；断网重连后补发错过的通知。",
+        title = MobileStrings.setaNotifyStreamTitle(),
+        subtitle = MobileStrings.setaNotifyStreamSubtitle(),
         checked = state.stream,
         onChange = { if (!state.streamBusy) onEnable(it) },
     )
     if (state.stream) {
         val (dot, text) = when (val s = status) {
-            is PushStreamStatus.Connected -> Ok to "已连接"
-            PushStreamStatus.Connecting -> Warn to "正在连接…"
-            is PushStreamStatus.Retrying -> Warn to "未连接：${s.reason}，会自动重试"
-            PushStreamStatus.Off -> Danger to "未运行，可能被系统清理了，请检查后台运行设置"
+            is PushStreamStatus.Connected -> Ok to MobileStrings.setaCommonConnected()
+            PushStreamStatus.Connecting -> Warn to MobileStrings.setaNotifyStreamConnecting()
+            is PushStreamStatus.Retrying -> Warn to MobileStrings.setaNotifyStreamRetrying(s.reason)
+            PushStreamStatus.Off -> Danger to MobileStrings.setaNotifyStreamOff()
         }
         Column(
             Modifier
@@ -429,8 +429,8 @@ private fun StreamSection(
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton(if (state.testing) "发送中…" else "发送测试通知", enabled = !state.testing, onClick = vm::sendTest)
-                PillButton("后台运行设置", onClick = vm::openGuide)
+                PillButton(if (state.testing) MobileStrings.setaNotifySendingTest() else MobileStrings.setaNotifySendTest(), enabled = !state.testing, onClick = vm::sendTest)
+                PillButton(MobileStrings.setaNotifyBackgroundSettings(), onClick = vm::openGuide)
             }
         }
         val snapshot by PushStreamState.snapshot.collectAsState()
@@ -481,7 +481,7 @@ internal fun OngoingSection(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("常驻通知显示", style = McType.subheadlineSemibold, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+        Text(MobileStrings.setaNotifyOngoingTitle(), style = McType.subheadlineSemibold, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
         OngoingMode.entries.forEach { option ->
             OngoingOption(option, selected = option == mode, onClick = { onMode(option) }) {
                 if (option != OngoingMode.CUSTOM) return@OngoingOption
@@ -530,7 +530,7 @@ internal fun OngoingSection(
         }
     }
     Text(
-        "效果预览",
+        MobileStrings.setaNotifyOngoingPreview(),
         style = McType.caption,
         color = TextFaint,
         modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 6.dp),
@@ -571,7 +571,7 @@ private fun OngoingOption(
                 if (mode == OngoingMode.SMART) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "推荐",
+                        MobileStrings.setaNotifyRecommended(),
                         style = McType.captionSemibold,
                         color = AccentStrong,
                         modifier = Modifier
@@ -616,7 +616,7 @@ private fun OngoingPreview(view: OngoingView) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.Top) {
                 Text(view.title, style = McType.bodySemibold, color = TextPrimary, modifier = Modifier.weight(1f))
-                Text("现在", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setaNotifyNow(), style = McType.caption, color = TextFaint)
             }
             if (view.lines.isEmpty()) {
                 Text(view.text, style = McType.caption, color = TextMuted)
@@ -639,7 +639,7 @@ private fun OngoingPreview(view: OngoingView) {
             if (view.openDownloads) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "打开下载",
+                    MobileStrings.setaNotifyOpenDownloads(),
                     style = McType.captionSemibold,
                     color = TextPrimary,
                     modifier = Modifier
@@ -657,9 +657,9 @@ private fun OngoingPreview(view: OngoingView) {
 private fun EventPrefsSection(state: NotifySettingsState, onToggle: (String, Boolean) -> Unit) {
     val events = state.events
     Spacer(Modifier.height(18.dp))
-    Text("推送哪些事", style = McType.subheadlineSemibold, modifier = Modifier.padding(horizontal = 6.dp))
+    Text(MobileStrings.setaNotifyEventPrefsTitle(), style = McType.subheadlineSemibold, modifier = Modifier.padding(horizontal = 6.dp))
     Text(
-        "按账号保存，与 iOS、网页共用同一份设置",
+        MobileStrings.setaNotifyEventPrefsSubtitle(),
         style = McType.caption,
         color = TextMuted,
         modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 6.dp),
@@ -669,7 +669,7 @@ private fun EventPrefsSection(state: NotifySettingsState, onToggle: (String, Boo
     }
     if (events == null) {
         if (state.eventsError == null) {
-            Text("正在读取…", style = McType.caption, color = TextFaint, modifier = Modifier.padding(horizontal = 6.dp))
+            Text(MobileStrings.setaNotifyEventsLoading(), style = McType.caption, color = TextFaint, modifier = Modifier.padding(horizontal = 6.dp))
         }
         return
     }
@@ -730,10 +730,10 @@ private fun BackgroundGuideSheet(onDismiss: () -> Unit) {
                 .formSheetScroll().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
         ) {
-            Text("保持通知在线", style = McType.title3)
+            Text(MobileStrings.setaNotifyGuideTitle(), style = McType.title3)
             Spacer(Modifier.height(6.dp))
             Text(
-                (if (BackgroundGuide.isVivo()) "vivo / iQOO" else "很多手机") + "会清理后台应用。放行下面几项，熄屏后也能及时收到通知。",
+                if (BackgroundGuide.isVivo()) MobileStrings.setaNotifyGuideHintVivo() else MobileStrings.setaNotifyGuideHintGeneric(),
                 style = McType.caption,
                 color = TextMuted,
             )
@@ -765,7 +765,7 @@ private fun BackgroundGuideSheet(onDismiss: () -> Unit) {
                     .background(AccentStrong)
                     .clickable(onClick = onDismiss),
             ) {
-                Text("好了", style = McType.bodySemibold, color = Color.Black)
+                Text(MobileStrings.setaNotifyGuideDone(), style = McType.bodySemibold, color = Color.Black)
             }
         }
     }
@@ -797,7 +797,7 @@ private fun GuideStepCard(
                 .background(if (done) Ok.copy(alpha = 0.18f) else AccentSoft, CircleShape),
         ) {
             if (done) {
-                Icon(Icons.Rounded.Check, contentDescription = "已完成", tint = Ok, modifier = Modifier.size(15.dp))
+                Icon(Icons.Rounded.Check, contentDescription = MobileStrings.setaNotifyGuideStepCompleted(), tint = Ok, modifier = Modifier.size(15.dp))
             } else {
                 Text("$number", style = McType.captionSemibold, color = AccentStrong)
             }
@@ -807,7 +807,7 @@ private fun GuideStepCard(
             Text(step.title, style = McType.bodySemibold, color = if (done) TextMuted else TextPrimary)
             Spacer(Modifier.height(3.dp))
             Text(
-                if (done) "已允许" else step.detail,
+                if (done) MobileStrings.setaNotifyGuideAllowed() else step.detail,
                 style = McType.caption,
                 color = if (done) Ok else TextMuted,
             )
@@ -823,7 +823,7 @@ private fun GuideStepCard(
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
                 Text(
-                    if (step.action == BackgroundGuide.Action.BATTERY_OPTIMIZATION) "允许" else "去设置",
+                    if (step.action == BackgroundGuide.Action.BATTERY_OPTIMIZATION) MobileStrings.setaNotifyGuideAllow() else MobileStrings.setaNotifyGuideOpenSettings(),
                     style = McType.captionSemibold,
                     color = AccentStrong,
                 )

@@ -60,7 +60,7 @@ class SubscriptionIndex @Inject constructor(
 
     /**
      * 代次：`invalidate()` 会自增。**拉取结果只在代次未变时写回**——
-     * 否则"取消订阅前就发出的那次拉取"会把旧清单又写回去，卡片恢复成「已订阅」
+     * 否则「取消订阅前就发出的那次拉取」会把旧清单又写回去，卡片恢复成「已订阅」
      * （实机反馈：取消后清空了一瞬间又被顶回来）。
      */
     private var generation = 0
@@ -95,7 +95,7 @@ class SubscriptionIndex @Inject constructor(
      * 订阅数据在别处被改动（新建 / 取消）后调用。
      *
      * **同时清空查表**：卡片上的「已订阅」立刻消失，随后重拉的数据把它校回真相。
-     * 只把时间戳清零的话，重拉回来之前卡片会一直挂着旧状态（用户报"取消后不刷新"）。
+     * 只把时间戳清零的话，重拉回来之前卡片会一直挂着旧状态（用户报「取消后不刷新」）。
      */
     fun invalidate() {
         loadedAtMs = 0L
@@ -128,7 +128,7 @@ class SubscriptionIndex @Inject constructor(
      *
      * 组合里必须用这个版本：`byKey.value` 读的是 StateFlow 的当前值，**不是 Compose 的
      * 快照读取**，所以卡片用它查表时不会订阅状态 —— 索引更新了卡片也不会重组
-     * （用户报的"订阅后不立马显示、取消后不立马消失"，切界面才变）。调用方把
+     * （用户报的「订阅后不立马显示、取消后不立马消失」，切界面才变）。调用方把
      * `collectAsStateWithLifecycle()` 收下来的 map 传进来，读取就发生在组合里。
      */
     fun findIn(map: Map<String, SubscriptionView>, source: String?, externalId: String?, kind: String?): SubscriptionView? {

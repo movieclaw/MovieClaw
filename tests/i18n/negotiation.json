@@ -106,5 +106,29 @@
   {
     "header": "zh;q=1.000",
     "locale": "zh-Hans"
+  },
+  {
+    "header": "de",
+    "locale": "de"
+  },
+  {
+    "header": "de-AT,en;q=0.8",
+    "locale": "de"
+  },
+  {
+    "header": "fr,de-CH;q=0.5",
+    "locale": "de"
+  },
+  {
+    "header": "es",
+    "locale": "es"
+  },
+  {
+    "header": "es-419,en;q=0.8",
+    "locale": "es"
+  },
+  {
+    "header": "pt-BR,es-MX;q=0.7,en;q=0.5",
+    "locale": "es"
   }
 ]

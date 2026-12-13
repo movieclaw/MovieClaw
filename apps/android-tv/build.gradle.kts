@@ -5,3 +5,10 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
 }
+
+subprojects {
+    tasks.withType<Test>().configureEach {
+        systemProperty("user.language", "zh")
+        systemProperty("user.country", "CN")
+    }
+}

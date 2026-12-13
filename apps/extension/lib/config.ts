@@ -1,8 +1,9 @@
 /**
- * 扩展本地配置（chrome.storage.local）：后端连接、全局自动同步开关、已同步站点、同步结果。
+ * 扩展本地配置（chrome.storage.local）：后端连接、全局自动同步开关、界面语言偏好、已同步站点、同步结果。
  */
 
-import { type PendingGrant, type SyncState, mergeSyncState } from './sync-logic';
+import { type LanguagePreference, normalizeLanguagePreference } from './i18n.ts';
+import { type PendingGrant, type SyncState, mergeSyncState } from './sync-logic.ts';
 
 export interface BackendConfig {
   /** MovieClaw 后端地址，如 http://localhost:8000 */
@@ -11,11 +12,13 @@ export interface BackendConfig {
   syncToken: string;
   /** 全局开关：已同步过的站点，是否在后台随 Cookie 变化自动保持最新 */
   autoSyncEnabled: boolean;
+  /** 界面语言偏好：默认 'auto'（跟随浏览器） */
+  language?: LanguagePreference;
 }
 
 const CONFIG_KEY = 'backendConfig';
 
-/** 读取后端配置；缺省时 autoSyncEnabled 默认开启。 */
+/** 读取后端配置；缺省时 autoSyncEnabled 默认开启、language 默认跟随浏览器。 */
 export async function loadConfig(): Promise<BackendConfig> {
   const result = await chrome.storage.local.get(CONFIG_KEY);
   const stored = result[CONFIG_KEY] as Partial<BackendConfig> | undefined;
@@ -23,12 +26,29 @@ export async function loadConfig(): Promise<BackendConfig> {
     backendUrl: stored?.backendUrl ?? '',
     syncToken: stored?.syncToken ?? '',
     autoSyncEnabled: stored?.autoSyncEnabled ?? true,
+    language: normalizeLanguagePreference(stored?.language),
   };
 }
 
 /** 保存后端配置。 */
 export async function saveConfig(config: BackendConfig): Promise<void> {
-  await chrome.storage.local.set({ [CONFIG_KEY]: config });
+  await chrome.storage.local.set({
+    [CONFIG_KEY]: {
+      ...config,
+      language: normalizeLanguagePreference(config.language),
+    },
+  });
+}
+
+/** 单独持久化语言偏好（即时生效，不覆盖尚未保存校验的后端地址/令牌草稿）。 */
+export async function saveLanguagePreference(language: LanguagePreference): Promise<BackendConfig> {
+  const current = await loadConfig();
+  const next: BackendConfig = {
+    ...current,
+    language: normalizeLanguagePreference(language),
+  };
+  await saveConfig(next);
+  return next;
 }
 
 /** 是否已完成后端配置（地址与令牌都填了）。 */
@@ -75,7 +95,7 @@ export async function setManagedSite(domain: string, entry: ManagedSite | null):
 // 最近一次同步结果（供弹窗展示"上次同步于何时/是否成功"）
 // ---------------------------------------------------------------------------
 
-export type { SyncState } from './sync-logic';
+export type { SyncState } from './sync-logic.ts';
 
 const SYNCSTATE_KEY = 'syncState';
 

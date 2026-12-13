@@ -35,6 +35,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.movieclaw.android.i18n.MobileStrings
 import io.movieclaw.core.playback.DiagLine
 import io.movieclaw.core.playback.DiagSection
 
@@ -58,11 +59,15 @@ fun PlayerDiagnosticsPanel(
             .background(Color.Black.copy(alpha = 0.72f))
             .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
             .padding(14.dp)
-            .semantics { contentDescription = "播放诊断" },
+            .semantics {
+                val diagTitle = MobileStrings.libPlayerDiagnosticsTitle()
+                contentDescription = diagTitle
+            },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("播放诊断", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.9f))
+            Text(MobileStrings.libPlayerDiagnosticsTitle(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.9f))
             Spacer(Modifier.weight(1f))
+            val closeDiagDesc = MobileStrings.libPlayerCloseDiagnostics()
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -70,7 +75,7 @@ fun PlayerDiagnosticsPanel(
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.14f))
                     .clickable(onClick = onClose)
-                    .semantics { contentDescription = "关闭播放诊断" },
+                    .semantics { contentDescription = closeDiagDesc },
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(14.dp))
             }

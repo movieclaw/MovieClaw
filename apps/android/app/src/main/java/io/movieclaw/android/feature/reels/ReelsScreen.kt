@@ -95,6 +95,7 @@ import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.playback.QualityMemory
 import io.movieclaw.android.core.playback.ReelsQuality
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -224,7 +225,7 @@ class ReelsViewModel @Inject constructor(
         loadingMore = false
         feedJob = viewModelScope.launch {
             val origin = origin ?: run {
-                _ui.update { it.copy(loading = false, error = "尚未连接服务器") }
+                _ui.update { it.copy(loading = false, error = MobileStrings.libCommonServerNotConnected()) }
                 return@launch
             }
             _ui.update { it.copy(loading = true, error = null, serverOutdated = false) }
@@ -248,8 +249,10 @@ class ReelsViewModel @Inject constructor(
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (generation != feedGeneration) return@launch
                 val message = friendlyMessage(e)
-                val outdated = message.contains("404") || message.contains("Not Found", true) ||
-                    message.contains("找不到", false)
+                val outdated = (e as? retrofit2.HttpException)?.code() == 404 ||
+                    (e as? io.movieclaw.android.core.network.ApiException)?.httpCode == 404 ||
+                    message.contains("404") || message.contains("Not Found", true) ||
+                    message.contains("找不到", false) // i18n-ignore: legacy 404 message fallback
                 _ui.update {
                     it.copy(loading = false, serverOutdated = outdated, error = if (outdated) null else message)
                 }
@@ -502,27 +505,27 @@ fun ReelsScreen(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
             state.serverOutdated -> CenterNote(
-                title = "服务器还不支持刷片",
-                message = "「片段」需要 MovieClaw v0.30.0 及以上；升级服务器后再进来。",
+                title = MobileStrings.libReelsServerOutdatedTitle(),
+                message = MobileStrings.libReelsServerOutdatedBody(),
             )
             state.loading && state.items.isEmpty() -> CenterNote(
-                title = "正在挑片段…", message = null, spinner = true,
+                title = MobileStrings.libReelsPicking(), message = null, spinner = true,
             )
             state.error != null && state.items.isEmpty() -> CenterNote(
-                title = state.error ?: "片段加载失败",
+                title = state.error ?: MobileStrings.libReelsLoadFailed(),
                 message = null,
-                actionText = "重试",
+                actionText = MobileStrings.libCommonRetry(),
                 onAction = { vm.loadFirstPage() },
             )
             state.items.isEmpty() && state.filter.activeCount > 0 -> CenterNote(
-                title = "「${filterLabel(state.filter, state.facets)}」里还没有能刷的片子",
+                title = MobileStrings.libReelsNoneInFilter(filterLabel(state.filter, state.facets)),
                 message = null,
-                actionText = "看全部",
+                actionText = MobileStrings.libReelsViewAll(),
                 onAction = { vm.clearFilter() },
             )
             state.items.isEmpty() -> CenterNote(
-                title = "片库里还没有能刷的片子",
-                message = "目前支持 MKV / MP4 的电影与剧集",
+                title = MobileStrings.libReelsNoneInLibrary(),
+                message = MobileStrings.libReelsSupportedFormats(),
             )
             else -> VerticalPager(
                 state = pagerState,
@@ -578,7 +581,7 @@ fun ReelsScreen(
             ) {
                 McNavButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = MobileStrings.libCommonBack(),
                     onClick = { vm.flushEvents(); onBack() },
                 )
                 Spacer(Modifier.width(8.dp))
@@ -600,7 +603,7 @@ fun ReelsScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                current?.title?.name ?: "片段",
+                                current?.title?.name ?: MobileStrings.libHomeClips(),
                                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
@@ -626,7 +629,7 @@ fun ReelsScreen(
                     Spacer(Modifier.width(5.dp))
                     Icon(
                         Icons.Rounded.UnfoldMore,
-                        contentDescription = "筛选",
+                        contentDescription = MobileStrings.libCommonFilter(),
                         tint = Color.White.copy(alpha = 0.85f),
                         modifier = Modifier.size(16.dp),
                     )
@@ -647,14 +650,14 @@ fun ReelsScreen(
 
 /** 顶栏筛选键的文字：没条件「全部」、一个条件写它的值、多个写「已筛选 N 项」（同 iOS） */
 private fun filterLabel(filter: ReelFilter, facets: ReelFacetsView?): String {
-    if (filter.activeCount == 0) return "全部"
+    if (filter.activeCount == 0) return MobileStrings.libCommonAll()
     val labels = buildList {
         filter.kind?.let { k -> add(facets?.kinds?.firstOrNull { it.value == k }?.label ?: k) }
-        filter.watch?.let { add("没看过") }
+        filter.watch?.let { add(MobileStrings.libReelsNotWatched()) }
         filter.genres?.let { g -> add(facets?.genres?.firstOrNull { it.value == g }?.label ?: g) }
         filter.countries?.let { c -> add(facets?.countries?.firstOrNull { it.value == c }?.label ?: c) }
         filter.decades?.let { add(it) }
-        filter.ratingGte?.let { add("$it 分以上") }
+        filter.ratingGte?.let { add(MobileStrings.libReelsRatingAtLeast(it.toString())) }
         filter.runtimes?.let { r -> add(facets?.runtimes?.firstOrNull { it.value == r }?.label ?: r) }
     }
     return filter.summary(labels)
@@ -878,7 +881,7 @@ private fun ReelPage(
                 if (isCurrent && ended) {
                     CenterGlyph(
                         icon = Icons.Rounded.Replay,
-                        label = "重播",
+                        label = MobileStrings.libReelsReplay(),
                         size = 56.dp,
                         iconSize = 26.dp,
                         onClick = { players.replay() },
@@ -889,7 +892,7 @@ private fun ReelPage(
                 ) {
                     CenterGlyph(
                         icon = Icons.Rounded.PlayArrow,
-                        label = "继续",
+                        label = MobileStrings.libReelsResume(),
                         size = if (fullscreen) 64.dp else 56.dp,
                         iconSize = if (fullscreen) 30.dp else 26.dp,
                         onClick = { players.togglePause() },
@@ -900,7 +903,7 @@ private fun ReelPage(
                         Modifier.padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("这一段放不出来，往下滑换一条", fontSize = 13.sp, color = Color.White.copy(alpha = 0.62f))
+                        Text(MobileStrings.libReelsClipFailed(), fontSize = 13.sp, color = Color.White.copy(alpha = 0.62f))
                         Text(
                             failMessage, fontSize = 11.sp, color = Color.White.copy(alpha = 0.36f),
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -916,7 +919,7 @@ private fun ReelPage(
                             .clickable { players.togglePause() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "继续", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = MobileStrings.libReelsResume(), tint = Color.White, modifier = Modifier.size(30.dp))
                     }
                 }
             }
@@ -953,7 +956,7 @@ private fun ReelPage(
                             )
                             Spacer(Modifier.width(4.dp))
                             Icon(
-                                Icons.Rounded.UnfoldMore, contentDescription = "画质",
+                                Icons.Rounded.UnfoldMore, contentDescription = MobileStrings.libPlayerQuality(),
                                 tint = Color.White.copy(alpha = 0.85f * rowAlpha),
                                 modifier = Modifier.size(13.dp),
                             )
@@ -986,7 +989,7 @@ private fun ReelPage(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "全屏观看", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            MobileStrings.libReelsWatchFullscreen(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                             color = Color.White.copy(alpha = 0.92f * rowAlpha),
                         )
                     }
@@ -1065,7 +1068,7 @@ private fun ReelPage(
                                 ) {
                                     Icon(
                                         Icons.Rounded.FullscreenExit,
-                                        contentDescription = "退出全屏",
+                                        contentDescription = MobileStrings.libReelsExitFullscreen(),
                                         tint = Color.White,
                                         modifier = Modifier.size(24.dp),
                                     )
@@ -1109,7 +1112,7 @@ private fun ReelPage(
                                 ) {
                                     Icon(
                                         if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (playing) "暂停" else "播放",
+                                        contentDescription = if (playing) MobileStrings.libCommonPause() else MobileStrings.libCommonPlay(),
                                         tint = Color.White,
                                         modifier = Modifier.size(22.dp),
                                     )
@@ -1135,7 +1138,7 @@ private fun ReelPage(
                                         tint = Color.White, modifier = Modifier.size(14.dp),
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text("看全片", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Text(MobileStrings.libReelsWatchFull(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                                 }
                             }
                         }
@@ -1157,7 +1160,7 @@ private fun fullscreenSubtitle(item: ReelItemView): String? {
     val parts = buildList {
         item.title.year?.let { add("$it") }
         item.title.episode?.let { ep ->
-            var code = "第 ${ep.season} 季第 ${ep.episode} 集"
+            var code = MobileStrings.libReelsSeasonEpisode(ep.season, ep.episode)
             ep.name?.takeIf { it.isNotBlank() }?.let { code += " · $it" }
             add(code)
         }
@@ -1236,7 +1239,7 @@ private fun ReelInfo(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (title.kind == "tv") "主创" else "导演",
+                    if (title.kind == "tv") MobileStrings.libReelsCreator() else MobileStrings.libReelsDirector(),
                     fontSize = 15.sp, color = Color.White.copy(alpha = 0.65f),
                     style = TextStyle(shadow = shadow),
                 )
@@ -1247,19 +1250,26 @@ private fun ReelInfo(
         val body = (title.episode?.overview ?: title.overview)?.takeIf { it.isNotBlank() }
         val episode = title.episode
         val head = episode?.let { ep ->
-            "第 ${ep.season} 季第 ${ep.episode} 集" +
-                (ep.name?.takeIf { it.isNotBlank() }?.let { "「$it」" } ?: "")
+            val epName = ep.name?.takeIf { it.isNotBlank() }
+            if (body != null) {
+                if (epName != null) MobileStrings.libReelsEpisodeLeadNamed(ep.season, ep.episode, epName)
+                else MobileStrings.libReelsEpisodeLead(ep.season, ep.episode)
+            } else {
+                if (epName != null) MobileStrings.libReelsEpisodeHeadNamed(ep.season, ep.episode, epName)
+                else MobileStrings.libReelsSeasonEpisode(ep.season, ep.episode)
+            }
         }
         if (head != null || body != null) {
             var overflowed by remember(item.id) { mutableStateOf(false) }
-            val caption = remember(item.id, head, body, expanded) {
+            val collapseLabel = MobileStrings.libCommonCollapse()
+            val caption = remember(item.id, head, body, expanded, collapseLabel) {
                 buildAnnotatedString {
                     if (head != null) {
                         withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(head) }
                     }
                     body?.let { append(it) }
                     if (expanded) {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("  收起") }
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("  $collapseLabel") }
                     }
                 }
             }
@@ -1279,7 +1289,7 @@ private fun ReelInfo(
                 )
                 if (!expanded && overflowed) {
                     Text(
-                        "展开", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        MobileStrings.libCommonExpand(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         color = Color.White, modifier = Modifier.align(Alignment.BottomEnd),
                     )
                 }
@@ -1310,18 +1320,18 @@ private fun ReelActions(
     ) {
         ReelIcon(
             if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            "收藏",
+            MobileStrings.libReelsActionFavorite(),
             tint = if (favorite) Color(0xFFFF4459) else Color.White,
             onClick = onToggleFavorite,
         )
-        ReelIcon(Icons.Rounded.Movie, "详情", iconSize = 21.dp, onClick = onOpenDetail)
+        ReelIcon(Icons.Rounded.Movie, MobileStrings.libReelsActionDetails(), iconSize = 21.dp, onClick = onOpenDetail)
         ReelIcon(
             Icons.Rounded.CheckCircle,
-            "已看",
+            MobileStrings.libReelsActionWatched(),
             tint = if (played) Color(0xFF4ADE80) else Color.White,
             onClick = onTogglePlayed,
         )
-        ReelIcon(Icons.Rounded.Share, "分享", onClick = onShare)
+        ReelIcon(Icons.Rounded.Share, MobileStrings.libReelsActionShare(), onClick = onShare)
     }
 }
 
@@ -1458,23 +1468,23 @@ private fun ReelFilterSheet(
         contentColor = Color.White,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
-            Text("筛选片段", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(MobileStrings.libReelsFilterTitle(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             facets?.let {
-                Text("当前条件下能刷到 ${it.total} 部", fontSize = 12.sp, color = Color.White.copy(alpha = 0.5f))
+                Text(MobileStrings.libReelsFilterMatchingCount(it.total), fontSize = 12.sp, color = Color.White.copy(alpha = 0.5f))
             }
             Spacer(Modifier.height(6.dp))
 
-            DimensionRow("类型", facets?.kinds.orEmpty(), draft.kind) { draft = draft.copy(kind = it) }
+            DimensionRow(MobileStrings.libFilterMediaType(), facets?.kinds.orEmpty(), draft.kind) { draft = draft.copy(kind = it) }
             if (facets?.filterable != false) {
-                DimensionRow("题材", facets?.genres.orEmpty(), draft.genres) { draft = draft.copy(genres = it) }
-                DimensionRow("地区", facets?.countries.orEmpty(), draft.countries) { draft = draft.copy(countries = it) }
-                DimensionRow("年代", facets?.decades.orEmpty(), draft.decades) { draft = draft.copy(decades = it) }
-                DimensionRow("评分", facets?.ratings.orEmpty(), draft.ratingGte?.toString()) {
+                DimensionRow(MobileStrings.libFilterGenreTopic(), facets?.genres.orEmpty(), draft.genres) { draft = draft.copy(genres = it) }
+                DimensionRow(MobileStrings.libFilterRegion(), facets?.countries.orEmpty(), draft.countries) { draft = draft.copy(countries = it) }
+                DimensionRow(MobileStrings.libFilterDecade(), facets?.decades.orEmpty(), draft.decades) { draft = draft.copy(decades = it) }
+                DimensionRow(MobileStrings.libFilterRating(), facets?.ratings.orEmpty(), draft.ratingGte?.toString()) {
                     draft = draft.copy(ratingGte = it?.toFloatOrNull())
                 }
-                DimensionRow("片长", facets?.runtimes.orEmpty(), draft.runtimes) { draft = draft.copy(runtimes = it) }
+                DimensionRow(MobileStrings.libFilterRuntime(), facets?.runtimes.orEmpty(), draft.runtimes) { draft = draft.copy(runtimes = it) }
             }
-            DimensionRow("观看", facets?.watch.orEmpty(), draft.watch) { draft = draft.copy(watch = it) }
+            DimensionRow(MobileStrings.libFilterWatch(), facets?.watch.orEmpty(), draft.watch) { draft = draft.copy(watch = it) }
 
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1487,7 +1497,7 @@ private fun ReelFilterSheet(
                         .clickable { onApply(draft) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("选好了", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821))
+                    Text(MobileStrings.libReelsFilterDone(), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821))
                 }
                 Box(
                     Modifier
@@ -1501,7 +1511,7 @@ private fun ReelFilterSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("清空条件", fontSize = 13.sp, color = Color.White)
+                        Text(MobileStrings.libReelsClearConditions(), fontSize = 13.sp, color = Color.White)
                     }
                 }
             }

@@ -152,4 +152,49 @@ class TransportTest {
         }
         assertEquals("/api/v1/playback/sessions", server.takeRequest().url.encodedPath)
     }
+
+    @Test
+    fun decodesMessageKeyAndLocalizesNetworkErrors() = runTest {
+        reply(
+            403,
+            """{"success":false,"code":"FORBIDDEN","message":"Forbidden","message_key":"errors.auth.forbidden","data":null}""",
+        )
+        try {
+            api.authBootstrapStatus()
+            fail("Expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals(403, e.status)
+            assertEquals("FORBIDDEN", e.code)
+            assertEquals("Forbidden", e.message)
+            assertEquals("errors.auth.forbidden", e.messageKey)
+        }
+
+        // Source/binary compatibility: 3-arg constructor keeps messageKey = null
+        val legacy = ApiException(500, "INTERNAL", "boom")
+        assertNull(legacy.messageKey)
+
+        val address = ServerAddress.parse(server.url("/").toString())!!
+        val quick = OkHttpClient.Builder().readTimeout(200, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+        val slowApi = McApi(OkHttpTransport(address.apiBase, quick, { token }))
+        for ((locale, expectedPrefix) in listOf(
+            "en" to "The server took too long",
+            "de" to "Der Server hat zu langsam",
+            "es" to "El servidor tardó demasiado",
+        )) {
+            server.enqueue(
+                MockResponse.Builder()
+                    .headersDelay(1, java.util.concurrent.TimeUnit.SECONDS)
+                    .body("""{"data":{"initialized":true}}""")
+                    .build(),
+            )
+            io.movieclaw.core.i18n.AppLocale.withLocale(locale) {
+                try {
+                    slowApi.authBootstrapStatus()
+                    fail("Expected timeout for $locale")
+                } catch (e: UnreachableException) {
+                    assertTrue("$locale -> ${e.message}", e.message.orEmpty().startsWith(expectedPrefix))
+                }
+            }
+        }
+    }
 }

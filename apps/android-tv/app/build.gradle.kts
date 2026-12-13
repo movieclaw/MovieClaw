@@ -56,6 +56,11 @@ android {
         compose = true
         buildConfig = true
     }
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
     // Robolectric 跑 Compose 焦点 / 遥控器按键测试，并截预览图到 build/ui-previews/
     testOptions.unitTests.isIncludeAndroidResources = true
     testOptions.unitTests.all {
@@ -65,6 +70,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:i18n"))
     implementation(project(":core:session"))
     implementation(project(":core:playback"))
     implementation(project(":core:update"))

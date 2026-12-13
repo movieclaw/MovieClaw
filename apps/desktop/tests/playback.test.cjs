@@ -92,7 +92,7 @@ function harness(options = {}) {
     requestAnimationFrame(fn) { fn(); },
     atob: data => Buffer.from(data, 'base64').toString('binary'),
   });
-  for (const file of ['player.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/desktop', file), 'utf8'), context);
+  for (const file of ['../locales/zh-Hans.js', '../i18n.js', 'player.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/desktop', file), 'utf8'), context);
   vm.runInContext('globalThis.P = Player; globalThis.A = App; globalThis.readBrowserCapability = getCapabilitySnapshot; getCapabilitySnapshot = async () => ({video:[],audio:[],containers:["mp4"]});', context);
   const P = context.P, A = context.A;
   P.init();

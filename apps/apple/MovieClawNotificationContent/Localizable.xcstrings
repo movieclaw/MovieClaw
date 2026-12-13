@@ -28,6 +28,12 @@
             "state": "translated",
             "value": "In der Mediathek"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En la biblioteca"
+          }
         }
       }
     },
@@ -57,6 +63,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gesehen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visto"
           }
         }
       }
@@ -88,6 +100,12 @@
             "state": "translated",
             "value": "Wird geladen"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descargando"
+          }
         }
       }
     },
@@ -117,6 +135,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nicht gefunden"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No encontrado"
           }
         }
       }
@@ -168,6 +192,24 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "%lld Folgen in Mediathek"
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld episodio en la biblioteca"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld episodios en la biblioteca"
                 }
               }
             }
@@ -226,6 +268,24 @@
               }
             }
           }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld episodio visto"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld episodios vistos"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -276,6 +336,24 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "%lld Folgen werden heruntergeladen"
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld episodio descargándose"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld episodios descargándose"
                 }
               }
             }
@@ -334,6 +412,24 @@
               }
             }
           }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld episodio no encontrado"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld episodios no encontrados"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -360,6 +456,12 @@
           }
         },
         "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", "
+          }
+        },
+        "es": {
           "stringUnit": {
             "state": "translated",
             "value": ", "

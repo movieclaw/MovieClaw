@@ -29,15 +29,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
+import io.movieclaw.androidtv.ui.components.LanguagePickerDialog
+import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.LocalGraph
+import io.movieclaw.androidtv.i18n.TvStrings
+import io.movieclaw.core.i18n.AppLocale
 import io.movieclaw.core.network.ServerAddress
 import io.movieclaw.androidtv.core.session.AppModel
 import io.movieclaw.androidtv.core.session.NeedsPasswordException
 import io.movieclaw.androidtv.core.session.SavedAccount
 import io.movieclaw.androidtv.core.session.WelcomeScene
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
 import io.movieclaw.androidtv.ui.theme.McColors
 import io.movieclaw.androidtv.ui.theme.McType
 import io.movieclaw.androidtv.ui.theme.pt
@@ -79,6 +85,8 @@ fun WelcomeRoot(phase: AppModel.Phase) {
     // 每重连一次加一：「连不上」卡片的原因不是可观察的状态，重连完要重新读一遍
     var reconnects by remember { mutableIntStateOf(0) }
     val launchError = remember(phase, reconnects) { model.launchError }
+    var pickingLanguage by remember { mutableStateOf(false) }
+    val languageButtonFocus = remember { FocusRequester() }
 
     fun go(step: Step) {
         history += place
@@ -103,33 +111,56 @@ fun WelcomeRoot(phase: AppModel.Phase) {
     }
     BackHandler(enabled = history.isNotEmpty()) { place = history.removeAt(history.lastIndex) }
 
+    val activeLocale = LocalAppLocale.current
     val showsCard = phase.isCard && !place.detached
     Box(Modifier.fillMaxSize()) {
         CosmosBackdrop(lit = true, dimmed = !showsCard && place.step != Step.Intro)
-        Box(Modifier.fillMaxSize().padding(80.pt), contentAlignment = Alignment.Center) {
-            // 阶段之间交叉淡入（同 Apple 端 .animation(.default)），本页步骤之间直接换
-            Crossfade(if (showsCard) phase else null, label = "welcome-phase") { card ->
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    when (card) {
-                        AppModel.Phase.NeedsSetup -> InfoCard(
-                            "这台服务器还没初始化",
-                            "请先在电脑或手机的浏览器里打开 ${model.server?.fullDisplay ?: "服务器地址"}，创建管理员账号，再回到这里登录。",
-                        ) { first ->
-                            ReconnectButton("我已完成，重新连接", first) { reconnects++ }
-                            WelcomeButton("换一台服务器", onClick = { go(Step.Server) })
-                        }
-                        AppModel.Phase.Unreachable -> InfoCard("连不上服务器", launchError ?: "请检查网络，或确认服务器正在运行。") { first ->
-                            ReconnectButton("重试", first) { reconnects++ }
-                            WelcomeButton("换一台服务器", onClick = { go(Step.Server) })
-                            if (model.accountsOnOtherServers.isNotEmpty()) {
-                                WelcomeButton("切换到其他账号", onClick = { go(Step.Accounts) })
+        androidx.compose.runtime.key(activeLocale) {
+            Box(Modifier.fillMaxSize().padding(80.pt), contentAlignment = Alignment.Center) {
+                // 阶段之间交叉淡入（同 Apple 端 .animation(.default)），本页步骤之间直接换
+                Crossfade(if (showsCard) phase else null, label = "welcome-phase") { card ->
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        when (card) {
+                            AppModel.Phase.NeedsSetup -> InfoCard(
+                                TvStrings.welcomeNeedsSetupTitle(),
+                                TvStrings.welcomeNeedsSetupBody(model.server?.fullDisplay ?: TvStrings.welcomeServerAddressPlaceholder()),
+                            ) { first ->
+                                ReconnectButton(TvStrings.welcomeSetupDoneReconnect(), first) { reconnects++ }
+                                WelcomeButton(TvStrings.welcomeChangeServer(), onClick = { go(Step.Server) })
                             }
+                            AppModel.Phase.Unreachable -> InfoCard(
+                                TvStrings.welcomeUnreachableTitle(),
+                                launchError ?: TvStrings.welcomeUnreachableDefaultBody(),
+                            ) { first ->
+                                ReconnectButton(TvStrings.commonRetry(), first) { reconnects++ }
+                                WelcomeButton(TvStrings.welcomeChangeServer(), onClick = { go(Step.Server) })
+                                if (model.accountsOnOtherServers.isNotEmpty()) {
+                                    WelcomeButton(TvStrings.welcomeSwitchOtherAccount(), onClick = { go(Step.Accounts) })
+                                }
+                            }
+                            AppModel.Phase.ChooseAccount -> AccountChooser(model.accountsOnOtherServers) { go(Step.Server) }
+                            else -> StepContent(place.step, ::go)
                         }
-                        AppModel.Phase.ChooseAccount -> AccountChooser(model.accountsOnOtherServers) { go(Step.Server) }
-                        else -> StepContent(place.step, ::go)
                     }
                 }
             }
+        }
+        WelcomeButton(
+            text = AppLocale.autonym(activeLocale),
+            onClick = { pickingLanguage = true },
+            icon = McIcons.Globe,
+            style = McType.Callout,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 48.pt, end = 64.pt)
+                .focusRequester(languageButtonFocus)
+                .testTag("welcome_language_button"),
+        )
+        if (pickingLanguage) {
+            LanguagePickerDialog(
+                onDismiss = { pickingLanguage = false },
+                returnFocus = languageButtonFocus,
+            )
         }
     }
 }
@@ -188,7 +219,12 @@ private fun Intro(onStart: () -> Unit) {
             }
         }
         Spacer(Modifier.weight(1f))
-        WelcomeButton(if (model.server == null) "连接服务器" else "登录", onClick = onStart, modifier = Modifier.focusRequester(start), style = McType.Headline)
+        WelcomeButton(
+            if (model.server == null) TvStrings.welcomeConnectServer() else TvStrings.welcomeSignIn(),
+            onClick = onStart,
+            modifier = Modifier.focusRequester(start),
+            style = McType.Headline,
+        )
         Spacer(Modifier.height(40.pt))
     }
 }
@@ -237,7 +273,7 @@ private fun AccountChooser(accounts: List<SavedAccount>, onAddAccount: () -> Uni
     val first = remember { FocusRequester() }
     InitialFocus(first)
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(60.pt)) {
-        Text("选择账号", style = welcomeSerif(64))
+        Text(TvStrings.welcomeChooseAccountTitle(), style = welcomeSerif(64))
         Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(60.pt)) {
             accounts.forEachIndexed { i, saved ->
                 ProfileTile(saved, onClick = {
@@ -249,7 +285,7 @@ private fun AccountChooser(accounts: List<SavedAccount>, onAddAccount: () -> Uni
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: NeedsPasswordException) {
-                            error = "「${saved.account.nickname}」的登录已失效，请在「添加账号」里重新登录"
+                            error = TvStrings.accountsReloginInAddAccount(saved.account.nickname)
                         } catch (e: Exception) {
                             error = e.message
                         }

@@ -1,5 +1,6 @@
 package io.movieclaw.core.update
 
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.ClientReleaseView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,11 +32,11 @@ class OfficialReleases(
     /** 最新正式版与它的 APK 直链 */
     data class Found(val release: ClientReleaseView, val apkUrl: String)
 
-    private val prefix = PRODUCTS[product]?.first ?: throw IllegalArgumentException("未知客户端：$product")
+    private val prefix = PRODUCTS[product]?.first ?: throw IllegalArgumentException(CoreStrings.updateUnknownClient(product))
     private val infoAsset = PRODUCTS.getValue(product).second
 
     suspend fun latest(): Found = withContext(Dispatchers.IO) {
-        val refs = get("$apiBase/git/matching-refs/tags/$prefix")?.jsonArray ?: throw IOException("官网没有这个客户端的发布")
+        val refs = get("$apiBase/git/matching-refs/tags/$prefix")?.jsonArray ?: throw IOException(CoreStrings.updateNoOfficialRelease())
         val tags = refs.mapNotNull { it.jsonObject["ref"]?.jsonPrimitive?.contentOrNull?.removePrefix("refs/tags/") }
             .filter { STABLE.matches(it.removePrefix(prefix)) && it.startsWith(prefix) }
             .sortedWith(compareByDescending<String> { versionKey(it.removePrefix(prefix)) }.thenByDescending { it })
@@ -61,7 +62,7 @@ class OfficialReleases(
             )
             return@withContext Found(view, apkUrl)
         }
-        throw IOException("官网没有这个客户端的正式发布")
+        throw IOException(CoreStrings.updateNoOfficialStableRelease())
     }
 
     /** 200 → JSON；404 → null（草稿、没有这个 tag）；其余抛错 */
@@ -70,7 +71,7 @@ class OfficialReleases(
     ).execute().use { response ->
         when {
             response.code == 404 -> null
-            !response.isSuccessful -> throw IOException("官网返回 HTTP ${response.code}")
+            !response.isSuccessful -> throw IOException(CoreStrings.updateOfficialHttpError(response.code))
             else -> Json.parseToJsonElement(response.body.string())
         }
     }

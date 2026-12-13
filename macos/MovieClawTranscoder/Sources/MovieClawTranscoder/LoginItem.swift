@@ -60,10 +60,10 @@ enum LoginItem {
         UserDefaults.standard.set(enabled, forKey: wantedKey)
         if enabled {
             try install()
-            AppLogger.shared.info("已打开开机自启动")
+            AppLogger.shared.info("已打开开机自启动") // i18n-ignore
         } else {
             uninstall()
-            AppLogger.shared.info("已关闭开机自启动")
+            AppLogger.shared.info("已关闭开机自启动") // i18n-ignore
         }
     }
 
@@ -78,7 +78,7 @@ enum LoginItem {
             try setEnabled(true)
         } catch {
             // 写不了配置（权限、磁盘满）不影响正常使用
-            AppLogger.shared.warning("打开开机自启动失败：\(error.localizedDescription)")
+            AppLogger.shared.warning("打开开机自启动失败：\(error.localizedDescription)") // i18n-ignore
         }
     }
 
@@ -120,7 +120,7 @@ enum LoginItem {
 
     private static func install() throws {
         guard let program = currentProgram else {
-            throw ConfigurationError.message("找不到 App 的可执行文件路径")
+            throw ConfigurationError.message(I18n.tr(.loginItemMissingExecutable))
         }
         let plist: [String: Any] = [
             "Label": label,
@@ -165,7 +165,7 @@ enum LoginItem {
         do {
             try task.run()
         } catch {
-            AppLogger.shared.warning("无法执行 launchctl \(arguments.first ?? "")：\(error.localizedDescription)")
+            AppLogger.shared.warning("无法执行 launchctl \(arguments.first ?? "")：\(error.localizedDescription)") // i18n-ignore
             return -1
         }
         task.waitUntilExit()

@@ -97,7 +97,7 @@ class AdminAccountSetting(SettingSchema):
 class AdminLocaleSetting(SettingSchema):
     """Separate history so request bookkeeping never rewrites account credentials."""
 
-    last_locale: Literal["zh-Hans", "en"] | None = None
+    last_locale: Literal["zh-Hans", "en", "de", "es"] | None = None
 
 
 @register_setting(
@@ -553,7 +553,7 @@ class ReelsUiPrefs(BaseModel):
 class UiPreferencesSetting(SettingSchema):
     """全站界面样式偏好，按页面分组。新页面的设定加嵌套模型字段即可。"""
 
-    language: Literal["auto", "zh-Hans", "en", "de"] = "auto"
+    language: Literal["auto", "zh-Hans", "en", "de", "es"] = "auto"
     theme: str = Field(
         default="silver",
         max_length=32,

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.Constraints
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.LocalGraph
 import io.movieclaw.androidtv.LocalSession
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.CollectionSeriesView
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.core.model.generated.LibraryItemDetailView
@@ -80,6 +81,7 @@ import io.movieclaw.androidtv.ui.stage.StageBlock
 import io.movieclaw.androidtv.ui.stage.StageInfo
 import io.movieclaw.androidtv.ui.stage.TitleArt
 import io.movieclaw.androidtv.ui.stage.episodeLine
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
 import io.movieclaw.androidtv.ui.theme.McMetrics
 import io.movieclaw.androidtv.ui.theme.McType
 import io.movieclaw.androidtv.ui.theme.pt
@@ -143,10 +145,10 @@ fun ItemDetailScreen(libraryId: Long, itemId: Long) {
                 val focus = remember { FocusRequester() }
                 StateView(
                     McIcons.MissingFolder,
-                    "未能加载该条目",
+                    TvStrings.detailLoadFailedTitle(),
                     Modifier.focusRequester(focus).focusGroup(),
-                    message = "条目可能已被删除或重新识别为其他作品。",
-                    action = "返回",
+                    message = TvStrings.detailLoadFailedBody(),
+                    action = TvStrings.commonBack(),
                 ) { router.pop() }
                 LaunchedEffect(Unit) {
                     delay(200)
@@ -285,7 +287,8 @@ private fun DetailContent(
 
     // 下半截有哪几行：第一行（及选季）算「顶」，滑下来停在下半截的顶
     val hasEpisodes = !isMovie && detail.seasons.isNotEmpty()
-    val people = remember(detail) { DetailLogic.castPeople(detail) }
+    val activeLocale = LocalAppLocale.current
+    val people = remember(detail, activeLocale) { DetailLogic.castPeople(detail) }
     val collections = detail.collections.filter { series == null || it.id != detail.seriesCollectionId }
     // 分集 → 演职员 → 相似推荐 → 系列（2026-10-12 用户定）：系列部数少、一眼看完，放在相似推荐下面；
     // 有系列时相似推荐排除了同系列的片，两行不重复
@@ -374,7 +377,7 @@ private fun DetailContent(
                         }
                         if (people.isNotEmpty()) {
                             Shelf(
-                                "演职员",
+                                TvStrings.detailCastAndCrew(),
                                 Modifier.focusSection { req("person:0") }.focusGroup(),
                             ) {
                                 itemsIndexed(people) { index, person ->
@@ -408,7 +411,7 @@ private fun DetailContent(
                         }
                         if (collections.isNotEmpty()) {
                             Column(Modifier.padding(horizontal = McMetrics.Edge), verticalArrangement = Arrangement.spacedBy(20.pt)) {
-                                Text("所属合集", style = McType.size(32, FontWeight.SemiBold))
+                                Text(TvStrings.detailInCollections(), style = McType.size(32, FontWeight.SemiBold))
                                 Row(Modifier.fillMaxWidth().focusSection().focusGroup(), horizontalArrangement = Arrangement.spacedBy(24.pt)) {
                                     collections.forEach { row ->
                                         PillButton(
@@ -486,17 +489,20 @@ private fun DetailContent(
         }
         val actions = listOfNotNull(
             if (episodeFiles.size >= 2 && browseSeason != null) {
-                MenuAction("选择版本", McIcons.Stack) {
+                MenuAction(TvStrings.detailChooseVersion(), McIcons.Stack) {
                     versionPickerTarget = VersionPickerTarget.Episode(browseSeason, episode)
                 }
             } else null,
             if (episode.owned) {
-                MenuAction(if (episode.played) "标为未看" else "标为已看", if (episode.played) McIcons.CheckCircle else McIcons.Check) {
+                MenuAction(
+                    if (episode.played) TvStrings.detailMarkUnwatched() else TvStrings.detailMarkWatched(),
+                    if (episode.played) McIcons.CheckCircle else McIcons.Check,
+                ) {
                     scope.launch { state.markEpisode(episode, !episode.played) }
                 }
             } else null,
             episode.overview?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
-                MenuAction("完整简介", McIcons.Info) {
+                MenuAction(TvStrings.detailFullOverview(), McIcons.Info) {
                     overviewFrom = "ep:${episode.episodeNumber}"
                     overviewOpen = OverviewContent(detail.title, browseSeason?.let { episodeLine(it, episode.episodeNumber, episode.name) }, text)
                 }
@@ -668,7 +674,7 @@ private fun StageActions(
                 PillButton(onClick = { play(null) }, text = label, icon = McIcons.Play, extraPadding = true, modifier = track("play").testTag("play"))
             }
             if (resumable) {
-                PillButton(onClick = { play(0) }, text = "从头播放", icon = McIcons.Restart, modifier = track("restart"))
+                PillButton(onClick = { play(0) }, text = TvStrings.detailPlayFromBeginning(), icon = McIcons.Restart, modifier = track("restart"))
             }
             if (hasVersionPicker) {
                 PillButton(
@@ -683,7 +689,7 @@ private fun StageActions(
                 onClick = { scope.launch { state.toggleFavorite() } },
                 icon = if (fav) McIcons.HeartFill else McIcons.Heart,
                 circle = true,
-                contentDescription = if (fav) "已收藏" else "收藏",
+                contentDescription = if (fav) TvStrings.detailFavorited() else TvStrings.detailFavorite(),
                 modifier = track("favorite"),
             )
             if (canPlay) {
@@ -691,7 +697,7 @@ private fun StageActions(
                     onClick = { scope.launch { state.togglePlayed() } },
                     icon = if (finished) McIcons.CheckCircle else McIcons.Check,
                     circle = true,
-                    contentDescription = if (finished) "已看完" else "标为已看",
+                    contentDescription = if (finished) TvStrings.commonWatchedFull() else TvStrings.detailMarkWatched(),
                     modifier = track("played"),
                 )
             }
@@ -960,7 +966,7 @@ private fun SimilarRow(
     req: (String) -> FocusRequester,
     onOpen: (LibraryItemView) -> Unit,
 ) {
-    Shelf("相似推荐", Modifier.focusSection { similar.firstOrNull()?.let { req("similar:${it.mediaItemId}") } }.focusGroup()) {
+    Shelf(TvStrings.detailSimilarTitles(), Modifier.focusSection { similar.firstOrNull()?.let { req("similar:${it.mediaItemId}") } }.focusGroup()) {
         items(similar, key = { it.mediaItemId }) { item ->
             PosterCard(
                 image = item.posterUrl,
@@ -988,9 +994,9 @@ private fun SeriesRow(
 ) {
     val current = series.parts.firstOrNull { it.mediaItemId == itemId }
     Shelf(
-        series.seriesName ?: "系列",
+        series.seriesName ?: TvStrings.detailSeriesFallback(),
         Modifier.focusSection { current?.let { req("series:${it.tmdbId}") } }.focusGroup(),
-        detail = "已有 ${series.ownedCount} / 共 ${series.total}",
+        detail = TvStrings.detailSeriesOwnedRatio(series.ownedCount, series.total),
     ) {
         items(series.parts, key = { it.tmdbId }) { part ->
             val isCurrent = part.mediaItemId == itemId
@@ -999,7 +1005,7 @@ private fun SeriesRow(
                 image = part.posterUrl,
                 title = part.title,
                 subtitle = part.releaseDate?.take(4),
-                badge = if (isCurrent) "本片" else if (missing) "未入库" else null,
+                badge = if (isCurrent) TvStrings.detailCurrentTitleBadge() else if (missing) TvStrings.detailNotInLibraryBadge() else null,
                 onClick = {
                     val id = part.mediaItemId
                     if (isCurrent) onCurrent() else if (id != null) onOpen(id)

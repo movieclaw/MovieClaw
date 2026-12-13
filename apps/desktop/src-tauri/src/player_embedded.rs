@@ -54,6 +54,7 @@ mod win32 {
         pub lpszClassName: LPCWSTR,
     }
 
+    #[cfg(windows)]
     #[link(name = "user32")]
     extern "system" {
         pub fn CreateWindowExW(
@@ -95,6 +96,7 @@ mod win32 {
         pub fn SetWindowRgn(hWnd: HWND, hRgn: isize, bRedraw: i32) -> i32;
     }
 
+    #[cfg(windows)]
     #[link(name = "gdi32")]
     extern "system" {
         pub fn GetStockObject(object: i32) -> isize;
@@ -104,10 +106,45 @@ mod win32 {
         pub fn DeleteObject(hObject: isize) -> i32;
     }
 
+    #[cfg(windows)]
     #[link(name = "kernel32")]
     extern "system" {
         pub fn GetModuleHandleW(lpModuleName: LPCWSTR) -> HINSTANCE;
     }
+
+    // Non-Windows compilation/test host stubs so `cargo test` links cleanly outside Windows.
+    #[cfg(not(windows))]
+    pub unsafe fn CreateWindowExW(_: u32, _: LPCWSTR, _: LPCWSTR, _: u32, _: i32, _: i32, _: i32, _: i32, _: HWND, _: HMENU, _: HINSTANCE, _: LPVOID) -> HWND { std::ptr::null_mut() }
+    #[cfg(not(windows))]
+    pub unsafe fn SetWindowPos(_: HWND, _: HWND, _: i32, _: i32, _: i32, _: i32, _: u32) -> i32 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn ShowWindow(_: HWND, _: i32) -> i32 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn DestroyWindow(_: HWND) -> i32 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn DefWindowProcW(_: HWND, _: u32, _: usize, _: isize) -> isize { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn RegisterClassW(_: *const WNDCLASSW) -> u16 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn FindWindowExW(_: HWND, _: HWND, _: LPCWSTR, _: LPCWSTR) -> HWND { std::ptr::null_mut() }
+    #[cfg(not(windows))]
+    pub unsafe fn GetWindowRect(_: HWND, _: *mut RECT) -> i32 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn ClientToScreen(_: HWND, _: *mut POINT) -> i32 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn SetWindowRgn(_: HWND, _: isize, _: i32) -> i32 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn GetStockObject(_: i32) -> isize { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn CreateRectRgn(_: i32, _: i32, _: i32, _: i32) -> isize { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn CreateRoundRectRgn(_: i32, _: i32, _: i32, _: i32, _: i32, _: i32) -> isize { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn CombineRgn(_: isize, _: isize, _: isize, _: i32) -> i32 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn DeleteObject(_: isize) -> i32 { 0 }
+    #[cfg(not(windows))]
+    pub unsafe fn GetModuleHandleW(_: LPCWSTR) -> HINSTANCE { 0 }
 }
 
 use win32::*;
@@ -371,14 +408,14 @@ pub fn launch_embedded_player(
     instance_id: Option<u64>,
     hardware_decode: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| "播放器生命周期锁不可用")?;
+    let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| crate::i18n::tr("mpv.lifecycle_lock_unavailable").to_owned())?;
     // 先关闭已有实例
     stop_embedded_player_inner(None).ok();
     MPV_INSTANCE_ID.store(instance_id.unwrap_or(0), Ordering::SeqCst);
     *HOST_INPUT.lock().unwrap() = Some((app.clone(), instance_id.unwrap_or(0), None));
     PARENT_HWND.store(parent_hwnd, Ordering::SeqCst);
 
-    let mpv = find_mpv().ok_or("未找到 mpv")?;
+    let mpv = find_mpv().ok_or_else(|| crate::i18n::tr("mpv.not_found").to_owned())?;
     // mpv sees revocable local capabilities, never global Authorization headers.
     let grants = (|| -> Result<(String, Vec<String>), String> {
         let media = crate::media_stream::grant_native(&stream_url)?;
@@ -408,7 +445,7 @@ pub fn launch_embedded_player(
     let bindings = format!("{bindings}MBTN_RIGHT script-message movieclaw-input info\ni script-message movieclaw-input info\nI script-message movieclaw-input info\n");
     if let Err(error) = std::fs::write(&input_file, bindings) {
         stop_embedded_player_inner(instance_id).ok();
-        return Err(format!("写播放器输入配置失败: {error}"));
+        return Err(crate::i18n::tr_arg("mpv.write_input_conf_failed", error));
     }
     *MPV_INPUT_FILE.lock().unwrap() = Some(input_file.clone());
 
@@ -436,7 +473,7 @@ pub fn launch_embedded_player(
 
     if child_hwnd.is_null() {
         stop_embedded_player_inner(instance_id).ok();
-        return Err("创建视频子窗口失败".into());
+        return Err(crate::i18n::tr("mpv.create_child_window_failed").into());
     }
 
     CHILD_HWND.store(child_hwnd as isize, Ordering::SeqCst);
@@ -491,7 +528,7 @@ pub fn launch_embedded_player(
         Ok(child) => child,
         Err(error) => {
             stop_embedded_player_inner(instance_id).ok();
-            return Err(format!("启动 mpv 失败: {error}"));
+            return Err(crate::i18n::tr_arg("mpv.spawn_failed", error));
         }
     };
     let pid = child.id();
@@ -579,7 +616,7 @@ pub fn set_embedded_player_visible(visible: bool) -> Result<bool, String> {
 /// 停止嵌入式播放器
 #[tauri::command]
 pub fn stop_embedded_player(instance_id: Option<u64>) -> Result<bool, String> {
-    let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| "播放器生命周期锁不可用")?;
+    let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| crate::i18n::tr("mpv.lifecycle_lock_unavailable").to_owned())?;
     stop_embedded_player_inner(instance_id)
 }
 
@@ -626,7 +663,7 @@ fn stop_embedded_player_inner(instance_id: Option<u64>) -> Result<bool, String> 
 /// 正常 EOF 由 eof-reached 表示；进程退出另行归因，不能伪装成播完。
 #[tauri::command]
 pub fn get_embedded_player_status(instance_id: Option<u64>) -> Result<serde_json::Value, String> {
-    let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| "播放器生命周期锁不可用")?;
+    let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| crate::i18n::tr("mpv.lifecycle_lock_unavailable").to_owned())?;
     player_status_inner(instance_id)
 }
 
@@ -634,7 +671,7 @@ fn player_status_inner(instance_id: Option<u64>) -> Result<serde_json::Value, St
     if instance_id.is_some_and(|id| id != MPV_INSTANCE_ID.load(Ordering::SeqCst)) {
         return Ok(serde_json::json!({ "running": false, "stale": true }));
     }
-    let mut process = MPV_PROCESS.lock().map_err(|_| "播放器进程锁不可用")?;
+    let mut process = MPV_PROCESS.lock().map_err(|_| crate::i18n::tr("mpv.process_lock_unavailable").to_owned())?;
     let Some(child) = process.as_mut() else {
         return Ok(serde_json::json!({ "running": false }));
     };
@@ -646,7 +683,7 @@ fn player_status_inner(instance_id: Option<u64>) -> Result<serde_json::Value, St
 
 #[tauri::command]
 pub fn get_embedded_player_state(instance_id: Option<u64>) -> Result<serde_json::Value, String> {
-    let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| "播放器生命周期锁不可用")?;
+    let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| crate::i18n::tr("mpv.lifecycle_lock_unavailable").to_owned())?;
     let status = player_status_inner(instance_id)?;
     if status["stale"] == true {
         return Ok(serde_json::json!({ "status": status, "properties": {} }));
@@ -674,11 +711,11 @@ pub async fn send_mpv_command_embedded(
     instance_id: Option<u64>,
 ) -> Result<serde_json::Value, String> {
     let ipc = {
-        let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| "播放器生命周期锁不可用")?;
+        let _lifecycle = MPV_LIFECYCLE.lock().map_err(|_| crate::i18n::tr("mpv.lifecycle_lock_unavailable").to_owned())?;
         if instance_id.is_some_and(|id| id != MPV_INSTANCE_ID.load(Ordering::SeqCst)) {
-            return Err("播放请求已被替换".into());
+            return Err(crate::i18n::tr("mpv.request_replaced").into());
         }
-        MPV_IPC.lock().unwrap().clone().ok_or("mpv 未运行")?
+        MPV_IPC.lock().unwrap().clone().ok_or_else(|| crate::i18n::tr("mpv.not_running").to_owned())?
     };
     ipc.command(command).await
 }

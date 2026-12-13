@@ -6,6 +6,7 @@ import Foundation
 struct MovieClawTranscoderMain {
     @MainActor
     static func main() {
+        I18n.configure(from: .standard)
         AppLogger.installCrashDiagnostics()
         if CommandLine.arguments.contains("--help") {
             WorkerConfiguration.printUsage()
@@ -36,25 +37,25 @@ private enum HeadlessRunner {
                 let configuration = try WorkerConfiguration.load(arguments: arguments)
                 if configuration.usesInsecureHTTP {
                     AppLogger.shared.warning(
-                        "已启用内网 HTTP 模式：源视频、转码产物和 Worker Token 将以明文传输，"
-                        + "请确认 NAS 的 Nginx 映射端口仅允许可信内网访问。"
+                        "已启用内网 HTTP 模式：源视频、转码产物和 Worker Token 将以明文传输，" // i18n-ignore
+                        + "请确认 NAS 的 Nginx 映射端口仅允许可信内网访问。" // i18n-ignore
                     )
                 }
                 let capabilities = try await Task.detached(priority: .utility) {
                     try CapabilityProbe.run(ffmpegPath: configuration.ffmpegPath)
                 }.value
                 AppLogger.shared.info(
-                    "启动无界面 Worker：\(configuration.workerID)，ffmpeg=\(capabilities.ffmpegVersion)",
+                    "启动无界面 Worker：\(configuration.workerID)，ffmpeg=\(capabilities.ffmpegVersion)", // i18n-ignore
                     secret: configuration.workerToken
                 )
                 let exit = await WorkerClient(configuration: configuration, capabilities: capabilities).runForever()
                 if exit == .ffmpegUnusable {
-                    fputs("[MovieClaw] Worker 已停止：ffmpeg 不可用\n", stderr)
+                    fputs(I18n.tr(.headlessStoppedFFmpegUnusable), stderr)
                     Darwin.exit(1)
                 }
             } catch {
-                AppLogger.shared.error("无界面 Worker 启动失败：\(error.localizedDescription)")
-                fputs("[MovieClaw] 启动失败：\(error)\n", stderr)
+                AppLogger.shared.error("无界面 Worker 启动失败：\(error.localizedDescription)") // i18n-ignore
+                fputs(I18n.headlessStartFailed(error), stderr)
                 exit(1)
             }
         }
@@ -114,7 +115,7 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         // 例外是登录项拉起的实例碰上正在交班的手动实例（见 handOverToLoginItem）：等它退出后接班
         if let other = Self.otherInstances().first,
            !(LoginItem.isLaunchdInstance && Self.wait(upTo: 5, until: { Self.otherInstances().isEmpty })) {
-            AppLogger.shared.info("已经有一个 MovieClaw 转码器在运行（pid=\(other.processIdentifier)），本次启动直接退出")
+            AppLogger.shared.info("已经有一个 MovieClaw 转码器在运行（pid=\(other.processIdentifier)），本次启动直接退出") // i18n-ignore
             exit(0)
         }
         LoginItem.applyOnLaunch()
@@ -147,7 +148,7 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                AppLogger.shared.info("系统从睡眠中唤醒，立刻确认与 NAS 的连接")
+                AppLogger.shared.info("系统从睡眠中唤醒，立刻确认与 NAS 的连接") // i18n-ignore
                 self?.supervisor.reconnectNow()
             }
         }
@@ -179,7 +180,7 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             showStartupError(error)
         }
-        AppLogger.shared.info("菜单栏 App 已启动，配置状态=\(isConfigured ? "已配置" : "未配置")")
+        AppLogger.shared.info("菜单栏 App 已启动，配置状态=\(isConfigured ? "已配置" : "未配置")") // i18n-ignore
     }
 
     /// 启动时先验证当前路径；只有没有可用 ffmpeg 且用户尚未取消过提示时才弹窗。
@@ -221,22 +222,22 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
         }
         let alert = NSAlert()
-        alert.messageText = "未检测到可用的 Jellyfin-ffmpeg"
-        alert.informativeText = "MovieClaw 转码器需要带有 h264_videotoolbox 的 Jellyfin-ffmpeg 才能执行硬件转码。是否从 Jellyfin 官方下载 macOS arm64 版本？"
+        alert.messageText = I18n.tr(.alertMissingFFmpegTitle)
+        alert.informativeText = I18n.tr(.alertMissingFFmpegDetail)
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "下载")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: I18n.tr(.commonDownload))
+        alert.addButton(withTitle: I18n.tr(.commonCancel))
         if alert.runModal() == .alertFirstButtonReturn {
             manageFFmpeg()
         } else {
             configurationStore.dismissStartupDownloadPrompt()
             menuBar.update(ffmpeg: ffmpegManager.menuState)
-            AppLogger.shared.info("用户取消了 Jellyfin-ffmpeg 首次下载，保留菜单栏下载入口")
+            AppLogger.shared.info("用户取消了 Jellyfin-ffmpeg 首次下载，保留菜单栏下载入口") // i18n-ignore
         }
     }
 
     private func showFFmpegUnavailable(path: String) {
-        let message = "未检测到可用的 Jellyfin-ffmpeg：\(path)"
+        let message = I18n.ffmpegUnavailableAtPath(path)
         AppLogger.shared.warning(message)
         latestStatus = .offline(
             .error,
@@ -259,11 +260,11 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
             let activeJobs = latestStatus?.activeJobs ?? 0
             if activeJobs > 0 {
                 let alert = NSAlert()
-                alert.messageText = "当前正在转码"
-                alert.informativeText = "更新前会暂停接收新任务，并等待当前任务完成。是否继续？"
+                alert.messageText = I18n.tr(.alertTranscodingBeforeUpdateTitle)
+                alert.informativeText = I18n.tr(.alertTranscodingBeforeUpdateDetail)
                 alert.alertStyle = .informational
-                alert.addButton(withTitle: "等待并更新")
-                alert.addButton(withTitle: "取消")
+                alert.addButton(withTitle: I18n.tr(.alertWaitAndUpdateButton))
+                alert.addButton(withTitle: I18n.tr(.commonCancel))
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
             }
             workerDrainedForFFmpeg = true
@@ -297,7 +298,7 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         supervisor.setDraining(false)
         menuBar.update(ffmpeg: ffmpegManager.menuState)
         pushFFmpegState()
-        showStartupError(ConfigurationError.message("等待当前转码任务完成超时，暂未更新 Jellyfin-ffmpeg"))
+        showStartupError(ConfigurationError.message(I18n.tr(.drainTimeoutError)))
     }
 
     /// 打开设置的「转码」页（没配对时是引导页，底部同样有 ffmpeg 状态条）。
@@ -386,7 +387,7 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
                 AppLogger.shared.info(
-                    "Jellyfin-ffmpeg 已安装：version=\(installation.version)，active=\(shouldActivate ? "是" : "否")"
+                    "Jellyfin-ffmpeg 已安装：version=\(installation.version)，active=\(shouldActivate ? "是" : "否")" // i18n-ignore
                 )
             } catch {
                 self.showStartupError(error)
@@ -427,7 +428,7 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         } catch is KeychainStore.ApprovalRequired {
             guard confirmKeychainAccess() else {
                 awaitingKeychainApproval = true
-                AppLogger.shared.info("用户暂不授权读取钥匙串里的设备令牌，等他点「连接」再问")
+                AppLogger.shared.info("用户暂不授权读取钥匙串里的设备令牌，等他点「连接」再问") // i18n-ignore
                 return nil
             }
             do {
@@ -450,12 +451,11 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
         }
         let alert = NSAlert()
-        alert.messageText = "需要存储连接密钥"
-        alert.informativeText = "连接密钥是配对时生成的，用来连接 movieclaw，保存在钥匙串里。"
-            + "点「继续」后输入这台 Mac 的登录密码，选「始终允许」即可。"
+        alert.messageText = I18n.tr(.alertKeychainTitle)
+        alert.informativeText = I18n.tr(.alertKeychainDetail)
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "继续")
-        alert.addButton(withTitle: "暂不连接")
+        alert.addButton(withTitle: I18n.tr(.commonContinue))
+        alert.addButton(withTitle: I18n.tr(.alertNotNowConnect))
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -475,12 +475,13 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         supervisor.start(configuration)
         latestStatus = WorkerStatus.offline(
             .starting,
-            message: "正在检查 ffmpeg 能力",
+            message: I18n.tr(.statusCheckingFFmpeg),
             workerID: configuration.workerID,
             maxJobs: configuration.maxJobs,
-            ffmpegVersion: "检查中"        )
+            ffmpegVersion: I18n.tr(.ffmpegVersionChecking)
+        )
         menuBar.update(status: latestStatus, configured: true)
-        AppLogger.shared.info("准备连接 NAS：\(configuration.nasURL.host ?? "未知主机")")
+        AppLogger.shared.info("准备连接 NAS：\(configuration.nasURL.host ?? "未知主机")") // i18n-ignore
     }
 
     /// 手动打开（访达、聚焦、更新后重新打开）的实例不归 launchd 管，意外退出后不会被拉起。
@@ -496,10 +497,10 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         guard !LoginItem.isLaunchdInstance, LoginItem.state == .enabled, settingsWindow == nil else { return }
         LoginItem.kickstart()
         if Self.wait(upTo: 5, until: { !Self.otherInstances().isEmpty }) {
-            AppLogger.shared.info("已交给登录项接管（App 意外退出后系统会重新拉起它），本次打开的实例退出")
+            AppLogger.shared.info("已交给登录项接管（App 意外退出后系统会重新拉起它），本次打开的实例退出") // i18n-ignore
             exit(0)
         }
-        AppLogger.shared.warning("登录项 5 秒内没有接班，本实例继续运行（App 意外退出后不会被自动拉起）")
+        AppLogger.shared.warning("登录项 5 秒内没有接班，本实例继续运行（App 意外退出后不会被自动拉起）") // i18n-ignore
     }
 
     private func stopWorker() {
@@ -507,9 +508,10 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         supervisor.disconnect()
         latestStatus = WorkerStatus.offline(
             .stopped,
-            message: "已停止",
+            message: I18n.tr(.stateStopped),
             workerID: configuration?.workerID ?? "-",
-            maxJobs: configuration?.maxJobs ?? 1        )
+            maxJobs: configuration?.maxJobs ?? 1
+        )
         menuBar.update(status: latestStatus, configured: isConfigured)
     }
 
@@ -522,18 +524,18 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         guard isConfigured else { return }  // 没配对完，服务端没有这台 Mac 的凭证
         guard let current = configuration ?? (try? configurationStore.loadConfiguration(interactive: false)) else {
             AppLogger.shared.info(
-                "没有拿到连接密钥（钥匙串需要授权或读取失败），跳过服务端注销；"
-                    + "要停用这台 Mac 的旧授权，请到网页「设置 → 设备」里注销"
+                "没有拿到连接密钥（钥匙串需要授权或读取失败），跳过服务端注销；" // i18n-ignore
+                    + "要停用这台 Mac 的旧授权，请到网页「设置 → 设备」里注销" // i18n-ignore
             )
             return
         }
         do {
             try await DevicePairing(nasURL: current.nasURL).revokeCurrentDevice(token: current.workerToken)
-            AppLogger.shared.info("已在服务端注销这台 Mac 的凭证")
+            AppLogger.shared.info("已在服务端注销这台 Mac 的凭证") // i18n-ignore
         } catch {
             AppLogger.shared.warning(
-                "服务端注销失败（本机配置照常清除）：\(error.localizedDescription)。"
-                    + "要停用这台 Mac 的旧授权，请到网页「设置 → 设备」里注销",
+                "服务端注销失败（本机配置照常清除）：\(error.localizedDescription)。" // i18n-ignore
+                    + "要停用这台 Mac 的旧授权，请到网页「设置 → 设备」里注销", // i18n-ignore
                 secret: current.workerToken
             )
         }
@@ -543,9 +545,10 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         await supervisor.stop()
         latestStatus = WorkerStatus.offline(
             .stopped,
-            message: "已停止",
+            message: I18n.tr(.stateStopped),
             workerID: configuration?.workerID ?? "-",
-            maxJobs: configuration?.maxJobs ?? 1        )
+            maxJobs: configuration?.maxJobs ?? 1
+        )
         menuBar.update(status: latestStatus, configured: isConfigured)
     }
 
@@ -564,7 +567,7 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
             let controller = SettingsWindowController(snapshot: snapshot)
             controller.onSetMaxJobs = { [weak self] value in
                 guard let self, [.ready, .busy, .paused, .draining].contains(self.latestStatus?.state ?? .stopped) else {
-                    throw ConfigurationError.message("请先连接服务器，再修改并发上限")
+                    throw ConfigurationError.message(I18n.tr(.connectBeforeMaxJobsError))
                 }
                 self.supervisor.setMaxJobs(value)
             }
@@ -581,14 +584,14 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
                     // 只改了「启动后自动连接」这类不影响运行中连接的项：别为它断一次线
                     self.configuration = newConfiguration
                 }
-                AppLogger.shared.info("Worker 设置已保存：\(draft.nasURL)")
+                AppLogger.shared.info("Worker 设置已保存：\(draft.nasURL)") // i18n-ignore
             }
             controller.onPaired = { [weak self] token in
                 guard let self else { return }
                 try self.configurationStore.saveToken(token)
                 self.applyConfiguration(try self.configurationStore.loadConfiguration())
                 self.settingsWindow?.update(snapshot: try self.configurationStore.snapshot())
-                AppLogger.shared.info("Worker 已完成配对并获得授权")
+                AppLogger.shared.info("Worker 已完成配对并获得授权") // i18n-ignore
             }
             controller.onClear = { [weak self] in
                 guard let self else { return }
@@ -613,10 +616,11 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
                 self.menuBar.update(status: nil, configured: false)
                 self.menuBar.update(ffmpeg: self.ffmpegManager.menuState)
                 self.settingsWindow?.update(snapshot: snapshot)
-                AppLogger.shared.info("Worker 配置已清除")
+                AppLogger.shared.info("Worker 配置已清除") // i18n-ignore
             }
             controller.onManageFFmpeg = { [weak self] activate in self?.manageFFmpeg(activateWhenInstalled: activate) }
             controller.onCancelFFmpeg = { [weak self] in self?.cancelFFmpegOperation() }
+            controller.onChangeLanguage = { [weak self] preference in self?.applyLanguageChange(preference) }
             controller.onOpenLog = { [weak self] in self?.openLog() }
             controller.onCopyDiagnostics = { [weak self] in self?.copyDiagnostics() }
             // 关掉就整个丢掉：设置窗一天开不了一次，常驻它的视图与图层白占几 MB
@@ -683,6 +687,26 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         menuBar.update(status: status, configured: isConfigured)
     }
 
+    private func applyLanguageChange(_ preference: AppLanguagePreference) {
+        configurationStore.setLanguage(preference)
+        supervisor.setLanguage(preference)
+        if !supervisor.isActive, let current = latestStatus, current.state == .stopped {
+            latestStatus = WorkerStatus.offline(
+                .stopped,
+                message: I18n.tr(.stateStopped),
+                workerID: current.workerID,
+                maxJobs: current.maxJobs,
+                ffmpegVersion: current.ffmpegVersion
+            )
+            menuBar.update(status: latestStatus, configured: isConfigured)
+        }
+        if let snapshot = try? configurationStore.snapshot() {
+            settingsWindow?.update(snapshot: snapshot)
+        }
+        settingsWindow?.reloadForLanguageChange()
+        menuBar.refreshLanguage()
+    }
+
     private func openLog() {
         NSWorkspace.shared.open(AppLogger.shared.logURL)
     }
@@ -708,12 +732,12 @@ final class MovieClawAppDelegate: NSObject, NSApplicationDelegate {
         ].joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lines, forType: .string)
-        AppLogger.shared.info("已复制脱敏诊断信息")
+        AppLogger.shared.info("已复制脱敏诊断信息") // i18n-ignore
     }
 
     private func showStartupError(_ error: Error) {
         let message = LogSanitizer.redact(error.localizedDescription, secret: configuration?.workerToken)
-        AppLogger.shared.error("Worker 启动失败：\(message)", secret: configuration?.workerToken)
+        AppLogger.shared.error("Worker 启动失败：\(message)", secret: configuration?.workerToken) // i18n-ignore
         latestStatus = WorkerStatus.offline(
             .error,
             message: message,

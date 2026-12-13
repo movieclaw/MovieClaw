@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.movieclaw.android.i18n.MobileStrings
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
@@ -104,7 +105,7 @@ class TokenVault @Inject constructor(@ApplicationContext private val context: Co
 
     private fun encrypt(plain: String): String {
         val key = secretKey()
-            ?: throw IllegalStateException("设备安全存储不可用，无法安全保存登录令牌，请检查设备后重试")
+            ?: throw IllegalStateException(MobileStrings.coreSessionVaultUnavailable())
         val cipher = Cipher.getInstance(TRANSFORM)
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val cipherText = cipher.doFinal(plain.toByteArray())

@@ -1,0 +1,30 @@
+{
+  "presets": {
+    "saved": "Preajustes de búsqueda de versiones guardados",
+    "deleted": "Eliminado"
+  },
+  "history": {
+    "cleared": "Se {count, plural, one {borró # entrada} other {borraron # entradas}} del historial de búsqueda"
+  },
+  "categories": {
+    "movie": "Películas",
+    "tv": "Series",
+    "documentary": "Documentales",
+    "anime": "Anime",
+    "music": "Música",
+    "game": "Juegos",
+    "av": "Adultos",
+    "other": "Otros"
+  },
+  "match": {
+    "text": "Coincidencia de nombre",
+    "pinyin": "Coincidencia en pinyin",
+    "initials": "Coincidencia de iniciales",
+    "mixed": "Coincidencia de texto y pinyin",
+    "words": "Coincidencia de palabras del nombre",
+    "alias": "Coincidencia de alias",
+    "aliasReason": "Alias · {reason}",
+    "personWorks": "Obras de la persona",
+    "person": "{role, select, director {Director} other {Actor}}: {name}"
+  }
+}

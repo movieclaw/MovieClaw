@@ -63,6 +63,7 @@
     "allow-download-update",
     "allow-cancel-update-download",
     "allow-install-downloaded-update",
-    "allow-open-downloaded-update"
+    "allow-open-downloaded-update",
+    "allow-set-app-locale"
   ]
 }

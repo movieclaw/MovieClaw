@@ -46,6 +46,7 @@ import io.movieclaw.android.core.designsystem.Warn
 import io.movieclaw.android.core.model.SmartDefaultsPayload
 import io.movieclaw.android.core.model.SmartMemoryView
 import io.movieclaw.android.core.model.SmartPlanView
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -82,14 +83,26 @@ fun smartFields(plan: SmartPlanView, choice: SmartChoice): SmartFields {
     return SmartFields(language, resolution, source, choice.scope.takeIf { resolution != null || source != null }, plan.memoryRevision)
 }
 
+private fun smartSourceLabel(source: String?): String = when (source) {
+    "web-dl" -> "WEB-DL"
+    "blu-ray" -> MobileStrings.subsSourceBluray()
+    "remux" -> "Remux"
+    else -> source.orEmpty()
+}
+
+private fun smartSourceOptions(): List<Pair<String, String>> = listOf(
+    "web-dl" to "WEB-DL",
+    "blu-ray" to MobileStrings.subsSourceBluray(),
+    "remux" to "Remux",
+)
+
 internal fun qualityText(resolution: String?, source: String?): String =
-    "${if (resolution == "2160p") "4K" else resolution.orEmpty()} " +
-        (mapOf("web-dl" to "WEB-DL", "blu-ray" to "蓝光", "remux" to "Remux")[source] ?: source.orEmpty())
+    "${if (resolution == "2160p") "4K" else resolution.orEmpty()} ${smartSourceLabel(source)}"
 
 internal fun waitText(seconds: Int): String = when {
-    seconds == 0 -> "尽快下载"
-    seconds % 86400 == 0 -> "最多等 ${seconds / 86400} 天"
-    else -> "最多等 ${seconds / 3600} 小时"
+    seconds == 0 -> MobileStrings.subsSmartWaitAsap()
+    seconds % 86400 == 0 -> MobileStrings.subsSmartWaitUpToDays(seconds / 86400)
+    else -> MobileStrings.subsSmartWaitUpToHours(seconds / 3600)
 }
 
 /** 智能等待状态 → 分集行的标签与说明（只补充智能特有的状态，其余沿用原有分集状态）。 */
@@ -98,13 +111,13 @@ fun smartPresentation(state: JsonObject?, status: String): Pair<String, String>?
     val reason = (state["reason"] as? JsonPrimitive)?.content ?: return null
     val hasCandidate = (state["candidate_key"] as? JsonPrimitive)?.isString == true
     return when (reason) {
-        "awaiting_subtitles" -> "等字幕" to "已有 ${(state["subtitle_blocked"] as? JsonPrimitive)?.intOrNull ?: 1} 个原版，在等带字幕的版本"
-        "deadline_awaiting_subtitles" -> "等字幕" to "等待期已过，仍没有字幕版；原版不会自动下载"
-        "identity_unconfirmed" -> "寻找中" to "部分资源未通过影片身份核验，已跳过，继续寻找。"
-        "user_extended" -> "观察中" to "按你延长的时间继续等待合适版本"
-        "waiting_target", "waiting_series" -> if (hasCandidate) "等版本" to "已有合格候选，等待更合适的版本" else null
-        "manual_requested" -> "选择中" to "已请求立即下载，正在核验当前候选"
-        "observing" -> if (hasCandidate) "观察中" to "已有合格候选，短暂观察更合适的版本" else null
+        "awaiting_subtitles" -> MobileStrings.subsSmartStateAwaitingSubtitles() to MobileStrings.subsSmartNoteAwaitingSubtitles((state["subtitle_blocked"] as? JsonPrimitive)?.intOrNull ?: 1)
+        "deadline_awaiting_subtitles" -> MobileStrings.subsSmartStateAwaitingSubtitles() to MobileStrings.subsSmartNoteDeadlineAwaitingSubtitles()
+        "identity_unconfirmed" -> MobileStrings.subsSmartStateSearching() to MobileStrings.subsSmartNoteIdentityUnconfirmed()
+        "user_extended" -> MobileStrings.subsSmartStateObserving() to MobileStrings.subsSmartNoteUserExtended()
+        "waiting_target", "waiting_series" -> if (hasCandidate) MobileStrings.subsSmartStateWaitingVersion() to MobileStrings.subsSmartNoteWaitingTarget() else null
+        "manual_requested" -> MobileStrings.subsSmartStateSelecting() to MobileStrings.subsSmartNoteManualRequested()
+        "observing" -> if (hasCandidate) MobileStrings.subsSmartStateObserving() to MobileStrings.subsSmartNoteObserving() else null
         else -> null
     }
 }
@@ -203,45 +216,45 @@ fun SmartPlanCard(
             .testTag("smart-card"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("智能选择", fontSize = 12.5.sp, color = TextMuted, modifier = Modifier.weight(1f))
+            Text(MobileStrings.subsSmartTitle(), fontSize = 12.5.sp, color = TextMuted, modifier = Modifier.weight(1f))
             if (plan?.canEdit == true && plan.configured) {
-                Text("修改设置", fontSize = 13.sp, color = Accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onEditSettings).testTag("smart-edit").padding(6.dp))
+                Text(MobileStrings.subsSmartEditSettings(), fontSize = 13.sp, color = Accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onEditSettings).testTag("smart-edit").padding(6.dp))
             }
         }
         when {
-            plan == null -> Text("正在读取设置…", fontSize = 13.sp, color = TextMuted)
+            plan == null -> Text(MobileStrings.subsSmartReadingSettings(), fontSize = 13.sp, color = TextMuted)
             !plan.configured && plan.canEdit -> {
                 Spacer(Modifier.height(6.dp))
-                Text("设置一次，电影和剧集都按它来", fontSize = 13.sp, color = TextMuted)
+                Text(MobileStrings.subsSmartSetupOnceShort(), fontSize = 13.sp, color = TextMuted)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "设置智能偏好",
+                    MobileStrings.subsSmartSetupAction(),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF141821),
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Accent).clickable(onClick = onEditSettings).testTag("smart-setup").padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-            !plan.configured -> Text("请管理员先完成智能设置，或选择规则模式。", fontSize = 13.sp, color = TextMuted, modifier = Modifier.padding(top = 6.dp).testTag("smart-needs-admin"))
+            !plan.configured -> Text(MobileStrings.subsSmartNeedsAdminSetupPeriod(), fontSize = 13.sp, color = TextMuted, modifier = Modifier.padding(top = 6.dp).testTag("smart-needs-admin"))
             else -> {
                 val changed = choice.qualityChanged(plan)
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (changed) "优先 ${qualityText(choice.resolution ?: plan.resolution, choice.source ?: plan.source)}" else plan.qualityLabel.orEmpty(),
+                        if (changed) MobileStrings.subsSmartPreferQuality(qualityText(choice.resolution ?: plan.resolution, choice.source ?: plan.source)) else plan.qualityLabel.orEmpty(),
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f).testTag("smart-quality-label"),
                     )
                     if (plan.canEdit) {
-                        Text("改画质", fontSize = 13.sp, color = Accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onEditQuality).testTag("smart-quality").padding(6.dp))
+                        Text(MobileStrings.subsSmartChangeQuality(), fontSize = 13.sp, color = Accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onEditQuality).testTag("smart-quality").padding(6.dp))
                     }
                 }
                 if (!changed) plan.qualityNote?.let { Text(it, fontSize = 12.sp, color = TextMuted, modifier = Modifier.testTag("smart-quality-note")) }
                 if (!changed) plan.qualityShadow?.let { Text(it, fontSize = 12.sp, color = TextMuted, modifier = Modifier.testTag("smart-quality-shadow")) }
                 if (changed) {
-                    val scope = plan.scopeOptions.firstOrNull { it.value == choice.scope }?.label ?: "只这部"
-                    Text(if (choice.scope == "only") "只这部" else "以后「$scope」都这样", fontSize = 12.sp, color = TextMuted)
+                    val scope = plan.scopeOptions.firstOrNull { it.value == choice.scope }?.label ?: MobileStrings.subsSmartOnlyThisTitle()
+                    Text(if (choice.scope == "only") MobileStrings.subsSmartOnlyThisTitle() else MobileStrings.subsSmartApplyScopeFuture(scope), fontSize = 12.sp, color = TextMuted)
                 }
                 plan.waitLabel?.let { Text(it, fontSize = 12.5.sp, color = TextMuted, modifier = Modifier.padding(top = 2.dp)) }
                 val language = plan.subtitleLanguageLabel
@@ -252,10 +265,10 @@ fun SmartPlanCard(
                     val question = plan.question
                     if (plan.canEdit && (question != null || editingSubtitle)) {
                         ChoiceGroup(
-                            title = question?.prompt ?: "${language}看得懂吗？",
+                            title = question?.prompt ?: MobileStrings.subsSmartUnderstandPrompt(language),
                             options = listOf(
-                                "subtitles" to (question?.subtitlesLabel ?: if (plan.subtitleUnderstood == true) "要，只下带字幕的" else line.replace("$language · ", "要，")),
-                                "understood" to (question?.understoodLabel ?: "不用，我看得懂$language"),
+                                "subtitles" to (question?.subtitlesLabel ?: if (plan.subtitleUnderstood == true) MobileStrings.subsSmartYesSubtitlesOnly() else MobileStrings.subsSmartYesWithRequirement(line.removePrefix("$language · "))),
+                                "understood" to (question?.understoodLabel ?: MobileStrings.subsSmartNoIUnderstand(language)),
                             ),
                             current = answer,
                             tag = "smart-language",
@@ -263,12 +276,12 @@ fun SmartPlanCard(
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                if (choice.language == "understood") "$language · 不需要字幕" else line,
+                                if (choice.language == "understood") MobileStrings.subsSmartNoSubtitlesNeededLine(language) else line,
                                 fontSize = 13.5.sp,
                                 modifier = Modifier.weight(1f).testTag("smart-subtitle-line"),
                             )
                             if (plan.canEdit) {
-                                Text("改", fontSize = 13.sp, color = Accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onEditSubtitle).testTag("smart-language-edit").padding(6.dp))
+                                Text(MobileStrings.subsSmartChangeShort(), fontSize = 13.sp, color = Accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onEditSubtitle).testTag("smart-language-edit").padding(6.dp))
                             }
                         }
                     }
@@ -285,18 +298,18 @@ fun SmartQualitySheet(plan: SmartPlanView, choice: SmartChoice, onChoice: (Smart
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF15161A), contentColor = TextPrimary) {
         Column(Modifier.fillMaxWidth().semantics { testTagsAsResourceId = true }.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("画质", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text("完成", fontSize = 15.sp, color = Accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).testTag("smart-quality-done").padding(6.dp))
+                Text(MobileStrings.subsCommonQuality(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(MobileStrings.subsCommonDone(), fontSize = 15.sp, color = Accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).testTag("smart-quality-done").padding(6.dp))
             }
             Spacer(Modifier.height(12.dp))
             Segmented(listOf("2160p" to "4K", "1080p" to "1080p"), choice.resolution ?: plan.resolution.orEmpty(), "smart-quality-resolution") { onChoice(choice.copy(resolution = it)) }
             Spacer(Modifier.height(8.dp))
-            Segmented(listOf("web-dl" to "WEB-DL", "blu-ray" to "蓝光", "remux" to "Remux"), choice.source ?: plan.source.orEmpty(), "smart-quality-source") { onChoice(choice.copy(source = it)) }
+            Segmented(smartSourceOptions(), choice.source ?: plan.source.orEmpty(), "smart-quality-source") { onChoice(choice.copy(source = it)) }
             if (choice.qualityChanged(plan)) {
                 Spacer(Modifier.height(16.dp))
-                ChoiceGroup("以后也这样吗？", plan.scopeOptions.map { it.value to it.label }, choice.scope, "smart-scope") { onChoice(choice.copy(scope = it)) }
+                ChoiceGroup(MobileStrings.subsSmartRememberForFuturePrompt(), plan.scopeOptions.map { it.value to it.label }, choice.scope, "smart-scope") { onChoice(choice.copy(scope = it)) }
                 Spacer(Modifier.height(6.dp))
-                Text("选「只这部」只改这一部；其他选项会记住，同类作品以后都这样。", fontSize = 12.sp, color = TextFaint)
+                Text(MobileStrings.subsSmartRememberScopeHint(), fontSize = 12.sp, color = TextFaint)
             }
         }
     }
@@ -320,10 +333,10 @@ fun SmartSettingsSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF15161A), contentColor = TextPrimary) {
         Column(Modifier.fillMaxWidth().semantics { testTagsAsResourceId = true }.formSheetScroll().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("取消", fontSize = 15.sp, color = TextMuted, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).testTag("smart-cancel-edit").padding(6.dp))
-                Text("智能设置", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(MobileStrings.subsCommonCancel(), fontSize = 15.sp, color = TextMuted, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).testTag("smart-cancel-edit").padding(6.dp))
+                Text(MobileStrings.subsSmartSettingsTitle(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Text(
-                    if (busy) "保存中…" else "保存",
+                    if (busy) MobileStrings.subsCommonSaving() else MobileStrings.subsCommonSave(),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (draft != null && !busy) Accent else TextFaint,
@@ -332,39 +345,39 @@ fun SmartSettingsSheet(
             }
             error?.let { Text(it, fontSize = 12.5.sp, color = Danger, modifier = Modifier.padding(top = 8.dp)) }
             if (draft == null) {
-                Text("正在读取智能设置…", fontSize = 13.sp, color = TextMuted, modifier = Modifier.padding(vertical = 16.dp))
+                Text(MobileStrings.subsSmartLoadingSettings(), fontSize = 13.sp, color = TextMuted, modifier = Modifier.padding(vertical = 16.dp))
                 return@Column
             }
-            Text(if (configured) "新订阅和还在等待的订阅都会按新设置来，已经下载的不受影响。" else "只需设置一次，电影和剧集都按它来。", fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(vertical = 10.dp))
-            Text("优先分辨率", fontSize = 12.5.sp, color = TextMuted)
+            Text(if (configured) MobileStrings.subsSmartSettingsConfiguredHint() else MobileStrings.subsSmartSettingsFirstTimeHint(), fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(vertical = 10.dp))
+            Text(MobileStrings.subsSmartPreferredResolution(), fontSize = 12.5.sp, color = TextMuted)
             Spacer(Modifier.height(6.dp))
             Segmented(listOf("2160p" to "4K", "1080p" to "1080p"), draft.resolution, "smart-resolution") { onDraft(draft.copy(resolution = it)) }
             Spacer(Modifier.height(12.dp))
-            Text("优先片源", fontSize = 12.5.sp, color = TextMuted)
+            Text(MobileStrings.subsSmartPreferredSource(), fontSize = 12.5.sp, color = TextMuted)
             Spacer(Modifier.height(6.dp))
-            Segmented(listOf("web-dl" to "WEB-DL", "blu-ray" to "蓝光", "remux" to "Remux"), draft.source, "smart-source") { onDraft(draft.copy(source = it)) }
+            Segmented(smartSourceOptions(), draft.source, "smart-source") { onDraft(draft.copy(source = it)) }
             Spacer(Modifier.height(12.dp))
-            WaitChoice("电影最多等", draft.movieWaitSeconds, "smart-movie-wait") { onDraft(draft.copy(movieWaitSeconds = it)) }
+            WaitChoice(MobileStrings.subsSmartMovieWaitLimit(), draft.movieWaitSeconds, "smart-movie-wait") { onDraft(draft.copy(movieWaitSeconds = it)) }
             Spacer(Modifier.height(12.dp))
-            WaitChoice("剧集每集最多等", draft.tvWaitSeconds, "smart-tv-wait") { onDraft(draft.copy(tvWaitSeconds = it)) }
-            SwitchRow("允许后续洗版", draft.allowUpgrade, "smart-upgrade") { onDraft(draft.copy(allowUpgrade = it)) }
-            SwitchRow("只接受 ${if (draft.resolution == "2160p") "4K" else "1080p"}，到期也不降低分辨率", draft.strictResolution, "smart-strict-resolution") { onDraft(draft.copy(strictResolution = it)) }
+            WaitChoice(MobileStrings.subsSmartTvWaitLimit(), draft.tvWaitSeconds, "smart-tv-wait") { onDraft(draft.copy(tvWaitSeconds = it)) }
+            SwitchRow(MobileStrings.subsSmartAllowUpgrades(), draft.allowUpgrade, "smart-upgrade") { onDraft(draft.copy(allowUpgrade = it)) }
+            SwitchRow(MobileStrings.subsSmartStrictResolutionLabel(if (draft.resolution == "2160p") "4K" else "1080p"), draft.strictResolution, "smart-strict-resolution") { onDraft(draft.copy(strictResolution = it)) }
             if (configured && memory != null) {
                 Spacer(Modifier.height(18.dp))
-                Text("看得懂的语言", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("这些语言的作品不带字幕也能看；其他语言只下带字幕的版本。", fontSize = 12.sp, color = TextFaint)
+                Text(MobileStrings.subsSmartUnderstoodLanguagesTitle(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(MobileStrings.subsSmartUnderstoodLanguagesHint(), fontSize = 12.sp, color = TextFaint)
                 memory.languages.forEach { language ->
                     MemoryRow(
                         title = language.label,
-                        detail = if (!language.removable) "默认" else language.sourceTitle?.let { "订阅《$it》时加入" } ?: "在设置里加入",
+                        detail = if (!language.removable) MobileStrings.subsCommonDefaultLabel() else language.sourceTitle?.let { MobileStrings.subsSmartAddedWhenSubscribing(it) } ?: MobileStrings.subsSmartAddedInSettings(),
                         tag = "smart-language-${language.key}",
                         onRemove = if (language.removable) ({ onLanguage(language.key, false) }) else null,
-                        removeLabel = "移除${language.label}",
+                        removeLabel = MobileStrings.subsSmartRemoveTarget(language.label),
                     )
                 }
                 if (memory.addableLanguages.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    Text("添加一种语言", fontSize = 12.5.sp, color = TextMuted)
+                    Text(MobileStrings.subsSmartAddLanguage(), fontSize = 12.5.sp, color = TextMuted)
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         memory.addableLanguages.take(5).forEach { option ->
                             Text(
@@ -378,15 +391,15 @@ fun SmartSettingsSheet(
                 }
                 if (memory.habits.isNotEmpty()) {
                     Spacer(Modifier.height(18.dp))
-                    Text("画质习惯", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("订阅时改过画质并选了「以后也这样」，就记在这里。", fontSize = 12.sp, color = TextFaint)
+                    Text(MobileStrings.subsSmartQualityHabitsTitle(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(MobileStrings.subsSmartQualityHabitsHint(), fontSize = 12.sp, color = TextFaint)
                     memory.habits.forEach { habit ->
                         MemoryRow(
                             title = "${habit.label} · ${habit.qualityLabel}",
-                            detail = habit.sourceTitle?.let { "来自《$it》" } ?: "来自原来的剧集设置",
+                            detail = habit.sourceTitle?.let { MobileStrings.subsSmartFromTitle(it) } ?: MobileStrings.subsSmartFromLegacySeriesSettings(),
                             tag = "smart-habit",
                             onRemove = { onRemoveHabit(habit.key) },
-                            removeLabel = "移除${habit.label}",
+                            removeLabel = MobileStrings.subsSmartRemoveTarget(habit.label),
                         )
                     }
                 }
@@ -404,7 +417,7 @@ private fun MemoryRow(title: String, detail: String, tag: String, onRemove: (() 
         }
         if (onRemove != null) {
             Text(
-                "移除",
+                MobileStrings.subsCommonRemove(),
                 fontSize = 13.sp,
                 color = Accent,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onRemove)
@@ -430,21 +443,21 @@ private fun SwitchRow(label: String, checked: Boolean, tag: String, onChange: (B
 /** 等待上限：预设三档、自定义 1–7 天；旧版本存下的整小时值原样保留为一档。 */
 @Composable
 private fun WaitChoice(title: String, seconds: Int, tag: String, onChange: (Int) -> Unit) {
-    val presets = listOf(0 to "不等待", 10800 to "3 小时", 86400 to "1 天")
+    val presets = listOf(0 to MobileStrings.subsSmartNoWait(), 10800 to MobileStrings.subsSmartThreeHours(), 86400 to MobileStrings.subsSmartOneDay())
     val custom = seconds !in presets.map { it.first } && seconds % 86400 == 0
     val legacy = seconds !in presets.map { it.first } && seconds % 86400 != 0
     Text(title, fontSize = 12.5.sp, color = TextMuted)
     Spacer(Modifier.height(6.dp))
-    val options = presets + listOf(-1 to "自定义") + (if (legacy) listOf(seconds to "原有 ${seconds / 3600} 小时") else emptyList())
+    val options = presets + listOf(-1 to MobileStrings.subsSmartCustom()) + (if (legacy) listOf(seconds to MobileStrings.subsSmartLegacyHours(seconds / 3600)) else emptyList())
     Segmented(options.map { it.first.toString() to it.second }, if (custom) "-1" else seconds.toString(), tag) { value ->
         onChange(if (value == "-1") (maxOf(1, minOf(7, (seconds + 86399) / 86400))) * 86400 else value.toInt())
     }
     if (custom) {
         val days = seconds / 86400
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("最多等待", fontSize = 13.sp, color = TextMuted, modifier = Modifier.weight(1f))
+            Text(MobileStrings.subsSmartWaitUpToLabel(), fontSize = 13.sp, color = TextMuted, modifier = Modifier.weight(1f))
             Text("−", fontSize = 18.sp, color = if (days > 1) TextPrimary else TextFaint, modifier = Modifier.clip(CircleShape).clickable(enabled = days > 1) { onChange((days - 1) * 86400) }.testTag("$tag-minus").padding(horizontal = 12.dp, vertical = 4.dp))
-            Text("$days 天", fontSize = 14.sp, modifier = Modifier.testTag("$tag-days"))
+            Text(MobileStrings.subsSmartDaysCount(days), fontSize = 14.sp, modifier = Modifier.testTag("$tag-days"))
             Text("+", fontSize = 18.sp, color = if (days < 7) TextPrimary else TextFaint, modifier = Modifier.clip(CircleShape).clickable(enabled = days < 7) { onChange((days + 1) * 86400) }.testTag("$tag-plus").padding(horizontal = 12.dp, vertical = 4.dp))
         }
     }
@@ -467,14 +480,14 @@ fun SmartWantedPanel(
         state.text("wait_explanation")?.let { Text(it, fontSize = 12.5.sp, color = TextMuted) }
         if (awaiting) subtitleLine?.let { Text(it, fontSize = 12.5.sp, color = TextMuted, modifier = Modifier.testTag("smart-subtitle-requirement")) }
         if (reason != "deadline_awaiting_subtitles") state.text("deadline")?.let {
-            Text("最晚等待至 ${localTimeText(it)}", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+            Text(MobileStrings.subsSmartWaitUntilLatest(localTimeText(it)), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
         }
-        state.text("candidate_title")?.let { Text(if (awaiting) "原版：$it" else "当前候选：$it", fontSize = 12.sp, color = TextFaint) }
+        state.text("candidate_title")?.let { Text(if (awaiting) MobileStrings.subsSmartOriginalCandidate(it) else MobileStrings.subsSmartCurrentCandidate(it), fontSize = 12.sp, color = TextFaint) }
         val key = state.text("candidate_key")
         if (actionable && key != null) {
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (busy) "正在处理…" else if (awaiting) "这次先下原版" else "立即下载当前候选",
+                    if (busy) MobileStrings.subsSmartWorking() else if (awaiting) MobileStrings.subsSmartDownloadOriginalOnce() else MobileStrings.subsSmartDownloadCandidateNow(),
                     fontSize = 13.sp,
                     color = if (awaiting) TextPrimary else Color(0xFF141821),
                     modifier = Modifier.clip(RoundedCornerShape(999.dp))
@@ -486,7 +499,7 @@ fun SmartWantedPanel(
                 if (!awaiting) {
                     val seconds = if (kind == "movie") 86400 else 7200
                     Text(
-                        if (kind == "movie") "延长 1 天" else "延长 2 小时",
+                        if (kind == "movie") MobileStrings.subsSmartExtendOneDay() else MobileStrings.subsSmartExtendTwoHours(),
                         fontSize = 13.sp,
                         modifier = Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
                             .clickable(enabled = !busy) { onExtend(seconds) }.testTag("smart-extend-wait").padding(horizontal = 14.dp, vertical = 8.dp),
@@ -494,6 +507,6 @@ fun SmartWantedPanel(
                 }
             }
         }
-        if (reason == "deadline_awaiting_subtitles") Text("出现带字幕的版本会立即选择。", fontSize = 12.sp, color = Warn, modifier = Modifier.padding(top = 4.dp))
+        if (reason == "deadline_awaiting_subtitles") Text(MobileStrings.subsSmartSelectSubtitledImmediately(), fontSize = 12.sp, color = Warn, modifier = Modifier.padding(top = 4.dp))
     }
 }

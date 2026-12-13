@@ -46,16 +46,25 @@ import io.movieclaw.android.feature.discover.DiscoverScreen
 import io.movieclaw.android.feature.library.LibraryScreen
 import io.movieclaw.android.feature.more.MoreScreen
 import io.movieclaw.android.feature.subscriptions.SubsHomeScreen
+import io.movieclaw.android.i18n.MobileStrings
 
 enum class MainTab(
-    val label: String,
     val icon: ImageVector,
 ) {
-    DISCOVER("发现", io.movieclaw.android.core.designsystem.McTabIcons.House),
-    LIBRARY("媒体库", io.movieclaw.android.core.designsystem.McTabIcons.Library),
-    SUBSCRIPTIONS("订阅", io.movieclaw.android.core.designsystem.McTabIcons.Bookmark),
-    ACTIVITY("活动", io.movieclaw.android.core.designsystem.McTabIcons.Wave),
-    MORE("我的", Icons.Rounded.Person),
+    DISCOVER(io.movieclaw.android.core.designsystem.McTabIcons.House),
+    LIBRARY(io.movieclaw.android.core.designsystem.McTabIcons.Library),
+    SUBSCRIPTIONS(io.movieclaw.android.core.designsystem.McTabIcons.Bookmark),
+    ACTIVITY(io.movieclaw.android.core.designsystem.McTabIcons.Wave),
+    MORE(Icons.Rounded.Person);
+
+    val label: String
+        get() = when (this) {
+            DISCOVER -> MobileStrings.shellTabDiscover()
+            LIBRARY -> MobileStrings.shellTabLibrary()
+            SUBSCRIPTIONS -> MobileStrings.shellTabSubscriptions()
+            ACTIVITY -> MobileStrings.shellTabActivity()
+            MORE -> MobileStrings.shellTabMore()
+        }
 }
 
 /**

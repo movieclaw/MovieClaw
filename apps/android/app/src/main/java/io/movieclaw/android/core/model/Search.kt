@@ -1,21 +1,34 @@
 package io.movieclaw.android.core.model
 
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.contentOrNull
 
 /* ---------------- 站点(种子)搜索 ---------------- */
 
 /** 一级分类(服务端 TorrentCategory 枚举) */
-enum class TorrentCategory(val id: String, val label: String) {
-    MOVIE("movie", "电影"),
-    TV("tv", "剧集"),
-    DOCUMENTARY("documentary", "纪录片"),
-    ANIME("anime", "动画"),
-    MUSIC("music", "音乐"),
-    GAME("game", "游戏"),
-    AV("av", "其他视频"),
-    OTHER("other", "其他"),
+enum class TorrentCategory(val id: String) {
+    MOVIE("movie"),
+    TV("tv"),
+    DOCUMENTARY("documentary"),
+    ANIME("anime"),
+    MUSIC("music"),
+    GAME("game"),
+    AV("av"),
+    OTHER("other"),
     ;
+
+    val label: String
+        get() = when (this) {
+            MOVIE -> MobileStrings.coreTorrentCatMovie()
+            TV -> MobileStrings.coreTorrentCatTv()
+            DOCUMENTARY -> MobileStrings.coreTorrentCatDocumentary()
+            ANIME -> MobileStrings.coreTorrentCatAnime()
+            MUSIC -> MobileStrings.coreTorrentCatMusic()
+            GAME -> MobileStrings.coreTorrentCatGame()
+            AV -> MobileStrings.coreTorrentCatOtherVideo()
+            OTHER -> MobileStrings.coreTorrentCatOther()
+        }
 
     companion object {
         fun of(id: String?): TorrentCategory? = entries.firstOrNull { it.id == id }

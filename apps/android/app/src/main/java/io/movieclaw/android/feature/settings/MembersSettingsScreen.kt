@@ -80,6 +80,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -130,7 +131,7 @@ class MembersViewModel @Inject constructor(
                     .dataOrThrow()
             }
                 .onSuccess {
-                    feedback.success("已创建成员「$username」")
+                    feedback.success(MobileStrings.setbMembersCreatedToast(username))
                     load()
                 }
                 .onFailure { e -> feedback.error(friendlyMessage(e)) }
@@ -147,7 +148,7 @@ class MembersViewModel @Inject constructor(
                     .dataOrThrow()
             }
                 .onSuccess {
-                    feedback.success(if (enabled) "已启用「${member.nickname.ifEmpty { member.username }}」" else "已停用")
+                    feedback.success(if (enabled) MobileStrings.setbMembersEnabledToast(member.nickname.ifEmpty { member.username }) else MobileStrings.setbCommonDisabled())
                     load()
                 }
                 .onFailure { e -> feedback.error(friendlyMessage(e)) }
@@ -187,7 +188,7 @@ class MembersViewModel @Inject constructor(
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).signOutMember(member.id).dataOrThrow() }
                 .onSuccess {
-                    feedback.success("已登出「${member.nickname.ifEmpty { member.username }}」的全部设备")
+                    feedback.success(MobileStrings.setbMembersSignedOutAllToast(member.nickname.ifEmpty { member.username }))
                     load()
                 }
                 .onFailure { e -> feedback.error(friendlyMessage(e)) }
@@ -199,7 +200,7 @@ class MembersViewModel @Inject constructor(
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).deleteMember(member.id).dataOrThrow() }
                 .onSuccess {
-                    feedback.success("已删除成员「${member.username}」")
+                    feedback.success(MobileStrings.setbMembersDeletedToast(member.username))
                     load()
                 }
                 .onFailure { e -> feedback.error(friendlyMessage(e)) }
@@ -230,15 +231,15 @@ fun MembersSettingsScreen(onBack: () -> Unit, vm: MembersViewModel = hiltViewMod
             // 返回键用全站那枚玻璃圆钮（同 McTopBar(Sub) 的行首）：各页返回按钮长得一样
             McNavButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
+                contentDescription = MobileStrings.setbCommonBack(),
                 onClick = onBack,
             )
             Spacer(Modifier.width(4.dp))
-            Text("家庭成员", style = McType.title3, color = TextPrimary, modifier = Modifier.weight(1f))
+            Text(MobileStrings.setbMembersTitle(), style = McType.title3, color = TextPrimary, modifier = Modifier.weight(1f))
             TextButton(onClick = { creating = true }) {
                 Icon(Icons.Rounded.Add, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("新建", style = McType.subheadline, color = Accent)
+                Text(MobileStrings.setbMembersNewAction(), style = McType.subheadline, color = Accent)
             }
         }
 
@@ -264,8 +265,7 @@ fun MembersSettingsScreen(onBack: () -> Unit, vm: MembersViewModel = hiltViewMod
                 }
                 item {
                     Text(
-                        "媒体库可见范围与站点白名单请在网页端「设置 → 家庭成员」里配置;" +
-                            "这里可以管权限开关、重置密码、踢下线。",
+                        MobileStrings.setbMembersWebFootnote(),
                         style = McType.caption2,
                         color = TextFaint,
                         lineHeight = 17.sp,
@@ -278,14 +278,14 @@ fun MembersSettingsScreen(onBack: () -> Unit, vm: MembersViewModel = hiltViewMod
     if (creating) {
         AlertDialog(
             onDismissRequest = { creating = false },
-            title = { Text("新建成员") },
+            title = { Text(MobileStrings.setbMembersCreateTitle()) },
             text = {
                 Column {
                     OutlinedTextField(
                         value = newUsername,
                         onValueChange = { newUsername = it },
                         singleLine = true,
-                        placeholder = { Text("登录名(至少 3 位,创建后不可改)", style = McType.caption, color = TextFaint) },
+                        placeholder = { Text(MobileStrings.setbMembersUsernamePlaceholder(), style = McType.caption, color = TextFaint) },
                         colors = settingsFieldColors(),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -295,7 +295,7 @@ fun MembersSettingsScreen(onBack: () -> Unit, vm: MembersViewModel = hiltViewMod
                         value = newPassword,
                         onValueChange = { newPassword = it },
                         singleLine = true,
-                        placeholder = { Text("初始密码(至少 8 位)", style = McType.caption, color = TextFaint) },
+                        placeholder = { Text(MobileStrings.setbMembersPasswordPlaceholder(), style = McType.caption, color = TextFaint) },
                         visualTransformation = PasswordVisualTransformation(),
                         colors = settingsFieldColors(),
                         shape = RoundedCornerShape(10.dp),
@@ -306,7 +306,7 @@ fun MembersSettingsScreen(onBack: () -> Unit, vm: MembersViewModel = hiltViewMod
                         value = newNickname,
                         onValueChange = { newNickname = it },
                         singleLine = true,
-                        placeholder = { Text("昵称(可留空)", style = McType.caption, color = TextFaint) },
+                        placeholder = { Text(MobileStrings.setbMembersNicknamePlaceholder(), style = McType.caption, color = TextFaint) },
                         colors = settingsFieldColors(),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -323,23 +323,23 @@ fun MembersSettingsScreen(onBack: () -> Unit, vm: MembersViewModel = hiltViewMod
                         newNickname = ""
                     },
                     enabled = newUsername.trim().length >= 3 && newPassword.length >= 8,
-                ) { Text("创建", color = Accent) }
+                ) { Text(MobileStrings.setbMembersCreateAction(), color = Accent) }
             },
-            dismissButton = { TextButton(onClick = { creating = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { creating = false }) { Text(MobileStrings.setbCommonCancel()) } },
         )
     }
 
     resetResult?.let { (member, password) ->
         AlertDialog(
             onDismissRequest = { resetResult = null },
-            title = { Text("新的密码") },
+            title = { Text(MobileStrings.setbMembersNewPasswordTitle()) },
             text = {
                 Column {
                     if (password.startsWith("!")) {
                         Text(password.removePrefix("!"), style = McType.footnote, color = Danger)
                     } else {
                         Text(
-                            "「${member.nickname.ifEmpty { member.username }}」的新密码如下,**只显示这一次**,请立刻转告本人:",
+                            MobileStrings.setbMembersNewPasswordHint(member.nickname.ifEmpty { member.username }),
                             style = McType.footnote,
                             lineHeight = 20.sp,
                         )
@@ -357,22 +357,22 @@ fun MembersSettingsScreen(onBack: () -> Unit, vm: MembersViewModel = hiltViewMod
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { resetResult = null }) { Text("知道了", color = Accent) } },
+            confirmButton = { TextButton(onClick = { resetResult = null }) { Text(MobileStrings.setbMembersGotIt(), color = Accent) } },
         )
     }
 
     deleting?.let { member ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("删除成员「${member.username}」?") },
-            text = { Text("账号与它的观看记录会一并删除,此操作不可恢复。", style = McType.footnote, lineHeight = 20.sp) },
+            title = { Text(MobileStrings.setbMembersDeleteTitle(member.username)) },
+            text = { Text(MobileStrings.setbMembersDeleteHint(), style = McType.footnote, lineHeight = 20.sp) },
             confirmButton = {
                 TextButton(onClick = {
                     vm.delete(member)
                     deleting = null
-                }) { Text("删除", color = Danger) }
+                }) { Text(MobileStrings.setbCommonDelete(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(MobileStrings.setbCommonCancel()) } },
         )
     }
 }
@@ -413,16 +413,19 @@ private fun MemberCard(
                     )
                     if (!enabled) {
                         Spacer(Modifier.width(6.dp))
-                        Text("已停用", style = McType.caption2, color = Warning)
+                        Text(MobileStrings.setbCommonDisabled(), style = McType.caption2, color = Warning)
                     }
                 }
                 Text("@${member.username}", style = McType.caption, color = TextMuted)
                 Text(
-                    buildString {
-                        append(if (member.lastLoginAt == null) "从未登录" else "最近登录 ${member.lastLoginAt.take(16).replace('T', ' ')}")
-                        if (member.deviceCount > 0) append(" · ${member.deviceCount} 台设备")
-                        append(if (member.allLibraries) " · 全部媒体库" else " · 指定媒体库")
-                    },
+                    buildList {
+                        add(
+                            if (member.lastLoginAt == null) MobileStrings.setbMembersNeverSignedIn()
+                            else MobileStrings.setbMembersLastSignIn(member.lastLoginAt.take(16).replace('T', ' ')),
+                        )
+                        if (member.deviceCount > 0) add(MobileStrings.setbMembersDeviceCount(member.deviceCount))
+                        add(if (member.allLibraries) MobileStrings.setbMembersAllLibraries() else MobileStrings.setbMembersSelectedLibraries())
+                    }.joinToString(" · "),
                     style = McType.caption2,
                     color = TextFaint,
                 )
@@ -435,13 +438,13 @@ private fun MemberCard(
         }
 
         Spacer(Modifier.height(12.dp))
-        PermissionRow("允许订阅与追更", "发起订阅并管理自己的订阅", member.allowSubscribe) { next ->
+        PermissionRow(MobileStrings.setbMembersAllowSubscribe(), MobileStrings.setbMembersAllowSubscribeHint(), member.allowSubscribe) { next ->
             onTogglePermission(MemberUpdateRequest(allowSubscribe = next)) { it.copy(allowSubscribe = next) }
         }
         // 「站点搜索」已更名「资源搜索」（member-permissions-v2）：搜影视、搜媒体库不受这个开关限制
         PermissionRow(
-            "允许资源搜索",
-            "在被分配的 PT 站点里搜索种子资源（媒体库内搜索不受此开关影响）",
+            MobileStrings.setbMembersAllowSearch(),
+            MobileStrings.setbMembersAllowSearchHint(),
             member.allowSearch,
         ) { next ->
             // 关掉资源搜索时一键下载必须跟着关（它依赖前者，服务端也按同一口径校验）
@@ -454,8 +457,8 @@ private fun MemberCard(
             }
         }
         PermissionRow(
-            "允许一键下载",
-            "从搜索结果直接提交下载、给自己的订阅手动选种，依赖资源搜索",
+            MobileStrings.setbMembersAllowDirectDownload(),
+            MobileStrings.setbMembersAllowDirectDownloadHint(),
             member.allowDirectDownload,
             enabled = member.allowSearch,
         ) { next ->
@@ -464,10 +467,10 @@ private fun MemberCard(
 
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = onReset) { Text("重置密码", style = McType.caption, color = Accent) }
-            TextButton(onClick = onSignOut) { Text("登出全部设备", style = McType.caption, color = Warning) }
+            TextButton(onClick = onReset) { Text(MobileStrings.setbMembersResetPassword(), style = McType.caption, color = Accent) }
+            TextButton(onClick = onSignOut) { Text(MobileStrings.setbMembersSignOutAll(), style = McType.caption, color = Warning) }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onDelete) { Text("删除", style = McType.caption, color = Danger) }
+            TextButton(onClick = onDelete) { Text(MobileStrings.setbCommonDelete(), style = McType.caption, color = Danger) }
         }
     }
 }

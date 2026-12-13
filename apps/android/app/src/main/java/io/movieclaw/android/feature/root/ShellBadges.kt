@@ -7,6 +7,7 @@ import io.movieclaw.android.core.designsystem.TabDot
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.coroutineScope
@@ -67,9 +68,9 @@ class ShellBadges @Inject constructor(
         val activity = io.movieclaw.android.feature.activity.deriveTaskActivity(downloads, jobs)
         val live = runCatching { api.playbackActivity().dataOrThrow().sessions.size }.getOrDefault(0)
         _activityDot.value = when {
-            activity.attentionTotal > 0 -> TabDot(Danger, "有需要处理的任务")
-            live > 0 -> TabDot(Success, "有人正在观看")
-            activity.activeTotal > 0 -> TabDot(Info, "有任务进行中")
+            activity.attentionTotal > 0 -> TabDot(Danger, MobileStrings.shellBadgeAttentionNeeded())
+            live > 0 -> TabDot(Success, MobileStrings.shellBadgeSomeoneWatching())
+            activity.activeTotal > 0 -> TabDot(Info, MobileStrings.shellBadgeTasksInProgress())
             else -> null
         }
     }
@@ -79,7 +80,7 @@ class ShellBadges @Inject constructor(
         val api = runCatching { apiFactory.forOrigin(origin) }.getOrNull() ?: return
         val pending = runCatching { api.pendingUpdate().dataOrThrow() }.getOrNull() ?: return
         _moreDot.value = if (pending.appVersion != null || pending.modelTag != null) {
-            TabDot(Info, "有可用更新")
+            TabDot(Info, MobileStrings.shellBadgeUpdateAvailable())
         } else {
             null
         }

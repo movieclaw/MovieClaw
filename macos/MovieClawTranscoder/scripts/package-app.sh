@@ -14,6 +14,9 @@ cp "${PROJECT_DIR}/.build/release/movieclaw-transcoder" "${APP_DIR}/Contents/Mac
 cp "${PROJECT_DIR}/Resources/Info.plist" "${APP_DIR}/Contents/Info.plist"
 # App 图标：Finder、访达信息面板、⌘Tab 切换器都读它（CFBundleIconFile）
 cp "${PROJECT_DIR}/Resources/AppIcon.icns" "${APP_DIR}/Contents/Resources/AppIcon.icns"
+for lproj in "${PROJECT_DIR}/Resources"/*.lproj; do
+    [ -d "${lproj}" ] && cp -R "${lproj}" "${APP_DIR}/Contents/Resources/"
+done
 
 # 版本号：转码器独立发版（transcoder-vX.Y.Z），唯一来源是 Resources/Info.plist 的
 # CFBundleShortVersionString，发新版前递增它。BuildInfo 读它并在握手时上报给服务端。

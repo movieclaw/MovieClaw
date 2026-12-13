@@ -2,6 +2,16 @@ import XCTest
 @testable import MovieClawTranscoder
 
 final class WorkerConfigurationTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        I18n.overrideLocale = .zhHans
+    }
+
+    override func tearDown() {
+        I18n.overrideLocale = nil
+        super.tearDown()
+    }
+
     func testAllowsHTTPSAddress() throws {
         let configuration = try makeConfiguration(nasText: "https://mc.z.lk.mk/")
 
