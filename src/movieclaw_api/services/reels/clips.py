@@ -844,7 +844,7 @@ async def member_prefers_clips(principal, *, session=None) -> bool:
         if raw is None and principal.member is None and session is not None and principal.member_id:
             member = await MemberRepository(session).get(principal.member_id)
             raw = member.ui_prefs if member is not None else None
-        return _use_clips_from_raw(raw, subject=f"成员 {principal.member_id}")
+        return _use_clips_from_raw(raw, subject=f"member {principal.member_id}")
     try:
         return bool((await get_ui_preferences()).reels.use_clips)
     except (ValidationError, ValueError):
@@ -858,7 +858,7 @@ async def member_prefers_clips(principal, *, session=None) -> bool:
         except ValueError:
             logger.warning("全局界面偏好 JSON 损坏，片段预切个人偏好回落为关闭")
             return False
-        return _use_clips_from_raw(raw, subject="全局")
+        return _use_clips_from_raw(raw, subject="global")
 
 
 async def effective_policy(principal, *, session=None) -> ReelClipPolicy:
