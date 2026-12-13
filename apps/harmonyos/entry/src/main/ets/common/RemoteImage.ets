@@ -1,5 +1,6 @@
 import { image } from '@kit.ImageKit';
 import { Theme } from '../theme/AppTheme';
+import { AmbientColorStore } from './AmbientColor';
 import {
   AcquireHandle,
   RemoteImageCache,
@@ -12,9 +13,9 @@ import {
 export { RemoteImagePrefetch, RemoteImageStats, clearImageCaches, remoteImageStats };
 
 /**
- * 统一的远程图片视图（对应 iOS 端 RemoteImage）：带占位底色、失败兜底图标/文字。
- * 图片走 RemoteImageCache 三级管线；解码尺寸默认按组件实际布局尺寸收敛
- * （首帧布局后取数），需要全分辨率时传 targetEdgeVp。
+ * 统一的远程图片视图（对应 iOS 端 RemoteImage）：带占位底色、失败兜底图标/文字，支持动态氛围取色联动。
+ * 图片走 RemoteImageCache 三级管线（内存 L1 + ImageDiskCache 磁盘 L2 + 并发受控子线程解码）；
+ * 解码尺寸默认按组件实际布局尺寸收敛（首帧布局后取数），需要全分辨率时传 targetEdgeVp。
  */
 /*
  * 不加 @Reusable：@Reusable 不支持与 @ComponentV2 搭配（子组件不创建），而本组件
@@ -27,6 +28,8 @@ export struct RemoteImage {
   @Prop @Watch('onUrlChanged') url: string = '';
   /** true = 完整显示（Contain），false = 铺满裁切（Cover，默认） */
   @Prop fit: boolean = false;
+  /** 是否提取电影主色调写入 AmbientColorStore（大图/背景墙开启） */
+  @Prop ambient: boolean = false;
   /** 解码单边上限（vp）；0 = 按组件实际布局尺寸自动收敛，>0 = 显式指定（Hero 背景等） */
   @Prop targetEdgeVp: number = 0;
   /** 失败或无图时的兜底图标 */
@@ -105,6 +108,9 @@ export struct RemoteImage {
     if (cached !== null) {
       this.pixelMap = cached;
       this.loadFailed = false;
+      if (this.ambient) {
+        AmbientColorStore.shared.ingest(this.url, cached);
+      }
       this.reportResult(true);
       return;
     }
@@ -145,6 +151,9 @@ export struct RemoteImage {
       } else {
         this.pixelMap = pixelMap;
         this.loadFailed = false;
+        if (this.ambient) {
+          AmbientColorStore.shared.ingest(url, pixelMap);
+        }
         this.reportResult(true);
       }
     };
@@ -191,6 +200,8 @@ export struct RemoteImage {
       if (this.pixelMap !== null) {
         Image(this.pixelMap)
           .objectFit(this.fit ? ImageFit.Contain : ImageFit.Cover)
+          .width('100%')
+          .height('100%')
       } else if (this.loadFailed) {
         if (this.placeholderText !== null) {
           Text(this.placeholderText)
@@ -206,11 +217,6 @@ export struct RemoteImage {
     }
     .width('100%')
     .height('100%')
-    /*
-     * **有图时底色必须透明**：片名 Logo 这类 PNG 靠透明通道叠在剧照上，
-     * 底色不透明就会在字后面衬出一块深色板（实测：订阅页 Hero 的片名 Logo 变成了方块）。
-     * 只有还没加载出来 / 加载失败、要显示占位图标时才需要底色。
-     */
     .backgroundColor(this.pixelMap !== null ? Color.Transparent : Theme.surfaceRaised)
     .onAreaChange((_oldArea: Area, newArea: Area): void => {
       this.onAreaChanged(newArea);
