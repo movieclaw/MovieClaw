@@ -155,7 +155,167 @@ class PlayerTracksTest {
         assertEquals(listOf("英语 · DTS · 5.1", "中文 · AC3 · 立体声"), options.map { it.label })
         assertEquals("eac3", audioCodecName("audio/eac3-joc"))
         assertEquals("dts", audioCodecName("audio/vnd.dts.hd"))
+        assertEquals("dts", audioCodecName("audio/vnd.dts.uhd;profile=p2"))
         assertEquals("aac", audioCodecName("audio/mp4a-latm"))
+        assertEquals("mp2", audioCodecName("audio/mpeg-L2"))
+        assertEquals("pcm", audioCodecName("audio/raw"))
+    }
+
+    @Test
+    fun audioTrackBindingUsesMetadataBeforeGroupOrder() {
+        // 某些设备上 Exo 的分组顺序与容器顺序相反；embedded:1 仍必须落到中文 AC3。
+        val groups = listOf(
+            EngineAudioTrack(language = "chi", codec = "ac3", channels = 2),
+            EngineAudioTrack(language = "en", codec = "truehd", channels = 8),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:0", "truehd", 8, "eng", false), groups),
+        )
+        assertEquals(
+            0,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:1", "ac3", 2, "zho", false), groups),
+        )
+    }
+
+    @Test
+    fun audioTrackBindingFallsBackToEmbeddedIndexWhenMetadataIsAmbiguous() {
+        val groups = listOf(
+            EngineAudioTrack(language = "eng", codec = "aac", channels = 2),
+            EngineAudioTrack(language = "eng", codec = "aac", channels = 2),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:1", "aac", 2, "eng", false), groups),
+        )
+    }
+
+    @Test
+    fun audioTrackBindingDoesNotLetEmptyOrIncompleteTrackStealFallback() {
+        // 全空轨不能靠零证据通配抢占 fallback。
+        val withEmpty = listOf(
+            EngineAudioTrack(language = null, codec = null, channels = null),
+            EngineAudioTrack(language = "chi", codec = "ac3", channels = 2),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:1", "truehd", 8, "eng", false), withEmpty),
+        )
+
+        // 目标提供编码但候选轨缺编码时，残缺轨不能抢占 fallback。
+        val withMissingCodec = listOf(
+            EngineAudioTrack(language = "eng", codec = null, channels = 2),
+            EngineAudioTrack(language = "eng", codec = "dts", channels = 2),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:1", "ac3", 2, "eng", false), withMissingCodec),
+        )
+
+        // 目标无有效编码但有语言时，缺语言的候选轨不能仅凭声道数抢占 fallback。
+        val withMissingLanguage = listOf(
+            EngineAudioTrack(language = null, codec = "aac", channels = 2),
+            EngineAudioTrack(language = "chi", codec = "aac", channels = 2),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:1", "unknown", 2, "eng", false), withMissingLanguage),
+        )
+
+        // 目标与候选均无有效事实时，禁止零证据命中，回退到 embedded:1。
+        val onlyUnknown = listOf(
+            EngineAudioTrack(language = "und", codec = "none", channels = null),
+            EngineAudioTrack(language = "und", codec = "unknown", channels = null),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:1", "none", null, "und", false), onlyUnknown),
+        )
+    }
+
+    @Test
+    fun audioTrackBindingFallsBackWhenNothingMatchesAndHandlesInvalidRefs() {
+        val groups = listOf(
+            EngineAudioTrack(language = "eng", codec = "aac", channels = 2),
+            EngineAudioTrack(language = "jpn", codec = "flac", channels = 6),
+        )
+        // 无任何候选匹配，回退到 embedded:1。
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:1", "ac3", 6, "chi", false), groups),
+        )
+        // 越界且无元数据匹配，返回 null。
+        assertNull(
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:5", "ac3", 6, "chi", false), groups),
+        )
+        // 越界但元数据唯一命中（如前方有读不出的轨被跳过），返回命中的分组下标。
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:5", "flac", 6, "ja", false), groups),
+        )
+        // 非 embedded: 或负下标引用一律返回 null，不误绑定。
+        assertNull(
+            AudioTrackBinding.indexOf(AudioTrackView("external:0", "aac", 2, "eng", false), groups),
+        )
+        assertNull(
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:-1", "aac", 2, "eng", false), groups),
+        )
+    }
+
+    @Test
+    fun audioTrackBindingNormalizesCodecAndLanguageVariants() {
+        val groups = listOf(
+            EngineAudioTrack(language = "zh-Hant", codec = "pcm", channels = 6),
+            EngineAudioTrack(language = "zh-Hans", codec = "dts", channels = 6),
+            EngineAudioTrack(language = "yue", codec = "eac3", channels = 6),
+        )
+        assertEquals(
+            0,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:2", "pcm_bluray", 6, "cht", false), groups),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:0", "dts-hd", 6, "chs", false), groups),
+        )
+        // 粤语 yue 与国语 zh 保持区分，且 ec3 归一到 eac3。
+        assertEquals(
+            2,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:0", "ec3", 6, "yue", false), groups),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(AudioTrackView("embedded:1", "eac3", 6, "chs", false), groups),
+        )
+    }
+
+    @Test
+    fun audioTrackBindingPrioritizesBlurayTrackIdBeforeMetadata() {
+        // 蓝光剪辑有读不出的轨时，轨 id 改写为原始序号（如 0、2）；应优先按确定性轨 id 绑定。
+        val blurayGroups = listOf(
+            EngineAudioTrack(language = "eng", codec = "truehd", channels = 8, id = "0"),
+            EngineAudioTrack(language = "eng", codec = "truehd", channels = 8, id = "2"),
+        )
+        assertEquals(
+            1,
+            AudioTrackBinding.indexOf(
+                AudioTrackView("embedded:2", "truehd", 8, "eng", false),
+                blurayGroups,
+                preferTrackId = true,
+            ),
+        )
+        // 蓝光按 id 未命中时，再回退到元数据匹配。
+        val missingIdGroups = listOf(
+            EngineAudioTrack(language = "chi", codec = "ac3", channels = 2, id = "10"),
+            EngineAudioTrack(language = "eng", codec = "truehd", channels = 8, id = "11"),
+        )
+        assertEquals(
+            0,
+            AudioTrackBinding.indexOf(
+                AudioTrackView("embedded:1", "ac3", 2, "chs", false),
+                missingIdGroups,
+                preferTrackId = true,
+            ),
+        )
     }
 
     // ---- 字幕栏分组 ----
