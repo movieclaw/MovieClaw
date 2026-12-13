@@ -15,6 +15,7 @@ import io.movieclaw.core.model.generated.SessionView
 import io.movieclaw.core.network.ClientIdentity
 import io.movieclaw.core.network.ServerAddress
 import io.movieclaw.core.network.generated.McApi
+import io.movieclaw.core.playback.HdmiPassthrough
 import io.movieclaw.androidtv.core.session.AppModel
 import io.movieclaw.androidtv.core.session.LocalStore
 import kotlinx.coroutines.CoroutineScope
@@ -92,6 +93,24 @@ class AppGraph(app: Application) {
     fun saveAutoPreview(on: Boolean) {
         autoPreview = on
         store.putString(AUTO_PREVIEW, if (on) "on" else null)
+    }
+
+    /**
+     * 旧固件（API < 29 且未通过 HDMI 插拔广播报出透传编码）的强制 HDMI 透传开关（#1370）。
+     * 按设备记住、默认关；开启后构造不传 Context 的 AudioSink 固定源码编码，失败自动回退本机解码。
+     */
+    var forceHdmiPassthrough by mutableStateOf(store.string(HdmiPassthrough.PREF_KEY) == "on")
+        private set
+
+    private val offerForceHdmiPassthrough = HdmiPassthrough.shouldOfferOption(app)
+
+    /** 仅在旧系统未上报透传编码（或用户之前已开启）时在「谁在看」页露出，不干扰现代电视 */
+    val showForceHdmiPassthrough: Boolean
+        get() = forceHdmiPassthrough || offerForceHdmiPassthrough
+
+    fun saveForceHdmiPassthrough(on: Boolean) {
+        forceHdmiPassthrough = on
+        store.putString(HdmiPassthrough.PREF_KEY, if (on) "on" else null)
     }
 
     /** 调试包：实验台让正在放的播放器跳到某个文件时间（毫秒，`am start … --el mc_seek_ms`），量跳转耗时用 */
