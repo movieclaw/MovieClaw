@@ -43,7 +43,7 @@ export class OfflineSmartCache {
 
   private store: preferences.Preferences | null = null;
   private ready: Promise<void> | null = null;
-  private readonly prefetchedFileIds: Set<number> = new Set<number>();
+  private readonly prefetchedKeys: Set<string> = new Set<string>();
 
   private constructor() {
   }
@@ -98,29 +98,43 @@ export class OfflineSmartCache {
 
   /** 播放途中触发：Wi-Fi 且播过 40% 时自动静默预缓本季下一集 */
   maybePrefetchNext(api: MovieClawApi | null, nextFileId: number, positionMs: number, durationMs: number): void {
-    if (api === null || nextFileId <= 0 || this.prefetchedFileIds.has(nextFileId)) {
+    // 500ms 播放热路径：默认关闭或未达阈值时零 IPC 立即短路，避免主线程同步网络 Binder 调用
+    if (!this.wifiPrefetchNext || api === null || nextFileId <= 0
+      || durationMs < 60000 || positionMs <= 0 || positionMs / durationMs < 0.4) {
       return;
     }
     const store: OfflineStore = OfflineStore.shared;
-    if (store.owner === null || !store.serverSupported) {
+    const ownerKey: string | null = store.key();
+    if (ownerKey === null || !store.serverSupported) {
+      return;
+    }
+    const prefetchKey: string = `${ownerKey}|${nextFileId}`;
+    if (this.prefetchedKeys.has(prefetchKey)) {
       return;
     }
     const existing: OfflineUnit | undefined = store.units.get(nextFileId);
     const alreadyCached: boolean = existing !== undefined && existing.state !== OfflineUnitState.failed;
+    if (alreadyCached) {
+      return;
+    }
     if (!shouldTriggerSmartPrefetch(this.prefs(), OfflineSmartCache.isWifiNow(), positionMs, durationMs,
       nextFileId, alreadyCached)) {
       return;
     }
-    this.prefetchedFileIds.add(nextFileId);
+    this.prefetchedKeys.add(prefetchKey);
     api.offlineManifest(nextFileId)
       .then((manifest: OfflineManifestView): void => {
+        if (OfflineStore.shared.key() !== ownerKey || !OfflineStore.shared.serverSupported) {
+          this.prefetchedKeys.delete(prefetchKey);
+          return;
+        }
         const chosen: OfflineProfileView | null = pickSmartOfflineProfile(manifest.profiles, '1080p');
         if (chosen !== null) {
           OfflineDownloader.shared.start(manifest, chosen);
         }
       })
       .catch((): void => {
-        this.prefetchedFileIds.delete(nextFileId);
+        this.prefetchedKeys.delete(prefetchKey);
       });
   }
 

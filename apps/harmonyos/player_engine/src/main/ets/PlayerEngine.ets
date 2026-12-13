@@ -1,4 +1,6 @@
 /** Engine boundary. Times are milliseconds on the supplied source timeline. */
+/** 无画面纯音频播放哨兵 Surface：宿主收起播放页（如车机 Mini 播控条）时传给引擎，跳过原生 Surface 绑定与画面冻结看门狗。 */
+export const AUDIO_ONLY_SURFACE: string = '__audio_only__';
 export type EngineId = 'avplayer' | 'mpv';
 export type EngineFailureKind = 'unsupported' | 'decode' | 'network' | 'source' | 'unavailable' | 'timeout' | 'internal';
 export type EngineState = 'idle' | 'opening' | 'ready' | 'playing' | 'paused' | 'ended' | 'released';

@@ -1,4 +1,4 @@
-import { DefaultEngineFactory, EngineEvent, EngineFactory, EngineFailure, EngineId,
+import { AUDIO_ONLY_SURFACE, DefaultEngineFactory, EngineEvent, EngineFactory, EngineFailure, EngineId,
   EngineSource, EngineTrack, PlayerEngine, SubtitleStyle } from '@movieclaw/player-engine';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
@@ -108,6 +108,7 @@ export class PlaybackController {
   private deferredSeekIssued: boolean = false;
   private firstFrameSignal: (() => void) | null = null;
   private firstFrameAbort: ((failure: EngineFailure) => void) | null = null;
+  private audioOnlyStarted: boolean = false;
   private frozenRecoveries: number = 0;
   private frozenSessionKey: string | null = null;
   // mpv 结构性不可用（x86_64 模拟器 libmpv 为 stub，init 必败；真机/ARM64 正常）。
@@ -160,6 +161,7 @@ export class PlaybackController {
     if (media === null || generation !== this.generation) { return; }
     this.openingFailure = null;
     this.startupConfirmed = false;
+    this.audioOnlyStarted = false;
     this.deferredResumePending = false;
     this.deferredSeekIssued = false;
     this.startupDeadlineMs = PlaybackController.startupTimeoutMs;
@@ -168,7 +170,7 @@ export class PlaybackController {
     let engine: PlayerEngine | null = null;
     let lease: MediaLease | null = null;
     try {
-      if (this.releasingSurfaces.has(this.surface)) { await this.resetSurface(generation); }
+      if (this.surface !== AUDIO_ONLY_SURFACE && this.releasingSurfaces.has(this.surface)) { await this.resetSurface(generation); }
       if (!this.valid(generation, attempt)) { return; }
       engine = await this.factory.create(id);
       if (!this.valid(generation, attempt)) { await engine.release(); return; }
@@ -325,7 +327,7 @@ export class PlaybackController {
     if (id === 'avplayer' && this.preference === 'auto' && failure.canFallback() && !this.mpvUnavailable) {
       const event = new EngineEvent(); event.type = 'fallback'; event.failure = failure; this.onEvent(event);
       try {
-        if (this.onSurfaceReset !== null) {
+        if (this.onSurfaceReset !== null && this.surface !== AUDIO_ONLY_SURFACE) {
           await this.resetSurface(generation);
         }
         await this.startAttempt('mpv', generation);
@@ -494,6 +496,10 @@ export class PlaybackController {
     }
     if (event.type === 'interrupt') { this.interrupt(event.hint); return; }
     if (event.type === 'frozen') {
+      // 无画面纯音频态下丢弃 mpv 视频帧看门狗冻结事件（无渲染面可言）。
+      if (this.surface === AUDIO_ONLY_SURFACE && this.engine?.id === 'mpv') {
+        return;
+      }
       // mpv 看门狗：画面停帧而时钟在走（服务端 404 跳段打死了视频 demux）。
       // 切换中/不可用时丢弃（重开由对应路径自己负责），正常在播才就地重开。
       // 事件带冻结瞬间的实测位置（time 事件可能已被事件洪峰丢弃）。
@@ -527,6 +533,15 @@ export class PlaybackController {
     // MPV has no displayed-frame callback. Only an advancing clock confirms startup.
     if (event.type === 'time' && this.engine?.id === 'mpv' && this.cancelStartup !== null &&
       this.snapshot.positionMs > this.startupPositionMs) { this.confirmStartup(); }
+    // 无画面纯音频态不会触发 startRenderFrame：时钟开始前进即确认起播，并放行延迟续播/选轨。
+    if (event.type === 'time' && this.surface === AUDIO_ONLY_SURFACE && this.available && event.positionMs > 0) {
+      this.audioOnlyStarted = true;
+      this.confirmStartup();
+      const signal = this.firstFrameSignal;
+      this.firstFrameSignal = null;
+      this.firstFrameAbort = null;
+      if (signal !== null) { signal(); }
+    }
     this.publish(); this.onEvent(event);
   }
   private confirmStartup(): void {
@@ -561,7 +576,7 @@ export class PlaybackController {
   // Cancellable: disposeEngine aborts a pending wait, so a release/recover during
   // the deferred window can never strand the waiter (or surface its rejection).
   private waitFirstFrame(): Promise<void> {
-    if (this.snapshot.firstFrame) { return Promise.resolve(); }
+    if (this.snapshot.firstFrame || this.audioOnlyStarted) { return Promise.resolve(); }
     return new Promise<void>((resolve, reject): void => {
       this.firstFrameSignal = resolve;
       this.firstFrameAbort = (failure: EngineFailure): void => {
@@ -860,13 +875,17 @@ export class PlaybackController {
     this.commandTail = Promise.resolve();
     if (engine !== null) {
       engine.onEvent = (): void => {};
-      this.releasingSurfaces.add(surface);
+      if (surface.length > 0 && surface !== AUDIO_ONLY_SURFACE) {
+        this.releasingSurfaces.add(surface);
+      }
     }
     const cleanup = async (): Promise<void> => {
       // If release fails, retain the lease: closing a descriptor still in use is unsafe.
       if (engine !== null) {
         await engine.release();
-        this.releasingSurfaces.delete(surface);
+        if (surface.length > 0 && surface !== AUDIO_ONLY_SURFACE) {
+          this.releasingSurfaces.delete(surface);
+        }
       }
       if (lease !== null) { await lease.close(); }
     };
@@ -883,6 +902,11 @@ export class PlaybackController {
       }));
     return this.releaseTail;
   }
+  /** 宿主播放页卸载切入后台纯音频态：后续自愈与换内核改用 AUDIO_ONLY_SURFACE，避免复用已销毁的旧 Surface。 */
+  detachSurfaceToAudioOnly(): void {
+    this.surface = AUDIO_ONLY_SURFACE;
+  }
+
   async release(): Promise<void> {
     ++this.generation; ++this.attempt; this.media = null; this.switching = false;
     // 冻结重启预算随会话 key 存活（P2-1）：跨档切换走 release→open（同 key），

@@ -128,7 +128,91 @@ export class OfflineSubtitleSync {
     return task;
   }
 
+  private static isOwnerActive(ownerKey: string): boolean {
+    return OfflineStore.shared.key() === ownerKey;
+  }
+
+  /** 严格解析 scheme://host[:port]（归一化默认 80/443，拒绝含 userinfo 或非数字端口的欺骗 URL）。 */
+  private static parseOrigin(raw: string): string {
+    const trimmed: string = raw.trim();
+    const schemeEnd: number = trimmed.indexOf('://');
+    if (schemeEnd <= 0) {
+      return '';
+    }
+    const scheme: string = trimmed.substring(0, schemeEnd).toLowerCase();
+    if (scheme !== 'http' && scheme !== 'https') {
+      return '';
+    }
+    const rest: string = trimmed.substring(schemeEnd + 3);
+    let end: number = rest.length;
+    for (let i: number = 0; i < rest.length; i++) {
+      const ch: string = rest.charAt(i);
+      if (ch === '/' || ch === '?' || ch === '#') {
+        end = i;
+        break;
+      }
+    }
+    const authority: string = rest.substring(0, end);
+    if (authority.length === 0 || authority.includes('@')) {
+      return '';
+    }
+    let host: string = '';
+    let port: string = '';
+    if (authority.startsWith('[')) {
+      const closeBracket: number = authority.indexOf(']');
+      if (closeBracket < 0) {
+        return '';
+      }
+      host = authority.substring(0, closeBracket + 1).toLowerCase();
+      const after: string = authority.substring(closeBracket + 1);
+      if (after.length > 0) {
+        if (!after.startsWith(':')) {
+          return '';
+        }
+        port = after.substring(1);
+      }
+    } else {
+      const colon: number = authority.lastIndexOf(':');
+      if (colon >= 0) {
+        host = authority.substring(0, colon).toLowerCase();
+        port = authority.substring(colon + 1);
+      } else {
+        host = authority.toLowerCase();
+      }
+    }
+    if (host.length === 0) {
+      return '';
+    }
+    if (port.length > 0) {
+      for (let i: number = 0; i < port.length; i++) {
+        const c: number = port.charCodeAt(i);
+        if (c < 48 || c > 57) {
+          return '';
+        }
+      }
+    }
+    const normalizedPort: string = port.length > 0 ? port : (scheme === 'https' ? '443' : '80');
+    return `${scheme}://${host}:${normalizedPort}`;
+  }
+
+  /** 仅当目标 URL 与快照的 server origin 严格同源时才允许附带 Bearer Token。 */
+  static isSameOrigin(targetUrl: string, baseOrigin: string): boolean {
+    const target: string = OfflineSubtitleSync.parseOrigin(targetUrl);
+    const base: string = OfflineSubtitleSync.parseOrigin(baseOrigin);
+    return target.length > 0 && target === base;
+  }
+
   private async runSync(unit: OfflineUnit, ownerKey: string, api: MovieClawApi): Promise<void> {
+    if (!OfflineSubtitleSync.isOwnerActive(ownerKey)) {
+      return;
+    }
+    // 请求前先快照与 ownerKey 匹配的 origin 和 token，防止切服/换号后把新账号令牌发往旧服或写入旧目录
+    const origin: string = AppModel.origin();
+    const token: string = AppModel.shared.client?.getToken() ?? '';
+    if (origin.length === 0) {
+      return;
+    }
+
     const unitPath: string = OfflineDisk.unitFile(ownerKey, unit.mediaItemId, unit.fileId);
     const playbackPath: string = OfflineDisk.playbackFile(ownerKey, unit.mediaItemId, unit.fileId);
     const diskUnit: OfflineUnit | null = OfflineDisk.readUnit(unitPath);
@@ -139,7 +223,7 @@ export class OfflineSubtitleSync {
     const expectedStamp: OfflineUnitStamp = new OfflineUnitStamp(diskUnit, diskSpec);
 
     const manifest: OfflineManifestView = await api.offlineManifest(unit.fileId);
-    if (isDegradedOfflineManifest(manifest, diskSpec)) {
+    if (!OfflineSubtitleSync.isOwnerActive(ownerKey) || isDegradedOfflineManifest(manifest, diskSpec)) {
       return;
     }
 
@@ -155,18 +239,12 @@ export class OfflineSubtitleSync {
       return;
     }
 
-    const origin: string = AppModel.origin();
-    const token: string = AppModel.shared.client?.getToken() ?? '';
-    if (origin.length === 0) {
-      return;
-    }
-
-    // 下载全部新增外挂字幕（任一失败直接中止，保持原 playback.json 完整）
+    // 下载全部新增外挂字幕（任一失败或已切号直接中止，保持原 playback.json 完整）
     const subsToWrite: FetchedBinary[] = [];
     for (const item of plan.downloads) {
       const data: ArrayBuffer | null = await OfflineSubtitleSync.fetchBinary(
-        OfflinePackager.resolve(origin, item.url), token);
-      if (data === null) {
+        OfflinePackager.resolve(origin, item.url), token, origin);
+      if (!OfflineSubtitleSync.isOwnerActive(ownerKey) || data === null) {
         return;
       }
       subsToWrite.push(new FetchedBinary(item.fileName, data));
@@ -186,7 +264,10 @@ export class OfflineSubtitleSync {
     if (needsFonts && fontsUrl.length > 0) {
       const existingFonts: Set<string> = new Set<string>(diskSpec.fonts);
       const listText: string | null = await OfflineSubtitleSync.fetchText(
-        OfflinePackager.resolve(origin, fontsUrl), token);
+        OfflinePackager.resolve(origin, fontsUrl), token, origin);
+      if (!OfflineSubtitleSync.isOwnerActive(ownerKey)) {
+        return;
+      }
       if (listText !== null) {
         const raw: Object | null = OfflineDisk.readJSONText(listText);
         const record: Record<string, Object> = raw === null ? {} : raw as Record<string, Object>;
@@ -202,7 +283,10 @@ export class OfflineSubtitleSync {
               continue;
             }
             const fontData: ArrayBuffer | null = await OfflineSubtitleSync.fetchBinary(
-              OfflinePackager.resolve(origin, url), token);
+              OfflinePackager.resolve(origin, url), token, origin);
+            if (!OfflineSubtitleSync.isOwnerActive(ownerKey)) {
+              return;
+            }
             if (fontData !== null) {
               fontsToWrite.push(new FetchedBinary(name, fontData));
               addedFonts.push(name);
@@ -212,7 +296,10 @@ export class OfflineSubtitleSync {
       }
     }
 
-    // 落盘前再核对一次磁盘快照指纹：下载期间若发生删除、换档或同档重下，立即放弃写入
+    // 落盘前再核对一次当前账号归属与磁盘快照指纹：下载期间若发生切号、删除、换档或同档重下，立即放弃写入
+    if (!OfflineSubtitleSync.isOwnerActive(ownerKey)) {
+      return;
+    }
     const latestUnit: OfflineUnit | null = OfflineDisk.readUnit(unitPath);
     const latestSpec: OfflinePlaybackSpec | null = OfflineDisk.readSpec(playbackPath);
     if (!expectedStamp.matches(latestUnit, latestSpec) || latestSpec === null) {
@@ -270,11 +357,11 @@ export class OfflineSubtitleSync {
     }
   }
 
-  private static async fetchBinary(url: string, token: string): Promise<ArrayBuffer | null> {
+  private static async fetchBinary(url: string, token: string, allowedOrigin: string): Promise<ArrayBuffer | null> {
     const client: http.HttpRequest = http.createHttp();
     try {
       const header: Record<string, string> = { 'Accept': '*/*' };
-      if (token.length > 0) {
+      if (token.length > 0 && OfflineSubtitleSync.isSameOrigin(url, allowedOrigin)) {
         header['Authorization'] = `Bearer ${token}`;
       }
       const res: http.HttpResponse = await client.request(url, {
@@ -295,11 +382,11 @@ export class OfflineSubtitleSync {
     }
   }
 
-  private static async fetchText(url: string, token: string): Promise<string | null> {
+  private static async fetchText(url: string, token: string, allowedOrigin: string): Promise<string | null> {
     const client: http.HttpRequest = http.createHttp();
     try {
       const header: Record<string, string> = { 'Accept': 'application/json' };
-      if (token.length > 0) {
+      if (token.length > 0 && OfflineSubtitleSync.isSameOrigin(url, allowedOrigin)) {
         header['Authorization'] = `Bearer ${token}`;
       }
       const res: http.HttpResponse = await client.request(url, {
