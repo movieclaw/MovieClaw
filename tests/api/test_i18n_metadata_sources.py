@@ -16,7 +16,10 @@ _spec.loader.exec_module(checks)
 def test_manifest_source_changes_and_missing_english_are_reported(tmp_path):
     path = tmp_path / "plugins/example/movieclaw-plugin.toml"
     path.parent.mkdir(parents=True)
-    path.write_text('[plugin]\nid="example"\ntitle="示例"\ntitle_localized={en="Example"}\n')
+    path.write_text(
+        '[plugin]\nid="example"\ntitle="示例"\n'
+        'title_localized={en="Example", de="Beispiel", es="Ejemplo"}\n'
+    )
     ledger = tmp_path / "scripts/i18n/plugin-metadata.json"
     ledger.parent.mkdir(parents=True)
     ledger.write_text(
@@ -31,6 +34,10 @@ def test_manifest_source_changes_and_missing_english_are_reported(tmp_path):
     assert checks.check_manifest_sources(tmp_path) == []
     path.write_text(path.read_text().replace('title="示例"', 'title="新示例"'))
     assert any("Stale English" in error for error in checks.check_manifest_sources(tmp_path))
+    path.write_text('[plugin]\nid="example"\ntitle="示例"\ntitle_localized={en="Example"}\n')
+    missing_de_es = checks.check_manifest_sources(tmp_path)
+    assert any("Missing German" in error for error in missing_de_es)
+    assert any("Missing Spanish" in error for error in missing_de_es)
     path.write_text('[plugin]\nid="example"\ntitle="示例"\n')
     assert any("Missing English" in error for error in checks.check_manifest_sources(tmp_path))
 
