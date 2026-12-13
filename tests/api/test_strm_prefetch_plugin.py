@@ -555,3 +555,254 @@ def test_on_demand_round_seconds_reschedules_only_when_jumps_remain(monkeypatch)
         assert ctx3.spawned == []
 
     asyncio.run(run())
+
+
+def test_next_jump_serializes_concurrent_jumps_without_losing_targets() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from movieclaw_plugins.strm_prefetch import strm_prefetch as mod
+
+    class FakeContext:
+        def __init__(self) -> None:
+            self.config = mod.Config(on_demand_only=True, interval_seconds=0.5)
+
+        def use(self, _key):
+            return SimpleNamespace(scoped=lambda _ctx: SimpleNamespace())
+
+    async def run() -> None:
+        # 1) _next_jump 正在 await pending 时切集：新插队不能被旧请求的 pop(0) 误删
+        p1 = mod._Prefetch(FakeContext())  # type: ignore[arg-type]
+        p1.running = True
+        p1.jumps = [mod._Jump(media_item_id=1, season=1, after_episode=1, remaining=1, rank=0)]
+        in_pending = asyncio.Event()
+        release_pending = asyncio.Event()
+        probed_ids: set[int] = set()
+
+        async def fake_pending1(limit: int, *, cursor: str | None = None, **filters):
+            if not in_pending.is_set():
+                in_pending.set()
+                await release_pending.wait()
+            items = [
+                {"file_id": ep, "season": 1, "episode": ep}
+                for ep in range(1, 10)
+                if ep not in probed_ids
+            ]
+            return {"items": items[:limit], "total": len(items), "next_cursor": None}
+
+        p1.pending = fake_pending1  # type: ignore[method-assign]
+        next_task = asyncio.create_task(p1._next_jump())
+        await in_pending.wait()
+        jump_task = asyncio.create_task(
+            p1.jump(1, season=1, after_episode=5, limit=2, rank=mod.ON_PLAYBACK_RANK)
+        )
+        await asyncio.sleep(0)
+        release_pending.set()
+        first = await next_task
+        await jump_task
+        assert first == 2
+        probed_ids.add(first)
+        assert [(j.after_episode, j.remaining) for j in p1.jumps] == [(5, 2)]
+        second = await p1._next_jump()
+        assert second == 6
+        probed_ids.add(second)
+        third = await p1._next_jump()
+        assert third == 7
+        assert p1.jumps == []
+
+        # 2) _next_jump 当前目标无待探集期间新插队到达：旧目标被丢弃后应立即服务新插队
+        p2 = mod._Prefetch(FakeContext())  # type: ignore[arg-type]
+        p2.running = True
+        p2.jumps = [mod._Jump(media_item_id=1, season=1, after_episode=10, remaining=1, rank=0)]
+        in_pending2 = asyncio.Event()
+        release_pending2 = asyncio.Event()
+
+        async def fake_pending2(limit: int, *, cursor: str | None = None, **filters):
+            if filters.get("media_item_id") == 1:
+                in_pending2.set()
+                await release_pending2.wait()
+                return {"items": [], "total": 0, "next_cursor": None}
+            return {
+                "items": [{"file_id": 202, "season": 1, "episode": 2}],
+                "total": 1,
+                "next_cursor": None,
+            }
+
+        p2.pending = fake_pending2  # type: ignore[method-assign]
+        next_task2 = asyncio.create_task(p2._next_jump())
+        await in_pending2.wait()
+        jump_task2 = asyncio.create_task(
+            p2.jump(2, season=1, after_episode=1, limit=1, rank=mod.ON_PLAYBACK_RANK)
+        )
+        await asyncio.sleep(0)
+        release_pending2.set()
+        picked = await next_task2
+        await jump_task2
+        assert picked == 202
+        assert p2.jumps == []
+
+        # 3) _next_jump 执行期间同 key 再次插队：新请求不能被旧对象消耗完后误删
+        p3 = mod._Prefetch(FakeContext())  # type: ignore[arg-type]
+        p3.running = True
+        p3.jumps = [mod._Jump(media_item_id=1, season=1, after_episode=3, remaining=1, rank=0)]
+        in_pending3 = asyncio.Event()
+        release_pending3 = asyncio.Event()
+
+        async def fake_pending3(limit: int, *, cursor: str | None = None, **filters):
+            if not in_pending3.is_set():
+                in_pending3.set()
+                await release_pending3.wait()
+            return {
+                "items": [{"file_id": 4, "season": 1, "episode": 4}],
+                "total": 1,
+                "next_cursor": None,
+            }
+
+        p3.pending = fake_pending3  # type: ignore[method-assign]
+        next_task3 = asyncio.create_task(p3._next_jump())
+        await in_pending3.wait()
+        jump_task3 = asyncio.create_task(
+            p3.jump(1, season=1, after_episode=3, limit=2, rank=mod.ON_PLAYBACK_RANK)
+        )
+        await asyncio.sleep(0)
+        release_pending3.set()
+        assert await next_task3 == 4
+        await jump_task3
+        assert [(j.after_episode, j.remaining) for j in p3.jumps] == [(3, 2)]
+
+        # 4) 补探未运行时连续触发切集：后触发的切集排在前面，不被先触发的慢查询覆盖
+        p4 = mod._Prefetch(FakeContext())  # type: ignore[arg-type]
+        p4.running = False
+        backfill_calls = 0
+
+        async def fake_pending4(limit: int, *, cursor: str | None = None, **filters):
+            await asyncio.sleep(0.01)
+            return {
+                "items": [{"file_id": 1, "season": 1, "episode": 1}],
+                "total": 1,
+                "next_cursor": None,
+            }
+
+        async def fake_backfill4(*, after: str | None = None):
+            nonlocal backfill_calls
+            backfill_calls += 1
+
+        p4.pending = fake_pending4  # type: ignore[method-assign]
+        p4.backfill = fake_backfill4  # type: ignore[method-assign]
+        t_ep1 = asyncio.create_task(
+            p4.jump(1, season=1, after_episode=1, limit=1, rank=mod.ON_PLAYBACK_RANK)
+        )
+        t_ep5 = asyncio.create_task(
+            p4.jump(1, season=1, after_episode=5, limit=1, rank=mod.ON_PLAYBACK_RANK)
+        )
+        await asyncio.gather(t_ep1, t_ep5)
+        assert [j.after_episode for j in p4.jumps] == [5, 1]
+        assert backfill_calls == 2
+
+    asyncio.run(run())
+
+
+def test_next_jump_paginates_beyond_200_episodes() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from movieclaw_plugins.strm_prefetch import strm_prefetch as mod
+
+    class FakeContext:
+        def __init__(self) -> None:
+            self.config = mod.Config(on_demand_only=True, interval_seconds=0.5)
+
+        def use(self, _key):
+            return SimpleNamespace(scoped=lambda _ctx: SimpleNamespace())
+
+    async def run() -> None:
+        p = mod._Prefetch(FakeContext())  # type: ignore[arg-type]
+        # 模拟 450 集，且第 201..250 集位置夹着一页全被过滤掉的空页，验证 cursor 翻页与空页跳过
+        probed: set[int] = set()
+        seen_cursors: list[str | None] = []
+
+        async def fake_call(operation: str, **arguments):
+            assert operation == "library.strm.list-pending"
+            assert arguments["limit"] == 200
+            cursor = arguments.get("cursor")
+            seen_cursors.append(cursor)
+            if cursor is None:
+                items = [
+                    {"file_id": ep, "season": 1, "episode": ep}
+                    for ep in range(1, 201)
+                    if ep not in probed
+                ]
+                return {"items": items, "total": 450 - len(probed), "next_cursor": "200"}
+            if cursor == "200":
+                # 整页都是被跳过的容器：items 为空但仍有 next_cursor
+                return {"items": [], "total": 450 - len(probed), "next_cursor": "250"}
+            if cursor == "250":
+                items = [
+                    {"file_id": ep, "season": 1, "episode": ep}
+                    for ep in range(201, 401)
+                    if ep not in probed
+                ]
+                return {"items": items, "total": 450 - len(probed), "next_cursor": "450"}
+            if cursor == "450":
+                items = [
+                    {"file_id": ep, "season": 1, "episode": ep}
+                    for ep in range(401, 451)
+                    if ep not in probed
+                ]
+                return {"items": items, "total": 450 - len(probed), "next_cursor": None}
+            raise AssertionError(f"unexpected cursor: {cursor}")
+
+        p.call = fake_call  # type: ignore[method-assign]
+        p.jumps = [mod._Jump(media_item_id=1, season=1, after_episode=405, remaining=2, rank=0)]
+
+        first = await p._next_jump()
+        assert first == 406
+        probed.add(first)
+        assert seen_cursors == [None, "200", "250", "450"]
+
+        second = await p._next_jump()
+        assert second == 407
+        probed.add(second)
+        assert p.jumps == []
+
+        # 播放最后一集（450）：完整翻到尾页后返回 None 并丢弃插队，不死循环
+        p.jumps = [mod._Jump(media_item_id=1, season=1, after_episode=450, remaining=1, rank=0)]
+        assert await p._next_jump() is None
+        assert p.jumps == []
+
+    asyncio.run(run())
+
+
+def test_long_series_pagination_and_rapid_episode_switch_e2e(env) -> None:
+    tmp, probed = env
+    app, client = make_client()
+    with client:
+        ids = client.portal.call(lambda: seed(tmp / "media", 1))
+        long_show = client.portal.call(
+            lambda: seed_extra_show(
+                tmp / "media", ids["library"], tmdb_id=203, prefix="long", episodes=215
+            )
+        )
+        configure(client, on_demand_only=True, interval_seconds=0.5, next_episodes=2)
+
+        # 1) 播放第 205 集（超过单页 200 集上限）：应翻页找到并预探第 206、207 集
+        start_playback(client, long_show, 205)
+        wait_for(lambda: [j["status"] for j in jobs_of(client, f"{ID}:backfill")] == ["succeeded"])
+        assert probed == [
+            "https://pan.example.com/long_e206.mkv",
+            "https://pan.example.com/long_e207.mkv",
+        ]
+
+        # 2) 连续快速切集（208 -> 210 -> 212）：最终切集目标（213、214）不应丢失
+        start_playback(client, long_show, 208)
+        start_playback(client, long_show, 210)
+        start_playback(client, long_show, 212)
+        wait_for(
+            lambda: (
+                "https://pan.example.com/long_e213.mkv" in probed
+                and "https://pan.example.com/long_e214.mkv" in probed
+            )
+        )
+        wait_for(lambda: all(j["status"] == "succeeded" for j in jobs_of(client, f"{ID}:backfill")))
+        assert "https://pan.example.com/long_e213.mkv" in probed
+        assert "https://pan.example.com/long_e214.mkv" in probed

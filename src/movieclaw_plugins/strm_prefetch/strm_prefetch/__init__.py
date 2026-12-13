@@ -121,6 +121,7 @@ class _Prefetch:
         self.jobs = ctx.use(PLUGIN_JOBS).scoped(ctx)
         self.ops: Any = None
         self.jumps: list[_Jump] = []
+        self._jumps_lock = asyncio.Lock()
         self.running = False
 
     async def call(self, operation: str, **arguments: Any) -> Any:
@@ -128,10 +129,11 @@ class _Prefetch:
             self.ops = await self.ctx.use(HOST_OPS).client(self.ctx)
         return await self.ops.call(operation, arguments)
 
-    async def pending(self, limit: int, **filters: Any) -> dict[str, Any]:
+    async def pending(
+        self, limit: int, *, cursor: str | None = None, **filters: Any
+    ) -> dict[str, Any]:
         """待探列表；一页里全是跳过的格式时接着往后翻，直到凑到或翻完。"""
         arguments = {k: v for k, v in filters.items() if v is not None}
-        cursor = None
         while True:
             page = await self.call(
                 "library.strm.list-pending",
@@ -140,9 +142,10 @@ class _Prefetch:
                 **arguments,
                 **({"cursor": cursor} if cursor else {}),
             )
-            if page["items"] or not page["next_cursor"]:
+            next_cursor = page["next_cursor"]
+            if page["items"] or not next_cursor or next_cursor == cursor:
                 return page
-            cursor = page["next_cursor"]
+            cursor = next_cursor
 
     async def probe(self, file_id: int) -> dict[str, Any]:
         return await self.call("library.strm.probe", file_id=file_id)
@@ -185,37 +188,56 @@ class _Prefetch:
         """插队：这个条目（这一季、这一集之后）待探的排到整库补探的前面。"""
         # 补探没在跑：多半是没有待探的了（或一轮刚到点）。这个条目也没有待探的网盘文件
         # （本地片、已经探完）就什么都不做；有就排一轮补探，它会先探这里
-        if (
-            not self.running
-            and not (await self.pending(1, media_item_id=media_item_id, season=season))["items"]
-        ):
-            return
-        jump = _Jump(media_item_id, season, after_episode, limit, rank)
-        others = [j for j in self.jumps if j.key != jump.key]
-        at = next((i for i, j in enumerate(others) if j.rank >= rank), len(others))
-        self.jumps = [*others[:at], jump, *others[at:]][:JUMP_LIMIT]
-        if not self.running:
+        async with self._jumps_lock:
+            if (
+                not self.running
+                and not (await self.pending(1, media_item_id=media_item_id, season=season))["items"]
+            ):
+                return
+            jump = _Jump(media_item_id, season, after_episode, limit, rank)
+            others = [j for j in self.jumps if j.key != jump.key]
+            at = next((i for i, j in enumerate(others) if j.rank >= rank), len(others))
+            self.jumps = [*others[:at], jump, *others[at:]][:JUMP_LIMIT]
+            need_backfill = not self.running
+        if need_backfill:
             await self.backfill(after="running")
+
+    async def _find_jump_target(self, jump: _Jump) -> int | None:
+        cursor: str | None = None
+        while True:
+            page = await self.pending(
+                200,
+                media_item_id=jump.media_item_id,
+                season=jump.season,
+                order="episode",
+                **({"cursor": cursor} if cursor else {}),
+            )
+            for item in page["items"]:
+                if jump.after_episode is None or (item["season"], item["episode"]) > (
+                    jump.season,
+                    jump.after_episode,
+                ):
+                    return item["file_id"]
+            next_cursor = page.get("next_cursor")
+            if not next_cursor or next_cursor == cursor:
+                return None
+            cursor = next_cursor
 
     async def _next_jump(self) -> int | None:
         """插队请求里下一个待探的文件；请求探够了、或没有待探的了就丢掉它。"""
-        while self.jumps:
-            jump = self.jumps[0]
-            if jump.remaining > 0:
-                page = await self.pending(
-                    200, media_item_id=jump.media_item_id, season=jump.season, order="episode"
-                )
-                for item in page["items"]:
-                    if jump.after_episode is None or (item["season"], item["episode"]) > (
-                        jump.season,
-                        jump.after_episode,
-                    ):
+        while True:
+            async with self._jumps_lock:
+                if not self.jumps:
+                    return None
+                jump = self.jumps[0]
+                if jump.remaining > 0:
+                    file_id = await self._find_jump_target(jump)
+                    if file_id is not None:
                         jump.remaining -= 1
                         if jump.remaining <= 0:
                             self.jumps.pop(0)
-                        return item["file_id"]
-            self.jumps.pop(0)
-        return None
+                        return file_id
+                self.jumps.pop(0)
 
     # ------------------------------------------------------------------ 事件
     async def on_files_added(self, event: FilesAdded) -> None:
