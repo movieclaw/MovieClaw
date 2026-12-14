@@ -256,6 +256,41 @@ final class PlaybackController {
     private var awaitedOfflineStore = false
     /// 后台字幕补齐完成落盘通知：补齐晚于 2 秒时刷新当前播放会话的字幕菜单（#1358）
     private var offlineSubtitlesObserver: NSObjectProtocol?
+    /// 服务器连通性恢复通知：离线/不可达起播本机副本后恢复联网时自动补齐字幕（#1387）
+    private var serverReachabilityObserver: NSObjectProtocol?
+    /// 字幕菜单打开/手动触发的本机字幕刷新任务
+    private var localSubtitleRefreshTask: Task<Void, Never>?
+    /// 字幕菜单轻提示自动收起计时任务
+    private var subtitleRefreshFeedbackTask: Task<Void, Never>?
+    /// 当前是否正在执行本机副本字幕刷新（与 `OfflineSubtitleSync.isSyncing` 共同驱动加载态）
+    private var localSubtitleRefreshInFlight = false
+    /// 上次本机字幕同步是否跳过或失败：恢复联网或打开菜单时跳过冷却立即重试
+    private var localSubtitleSyncNeedsRetry = false
+    /// 最近一次完整检查本机字幕的时刻（用于字幕菜单打开自动检查的短冷却防抖）
+    private var localSubtitleLastCheckedAt: ContinuousClock.Instant?
+    /// 字幕菜单打开自动检查的冷却窗口（单元测试可缩短）
+    var localSubtitleAutoRefreshCooldown: Duration = .seconds(10)
+
+    /// 本机副本字幕刷新的轻反馈（仅展示在字幕面板标题下方，不阻断操作，#1387）
+    enum SubtitleRefreshFeedback: Equatable {
+        case updated(downloads: Int)
+        case upToDate
+        case failed
+    }
+
+    private(set) var subtitleRefreshFeedback: SubtitleRefreshFeedback?
+
+    /// 当前是否具备在字幕菜单里刷新本机副本字幕的条件（联网且正在播本机副本）
+    var canRefreshLocalSubtitles: Bool {
+        localUnit != nil && !ServerReachability.shared.isOffline && OfflineStore.shared.key != nil
+    }
+
+    /// 本机副本字幕是否正在后台/手动同步中（含起播 >2 秒仍在收尾的同步任务）
+    var isRefreshingLocalSubtitles: Bool {
+        if localSubtitleRefreshInFlight { return true }
+        guard let local = localUnit, let ownerKey = OfflineStore.shared.key else { return false }
+        return OfflineSubtitleSync.shared.isSyncing(ownerKey: ownerKey, fileId: local.fileId)
+    }
     #endif
 
     /// 正在放 iPhone 上的副本
@@ -364,6 +399,13 @@ final class PlaybackController {
                 self?.handleOfflineSubtitlesSynced(ownerKey: ownerKey, mediaItemId: mediaItemId, fileId: fileId)
             }
         }
+        serverReachabilityObserver = NotificationCenter.default.addObserver(
+            forName: .serverReachabilityRecovered, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleServerReachabilityRecovered()
+            }
+        }
         #endif
         observeAudioSessionForRecord()
         startTickLoop()
@@ -410,8 +452,14 @@ final class PlaybackController {
         if let networkCostObserver { NotificationCenter.default.removeObserver(networkCostObserver) }
         networkCostObserver = nil
         #if os(iOS)
+        localSubtitleRefreshTask?.cancel()
+        localSubtitleRefreshTask = nil
+        subtitleRefreshFeedbackTask?.cancel()
+        subtitleRefreshFeedbackTask = nil
         if let offlineSubtitlesObserver { NotificationCenter.default.removeObserver(offlineSubtitlesObserver) }
         offlineSubtitlesObserver = nil
+        if let serverReachabilityObserver { NotificationCenter.default.removeObserver(serverReachabilityObserver) }
+        serverReachabilityObserver = nil
         #endif
         audioSessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
         audioSessionObservers = []
@@ -569,6 +617,14 @@ final class PlaybackController {
         localUnit = nil
         localDirectAVPlayerEligible = false
         localDirectAVPlayerActive = false
+        localSubtitleRefreshTask?.cancel()
+        localSubtitleRefreshTask = nil
+        subtitleRefreshFeedbackTask?.cancel()
+        subtitleRefreshFeedbackTask = nil
+        localSubtitleRefreshInFlight = false
+        localSubtitleSyncNeedsRetry = false
+        localSubtitleLastCheckedAt = nil
+        subtitleRefreshFeedback = nil
         #endif
         if reportedStart {
             reportedStart = false
@@ -854,6 +910,14 @@ final class PlaybackController {
         localUnit = nil
         localDirectAVPlayerEligible = false
         localDirectAVPlayerActive = false
+        localSubtitleRefreshTask?.cancel()
+        localSubtitleRefreshTask = nil
+        subtitleRefreshFeedbackTask?.cancel()
+        subtitleRefreshFeedbackTask = nil
+        localSubtitleRefreshInFlight = false
+        localSubtitleSyncNeedsRetry = false
+        localSubtitleLastCheckedAt = nil
+        subtitleRefreshFeedback = nil
         #endif
         // 请求内容在这里（主线程）一次算好，网络往返交给独立任务立刻发出、在后台整段跑完：
         // 播放器刚弹出时主线程忙着排版和转场，等主线程空出来再发请求要多排队一两百毫秒
@@ -1037,10 +1101,12 @@ final class PlaybackController {
     private func syncLocalSubtitles(for local: OfflineUnit) async {
         let reachability = ServerReachability.shared
         if reachability.isOffline {
+            localSubtitleSyncNeedsRetry = true
             record?.event("offline_sub_sync", "file=\(local.fileId) skipped=offline") // i18n-ignore: developer diagnostics
             return
         }
         if reachability.status == .unreachable {
+            localSubtitleSyncNeedsRetry = true
             record?.event("offline_sub_sync", "file=\(local.fileId) skipped=unreachable") // i18n-ignore: developer diagnostics
             return
         }
@@ -1049,7 +1115,104 @@ final class PlaybackController {
             return
         }
         let result = await OfflineSubtitleSync.shared.syncWaiting(unit: local, ownerKey: ownerKey, api: scope.api, timeout: 2)
+        switch result {
+        case .completed(.updated), .completed(.skipped(.upToDate)):
+            localSubtitleSyncNeedsRetry = false
+            localSubtitleLastCheckedAt = .now
+        case .completed(.failed), .completed(.skipped):
+            localSubtitleSyncNeedsRetry = true
+        case .timedOut, .notPlayable:
+            break
+        }
         record?.event("offline_sub_sync", "file=\(local.fileId) \(result.diagnosticSummary)") // i18n-ignore: developer diagnostics
+    }
+
+    /// 字幕菜单打开时按需静默检查本机副本外挂字幕（#1387）：
+    /// - 若起播后台同步仍在运行，直接挂接同一单飞任务（零重复请求）并呈现加载态；
+    /// - 否则在联网且超出短冷却（或上次同步失败/跳过）时自动静默检查，新字幕原地出现、无变化保持安静。
+    func subtitleMenuOpened() {
+        guard !closed, let local = localUnit, let ownerKey = OfflineStore.shared.key else { return }
+        let reachability = ServerReachability.shared
+        if OfflineSubtitleSync.shared.isSyncing(ownerKey: ownerKey, fileId: local.fileId) {
+            if !localSubtitleRefreshInFlight {
+                startLocalSubtitleRefresh(for: local, ownerKey: ownerKey, manual: false)
+            }
+            return
+        }
+        guard !reachability.isOffline, reachability.status != .unreachable else { return }
+        if !localSubtitleSyncNeedsRetry,
+           let last = localSubtitleLastCheckedAt,
+           ContinuousClock.now - last < localSubtitleAutoRefreshCooldown {
+            return
+        }
+        startLocalSubtitleRefresh(for: local, ownerKey: ownerKey, manual: false)
+    }
+
+    /// 用户点击字幕面板右上角刷新按钮：跳过冷却与不可达缓存，主动向服务端核对最新外挂字幕（#1387）。
+    func refreshLocalSubtitlesManually() {
+        guard !closed, let local = localUnit, let ownerKey = OfflineStore.shared.key,
+              !ServerReachability.shared.isOffline else { return }
+        startLocalSubtitleRefresh(for: local, ownerKey: ownerKey, manual: true)
+    }
+
+    /// 离线/不可达起播本机副本后，播放途中网络恢复时自动补齐一次字幕（#1387）。
+    private func handleServerReachabilityRecovered() {
+        guard !closed, localSubtitleSyncNeedsRetry,
+              let local = localUnit, let ownerKey = OfflineStore.shared.key,
+              !ServerReachability.shared.isOffline else { return }
+        startLocalSubtitleRefresh(for: local, ownerKey: ownerKey, manual: false)
+    }
+
+    private func startLocalSubtitleRefresh(for local: OfflineUnit, ownerKey: String, manual: Bool) {
+        let myAttempt = attempt
+        localSubtitleRefreshTask?.cancel()
+        if manual { clearSubtitleRefreshFeedback() }
+        localSubtitleRefreshInFlight = true
+        localSubtitleRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            let outcome = await OfflineSubtitleSync.shared.syncOutcome(unit: local, ownerKey: ownerKey, api: self.scope.api)
+            guard !Task.isCancelled, !self.closed, self.attempt == myAttempt, self.localUnit?.fileId == local.fileId else { return }
+            self.localSubtitleRefreshInFlight = false
+            guard let outcome else { return }
+            self.record?.event("offline_sub_sync", "file=\(local.fileId) trigger=\(manual ? "manual" : "auto") \(outcome.diagnosticSummary)") // i18n-ignore: developer diagnostics
+            switch outcome {
+            case let .updated(downloads, _, _):
+                self.localSubtitleSyncNeedsRetry = false
+                self.localSubtitleLastCheckedAt = .now
+                await self.refreshLocalSubtitles(for: local, attempt: myAttempt)
+                self.showSubtitleRefreshFeedback(.updated(downloads: downloads), duration: .seconds(4))
+            case .skipped(.upToDate):
+                self.localSubtitleSyncNeedsRetry = false
+                self.localSubtitleLastCheckedAt = .now
+                if manual {
+                    self.showSubtitleRefreshFeedback(.upToDate, duration: .seconds(3))
+                }
+            case .skipped:
+                self.localSubtitleSyncNeedsRetry = true
+                if manual {
+                    self.showSubtitleRefreshFeedback(.failed, duration: .seconds(4))
+                }
+            case .failed:
+                self.localSubtitleSyncNeedsRetry = true
+                self.showSubtitleRefreshFeedback(.failed, duration: .seconds(4))
+            }
+        }
+    }
+
+    private func showSubtitleRefreshFeedback(_ feedback: SubtitleRefreshFeedback, duration: Duration) {
+        subtitleRefreshFeedbackTask?.cancel()
+        subtitleRefreshFeedback = feedback
+        subtitleRefreshFeedbackTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, let self, self.subtitleRefreshFeedback == feedback else { return }
+            self.subtitleRefreshFeedback = nil
+        }
+    }
+
+    private func clearSubtitleRefreshFeedback() {
+        subtitleRefreshFeedbackTask?.cancel()
+        subtitleRefreshFeedbackTask = nil
+        subtitleRefreshFeedback = nil
     }
 
     /// 后台补齐晚于 2 秒落盘后，刷新当前正在播放的本机副本字幕菜单（保留内封轨与既有默认选轨契约，#1358）
@@ -1059,6 +1222,8 @@ final class PlaybackController {
               local.mediaItemId == mediaItemId,
               local.fileId == fileId,
               OfflineStore.shared.key == ownerKey else { return }
+        localSubtitleSyncNeedsRetry = false
+        localSubtitleLastCheckedAt = .now
         let myAttempt = attempt
         Task { [weak self] in
             await self?.refreshLocalSubtitles(for: local, attempt: myAttempt)

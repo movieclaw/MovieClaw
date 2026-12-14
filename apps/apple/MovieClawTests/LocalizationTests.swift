@@ -324,6 +324,11 @@ nonisolated final class LocalizationTests: XCTestCase {
         XCTAssertEqual(OfflineDownloader.transcodeWaitNote(wait: "queue", ahead: 2), "Waiting to transcode; 2 ahead")
         XCTAssertEqual(OfflineDownloader.transcodeWaitNote(wait: "transcoder", ahead: 0), "Waiting for a free transcoder")
         XCTAssertEqual(TorrentSearchLogic.elapsedText(1234), "1.2 s")
+        XCTAssertEqual(String(localized: .playerSubtitlesRefresh), "Refresh subtitles")
+        XCTAssertEqual(String(localized: .playerSubtitlesRefreshedCount(1)), "Updated 1 subtitle")
+        XCTAssertEqual(String(localized: .playerSubtitlesRefreshedCount(2)), "Updated 2 subtitles")
+        XCTAssertEqual(String(localized: .playerSubtitlesUpToDate), "Subtitles are up to date")
+        XCTAssertEqual(String(localized: .offlineSyncSubtitles), "Sync subtitles")
     }
 
 }
