@@ -1,6 +1,6 @@
 {
  "api": "https://api.deepseek.com",
- "fetched_at": "2026-10-30T10:25:11Z",
+ "fetched_at": "2026-12-14T17:25:29Z",
  "license": "models.dev, MIT License, Copyright (c) 2025 models.dev",
  "models": {
   "deepseek-flash": {
@@ -26,7 +26,7 @@
      "text"
     ]
    },
-   "name": "DeepSeek V4.1 Flash 1017",
+   "name": "DeepSeek V4.1 Flash 1214",
    "reasoning": true,
    "reasoning_options": [
     {
@@ -41,7 +41,7 @@
      ]
     }
    ],
-   "release_date": "2026-10-17",
+   "release_date": "2026-12-14",
    "temperature": true,
    "tool_call": true
   },
@@ -83,7 +83,7 @@
      ]
     }
    ],
-   "release_date": "2026-10-17",
+   "release_date": "2026-12-14",
    "status": "deprecated",
    "temperature": true,
    "tool_call": true
@@ -126,7 +126,7 @@
      ]
     }
    ],
-   "release_date": "2026-10-17",
+   "release_date": "2026-12-14",
    "status": "deprecated",
    "temperature": true,
    "tool_call": true
