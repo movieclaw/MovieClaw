@@ -262,6 +262,104 @@ final class OfflinePostDownloadSubtitleUITests: XCTestCase {
                        "慢网超时后后台补齐完成的 2 条外挂字幕应在断网实播时可用\n\(offline.debugDescription)")
     }
 
+    /// 独立验收 D（#1387 字幕面板手动/自动刷新 + 本机副本行长按「同步字幕」+ 离线隐藏刷新按钮）：
+    /// 1) 联网实播本机副本 → 打开字幕菜单点右上角刷新（无新字幕）→ 展示「字幕已是最新」；
+    /// 2) 播放中途服务端新增 2 条 AI 外挂字幕 → 点右上角刷新 → 原地刷出 2 条新字幕并展示「已更新 2 条字幕」，选中播放无报错；
+    /// 3) 服务端新增第 3 条字幕并注入 500 → 点刷新提示「暂时无法同步字幕」，原有 2 条保留；
+    /// 4) 退出播放器回到详情页，解除 500 → 长按「文件」区本机副本行点「同步字幕」→ Toast 提示「已更新 1 条字幕」，重播可见 3 条外挂；
+    /// 5) 断网进入离线模式实播 → 字幕菜单右上角不展示刷新按钮。
+    @MainActor
+    func testSubtitleMenuRefreshAndLocalFileRowContextMenuSync() throws {
+        let app = downloadInitialOriginalEpisode()
+
+        // 1. 联网起播本机副本，打开字幕菜单并点击右上角刷新（此时服务端无新增字幕）
+        openOfflinePlayerSubtitleMenu(app, phaseLabel: "#1387 初始联网本机播放")
+        assertEmbeddedTracksAndDefault(app, phaseLabel: "#1387 初始联网本机播放")
+        XCTAssertEqual(externalSubtitleRows(app).count, 0)
+
+        let refreshBtn = app.buttons["subtitle-refresh"]
+        XCTAssertTrue(refreshBtn.waitForExistence(timeout: 8), "联网播本机副本时字幕面板右上角应显示刷新按钮\n\(app.debugDescription)")
+        refreshBtn.tap()
+        let statusText = app.staticTexts["subtitle-refresh-status"]
+        XCTAssertTrue(statusText.waitForExistence(timeout: 8), "手动刷新无变化时应展示轻提示\n\(app.debugDescription)")
+        XCTAssertEqual(statusText.label, "字幕已是最新")
+
+        // 2. 保持在播放器内，服务端新增 2 条 AI 外挂字幕 → 点右上角刷新原地补齐
+        try controlPOST("/add_ai_subtitles", body: [:])
+        try assertServerHasTwoAISubtitles()
+        try controlPOST("/clear_log", body: [:])
+        XCTAssertTrue(refreshBtn.waitForExistence(timeout: 8))
+        refreshBtn.tap()
+        XCTAssertTrue(waitUntil(timeout: 12) { self.externalSubtitleRows(app).count == 2 },
+                      "播放中途手动刷新后字幕菜单应原地出现 2 条 AI 外挂字幕\n\(app.debugDescription)")
+        XCTAssertTrue(statusText.waitForExistence(timeout: 5))
+        XCTAssertEqual(statusText.label, "已更新 2 条字幕")
+        assertNoVideoRedownloadOrPlaybackSession(in: proxyLog(), phaseLabel: "#1387 播放器内刷新字幕")
+
+        // 选中刚刷出来的 AI 双语字幕，确认无报错
+        let aiRow = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'subtitle-external:sync-' AND label CONTAINS 'ai-bilingual-chs-eng'")
+        ).firstMatch
+        XCTAssertTrue(aiRow.waitForExistence(timeout: 5))
+        aiRow.tap()
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(app.descendants(matching: .any)["player-error"].exists, "选中刷新后的 AI 字幕不应报错")
+
+        // 3. 服务端新增第 3 条日语字幕并注入 /subtitles 500 → 点刷新提示失败且保留原有 2 条
+        try controlPOST("/add_extra_subtitle", body: [:])
+        try controlPOST("/mode", body: [
+            "mode": "pass",
+            "delay_paths": [:],
+            "fail_paths": ["/api/v1/playback/files/1/subtitles": 500],
+        ])
+        let subBtn = app.buttons["player-字幕"]
+        if !subBtn.exists {
+            let gesture = app.otherElements["player-gesture-layer"]
+            if gesture.exists { gesture.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+            XCTAssertTrue(subBtn.waitForExistence(timeout: 5))
+        }
+        subBtn.tap()
+        XCTAssertTrue(refreshBtn.waitForExistence(timeout: 8))
+        refreshBtn.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { statusText.exists && statusText.label == "暂时无法同步字幕" },
+                      "同步失败时应在面板内提示失败\n\(app.debugDescription)")
+        XCTAssertEqual(externalSubtitleRows(app).count, 2, "同步失败不得破坏已有 2 条外挂字幕")
+
+        // 4. 退出播放器回到详情页，恢复 200 → 长按本机副本行点「同步字幕」补齐第 3 条
+        try controlPOST("/mode", body: ["mode": "pass", "delay_paths": [:], "fail_paths": [:]])
+        let closeBtn = app.buttons["player-close"]
+        if !closeBtn.exists {
+            let gesture = app.otherElements["player-gesture-layer"]
+            if gesture.exists { gesture.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+            XCTAssertTrue(closeBtn.waitForExistence(timeout: 5))
+        }
+        closeBtn.tap()
+        XCTAssertTrue(app.staticTexts["item-title"].waitForExistence(timeout: 15), "退出播放器应回到详情页")
+
+        let localRow = app.buttons["local-file-row-1"]
+        for _ in 0 ..< 6 where !localRow.exists || !localRow.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(localRow.waitForExistence(timeout: 10), "详情页「文件」区应有本机副本行\n\(app.debugDescription)")
+        try controlPOST("/clear_log", body: [:])
+        localRow.press(forDuration: 1.2)
+        let syncAction = app.buttons["同步字幕"]
+        XCTAssertTrue(syncAction.waitForExistence(timeout: 5), "长按本机副本行应出现「同步字幕」菜单项\n\(app.debugDescription)")
+        syncAction.tap()
+        let toast = app.staticTexts["已更新 1 条字幕"]
+        XCTAssertTrue(toast.waitForExistence(timeout: 12), "本机副本行同步字幕成功后应弹出 Toast 提示\n\(app.debugDescription)")
+        assertNoVideoRedownloadOrPlaybackSession(in: proxyLog(), phaseLabel: "#1387 本机行长按同步字幕")
+
+        // 5. 断网冷启动实播 → 3 条外挂字幕均可用，且离线模式下右上角隐藏刷新按钮
+        app.terminate()
+        try controlPOST("/mode", body: ["mode": "refuse"])
+        let offline = launch(reset: false)
+        openOfflineItemDetail(offline)
+        openOfflinePlayerSubtitleMenu(offline, phaseLabel: "#1387 离线隐藏刷新按钮")
+        XCTAssertEqual(externalSubtitleRows(offline).count, 3, "离线实播应包含全部 3 条同步外挂字幕\n\(offline.debugDescription)")
+        XCTAssertFalse(offline.buttons["subtitle-refresh"].exists, "离线模式下字幕面板不应展示刷新按钮")
+    }
+
     // MARK: - Helpers
 
     @MainActor

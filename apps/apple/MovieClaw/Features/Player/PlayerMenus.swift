@@ -6,8 +6,9 @@ import SwiftUI
 ///
 /// 对齐：标题、对勾、说明文字、样式编辑器的左缘同在一条线上（`MenuMetrics.edge`），
 /// 各行的标题在对勾列之后另起一条线（`MenuMetrics.titleLeading`）。
-struct PlayerMenuPanel<Content: View>: View {
+struct PlayerMenuPanel<HeaderAccessory: View, Content: View>: View {
     let title: String
+    @ViewBuilder let headerAccessory: HeaderAccessory
     @ViewBuilder let content: Content
     @Environment(\.playerMenuMaxHeight) private var maxHeight
     @State private var headerHeight: CGFloat = 0
@@ -15,13 +16,17 @@ struct PlayerMenuPanel<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.55))
-                .padding(.horizontal, MenuMetrics.edge)
-                .padding(.top, 14)
-                .padding(.bottom, 4)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer(minLength: 0)
+                headerAccessory
+            }
+            .padding(.horizontal, MenuMetrics.edge)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             // 内容短就贴合内容高度；超出「顶栏与底栏之间的空隙」才在面板里滚动，面板永远不压住顶栏
             ScrollView {
                 rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
@@ -37,6 +42,12 @@ struct PlayerMenuPanel<Content: View>: View {
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .padding(.bottom, 8)
+    }
+}
+
+extension PlayerMenuPanel where HeaderAccessory == EmptyView {
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.init(title: title, headerAccessory: { EmptyView() }, content: content)
     }
 }
 
@@ -193,7 +204,19 @@ struct SubtitleMenu: View {
     let close: () -> Void
 
     var body: some View {
-        PlayerMenuPanel(title: String(localized: .playerControlsSubtitles)) {
+        PlayerMenuPanel(title: String(localized: .playerControlsSubtitles), headerAccessory: {
+            refreshAccessory
+        }) {
+            if let feedback = controller.subtitleRefreshFeedback {
+                Text(feedbackText(feedback))
+                    .font(.caption)
+                    .foregroundStyle(feedbackColor(feedback))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, MenuMetrics.edge)
+                    .padding(.top, 2)
+                    .padding(.bottom, 4)
+                    .accessibilityIdentifier("subtitle-refresh-status")
+            }
             // 选完即关：换轨是一次决定，不是连续调节；要调样式的重新打开菜单（同 Web）
             PlayerMenuRow(title: String(localized: .commonOff), active: controller.selectedSubtitle == nil, identifier: "subtitle-off") {
                 controller.selectSubtitle(nil)
@@ -235,6 +258,54 @@ struct SubtitleMenu: View {
                 MenuDivider()
                 SubtitleStyleEditor(controller: controller)
             }
+        }
+        .onAppear { controller.subtitleMenuOpened() }
+    }
+
+    @ViewBuilder
+    private var refreshAccessory: some View {
+        if controller.isRefreshingLocalSubtitles {
+            ProgressView()
+                .controlSize(.mini)
+                .tint(.white.opacity(0.65))
+                .frame(width: 24, height: 24)
+                .accessibilityIdentifier("subtitle-refresh-progress")
+                .accessibilityLabel(String(localized: .playerSubtitlesRefreshing))
+        } else if controller.canRefreshLocalSubtitles {
+            Button {
+                controller.refreshLocalSubtitlesManually()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .frame(width: 24, height: 24)
+                    // 视觉上与面板标题保持克制，触控热区扩大到 44pt
+                    .contentShape(Rectangle().inset(by: -10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("subtitle-refresh")
+            .accessibilityLabel(String(localized: .playerSubtitlesRefresh))
+        }
+    }
+
+    private func feedbackText(_ feedback: PlaybackController.SubtitleRefreshFeedback) -> String {
+        switch feedback {
+        case let .updated(downloads) where downloads > 0:
+            String(localized: .playerSubtitlesRefreshedCount(downloads))
+        case .updated:
+            String(localized: .playerSubtitlesRefreshed)
+        case .upToDate:
+            String(localized: .playerSubtitlesUpToDate)
+        case .failed:
+            String(localized: .playerSubtitlesRefreshFailed)
+        }
+    }
+
+    private func feedbackColor(_ feedback: PlaybackController.SubtitleRefreshFeedback) -> Color {
+        switch feedback {
+        case .updated: .white.opacity(0.75)
+        case .upToDate: .white.opacity(0.55)
+        case .failed: Theme.warning
         }
     }
 }

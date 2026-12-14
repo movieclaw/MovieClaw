@@ -2,6 +2,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Observation
 import OSLog
 
 /// 打包一个单元视频之外的东西（docs/design/offline-download.md §5.4「准备中」）：
@@ -496,6 +497,7 @@ nonisolated extension Notification.Name {
 
 /// 已下载本机副本的在线字幕补齐调度（按账号+文件实例去重，同一时刻只跑一次）。
 @MainActor
+@Observable
 final class OfflineSubtitleSync {
     static let shared = OfflineSubtitleSync()
 
@@ -583,14 +585,20 @@ final class OfflineSubtitleSync {
 
     private static let logger = Logger(subsystem: "io.movieclaw.app", category: "offline.subtitles")
 
-    private var inFlight: [String: Task<Outcome, Never>] = [:]
+    @ObservationIgnored private var inFlight: [String: Task<Outcome, Never>] = [:]
     /// 每个 `(ownerKey|fileId)` 的落盘序号：供 `PlaybackController.startLocal` 消除读盘与发通知之间的极窄竞态窗口。
-    private var commitEpochs: [String: Int] = [:]
+    @ObservationIgnored private var commitEpochs: [String: Int] = [:]
+    /// 当前正在同步中的 `(ownerKey|fileId)` 集合：供播放器字幕菜单与本机副本行实时显示同步中态（#1387）。
+    private(set) var activeFileKeys: Set<String> = []
 
     private init() {}
 
     func commitEpoch(ownerKey: String, fileId: Int) -> Int {
         commitEpochs["\(ownerKey)|\(fileId)", default: 0]
+    }
+
+    func isSyncing(ownerKey: String, fileId: Int) -> Bool {
+        activeFileKeys.contains("\(ownerKey)|\(fileId)")
     }
 
     /// 详情页服务端文件里的外挂文字字幕 `sourceRef` 集合（跳过图形字幕 `.sup`/`.sub`/`.idx`）。
@@ -817,12 +825,27 @@ final class OfflineSubtitleSync {
         return .completed(outcome)
     }
 
+    /// 触发字幕补齐并等待完整结果（同账号同文件实例已有任务在跑时直接复用，不重复请求；供字幕菜单打开/手动刷新与本机行长按同步使用，#1387）。
+    @discardableResult
+    func syncOutcome(unit: OfflineUnit, ownerKey: String, api: APIClient) async -> Outcome? {
+        guard let task = startTask(unit: unit, ownerKey: ownerKey, api: api) else { return nil }
+        return await task.value
+    }
+
     private func startTask(unit: OfflineUnit, ownerKey: String, api: APIClient) -> Task<Outcome, Never>? {
         guard unit.playable else { return nil }
-        let key = "\(ownerKey)|\(unit.fileId)|\(unit.profile)|\(unit.createdAt.timeIntervalSince1970)|\(unit.completedAt?.timeIntervalSince1970 ?? -1)"
+        let fileKey = "\(ownerKey)|\(unit.fileId)"
+        let key = "\(fileKey)|\(unit.profile)|\(unit.createdAt.timeIntervalSince1970)|\(unit.completedAt?.timeIntervalSince1970 ?? -1)"
         if let existing = inFlight[key] { return existing }
+        activeFileKeys.insert(fileKey)
         let task = Task<Outcome, Never> {
-            defer { self.inFlight.removeValue(forKey: key) }
+            defer {
+                self.inFlight.removeValue(forKey: key)
+                let prefix = "\(fileKey)|"
+                if !self.inFlight.keys.contains(where: { $0.hasPrefix(prefix) }) {
+                    self.activeFileKeys.remove(fileKey)
+                }
+            }
             var stage = "stamp"
             let outcome: Outcome
             do {

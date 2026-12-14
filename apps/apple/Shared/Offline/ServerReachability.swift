@@ -33,6 +33,11 @@ nonisolated enum ReachabilityOutcome: Sendable {
     }
 }
 
+/// 通知：服务器连通性从不可达/离线恢复到可用（供本机副本播放中途自动补齐此前因断网跳过的字幕，#1387）。
+nonisolated extension Notification.Name {
+    static let serverReachabilityRecovered = Notification.Name("MovieClaw.serverReachabilityRecovered")
+}
+
 /// 连通性判断与离线模式（docs/design/offline-download.md §2）。
 ///
 /// 两层分开：**可达性**只回答「现在能不能和我家服务器说上话」；**模式**（在线 / 离线）决定媒体库显示什么。
@@ -182,10 +187,14 @@ final class ServerReachability {
         unreachableBackoff = 0
         probeTask?.cancel()
         probeTask = nil
+        let recovered = status != .reachable || mode == .offline
         if status != .reachable { status = .reachable }
         if mode == .offline {
             mode = .online
             reconnects += 1
+        }
+        if recovered {
+            NotificationCenter.default.post(name: .serverReachabilityRecovered, object: nil)
         }
     }
 

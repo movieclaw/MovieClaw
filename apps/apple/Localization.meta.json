@@ -20640,6 +20640,31 @@
       "parameters": [
         "season"
       ]
+    },
+    "player.subtitles.refresh": {
+      "sourceHash": "043d8210793e5c71c753b49711c46151fdbbcf95f42c074c181dbd99dcf6dfc7"
+    },
+    "player.subtitles.refreshing": {
+      "sourceHash": "a648e04407ea091162fe59dde9baa2fb073e824410bef5f28ae9361e615fd6ea"
+    },
+    "player.subtitles.refreshed": {
+      "sourceHash": "5dccca90a7e52fc5594aa2d40f3c6b047ef270c295aceef1a1bff989c5cfa13f"
+    },
+    "player.subtitles.refreshedCount": {
+      "sourceHash": "dceeb1998a9fe710df6b57d92b04da2dfafcd263ecef6af8e298434b34760a2f",
+      "parameters": [
+        "count"
+      ],
+      "pluralParameter": "count"
+    },
+    "player.subtitles.upToDate": {
+      "sourceHash": "9ec42c8868963fc512c29a476c352e2e1e1f24b2ea2d862fb4f5dcb3649c623b"
+    },
+    "player.subtitles.refreshFailed": {
+      "sourceHash": "4e1c25e7080d2b5b88e4b2c490dcabb0c0708af80270142fbfdd159abdb6c48e"
+    },
+    "offline.syncSubtitles": {
+      "sourceHash": "a60b235b33b56ca367fefe5bc944a8a3f4ae1af278f77ac1ecdeb6e6a9b75c1f"
     }
   },
   "MovieClaw/InfoPlist.xcstrings": {
