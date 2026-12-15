@@ -199,10 +199,10 @@ export function SubscribeDialog({
   /** 预检并按结果初始化表单默认值（候选确认后会带着 tmdbId 再次进入）。 */
   const runPrepare = useCallback(
     async (candidateTarget: SubscribeTarget) => {
-      setSelectionMode(candidateTarget.upgradeIntent ? "rules" : "smart");
+      setSelectionMode("smart");
       setSmartChoice(EMPTY_CHOICE);
       setSmartEditing(false);
-      setOptionsOpen(!!candidateTarget.upgradeIntent);
+      setOptionsOpen(false);
       setRangeExpanded(false);
       setCapDraft({});
       setPrepared(null);
@@ -265,6 +265,13 @@ export function SubscribeDialog({
         }
         setLibraryId(pickedId);
         setPrepared(result);
+        const smartReadyForIntent =
+          Boolean(result.smart?.configured) &&
+          (!candidateTarget.upgradeIntent || result.smart?.allow_upgrade !== false);
+        if (candidateTarget.upgradeIntent && !smartReadyForIntent) {
+          setSelectionMode("rules");
+          setOptionsOpen(true);
+        }
         // 默认勾选全部已播出的正季；在播剧默认开启自动续订。
         // 洗版变体（§13.3）：改按媒体库库存预填（用户意图是洗手里有的），
         // 自动续订默认关（洗版场景不追新，可自行打开）
@@ -364,7 +371,9 @@ export function SubscribeDialog({
           setUpgradeReport(
             await runSubscriptionUpgradeRound(
               created.id,
-              canManageSubscriptions ? (ruleSetId ?? undefined) : undefined,
+              selectionMode === "rules" && canManageSubscriptions
+                ? (ruleSetId ?? undefined)
+                : undefined,
             ),
           );
         } catch (e) {
@@ -439,6 +448,7 @@ export function SubscribeDialog({
     // 成员不选组（按订阅当前的规则组洗版），不受此约束
     if (
       upgradeMode &&
+      selectionMode === "rules" &&
       canManageSubscriptions &&
       !selectableRules.some((r) => r.id === ruleSetId)
     ) {
@@ -551,7 +561,7 @@ export function SubscribeDialog({
           {canManageSubscriptions && routed?.reason && libraryId === routed.libraryId && <p>{routed.reason}</p>}
         </>
       }>
-        {!upgradeMode && <SheetMenuRow label={t("subscription.subscribe.selectionMode")} value={selectionMode} options={[{ value: "smart", label: t("subscription.subscribe.smartMode") }, { value: "rules", label: t("subscription.subscribe.rulesMode") }]} onChange={(value) => setSelectionMode(value as "smart" | "rules")} />}
+        {(!upgradeMode || prepared?.smart?.allow_upgrade !== false) && <SheetMenuRow label={t("subscription.subscribe.selectionMode")} value={selectionMode} options={[{ value: "smart", label: t("subscription.subscribe.smartMode") }, { value: "rules", label: t("subscription.subscribe.rulesMode") }]} onChange={(value) => setSelectionMode(value as "smart" | "rules")} />}
         {showsRules && (selectableRules.length === 0 ? <SheetRow icon={<PlusIcon className="size-[18px]" />} label={upgradeMode ? t("subscription.subscribe.newUpgradeRules") : t("subscription.subscribe.newRules")} onClick={() => setCreatingRuleSet(true)} /> : <SheetMenuRow
           label={upgradeMode ? t("subscription.subscribe.upgradeRules") : t("subscription.subscribe.resourceRules")}
           value={ruleSetId === null ? "" : String(ruleSetId)}

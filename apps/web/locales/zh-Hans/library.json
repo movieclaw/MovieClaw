@@ -880,6 +880,7 @@
     "fileMissing": "文件缺失",
     "awaitingRecycle": "待回收",
     "restore": "恢复",
+    "replaceSource": "换源",
     "deleteFileLabel": "删除此文件",
     "saveDirectory": "保存目录",
     "addedAt": "入库时间",

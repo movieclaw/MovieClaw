@@ -90,6 +90,7 @@
     "failed": "Suche fehlgeschlagen. Versuche es erneut.",
     "retryFailed": "Erneuter Versuch fehlgeschlagen. Versuche es später erneut.",
     "backSubscription": "Zurück zum Abo",
+    "backItem": "Zurück zu den Details",
     "latest": "Neueste Ressourcen",
     "alsoHint": "Es wurde auch nach diesen Namen gesucht. Die Ergebnisse werden pro Seite zusammengeführt.",
     "snapshotHint": "Dieser gespeicherte Snapshot kann veraltete Seed-Zahlen, Aktionen oder Links enthalten.",
@@ -105,6 +106,7 @@
     "connecting": "Verbindung zur Suche wird hergestellt …",
     "elapsed": "{seconds, number, elapsedSeconds} s",
     "manualGrab": "Ressourcen für „{title}“ auswählen. Wähle „An Abo senden“, um eine Ressource unter Umgehung der Regelgruppen herunterzuladen und zu verfolgen.",
+    "replaceFile": "Ersetze „{title}“{unit} (bei einem Staffelpaket wird nur diese Folge geladen; die alte Datei wandert nach der Prüfung für 7 Tage in den Papierkorb)",
     "also": "Außerdem: {names}",
     "found": "{count, plural, one {# Ergebnis gefunden} other {# Ergebnisse gefunden}}",
     "filteredCount": "{filtered} von {count, plural, one {# Ergebnis} other {# Ergebnissen}}",
@@ -226,6 +228,7 @@
   "grab": {
     "failed": "Konnte nicht an das Abo gesendet werden. Versuche es erneut.",
     "idle": "An Abo senden",
+    "replaceIdle": "Diese Version wählen",
     "submitting": "Wird gesendet …",
     "done": "Gesendet",
     "error": "Fehlgeschlagen · Erneut versuchen",

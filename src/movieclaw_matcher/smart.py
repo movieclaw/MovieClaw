@@ -83,21 +83,56 @@ def target_met(attrs: object, policy: SmartPolicy) -> bool:
     )
 
 
+def smart_subtitle_satisfied(snapshot: object, policy: SmartPolicy) -> bool:
+    """已入库快照的实测字幕是否满足智能订阅的可观看要求（未探过字幕流或候选属性不证伪）。"""
+    if not isinstance(snapshot, QualitySnapshot) or not snapshot.subtitle_probed:
+        return True
+    if snapshot.subtitle_broken:
+        return False
+    if not policy.watchable_languages:
+        return True
+    from movieclaw_matcher.smart_memory import audio_codes, subtitle_codes
+
+    return any(
+        _lang_match(subtitle_codes(key), snapshot.subtitle_languages)
+        or _lang_match(audio_codes(key), snapshot.audio_languages)
+        for key in policy.watchable_languages
+    )
+
+
+def _is_repack(title: str | None) -> bool:
+    lowered = (title or "").casefold()
+    return "repack" in lowered or "proper" in lowered
+
+
 def verified_target_met(snapshot: QualitySnapshot, policy: SmartPolicy) -> bool:
     return bool(
         snapshot.resolution_verified
         and snapshot.source_evidence in {"consistent_declaration", "manual", "disc"}
         and target_met(snapshot, policy)
+        and smart_subtitle_satisfied(snapshot, policy)
     )
 
 
 def is_upgrade(incoming: object, current: object, policy: SmartPolicy) -> bool:
-    if not policy.allow_upgrade or target_met(current, policy):
+    if not policy.allow_upgrade:
+        return False
+    current_sub_ok = smart_subtitle_satisfied(current, policy)
+    if target_met(current, policy) and current_sub_ok:
         return False
     new, old = quality_vector(incoming), quality_vector(current)
     if any(v is None for v in (*new, *old)):
         return False
-    return all(a >= b for a, b in zip(new, old, strict=True)) and new != old
+    if not all(a >= b for a, b in zip(new, old, strict=True)):
+        return False
+    if isinstance(incoming, QualitySnapshot) and incoming.subtitle_probed:
+        incoming_sub_ok = smart_subtitle_satisfied(incoming, policy)
+        if not incoming_sub_ok:
+            return False
+        return new != old or not current_sub_ok
+    if not current_sub_ok:
+        return True
+    return new != old
 
 
 def eligible(candidate: TorrentCandidate, policy: SmartPolicy) -> bool:
@@ -213,28 +248,41 @@ def decide(
     episode: int = 1,
 ) -> SelectionDecision:
     """固定截止永不滚动。影片/单集在同一输入下与候选顺序无关。"""
+    current_sub_ok = smart_subtitle_satisfied(current, policy) if current is not None else True
     if state and state.target_reached:
-        if current is not None:
+        if current is not None and current_sub_ok:
             return SelectionDecision(action="stop", state=state, reason="target_reached")
-        # 共享库存对账已把单元重新判为缺失；补缺不是重新开启洗版。
+        # 共享库存对账已把单元重新判为缺失，或实测发现存量文件缺可用字幕。
         state = state.model_copy(update={"target_reached": False}, deep=True)
-    if current is not None and (not policy.allow_upgrade or target_met(current, policy)):
+    if current is not None and (
+        not policy.allow_upgrade or (target_met(current, policy) and current_sub_ok)
+    ):
         return SelectionDecision(action="stop", state=state, reason="upgrade_stopped")
     base = [c for c in candidates if eligible(c, policy)]
     if current is not None:
         base = [c for c in base if is_upgrade(c.attrs, current, policy)]
 
     # 确定性排序；免费与镜像数量不作为品质或可靠性的证据。
-    # 同品质档（分辨率+片源）内濒死源（做种低于阈值）降级：
-    # 做种过低的源即使覆盖更广也未必下得动，先保证可下载性。
+    # 同品质档（分辨率+片源）内濒死源（做种低于阈值）降级；
+    # 当存量文件因空壳/缺失字幕触发同档修补时，同画质下优先选 REPACK/PROPER 与不同压制组。
     def order(c: TorrentCandidate) -> tuple:
         qv = quality_vector(c.attrs)
         seeders = c.seeders
+        same_group_non_repack = bool(
+            current is not None
+            and not current_sub_ok
+            and current.release_group
+            and (c.attrs.release_group or "").casefold() == current.release_group.casefold()
+            and not _is_repack(c.title)
+        )
+        repack_bonus = int(current is not None and not current_sub_ok and _is_repack(c.title))
         return (
             -(qv[0] or 0),
             -(qv[1] or 0),
             0 if (seeders is None or seeders >= SEEDERS_FLOOR) else 1,
             -(coverage or {}).get(candidate_key(c), [0, 0])[0],
+            -repack_bonus,
+            int(same_group_non_repack),
             -(reliability or {}).get(series_key(c), 0),
             -(coverage or {}).get(candidate_key(c), [0, 0])[1],
             -(seeders or 0),

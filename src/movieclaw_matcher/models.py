@@ -566,7 +566,9 @@ class RuleVerdict:
 # v3 = 片源维度新增原盘档 T6（DISC_SOURCE）。不是新增维度，但存量快照里的
 #      原盘单元此前被记成 Blu-ray(T4)/未知，重算才能把它们抬到正确的档位
 #      ——不重算的话，一个 Remux 候选仍会被判成升级并把原盘洗掉（issue #163）
-SNAPSHOT_VERSION = 3
+# v4 = 记录文件实测字幕/音轨健康度（subtitle_probed / subtitle_languages /
+#      audio_languages / subtitle_broken），支持空壳或缺失字幕的同档洗版替换（issue #1366）
+SNAPSHOT_VERSION = 4
 
 
 class QualitySnapshot(BaseModel):
@@ -591,6 +593,11 @@ class QualitySnapshot(BaseModel):
     video_codec: str | None = None  # 视频编码；probe 定族、名称定写法（见 build_snapshot）
     platforms: list[str] = Field(default_factory=list)  # 流媒体平台；名称来源
     bit_rate: int | None = None  # 实测码率（bps）；留证据供详情页展示，不参与档位
+    subtitle_probed: bool = False  # 是否已完成文件字幕流实测探测（三态：False=未探测）
+    subtitle_languages: list[str] = Field(default_factory=list)  # 实测可用字幕语言（BCP 47）
+    subtitle_carriers: list[str] = Field(default_factory=list)  # 名称声明的字幕载体（如 hardcoded）
+    audio_languages: list[str] = Field(default_factory=list)  # 实测音轨语言（cmn/yue/en/…）
+    subtitle_broken: bool = False  # 容器内存在无可用替代的空壳占位字幕轨
     resolution_verified: bool = False
     source_evidence: str | None = None
 

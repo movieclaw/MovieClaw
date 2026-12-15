@@ -90,6 +90,7 @@
     "failed": "Search failed. Try again.",
     "retryFailed": "Retry failed. Try again later.",
     "backSubscription": "Back to subscription",
+    "backItem": "Back to details",
     "latest": "Latest resources",
     "alsoHint": "Also searched these names. Results are merged by site.",
     "snapshotHint": "This saved snapshot may have outdated seed counts, promotions or links.",
@@ -105,6 +106,7 @@
     "connecting": "Connecting to search…",
     "elapsed": "{seconds, number, elapsedSeconds} sec",
     "manualGrab": "Choosing resources for “{title}”. Select “Send to subscription” to download and track a resource, bypassing rule groups.",
+    "replaceFile": "Replacing “{title}”{unit} (choosing a season pack downloads only this episode; the old file moves to the recycle bin for 7 days after verification)",
     "also": "Also: {names}",
     "found": "{count, plural, one {# result found} other {# results found}}",
     "filteredCount": "{filtered} of {count, plural, one {# result} other {# results}}",
@@ -226,6 +228,7 @@
   "grab": {
     "failed": "Could not send to the subscription. Try again.",
     "idle": "Send to subscription",
+    "replaceIdle": "Use this release",
     "submitting": "Sending…",
     "done": "Sent",
     "error": "Failed · Retry",

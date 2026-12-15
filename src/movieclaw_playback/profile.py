@@ -107,7 +107,7 @@ def _subtitle_tracks(file: LibraryFile, choice: SubtitleChoice) -> tuple[Subtitl
             is_forced=bool(raw.get("forced")),
         )
         for index, raw in enumerate(file.subtitle_streams or [])
-        if isinstance(raw, dict)
+        if isinstance(raw, dict) and not raw.get("empty")
     ]
     external = [
         SubtitleTrack(

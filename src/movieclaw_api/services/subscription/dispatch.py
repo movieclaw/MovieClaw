@@ -176,6 +176,7 @@ async def dispatch(
     selection_versions: dict[int, int] | None = None,
     submission_intent: SubscriptionDownloadAttempt | None = None,
     replacing_attempt: SubscriptionDownloadAttempt | None = None,
+    replace_file_id: int | None = None,
 ) -> bool:
     """把候选投递给下载器，满足给定的一批工单。返回是否有实际投递发生。
 
@@ -245,6 +246,9 @@ async def dispatch(
             )
         if intent is None:
             return False
+        if replace_file_id is not None:
+            intent.submission = {**(intent.submission or {}), "replace_file_id": replace_file_id}
+            await session.commit()
         claimed = wanted_rows
     else:
         claimed = await _claim(session, wanted_rows)
@@ -752,6 +756,8 @@ async def dispatch(
                 frozen[SNAPSHOT_KEY] = current_mapping
             else:
                 frozen.setdefault(SNAPSHOT_KEY, current_mapping)
+            if replace_file_id is not None:
+                frozen["replace_file_id"] = replace_file_id
             values["submission"] = frozen
             if existing_attempt is None:
                 session.add(

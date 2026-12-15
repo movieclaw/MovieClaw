@@ -2995,6 +2995,7 @@ def _file_view(
             title=stream.get("title"),
             forced=bool(stream.get("forced")),
             default=bool(stream.get("default")),
+            empty=bool(stream.get("empty")),
         )
         for stream in (row.subtitle_streams or [])
     ]

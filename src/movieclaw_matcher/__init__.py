@@ -26,12 +26,14 @@ from movieclaw_matcher.decision import (
     ladder_vector,
     media_source_rank,
     pick_best,
+    probe_subtitle_facts,
     provably_at_cutoff,
     provably_below_cutoff,
     quality_label,
     resolution_rank,
     site_rank,
     source_tier,
+    subtitle_satisfied,
     upgrade_target_label,
 )
 from movieclaw_matcher.identity import (
@@ -89,10 +91,12 @@ __all__ = [
     "covered_by_existing",
     "ladder_vector",
     "media_source_rank",
+    "probe_subtitle_facts",
     "provably_at_cutoff",
     "provably_below_cutoff",
     "quality_label",
     "resolution_rank",
     "source_tier",
+    "subtitle_satisfied",
     "upgrade_target_label",
 ]

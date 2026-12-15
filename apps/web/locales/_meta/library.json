@@ -2480,6 +2480,9 @@
   "item.restore": {
     "sourceHash": "e0534b8a4e46a0cb5601d4da01910450a4ef2ffd6eacdc29c7312dcf7cfe0930"
   },
+  "item.replaceSource": {
+    "sourceHash": "1dc45507c3a9b80617cb85fa773ac7a102bde751412e126e9440a779c6eb92f2"
+  },
   "item.deleteFileLabel": {
     "sourceHash": "116085a90c3bd27a472a66794ab25d15da2be5fd580e342a51a2aa1532c626e4"
   },

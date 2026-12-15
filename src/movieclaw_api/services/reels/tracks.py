@@ -87,7 +87,9 @@ def choose_subtitle(streams: Sequence[dict[str, Any]] | None) -> int | None:
     """选中文内封字幕，返回同类型序号；没有中文字幕返回 None。"""
     if not streams:
         return None
-    candidates = [i for i, s in enumerate(streams) if is_chinese_subtitle(s)]
+    candidates = [
+        i for i, s in enumerate(streams) if not s.get("empty") and is_chinese_subtitle(s)
+    ]
     if not candidates:
         return None
     # 同分取靠前的那条（片源通常把主字幕排在前面）

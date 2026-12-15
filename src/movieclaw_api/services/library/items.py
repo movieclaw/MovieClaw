@@ -2184,13 +2184,16 @@ async def _chinese_subtitle_ids(session: AsyncSession, file_scope: Sequence) -> 
                 LibraryFile.media_item_id,
                 func.json_extract(each.c.value, "$.language"),
                 func.json_extract(each.c.value, "$.title"),
+                func.json_extract(each.c.value, "$.empty"),
             )
             .select_from(LibraryFile)
             .join(each, true())
             .where(*file_scope, LibraryFile.in_place())
             .distinct()
         )
-        for item_id, language, title in rows.all():
+        for item_id, language, title, empty in rows.all():
+            if empty:
+                continue
             if item_id not in zh and is_chinese_subtitle({"language": language, "title": title}):
                 zh.add(item_id)
     return zh

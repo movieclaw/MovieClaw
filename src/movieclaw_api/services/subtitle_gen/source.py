@@ -115,7 +115,15 @@ def rank_candidates(
             format=codec,
             provenance="original",
         )
-        ranked.append(_rank_one(cand, original, target, is_text=codec in _TEXT_CODECS))
+        ranked.append(
+            _rank_one(
+                cand,
+                original,
+                target,
+                is_text=codec in _TEXT_CODECS,
+                is_empty=bool(raw.get("empty")),
+            )
+        )
 
     for entry in file.external_subtitles or []:
         filename = entry.get("filename")
@@ -145,9 +153,18 @@ def rank_candidates(
 
 
 def _rank_one(
-    cand: SourceCandidate, original: str | None, target: str | None, *, is_text: bool
+    cand: SourceCandidate,
+    original: str | None,
+    target: str | None,
+    *,
+    is_text: bool,
+    is_empty: bool = False,
 ) -> RankedCandidate:
     r = RankedCandidate(candidate=cand)
+    if is_empty:
+        r.exclusion_code = "empty"
+        r.exclude("library.subtitleSource.empty")
+        return r
     if cand.forced:
         r.exclusion_code = "forced"
         r.exclude("library.subtitleSource.forced")

@@ -90,6 +90,7 @@
     "failed": "搜索失败，请稍后重试",
     "retryFailed": "重试失败，请稍后再试",
     "backSubscription": "返回订阅",
+    "backItem": "返回详情",
     "latest": "最新资源",
     "alsoHint": "与这些名字一起搜索，结果已按站点合并",
     "snapshotHint": "这是历史留存的结果快照，站点数据（做种数/促销/链接）可能已变化",
@@ -105,6 +106,7 @@
     "connecting": "正在连接搜索服务…",
     "elapsed": "{seconds, number, elapsedSeconds} 秒",
     "manualGrab": "正在为《{title}》手动选种——点资源上的「投给订阅」直接下载并计入该订阅 （跳过规则组限制）",
+    "replaceFile": "正在替换《{title}》{unit}（选整季包将只下载这一集；新文件校验通过后旧文件移入回收站保留 7 天）",
     "also": "另含 {names}",
     "found": "已找到 {count} 条",
     "filteredCount": "筛选后 {filtered} / 共 {count} 条",
@@ -226,6 +228,7 @@
   "grab": {
     "failed": "投递失败，请稍后重试",
     "idle": "投给订阅",
+    "replaceIdle": "选此版本",
     "submitting": "投递中…",
     "done": "已投递",
     "error": "失败·重试",

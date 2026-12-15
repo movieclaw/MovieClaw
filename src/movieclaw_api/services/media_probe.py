@@ -62,7 +62,8 @@ def ffprobe_available() -> bool:
 #: spec 对象的形状（测试替身漏一个字段就炸，CI 上真踩过）。
 #:
 #: 1 = 首次引入（此前的行一律为 NULL，会被补探一次）
-PROBE_SCHEMA_VERSION = 1
+#: 2 = 容器头字幕轨条数/字节数与空壳占位轨识别（empty，issue #1365 / #1366）
+PROBE_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -779,12 +780,13 @@ def _parse_probe(payload: dict, *, include_mpegts_pids: bool = False) -> MediaSp
 
     streams = payload.get("streams", [])
     fmt_tags = {str(k).lower(): v for k, v in (fmt.get("tags") or {}).items()}
+    duration_seconds = _to_int(fmt.get("duration"))
     return MediaSpec(
         resolution=resolution,
         video_codec=codec,
         hdr=hdr,
         bit_depth=bit_depth,
-        duration_seconds=_to_int(fmt.get("duration")),
+        duration_seconds=duration_seconds,
         bit_rate=_to_int(fmt.get("bit_rate")),
         frame_rate=(
             _frame_rate(video.get("avg_frame_rate")) or _frame_rate(video.get("r_frame_rate"))
@@ -800,7 +802,9 @@ def _parse_probe(payload: dict, *, include_mpegts_pids: bool = False) -> MediaSp
             if s.get("codec_type") == "audio"
         ],
         subtitle_streams=[
-            _subtitle_stream_info(s, include_pid=include_mpegts_pids)
+            _subtitle_stream_info(
+                s, include_pid=include_mpegts_pids, duration_seconds=duration_seconds
+            )
             for s in streams
             if s.get("codec_type") == "subtitle"
         ],
@@ -904,17 +908,94 @@ def _audio_stream_info(stream: dict, *, include_pid: bool = False) -> dict:
     return result
 
 
-def _subtitle_stream_info(stream: dict, *, include_pid: bool = False) -> dict:
-    """内封字幕轨的展示要素（外挂字幕文件由媒体库详情层另行发现）。"""
+_TEXT_SUBTITLE_CODECS = {"srt", "subrip", "ass", "ssa", "vtt", "webvtt", "mov_text", "text"}
+_EMPTY_CHECK_MIN_DURATION_S = 600
+_EMPTY_MAX_FRAMES = 5
+_EMPTY_MAX_BYTES = 32
+
+
+def _stream_stat_int(tags: dict, prefix: str) -> int | None:
+    """读取 mkvmerge 写入的流统计标签（兼容 ``NUMBER_OF_FRAMES`` 与 ``NUMBER_OF_FRAMES-eng``）。"""
+    target = prefix.lower()
+    target_dash = f"{target}-"
+    for key, raw in tags.items():
+        lowered = str(key).lower()
+        if lowered == target or lowered.startswith(target_dash):
+            parsed = _to_int(raw)
+            if parsed is not None and parsed >= 0:
+                return parsed
+    return None
+
+
+def is_empty_subtitle_stream(
+    codec: str | None,
+    *,
+    forced: bool,
+    title: str | None,
+    frames: int | None,
+    byte_count: int | None,
+    duration_seconds: int | None,
+) -> bool:
+    """容器头统计是否足以证明该字幕轨是空壳占位轨（issue #1365 / #1366）。
+
+    三态保守：没有统计标签（frames 与 byte_count 皆为 None）时绝不猜测，返回 False；
+    0 条或 0 字节对任何字幕轨皆为空；非强制的文本字幕轨在正片（≥10 分钟）里若只有
+    ≤5 条或 ≤32 字节（典型流媒体首播占位轨：1 条 / 3 字节 / 0.333 秒），判为空壳轨。
+    """
+    if frames is None and byte_count is None:
+        return False
+    if (frames is not None and frames == 0) or (byte_count is not None and byte_count == 0):
+        return True
+    if (codec or "").lower() not in _TEXT_SUBTITLE_CODECS:
+        return False
+    title_lower = (title or "").lower()
+    # i18n-ignore: container track title markers
+    if forced or "forced" in title_lower or "强制" in title_lower or "強制" in title_lower:
+        return False
+    if duration_seconds is None or duration_seconds < _EMPTY_CHECK_MIN_DURATION_S:
+        return False
+    return (frames is not None and frames <= _EMPTY_MAX_FRAMES) or (
+        byte_count is not None and byte_count <= _EMPTY_MAX_BYTES
+    )
+
+
+def _subtitle_stream_info(
+    stream: dict, *, include_pid: bool = False, duration_seconds: int | None = None
+) -> dict:
+    """内封字幕轨的展示与体检要素（外挂字幕文件由媒体库详情层另行发现）。
+
+    数组顺序保持与 ffprobe 的字幕流 1:1 对齐（下游按 ``0:s:<k>`` 抽取/播放），
+    空壳轨原地标记 ``empty=True`` 由展示、选轨、AI 字幕与洗版基线按需忽略。
+    """
     tags = stream.get("tags") or {}
     disposition = stream.get("disposition") or {}
+    codec = stream.get("codec_name")
+    title = tags.get("title")
+    forced = bool(disposition.get("forced"))
+    frames = _stream_stat_int(tags, "number_of_frames")
+    if frames is None:
+        nb = _to_int(stream.get("nb_frames"))
+        if nb is not None and nb >= 0:
+            frames = nb
+    byte_count = _stream_stat_int(tags, "number_of_bytes")
     result = {
-        "codec": stream.get("codec_name"),
+        "codec": codec,
         "language": tags.get("language"),
-        "title": tags.get("title"),
-        "forced": bool(disposition.get("forced")),
+        "title": title,
+        "forced": forced,
         "default": bool(disposition.get("default")),
     }
+    if frames is not None:
+        result["frames"] = frames
+    if is_empty_subtitle_stream(
+        codec,
+        forced=forced,
+        title=title,
+        frames=frames,
+        byte_count=byte_count,
+        duration_seconds=duration_seconds,
+    ):
+        result["empty"] = True
     pid = _stream_pid(stream.get("id")) if include_pid else None
     if pid is not None:
         result["pid"] = pid

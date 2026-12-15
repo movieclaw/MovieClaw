@@ -654,6 +654,22 @@ class _Delivery:
         attempt = self._attempt(path, unit)
         return self._specs.get(attempt.subscription_id) if attempt is not None else None
 
+    def targets_upgrade_unit(
+        self, path: str | None, unit: tuple[int, int] | None
+    ) -> bool:
+        """当前文件是否属于在途洗版/手动换源明确指定的目标单元（放行至洗版验证实测裁决）。"""
+        if unit is None:
+            return False
+        attempt = self._attempt(path, unit)
+        if attempt is None or attempt.purpose != "upgrade":
+            return False
+        if attempt.manual:
+            return True
+        return any(
+            isinstance(u, list) and len(u) == 2 and (int(u[0]), int(u[1])) == unit
+            for u in (attempt.units or [])
+        )
+
     def season_mapping(
         self, path: str | None, current: list | dict | None
     ) -> SeasonMapping:

@@ -250,6 +250,8 @@ def _subtitles(file: LibraryFile) -> list[_Subtitle]:
     order = 0
     for index, raw in enumerate(file.subtitle_streams or []):
         raw = raw if isinstance(raw, dict) else {}
+        if raw.get("empty"):
+            continue
         result.append(
             _subtitle_from(
                 embedded_track(index),
