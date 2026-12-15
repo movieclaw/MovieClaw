@@ -1478,6 +1478,8 @@ export interface SubtitleStream {
   title: string | null;
   forced: boolean;
   default: boolean;
+  /** 容器头统计已证实为空壳占位字幕轨 */
+  empty?: boolean;
   /** 是否外挂字幕文件 */
   external: boolean;
   /** 外挂字幕的文件名 */

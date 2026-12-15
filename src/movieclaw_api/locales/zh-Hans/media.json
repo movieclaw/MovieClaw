@@ -170,7 +170,8 @@
     "head": "{resolution} {source}",
     "label": "{parts}",
     "separator": " · ",
-    "unrecognized": "版本未识别"
+    "unrecognized": "版本未识别",
+    "missingSubtitles": "缺可用字幕"
   },
   "videoKinds": {
     "trailer": "预告片",

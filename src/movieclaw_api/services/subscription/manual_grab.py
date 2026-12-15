@@ -32,16 +32,19 @@ from sqlmodel import select
 from movieclaw_api.exceptions import (
     BadRequestException,
     ConflictException,
+    ForbiddenException,
     NotFoundException,
 )
 from movieclaw_api.i18n.stored import reference
 from movieclaw_db.models import (
+    LibraryFile,
     MediaItem,
     RuleSet,
     Subscription,
     SubscriptionStatus,
     WantedItem,
     WantedStatus,
+    utcnow,
 )
 from movieclaw_enrich import enrich
 from movieclaw_enrich.models import TorrentAttrs
@@ -58,6 +61,65 @@ from movieclaw_matcher import (
 )
 
 logger = logging.getLogger("movieclaw_api.subscription_manual_grab")
+
+
+async def resolve_replace_target(
+    session: AsyncSession,
+    subscription_id: int,
+    replace_file_id: int,
+    *,
+    visible_libraries: set[int],
+    member_id: int | None,
+) -> tuple[Subscription, LibraryFile]:
+    """为单文件手动换源定位（或无感按已完成态补建）所属订阅，绝不额外排队任何未请求缺口集。"""
+    from movieclaw_api.services.library.routing import gather_facts
+    from movieclaw_api.services.rule_sets import RuleSetService
+    from movieclaw_db.repositories import SubscriptionRepository
+
+    target_file = await session.get(LibraryFile, replace_file_id)
+    if (
+        target_file is None
+        or target_file.state != "in_place"
+        or target_file.library_id not in visible_libraries
+    ):
+        raise NotFoundException(message_key="errors.library.fileMissing")
+    item = await session.get(MediaItem, target_file.media_item_id)
+    if item is None or item.id is None or item.source != "tmdb":
+        raise NotFoundException(message_key="errors.library.itemMissing")
+
+    existing = (
+        await session.get(Subscription, subscription_id)
+        if subscription_id > 0
+        else (
+            await session.execute(
+                select(Subscription).where(Subscription.media_item_id == item.id)
+            )
+        ).scalar_one_or_none()
+    )
+    if existing is not None:
+        if existing.media_item_id != item.id:
+            raise BadRequestException(message_key="errors.library.fileMissing")
+        if member_id is not None and existing.created_by_member_id != member_id:
+            raise ForbiddenException(message_key="errors.subscription.editPermission")
+        return existing, target_file
+
+    facts = await gather_facts(session, item)
+    pick = await RuleSetService(session).pick(item.kind, facts)
+    repo = SubscriptionRepository(session)
+    created = await repo.save(
+        Subscription(
+            media_item_id=item.id,
+            kind=item.kind,
+            selected_seasons=[target_file.season_number] if item.kind == "tv" else [],
+            follow_future=False,
+            rule_set_id=pick.rule_set.id,
+            selection_mode="rules",
+            library_id=target_file.library_id,
+            status=SubscriptionStatus.COMPLETED,
+            created_by_member_id=member_id,
+        )
+    )
+    return created, target_file
 
 
 async def grab_manual(
@@ -79,6 +141,7 @@ async def grab_manual(
     douban_id: str | None = None,
     publish_time: datetime | None = None,
     actor_member_id: int | None = None,
+    replace_file_id: int | None = None,
 ) -> list[WantedItem]:
     """把一条种子手动投给订阅，返回它满足的工单列表。
 
@@ -102,29 +165,11 @@ async def grab_manual(
         raise NotFoundException(
             message_key="errors.subscription.missing", params={"id": subscription_id}
         )
-    if subscription.status == SubscriptionStatus.PAUSED:
+    if subscription.status == SubscriptionStatus.PAUSED and replace_file_id is None:
         raise BadRequestException(message_key="errors.subscription.manualGrabPaused")
     item = await session.get(MediaItem, subscription.media_item_id)
     assert item is not None  # 外键保证
 
-    open_wanted = {
-        (w.season_number, w.episode_number): w
-        for w in (
-            await session.execute(
-                select(WantedItem).where(
-                    WantedItem.subscription_id == subscription_id,
-                    WantedItem.status == WantedStatus.WANTED,
-                    WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
-                )
-            )
-        )
-        .scalars()
-        .all()
-    }
-
-    # 洗版承接（quality-upgrade.md §13.8）：规则组配了洗版目标时，已入库
-    # 单元也是手选的合法目标——「无法确认」的单元靠这条路人工替换。投递带
-    # manual 标记，入库后由实测验证裁决：证明更优则替换旧版，否则共存保留
     spec: RuleSetSpec | None = None
     rule_set = (
         await session.get(RuleSet, subscription.rule_set_id) if subscription.rule_set_id else None
@@ -136,18 +181,77 @@ async def grab_manual(
             spec = None
     if subscription.selection_mode == "smart":
         from movieclaw_api.services.subscription.smart_profiles import read_policy
+
         spec = read_policy(subscription)
         if spec is None:
             raise BadRequestException(message_key="errors.subscription.smartSnapshotInvalid")
+
+    open_wanted: dict[tuple[int, int], WantedItem] = {}
     upgrade_pool: dict[tuple[int, int], WantedItem] = {}
-    if spec is not None and spec.upgrade_source is not None:
-        upgrade_pool = {
+    if replace_file_id is not None:
+        from movieclaw_api.services.subscription.upgrade import fill_snapshots
+        from movieclaw_db.models import MediaEpisode
+
+        target_file = await session.get(LibraryFile, replace_file_id)
+        if (
+            target_file is None
+            or target_file.state != "in_place"
+            or target_file.media_item_id != subscription.media_item_id
+        ):
+            raise NotFoundException(message_key="errors.library.fileMissing")
+        unit = (target_file.season_number, target_file.episode_number)
+        ep_air_date = (
+            await session.execute(
+                select(MediaEpisode.air_date).where(
+                    MediaEpisode.media_item_id == subscription.media_item_id,
+                    MediaEpisode.season_number == unit[0],
+                    MediaEpisode.episode_number == unit[1],
+                )
+            )
+        ).scalar_one_or_none()
+        target_wanted = (
+            await session.execute(
+                select(WantedItem).where(
+                    WantedItem.subscription_id == subscription_id,
+                    WantedItem.season_number == unit[0],
+                    WantedItem.episode_number == unit[1],
+                )
+            )
+        ).scalar_one_or_none()
+        now = utcnow()
+        if target_wanted is None:
+            target_wanted = WantedItem(
+                subscription_id=subscription_id,
+                media_item_id=subscription.media_item_id,
+                season_number=unit[0],
+                episode_number=unit[1],
+                status=WantedStatus.IMPORTED,
+                in_scope=True,
+                air_date=ep_air_date,
+                imported_at=target_file.created_at or now,
+            )
+            session.add(target_wanted)
+            await session.flush()
+        else:
+            target_wanted.in_scope = True
+            if target_wanted.air_date is None and ep_air_date is not None:
+                target_wanted.air_date = ep_air_date
+            if target_wanted.status != WantedStatus.IMPORTED:
+                target_wanted.status = WantedStatus.IMPORTED
+                target_wanted.imported_at = (
+                    target_wanted.imported_at or target_file.created_at or now
+                )
+        await fill_snapshots(session, subscription.media_item_id, [target_wanted])
+        await session.commit()
+        upgrade_pool = {unit: target_wanted}
+    else:
+        open_wanted = {
             (w.season_number, w.episode_number): w
             for w in (
                 await session.execute(
                     select(WantedItem).where(
                         WantedItem.subscription_id == subscription_id,
-                        WantedItem.status == WantedStatus.IMPORTED,
+                        WantedItem.status == WantedStatus.WANTED,
                         WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
                     )
                 )
@@ -155,6 +259,21 @@ async def grab_manual(
             .scalars()
             .all()
         }
+        if spec is not None and spec.upgrade_source is not None:
+            upgrade_pool = {
+                (w.season_number, w.episode_number): w
+                for w in (
+                    await session.execute(
+                        select(WantedItem).where(
+                            WantedItem.subscription_id == subscription_id,
+                            WantedItem.status == WantedStatus.IMPORTED,
+                            WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            }
     # TMDB 少录集数时手选新集也会撞到这里（issue #640）：告诉用户出路
     floor_tip = reference("subscription.manual.episodeFloorHint") if item.kind == "tv" else ""
     if not open_wanted and not upgrade_pool:
@@ -198,8 +317,9 @@ async def grab_manual(
         download_url=download_url,
         publish_time=publish_time,
     )
-    if subscription.selection_mode == "smart":
+    if subscription.selection_mode == "smart" and replace_file_id is None:
         from movieclaw_matcher.smart import eligible
+
         if not eligible(candidate, spec):
             raise BadRequestException(message_key="errors.subscription.belowSmartMinimum")
     identity = MediaIdentity(
@@ -230,6 +350,20 @@ async def grab_manual(
     published = publish_calendar_date(publish_time)
     covered = covered_units(match, open_wanted, published=published)
     upgrade_covered = covered_units(match, upgrade_pool, published=published)
+    if replace_file_id is not None and not upgrade_covered and len(upgrade_pool) == 1:
+        (rep_season, rep_ep), rep_wanted = next(iter(upgrade_pool.items()))
+        within_declared = not (
+            match.declared_total and match.declared_total > 0 and rep_ep > match.declared_total
+        )
+        if (
+            rep_wanted.air_date is None
+            and within_declared
+            and (
+                rep_season in match.pack_seasons
+                or (match.is_complete_series and not (rep_season == 0 and rep_ep > 0))
+            )
+        ):
+            upgrade_covered = [rep_wanted]
     if not covered and not upgrade_covered:
         targets = sorted(open_wanted) + sorted(upgrade_pool)
         target_text = {
@@ -279,6 +413,7 @@ async def grab_manual(
         manual=True,
         match=match,
         actor_member_id=actor_member_id,
+        replace_file_id=replace_file_id,
     )
     if not done:
         raise ConflictException(message_key="errors.subscription.alreadySubmitted")

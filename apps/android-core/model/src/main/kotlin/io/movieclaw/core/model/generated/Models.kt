@@ -3287,6 +3287,10 @@ data class SmartPlanView(
      * 智能设置是否已保存；未保存时其余字段为空
      */
     @SerialName("configured") val configured: Boolean = false,
+    /**
+     * 当前智能偏好是否开启自动洗版
+     */
+    @SerialName("allow_upgrade") val allowUpgrade: Boolean = false,
     @SerialName("profile_revision") val profileRevision: Long = 0,
     @SerialName("memory_revision") val memoryRevision: Long = 0,
     @SerialName("resolution") val resolution: String? = null,
@@ -3544,6 +3548,10 @@ data class SubtitleStreamView(
     @SerialName("title") val title: String? = null,
     @SerialName("forced") val forced: Boolean = false,
     @SerialName("default") val default: Boolean = false,
+    /**
+     * 容器头统计已证实为空壳占位字幕轨
+     */
+    @SerialName("empty") val empty: Boolean = false,
     /**
      * 是否外挂字幕文件
      */

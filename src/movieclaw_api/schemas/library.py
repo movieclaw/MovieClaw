@@ -1011,6 +1011,7 @@ class SubtitleStreamView(BaseModel):
     title: str | None = None
     forced: bool = False
     default: bool = False
+    empty: bool = Field(default=False, description="容器头统计已证实为空壳占位字幕轨")
     external: bool = Field(default=False, description="是否外挂字幕文件")
     file_name: str | None = Field(default=None, description="外挂字幕的文件名")
 

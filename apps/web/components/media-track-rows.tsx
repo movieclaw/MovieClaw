@@ -403,12 +403,13 @@ function subtitleEntries(
   // 内封轨在界面上按"内封里的第几条"编号，而不是在混合数组里的下标——
   // subtitle_streams 里内封与外挂是混在一起的，直接用下标会给出错误的轨号
   let embeddedOrdinal = 0;
-  return streams.map((stream, index) => {
-    const language = subtitleLanguageName(stream, locale);
-    const format = subtitleFormatToken(stream, locale);
+  return streams.flatMap((stream, index) => {
     const external = stream.external;
     if (!external) embeddedOrdinal += 1;
     const track = subtitleTrackRef(stream, index);
+    if (stream.empty) return [];
+    const language = subtitleLanguageName(stream, locale);
+    const format = subtitleFormatToken(stream, locale);
     const isDefault = defaults
       ? track !== null && defaults.subtitle_track === track
       : stream.default;
@@ -417,7 +418,7 @@ function subtitleEntries(
       ? externalSubtitleLabel(stream.file_name, videoStem, locale)
       : title || t("media.tracks.embeddedNumber", { index: embeddedOrdinal });
     const label = [primary, language, format].filter(Boolean).join(" · ");
-    return {
+    return [{
       key: `subtitle:${track ?? `unknown:${index}`}`,
       language,
       rank: subtitleRank(stream, language, locale),
@@ -434,7 +435,7 @@ function subtitleEntries(
       // 重封装视频本体，不给入口
       deletable: external ? (stream.file_name ?? null) : null,
       preview: track ? { stream, track, label } : null,
-    };
+    }];
   });
 }
 

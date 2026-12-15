@@ -173,7 +173,7 @@ export function LibraryItemDetailView({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { canManageLibraries, canSearch, isAdmin } = usePermissions();
+  const { canGrabForSubscription, canManageLibraries, canSearch, isAdmin } = usePermissions();
   // 洗版入口（quality-upgrade.md §13.3/§13.5）：有订阅并入既有订阅，无订阅走
   // 订阅弹层的洗版变体（库存季预填、建完自动接一轮洗版）
   const { canSubscribe, subscriptionOf, open: openSubscribe } = useSubscribeEntry();
@@ -1142,12 +1142,52 @@ export function LibraryItemDetailView({
         {(() => {
           const files = isMovie ? detail.files : (selectedSeriesEpisode?.files ?? []);
           if (files.length === 0) return null;
+          const canReplace =
+            canGrabForSubscription &&
+            detail.source === "tmdb" &&
+            tmdbId > 0 &&
+            detail.kind !== "video" &&
+            detail.kind !== "photo";
+          const handleReplaceFile = canReplace
+            ? (targetFile: LibraryItemFile) => {
+                const sub = subscriptionOf({
+                  id: String(tmdbId),
+                  type: detail.kind === "tv" ? "tv" : "movie",
+                });
+                const base = buildSearchPath({
+                  keyword: detail.title,
+                  also: titleSearchAlso(
+                    detail.english_title,
+                    detail.original_title,
+                    detail.chinese_title,
+                  ),
+                  scope: scopeOfMediaKind(detail.kind),
+                });
+                const unitLabel =
+                  detail.kind === "tv"
+                    ? `S${String(targetFile.season_number).padStart(2, "0")}E${String(targetFile.episode_number).padStart(2, "0")}`
+                    : "";
+                const back =
+                  typeof window !== "undefined"
+                    ? window.location.pathname + window.location.search
+                    : `/libraries/${libraryId}/items/${mediaItemId}`;
+                const extra = new URLSearchParams({
+                  for_sub: String(sub?.id ?? 0),
+                  replace_file: String(targetFile.id),
+                  replace_title: detail.title,
+                  return_to: back,
+                });
+                if (unitLabel) extra.set("replace_unit", unitLabel);
+                router.push(`${base}&${extra.toString()}` as Route);
+              }
+            : undefined;
           return (
             <FileSection
               files={files}
               title={t("library.item.files")}
               duplicateHref={canManageLibraries ? duplicateHref : null}
               duplicateLabel={duplicateLabel}
+              onReplaceFile={handleReplaceFile}
               onDeleteFile={canManageLibraries ? setDeleteFileTarget : undefined}
               onRestoreFile={canManageLibraries ? restoreTrashedFile : undefined}
               onPurgeFile={canManageLibraries ? purgeTrashedFile : undefined}
@@ -2592,6 +2632,7 @@ function FileSection({
   title,
   duplicateHref,
   duplicateLabel,
+  onReplaceFile,
   onDeleteFile,
   onRestoreFile,
   onPurgeFile,
@@ -2601,6 +2642,7 @@ function FileSection({
   /** 条目有多文件单元时的「处理重复」入口（管理页重复文件标签，按本条目筛选）；null 不显示 */
   duplicateHref?: Route | null;
   duplicateLabel?: string | null;
+  onReplaceFile?: (file: LibraryItemFile) => void;
   onDeleteFile?: (file: LibraryItemFile) => void;
   /** 待回收行的恢复/立即清理（library-file-recycle.md §7）；未传则只读展示 */
   onRestoreFile?: (file: LibraryItemFile) => void;
@@ -2630,6 +2672,7 @@ function FileSection({
           <FileRow
             key={file.id}
             file={file}
+            onReplace={onReplaceFile && file.state === "in_place" && !file.missing ? () => onReplaceFile(file) : undefined}
             onDelete={onDeleteFile ? () => onDeleteFile(file) : undefined}
             onRestore={onRestoreFile ? () => onRestoreFile(file) : undefined}
             onPurge={onPurgeFile ? () => onPurgeFile(file) : undefined}
@@ -2665,11 +2708,13 @@ function purgeCountdown(purgeAfter: string | null, locale: AppLocale): string {
 
 function FileRow({
   file,
+  onReplace,
   onDelete,
   onRestore,
   onPurge,
 }: {
   file: LibraryItemFile;
+  onReplace?: () => void;
   onDelete?: () => void;
   onRestore?: () => void;
   onPurge?: () => void;
@@ -2764,6 +2809,15 @@ function FileRow({
             className="touch-target shrink-0 rounded-md px-2 py-1 text-caption font-medium text-[var(--text-faint)] transition hover:bg-white/[0.06] hover:text-[#ff9f9f]"
           >
             {t("library.item.purgeNow")}
+          </button>
+        )}
+        {file.state === "in_place" && !file.missing && onReplace && (
+          <button
+            type="button"
+            onClick={onReplace}
+            className="touch-reveal touch-target shrink-0 rounded-md px-2 py-1 text-caption font-medium text-[var(--text-faint)] opacity-0 transition group-hover/filerow:opacity-100 hover:bg-white/[0.06] hover:text-white"
+          >
+            {t("library.item.replaceSource")}
           </button>
         )}
         {file.state !== "trashed" && onDelete && (

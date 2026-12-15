@@ -73,10 +73,20 @@ export default function SearchPage() {
   );
   // 一次性「要新结果」（快照条「重新搜索」带来，结果页发起搜索后即从地址栏抹掉）
   const fresh = params.get("fresh") === "1";
-    // 手动选种模式（订阅详情页「手动选种」跳入）：for_sub = 目标订阅 id
+    // 手动选种模式（订阅详情页「手动选种」或媒体库文件行「换源」跳入）：for_sub = 目标订阅 id
   const forSubRaw = params.get("for_sub");
   const grabForSubscriptionId =
     forSubRaw != null && /^\d+$/.test(forSubRaw) ? Number(forSubRaw) : null;
+  const replaceFileRaw = params.get("replace_file");
+  const replaceFileId =
+    replaceFileRaw != null && /^[1-9]\d*$/.test(replaceFileRaw) ? Number(replaceFileRaw) : null;
+  const replaceTitle = params.get("replace_title");
+  const replaceUnit = params.get("replace_unit");
+  const rawReturnTo = params.get("return_to");
+  const replaceReturnTo =
+    rawReturnTo && rawReturnTo.startsWith("/") && !rawReturnTo.startsWith("//")
+      ? rawReturnTo
+      : null;
   // 浏览模式（无关键词）的标题按范围来：「浏览电影」/「浏览站点资源」
   usePageTitle(
     query
@@ -116,8 +126,14 @@ export default function SearchPage() {
    */
   const switchScope = (scope: SearchScope) => {
     const path = buildSearchPath({ keyword: query.keyword, also: query.also, scope });
-    const forSub = grabForSubscriptionId != null ? `&for_sub=${grabForSubscriptionId}` : "";
-    router.push(`${path}${forSub}` as Route);
+    const extra = new URLSearchParams();
+    if (grabForSubscriptionId != null) extra.set("for_sub", String(grabForSubscriptionId));
+    if (replaceFileId != null) extra.set("replace_file", String(replaceFileId));
+    if (replaceTitle) extra.set("replace_title", replaceTitle);
+    if (replaceUnit) extra.set("replace_unit", replaceUnit);
+    if (replaceReturnTo) extra.set("return_to", replaceReturnTo);
+    const tail = extra.toString();
+    router.push(`${path}${tail ? `&${tail}` : ""}` as Route);
   };
 
   return (
@@ -129,6 +145,10 @@ export default function SearchPage() {
       // 浏览模式没有关键词，影视/媒体库两个垂直无从谈起，强制落在站点资源上
       vertical={query.keyword ? vertical : "torrent"}
       grabForSubscriptionId={grabForSubscriptionId}
+      replaceFileId={replaceFileId}
+      replaceTitle={replaceTitle}
+      replaceUnit={replaceUnit}
+      replaceReturnTo={replaceReturnTo}
       fresh={fresh}
       onSwitch={switchVertical}
       onScopeSwitch={switchScope}
@@ -148,6 +168,10 @@ function SearchVerticals({
   query,
   vertical,
   grabForSubscriptionId,
+  replaceFileId,
+  replaceTitle,
+  replaceUnit,
+  replaceReturnTo,
   fresh,
   onSwitch,
   onScopeSwitch,
@@ -156,6 +180,10 @@ function SearchVerticals({
   query: SearchQuery;
   vertical: SearchVertical;
   grabForSubscriptionId: number | null;
+  replaceFileId: number | null;
+  replaceTitle: string | null;
+  replaceUnit: string | null;
+  replaceReturnTo: string | null;
   fresh: boolean;
   onSwitch: (target: SearchVertical) => void;
   onScopeSwitch: (scope: SearchScope) => void;
@@ -340,6 +368,10 @@ function SearchVerticals({
             fresh={fresh}
             onResearch={onResearch}
             grabForSubscriptionId={grabForSubscriptionId}
+            replaceFileId={replaceFileId}
+            replaceTitle={replaceTitle}
+            replaceUnit={replaceUnit}
+            replaceReturnTo={replaceReturnTo}
           />
         </div>
       )}

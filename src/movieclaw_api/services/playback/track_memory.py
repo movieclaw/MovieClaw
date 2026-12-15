@@ -134,7 +134,7 @@ def translate_subtitle(
     was_external = k is None
     best: tuple[tuple[int, ...], str] | None = None
     for j, track in enumerate(target.subtitle_streams or []):
-        if _language(track.get("language")) != language:
+        if track.get("empty") or _language(track.get("language")) != language:
             continue
         score = (
             int(not was_external),

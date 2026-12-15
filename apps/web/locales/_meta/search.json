@@ -738,6 +738,15 @@
   "grab.directHint": {
     "sourceHash": "8db101f9ce64b33d39f887453d10c7568c92cb4efdb471e956e2921e9e9b5e69"
   },
+  "grab.replaceIdle": {
+    "sourceHash": "71df5bb2ab359977f3897d317a42d2128807452765c76bb5a8771e6188951d1f"
+  },
+  "results.replaceFile": {
+    "sourceHash": "21081778323131b585387c33dcd8f06bc06747b601543b73858029e5d0e7f64d"
+  },
+  "results.backItem": {
+    "sourceHash": "6f804505c90f340a87a177fa572ebcfeb13f566ddb68fa5770aab9ff369a84b3"
+  },
   "torrent.completed": {
     "sourceHash": "047d595406b26a12831752e4b267822c8170216330ecf797fd0d4b3eb8f7fa46"
   },

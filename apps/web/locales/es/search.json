@@ -90,6 +90,7 @@
     "failed": "Error en la búsqueda. Inténtalo de nuevo.",
     "retryFailed": "Error al reintentar. Inténtalo más tarde.",
     "backSubscription": "Volver a la suscripción",
+    "backItem": "Volver a los detalles",
     "latest": "Últimos recursos",
     "alsoHint": "También se buscaron estos nombres. Los resultados se combinan por sitio.",
     "snapshotHint": "Esta instantánea guardada puede tener recuentos de semillas, promociones o enlaces desactualizados.",
@@ -105,6 +106,7 @@
     "connecting": "Conectando con la búsqueda…",
     "elapsed": "{seconds, number, elapsedSeconds} s",
     "manualGrab": "Eligiendo recursos para “{title}”. Selecciona “Enviar a la suscripción” para descargar y registrar un recurso sin pasar por los grupos de reglas.",
+    "replaceFile": "Reemplazando “{title}”{unit} (si eliges un paquete de temporada, solo se descargará este episodio; tras la verificación, el archivo anterior pasará 7 días en la papelera)",
     "also": "También: {names}",
     "found": "{count, plural, one {# resultado encontrado} other {# resultados encontrados}}",
     "filteredCount": "{filtered} de {count, plural, one {# resultado} other {# resultados}}",
@@ -226,6 +228,7 @@
   "grab": {
     "failed": "No se pudo enviar a la suscripción. Inténtalo de nuevo.",
     "idle": "Enviar a la suscripción",
+    "replaceIdle": "Usar esta versión",
     "submitting": "Enviando…",
     "done": "Enviado",
     "error": "Error · Reintentar",

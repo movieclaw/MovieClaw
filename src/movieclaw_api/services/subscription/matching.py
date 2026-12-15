@@ -182,6 +182,9 @@ class MediaContext:
     upgrade_wanted: dict[tuple[int, int], WantedItem] = field(default_factory=dict)
     upgrade_snapshots: dict[tuple[int, int], QualitySnapshot] = field(default_factory=dict)
     upgrade_excluded: frozenset[tuple[str, str]] = frozenset()
+    upgrade_current_sources: dict[tuple[int, int], set[tuple[str, str]]] = field(
+        default_factory=dict
+    )
     # 已入库但**不可洗**的单元（到顶/快照不可比/熔断冷却/洗版在途）：
     # 整季包铁律的另一半——包覆盖到任何一个这样的单元就整体放弃洗版维度，
     # 否则"为洗一部分重下整季"会把已到顶的集也重新下一遍
@@ -358,13 +361,17 @@ def upgrade_ready(wanted: WantedItem, spec: RuleSetSpec, *, now: datetime) -> bo
       冷却到期即恢复（计数由 postpone_upgrade_wanted 在恢复后清零重新观察）；
       next_search_at 为 None 不算熔断中——排期缺失不能变成永久停摆。
     """
-    from movieclaw_matcher import provably_below_cutoff
+    from movieclaw_matcher import provably_below_cutoff, subtitle_satisfied
 
-    if isinstance(spec, SmartPolicy) and (wanted.selection_state or {}).get("target_reached"):
-        return False
     if not wanted.quality:  # NULL 未回填 / {} 无法识别哨兵
         return False
     snapshot = QualitySnapshot.model_validate(wanted.quality)
+    if (
+        isinstance(spec, SmartPolicy)
+        and (wanted.selection_state or {}).get("target_reached")
+        and subtitle_satisfied(snapshot, spec)
+    ):
+        return False
     if not provably_below_cutoff(snapshot, spec):
         return False
     fused = (  # 熔断冷却中
@@ -559,19 +566,26 @@ async def load_match_context(
                 ctx.upgrade_blocked[unit] = wanted
 
         if upgrade_subs:
-            # 在途去重与证伪排除：一次载入相关订阅的洗版 attempt 历史
-            from movieclaw_db.models import DownloadAttemptStatus, SubscriptionDownloadAttempt
+            # 在途去重、证伪排除与当前在库来源记忆（同档字幕修补时避免重抓当前同一颗种子）
+            from movieclaw_api.services.download_sources import stamps_for_files
+            from movieclaw_db.models import (
+                DownloadAttemptStatus,
+                LibraryFile,
+                SubscriptionDownloadAttempt,
+            )
 
-            attempts = (
-                await session.execute(
-                    select(SubscriptionDownloadAttempt).where(
-                        SubscriptionDownloadAttempt.subscription_id.in_(upgrade_subs),  # type: ignore[union-attr]
-                        SubscriptionDownloadAttempt.purpose == "upgrade",
+            all_sub_attempts = list(
+                (
+                    await session.execute(
+                        select(SubscriptionDownloadAttempt).where(
+                            SubscriptionDownloadAttempt.subscription_id.in_(upgrade_subs),  # type: ignore[union-attr]
+                        )
                     )
-                )
-            ).scalars()
+                ).scalars()
+            )
             in_flight: dict[int, set[tuple[int, int]]] = {}
             excluded: dict[int, set[tuple[str, str]]] = {}
+            source_by_hash: dict[tuple[int, str], tuple[str, str]] = {}
             terminal = {
                 DownloadAttemptStatus.SUPERSEDED,
                 DownloadAttemptStatus.RETAINED,
@@ -579,7 +593,14 @@ async def load_match_context(
                 DownloadAttemptStatus.FAILED,
                 DownloadAttemptStatus.CANCELLED,
             }
-            for attempt in attempts:
+            for attempt in all_sub_attempts:
+                if attempt.info_hash and attempt.site_id and attempt.torrent_id:
+                    source_by_hash[(attempt.subscription_id, attempt.info_hash.lower())] = (
+                        attempt.site_id,
+                        attempt.torrent_id,
+                    )
+                if attempt.purpose != "upgrade":
+                    continue
                 units = {
                     (int(u[0]), int(u[1]))
                     for u in attempt.units
@@ -593,6 +614,34 @@ async def load_match_context(
                         )
                 elif attempt.status not in terminal:
                     in_flight.setdefault(attempt.subscription_id, set()).update(units)
+
+            upgrade_item_ids = {
+                ctx.item.id
+                for ctx in contexts.values()
+                if ctx.upgrade_wanted and ctx.item.id is not None
+            }
+            file_sources_by_item: dict[int, dict[tuple[int, int], set[tuple[str, str]]]] = {}
+            if upgrade_item_ids:
+                item_files = list(
+                    (
+                        await session.execute(
+                            select(LibraryFile).where(
+                                LibraryFile.media_item_id.in_(upgrade_item_ids),  # type: ignore[union-attr]
+                                LibraryFile.in_place(),
+                            )
+                        )
+                    ).scalars()
+                )
+                file_stamps = await stamps_for_files(
+                    session, [f.id for f in item_files if f.id is not None]
+                )
+                for f in item_files:
+                    stamp = file_stamps.get(f.id or 0)
+                    if stamp and stamp[0] and stamp[1]:
+                        file_sources_by_item.setdefault(f.media_item_id, {}).setdefault(
+                            (f.season_number, f.episode_number), set()
+                        ).add((stamp[0], stamp[1]))
+
             for ctx in contexts.values():
                 sub_id = ctx.subscription.id
                 if sub_id is None or not ctx.upgrade_wanted:
@@ -603,6 +652,15 @@ async def load_match_context(
                     if moved is not None:
                         ctx.upgrade_blocked[unit] = moved
                 ctx.upgrade_excluded = frozenset(excluded.get(sub_id, set()))
+                by_unit = dict(file_sources_by_item.get(ctx.item.id or 0, {}))
+                for unit, wanted in ctx.upgrade_wanted.items():
+                    sources = set(by_unit.get(unit, set()))
+                    if wanted.info_hash:
+                        src = source_by_hash.get((sub_id, wanted.info_hash.lower()))
+                        if src:
+                            sources.add(src)
+                    if sources:
+                        ctx.upgrade_current_sources[unit] = sources
 
     # 空上下文（缺口与洗版都为零）没有比对价值，剔除以便调用方快速返回
     contexts = {
@@ -917,20 +975,33 @@ async def _resolve_upgrade(
 
     返回 (可洗单元列表, (当前档位, 候选档位) 标签)——标签供投递活动文案。
     """
-    from movieclaw_matcher import compare_upgrade
+    from movieclaw_matcher import compare_upgrade, subtitle_satisfied
 
     if not units:
         return [], None
-    if (candidate.site_id, candidate.torrent_id) in ctx.upgrade_excluded:
+    cand_source = (candidate.site_id, candidate.torrent_id)
+    if cand_source in ctx.upgrade_excluded:
         return [], None  # 既往证伪的候选（§4.3），不抓第二次
-    covered = covered_units(match, units, published=published)
+    covered = [
+        w
+        for w in covered_units(match, units, published=published)
+        if cand_source
+        not in ctx.upgrade_current_sources.get((w.season_number, w.episode_number), ())
+    ]
     if not covered:
         return [], None
-    # 铁律的另一半：包还覆盖了不可洗的已入库单元（到顶/不可比/在途）→
-    # 抓它就是为洗一部分重下整季，整体放弃洗版维度
+    # 铁律的另一半：常规画质洗版中，包若覆盖了不可洗的已入库单元（到顶/不可比/在途）→
+    # 整体放弃洗版维度。但若包覆盖的单元存在实测字幕缺陷（空壳或缺失字幕），允许按选择性
+    # 下载只抓取需要修补的单集，不因同季其他已修好集一票否决（issue #1366）
     smart = isinstance(ctx.spec, SmartPolicy)
+    partial_subtitle_repair = any(
+        not subtitle_satisfied(ctx.upgrade_snapshots[u], ctx.spec)
+        for w in covered
+        if (u := (w.season_number, w.episode_number)) in ctx.upgrade_snapshots
+    )
+    allow_partial = smart or partial_subtitle_repair
     if (
-        not smart
+        not allow_partial
         and ctx.upgrade_blocked
         and covered_units(match, ctx.upgrade_blocked, published=published)
     ):
@@ -940,14 +1011,14 @@ async def _resolve_upgrade(
     for wanted in covered:
         snapshot = ctx.upgrade_snapshots.get((wanted.season_number, wanted.episode_number))
         if snapshot is None:  # 理论不可达：快照与单元同步维护
-            if smart:
+            if allow_partial:
                 continue
             return [], None
         upgrade_verdict = compare_upgrade(candidate, snapshot, ctx.spec)
         if not upgrade_verdict.accepted:
             if upgrade_verdict.reason_code == "upgrade_not_comparable" and not quiet:
                 await _log_rejection(repo, ctx, candidate, covered, upgrade_verdict, source)
-            if smart:
+            if allow_partial:
                 continue
             return [], None
         accepted.append(wanted)
@@ -1156,12 +1227,21 @@ async def evaluate_and_dispatch(
         # 位置在 is_pack 之后是刻意的——"整季包优先"是既有的已确认决策，本次
         # 只补身份维度，不顺手改包优先的语义。站点优先级紧挨评分之前（#806）：
         # 用户排在前面的站点有合格资源，就不让后面站点的免费加分抢走
+        from movieclaw_matcher import subtitle_satisfied
+
+        repairing_subtitles = any(
+            not subtitle_satisfied(snap, ctx.spec) for snap in ctx.upgrade_snapshots.values()
+        )
         entries.sort(
             key=lambda e: (
                 e[1].is_pack,
                 _CONFIDENCE_RANK.get(e[1].confidence, 0),
                 e[3],
                 site_rank(e[0], ctx.spec),
+                int(
+                    repairing_subtitles
+                    and ("repack" in e[0].title.casefold() or "proper" in e[0].title.casefold())
+                ),
                 e[2].score,
                 e[0].seeders or 0,
             ),

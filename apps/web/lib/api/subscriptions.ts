@@ -98,6 +98,7 @@ export interface SmartScopeOption {
 
 export interface SmartPlan {
   configured: boolean;
+  allow_upgrade?: boolean;
   profile_revision: number;
   memory_revision: number;
   resolution: SmartPreferences["resolution"] | null;
@@ -786,6 +787,7 @@ export interface GrabPayload {
   is_free?: boolean | null;
   hit_and_run?: boolean | null;
   publish_time?: string | null;
+  replace_file_id?: number | null;
 }
 
 /** 手动选种：把一条搜索结果直接投给订阅（跳过规则组过滤；身份匹配照常）。 */

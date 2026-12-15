@@ -2,7 +2,7 @@
 
 from movieclaw_api.i18n.stored import reference
 from movieclaw_enrich.models import TorrentAttrs
-from movieclaw_matcher import QualitySnapshot, RuleSetSpec
+from movieclaw_matcher import QualitySnapshot, RuleSetSpec, subtitle_satisfied
 from movieclaw_matcher.decision import DISC_SOURCE, USER_LOWEST_SOURCE, effective_ladder
 from movieclaw_matcher.smart import SmartPolicy
 
@@ -45,6 +45,10 @@ def quality_reference(
             parts.append(snapshot.video_codec)
         if "platform" in dimensions and snapshot.platforms:
             parts.append("/".join(snapshot.platforms))
+    if isinstance(snapshot, QualitySnapshot) and (
+        snapshot.subtitle_broken or (spec is not None and not subtitle_satisfied(snapshot, spec))
+    ):
+        parts.append(reference("media.quality.missingSubtitles"))
     return _label(parts)
 
 

@@ -2050,6 +2050,8 @@ async def _ingest_entry(
             probe_hdr_label=file_spec.hdr if file_spec else None,
             probe_video_codec=file_spec.video_codec if file_spec else None,
             probe_bit_rate=file_spec.bit_rate if file_spec else None,
+            probe_subtitle_streams=file_spec.subtitle_streams if file_spec else None,
+            probe_audio_streams=file_spec.audio_streams if file_spec else None,
         )
         return snapshot, delivery.rule_spec(rel(file), unit) or RuleSetSpec()
 
@@ -2515,9 +2517,11 @@ async def _ingest_entry(
         # 阶梯严格更优）预检放行，交洗版验证实测裁决；订阅之外的路径
         # （手工监听/自定义目录）不受影响
         incoming, dedup_spec = dedup_context(file, (season, episode), file_spec)
+        is_targeted_upgrade = delivery.targets_upgrade_unit(rel(file), (season, episode))
         if (
             staging is None
             and identity_source == "subscription"
+            and not is_targeted_upgrade
             and await _covered_by_library(
                 session, item.id, season, episode, incoming=incoming, spec=dedup_spec
             )
@@ -2526,6 +2530,13 @@ async def _ingest_entry(
             completed_bytes += file.stat().st_size
             continue
         label = (file_spec.resolution if file_spec else None) or release_attrs.media_source or "V2"
+        if (
+            is_targeted_upgrade
+            and target.exists()
+            and target.with_name(f"{target.stem} - {label}{target.suffix}").exists()
+        ):
+            suffix = sanitize_folder_name(release_attrs.release_group or "") or "2"
+            label = f"{label}-{suffix}"
         try:
             if job_context is None:
                 final = await asyncio.to_thread(_transfer, file, target, strategy, label)
@@ -2570,8 +2581,12 @@ async def _ingest_entry(
         except IngestConflictError as exc:
             # 冲突先做同档去重裁决：库里已有同档或更高版本时跳过即是完成，
             # 不阻塞任务；判不了或来件更优才留给人工
-            if staging is None and await _covered_by_library(
-                session, item.id, season, episode, incoming=incoming, spec=dedup_spec
+            if (
+                staging is None
+                and not is_targeted_upgrade
+                and await _covered_by_library(
+                    session, item.id, season, episode, incoming=incoming, spec=dedup_spec
+                )
             ):
                 dup_skipped += 1
                 completed_bytes += file.stat().st_size

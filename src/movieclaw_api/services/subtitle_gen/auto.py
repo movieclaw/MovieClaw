@@ -57,7 +57,7 @@ def _has_target_subtitle(row: LibraryFile, target: str | None) -> bool:
         if normalize_language(entry.get("language")) == target:
             return True
     for raw in row.subtitle_streams or []:
-        if normalize_language(raw.get("language")) == target:
+        if not raw.get("empty") and normalize_language(raw.get("language")) == target:
             return True
     return False
 

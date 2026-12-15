@@ -880,6 +880,7 @@
     "fileMissing": "File missing",
     "awaitingRecycle": "Awaiting recycling",
     "restore": "Restore",
+    "replaceSource": "Replace",
     "deleteFileLabel": "Delete this file",
     "saveDirectory": "Save directory",
     "addedAt": "Added to library",

@@ -170,7 +170,8 @@
     "head": "{resolution} {source}",
     "label": "{parts}",
     "separator": " · ",
-    "unrecognized": "Versión no reconocida"
+    "unrecognized": "Versión no reconocida",
+    "missingSubtitles": "Faltan subtítulos utilizables"
   },
   "videoKinds": {
     "trailer": "Tráiler",
