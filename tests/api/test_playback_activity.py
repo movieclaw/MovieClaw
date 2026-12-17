@@ -520,13 +520,19 @@ async def _seed_movie_in_library(
             "MovieClaw Android TV",
             "BRAVIA 4K VH2 · Android 12",
         ),
+        (
+            # 鸿蒙的 osFullName 是 OpenHarmony-x.x.x.x，对外统一展示为 HarmonyOS
+            "MovieClaw-HarmonyOS/0.1.0 (VDE-AL10; OpenHarmony-7.0.0.111; build 1)",
+            "MovieClaw HarmonyOS",
+            "VDE-AL10 · HarmonyOS 7.0.0.111",
+        ),
     ],
 )
 async def test_native_app_progress_is_labelled_by_platform(
     client: TestClient, user_agent: str, client_name: str, device_name: str
 ) -> None:
     """原生 App 与网页共用上报接口：按 User-Agent 认出平台，活动页记成对应的客户端名
-    （「MovieClaw iOS / Apple TV / Mac / Android」）并带 App 版本，
+    （「MovieClaw iOS / Apple TV / Mac / Android / HarmonyOS」）并带 App 版本，
     而不是「MovieClaw Web · 浏览器」。"""
     movie_id, _ = await _seed_movie_in_library(title="盗梦空间", tmdb_id=27205, library_name="电影")
     resp = client.post(
