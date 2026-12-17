@@ -59,11 +59,16 @@ _APP_CLIENTS: dict[str, tuple[str, str]] = {
     "macOS": ("MovieClaw Mac", "Mac"),
     "Android": ("MovieClaw Android", "Android"),
     "AndroidTV": ("MovieClaw Android TV", "Android TV"),
+    "HarmonyOS": ("MovieClaw HarmonyOS", "HarmonyOS"),
 }
 _APP_USER_AGENT = re.compile(
-    r"MovieClaw-(?P<platform>iOS|tvOS|macOS|AndroidTV|Android)/(?P<version>[0-9A-Za-z._+-]+)"
+    r"MovieClaw-(?P<platform>iOS|tvOS|macOS|AndroidTV|Android|HarmonyOS)/(?P<version>[0-9A-Za-z._+-]+)"
 )
 _APP_SYSTEM = re.compile(r"\b(?P<os>iOS|iPadOS|tvOS|macOS|Android) (?P<version>[0-9.]+)")
+#: 鸿蒙的 osFullName 是 ``OpenHarmony-7.0.0.111``（连字符分隔），与上面空格分隔的
+#: 系统名分开匹配；OpenHarmony 对外展示统一写作 HarmonyOS。
+_HARMONY_SYSTEM = re.compile(r"\b(?P<os>OpenHarmony|HarmonyOS)[- ](?P<version>[0-9.]+)")
+_HARMONY_OS_LABEL = "HarmonyOS"
 #: UA 括号里的第一段机型位（Android 报的是 ``Build.MODEL``，如「Pixel 9」）
 _APP_MODEL = re.compile(r"MovieClaw-[^/]+/\S+ \((?P<model>[^;)]+);")
 
@@ -147,7 +152,7 @@ def web_device_id(
 def web_client_info(*, device_id: str, user_agent: str | None) -> ClientInfo:
     """网页播放器 / 原生 App 的客户端信息；``device_id`` 须已经过 :func:`web_device_id`。
 
-    原生 App（iOS / Apple TV / Mac / Android）按 User-Agent 认出来，记成
+    原生 App（iOS / Apple TV / Mac / Android / HarmonyOS）按 User-Agent 认出来，记成
     「MovieClaw iOS · iPhone · iOS 26.0」这样的客户端名与设备名并带上 App 版本，
     活动页与 webhook 不再把它当成「MovieClaw Web · 浏览器」。
     """
@@ -158,16 +163,18 @@ def web_client_info(*, device_id: str, user_agent: str | None) -> ClientInfo:
         device = fallback_device
         if app["platform"] == "iOS":
             device = next((name for needle, name in _PLATFORMS if needle in ua), fallback_device)
-        elif app["platform"].startswith("Android"):
-            # Android 的机型才是有用的设备名；占位的「Android」与客户端名重复
+        elif app["platform"].startswith("Android") or app["platform"] == "HarmonyOS":
+            # Android / 鸿蒙的机型才是有用的设备名；占位的系统名与客户端名重复
             model = _APP_MODEL.search(ua)
             if model is not None and model["model"].strip():
                 device = model["model"].strip()
-        system = _APP_SYSTEM.search(ua)
+        system = _APP_SYSTEM.search(ua) or _HARMONY_SYSTEM.search(ua)
         if system is not None:
-            # 设备名与系统名相同（Android）时只写一次：「Android 16」而不是「Android · Android 16」
-            os_label = f"{system['os']} {system['version']}"
-            device = os_label if device == system["os"] else f"{device} · {os_label}"
+            os_name = _HARMONY_OS_LABEL if system["os"] == "OpenHarmony" else system["os"]
+            # 设备名与系统名相同（Android、鸿蒙占位名）时只写一次：「Android 16」而不是
+            # 「Android · Android 16」
+            os_label = f"{os_name} {system['version']}"
+            device = os_label if device == os_name else f"{device} · {os_label}"
         return ClientInfo(
             name=client_name,
             device_name=device,
