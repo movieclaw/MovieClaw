@@ -134,6 +134,10 @@ export class LibraryHomeStore {
   static readonly shared: LibraryHomeStore = new LibraryHomeStore();
   /** 每行取的条数（同 Web） */
   static readonly rowCount: number = 20;
+  /** 行条目要的海报角标分组：首页海报左下角的杜比视界 / HDR / Atmos 徽章靠它才算得出来。
+   *  注意 `libraryItemsList` 的 `badges` 是第 20 个参数——传错位会被当成 `lang`
+   *  语言过滤，整行条目当场全空。 */
+  private static readonly ROW_BADGES: string = 'hdr,atmos';
 
   libraries: LibraryView[] | null = null;
   collections: CollectionView[] = [];
@@ -547,7 +551,8 @@ export class LibraryHomeStore {
         const sort: string = kind.sort;
         fetches.set(LibraryHomeStore.fetchKey(row), (): Promise<LibraryItemView[]> =>
           api.libraryItemsList(id, sort, order, limit, undefined, undefined, undefined,
-            undefined, undefined, watch, undefined, undefined, 'my_rating,progress,unwatched,hdr,atmos,zh_sub'));
+            undefined, undefined, watch, undefined, undefined, undefined, undefined, undefined,
+            undefined, undefined, undefined, undefined, LibraryHomeStore.ROW_BADGES));
       } else if (row.kind instanceof CollectionRowKind) {
         const kind = row.kind;
         const order: string | undefined =
@@ -579,8 +584,9 @@ export class LibraryHomeStore {
             const id: number = library.id;
             fetches.set(key, (): Promise<LibraryItemView[]> =>
               api.libraryItemsList(id, 'added_at', undefined, limit, undefined, undefined,
+                undefined, undefined, undefined, undefined, undefined, undefined, undefined,
                 undefined, undefined, undefined, undefined, undefined, undefined,
-                'my_rating,progress,unwatched,hdr,atmos,zh_sub'));
+                LibraryHomeStore.ROW_BADGES));
           }
         }
       }
@@ -588,11 +594,13 @@ export class LibraryHomeStore {
     return fetches;
   }
 
-  /** 指纹：库状态、要取的行、合集，任一变化才重拉各行条目（类型分布只看类型行的 kind，独立成闸） */
+  /** 指纹：库状态、要取的行、合集，任一变化才重拉各行条目（类型分布只看类型行的 kind，独立成闸）。
+   *  前缀 `v2`：修掉 badges 错位传参前，坏版本把「lang 过滤成全空」的结果连同指纹一起落了盘；
+   *  老指纹带不上这个前缀，升级后必重拉一次，中毒的空行立刻自愈。 */
   private static fingerprint(libs: LibraryView[], fetches: Map<string, () => Promise<LibraryItemView[]>>,
     cols: CollectionView[]): string {
     const keys: string[] = Array.from(fetches.keys()).sort();
-    return `${JSON.stringify(libs)}#${keys.join(',')}#${JSON.stringify(cols)}`;
+    return `v2#${JSON.stringify(libs)}#${keys.join(',')}#${JSON.stringify(cols)}`;
   }
 
   /** 类型分布指纹：类型行的 kind 集合 + 各 kind 相关库的完整世界——id / 扫描与

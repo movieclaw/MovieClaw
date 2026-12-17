@@ -1243,11 +1243,6 @@ export struct LibraryHomeView {
       .height(0)
   }
 
-  @Builder
-  FloorDimOverlay() {
-    ReelsFloorDim({ floor: this.floor })
-  }
-
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Column() {
@@ -1292,7 +1287,6 @@ export struct LibraryHomeView {
           .cachedCount(4)
           .id('app-library-list')
           .contentEndOffset(Theme.tabBarInset)
-          .overlay(this.FloorDimOverlay(), { align: Alignment.TopStart })
         }
         .onOffsetChange((offset: number): void => {
           this.onFloorOffset(offset);
@@ -1322,6 +1316,10 @@ export struct LibraryHomeView {
       }
       .width('100%')
       .height('100%')
+
+      // 暗层做 Stack 普通子节点而不是挂 .overlay()：overlay 的包装层是 Default，
+      // 会整层挡住 List 里兄弟条目（卡片）的点击；ReelsFloorDim 根节点自带 None，不挡兄弟
+      ReelsFloorDim({ floor: this.floor })
 
       ReelsFloorGap({
         floor: this.floor,

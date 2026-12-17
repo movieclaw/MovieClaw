@@ -54,12 +54,10 @@ import {
 } from './EpisodeRanges';
 import {
   AirTone,
-  arrivalText,
   episodeTone,
-  futureAirText,
-  todayArrival
+  futureAirText
 } from './AirSchedule';
-import { AirScheduleCard, AirScheduleSheet, arrivalColor } from './AirScheduleCard';
+import { AirScheduleCard, AirScheduleSheet } from './AirScheduleCard';
 import { PersonParams } from '../discover/PersonDetailPage';
 import { LibraryRouteParams } from './LibraryRouteParams';
 import { DiscoverDetailParams } from '../discover/DiscoverDetailPage';
@@ -224,6 +222,8 @@ export struct LibraryItemDetailPage {
   @State private episodesFailed: boolean = false;
   /** 集列表数据代数：每次替换 episodes 自增。ForEach 同键不重建，季内刷新/慢换季时数据换了键不变，行会一直停在旧渲染 */
   @State private episodesSeq: number = 0;
+  /** 分集横排的滚动器：选集（含进页落锚点、宫格跳集）后把选中集滚到中间 */
+  private episodeScroller: Scroller = new Scroller();
   /** 是否已显示过一次：NavDestination.onShown 首显跳过（初始加载已拉过），从播放页/下级页返回时再刷新 */
   private hasShownOnce: boolean = false;
   @State private season: number = 1;
@@ -1058,6 +1058,7 @@ export struct LibraryItemDetailPage {
     const nextNumber: number = episode === null ? -1 : episode.episode_number;
     this.selectedEpisode = episode;
     this.episodeRangeIndex = episode === null ? null : EpisodeRanges.indexOf(episode.episode_number);
+    this.scrollEpisodesToSelected();
     if (previousNumber !== nextNumber) {
       this.selectedFileId = 0;
       this.loadResume();
@@ -1114,6 +1115,48 @@ export struct LibraryItemDetailPage {
     return out;
   }
 
+  /** 分集横卡：这一集的剧照地址（16:9 横卡预设）；无剧照返回空串 */
+  private episodeStillUrl(episode: EpisodeView): string {
+    const raw: string | null = episode.still_url ?? null;
+    if (raw === null || raw.length === 0) {
+      return '';
+    }
+    return ImageUrls.resolve(AppModel.origin(), raw, ImageVariant.landscapeCard) ?? '';
+  }
+
+  /** 分集横卡：卡下那行「集号. 集名」 */
+  private episodeCardTitle(episode: EpisodeView): string {
+    const name: string | null = episode.name ?? null;
+    const label: string = name !== null && name.length > 0 ? name : `第 ${episode.episode_number} 集`;
+    return `${episode.episode_number}. ${label}`;
+  }
+
+  /** 把选中集滚到横排中间（等一帧再滚：刚换季/刚选集时列表还没按新数据布局） */
+  private scrollEpisodesToSelected(): void {
+    const picked: EpisodeView | null = this.selectedEpisode;
+    if (picked === null) {
+      return;
+    }
+    const list: EpisodeView[] = this.shownEpisodes();
+    let index: number = -1;
+    for (let i: number = 0; i < list.length; i++) {
+      if (list[i].episode_number === picked.episode_number) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) {
+      return;
+    }
+    setTimeout((): void => {
+      try {
+        this.episodeScroller.scrollToIndex(index, false, ScrollAlign.CENTER);
+      } catch (error) {
+        // 列表还没布局好：忽略，下一次选集/刷新还会再触发
+      }
+    }, 0);
+  }
+
   /** 本季在库的集数（「在库 X / Y 集」） */
   private ownedEpisodeCount(): number {
     const view: SeasonEpisodesView | null = this.episodes;
@@ -1157,42 +1200,10 @@ export struct LibraryItemDetailPage {
     return episodeTone(episode, schedule) === AirTone.Upcoming;
   }
 
-  /** 今天播出的那集右侧的入库状态（下载中/整理中/预计 HH:MM 入库/等待资源/未订阅） */
-  private todayStatusText(episode: EpisodeView): string {
-    const schedule: SeasonAirScheduleView | null = this.airSchedule();
-    return schedule === null ? '' : arrivalText(todayArrival(episode, schedule));
-  }
-
-  private todayStatusColor(episode: EpisodeView): string {
-    const schedule: SeasonAirScheduleView | null = this.airSchedule();
-    return schedule === null ? Theme.textMuted : arrivalColor(todayArrival(episode, schedule));
-  }
-
   /** 还没播的那集的状态行：未来写播出日、没定档写「待定档」 */
   private unairedStatusText(episode: EpisodeView): string {
     const schedule: SeasonAirScheduleView | null = this.airSchedule();
     return schedule === null ? '' : futureAirText(episode, schedule);
-  }
-
-  private rowBackground(episode: EpisodeView): ResourceColor {
-    if (this.isPicked(episode)) {
-      return Theme.glassFillHover;
-    }
-    if (this.airsToday(episode)) {
-      return 'rgba(59,130,246,0.10)';
-    }
-    return Color.Transparent;
-  }
-
-  /** 今天播出描蓝边、之后虚线框（同 Web/iOS 分集卡口径） */
-  private rowBorder(episode: EpisodeView): BorderOptions {
-    if (this.airsToday(episode)) {
-      return { width: 1, color: 'rgba(59,130,246,0.75)' };
-    }
-    if (this.isUnaired(episode)) {
-      return { width: 1, color: 'rgba(255,255,255,0.25)', style: BorderStyle.Dashed };
-    }
-    return { width: 0 };
   }
 
   /** 这张集卡要不要标「接着看」：本季有观看记录且它是锚点（短季同样标，对齐 iOS） */
@@ -2519,11 +2530,17 @@ export struct LibraryItemDetailPage {
           .height(18)
           .color(Theme.textFaint)
       } else {
-        Column({ space: 2 }) {
+        // 分集横排（对齐 iOS SeasonEpisodesSection）：左右滑动选集，选中集自动滚到中间；
+        // 竖排一季几十集要把整页撑出几十行，横排只占一屏高度的一条带
+        List({ space: 10, scroller: this.episodeScroller }) {
           ForEach(this.shownEpisodes(), (episode: EpisodeView) => {
-            this.EpisodeRow(episode)
+            ListItem() {
+              this.EpisodeCard(episode)
+            }
           }, (episode: EpisodeView) => `${this.season}-${episode.episode_number}-${this.episodesSeq}`)
         }
+        .listDirection(Axis.Horizontal)
+        .scrollBar(BarState.Off)
         .width('100%')
       }
     }
@@ -2679,74 +2696,145 @@ export struct LibraryItemDetailPage {
     })
   }
 
+  /** 分集横卡（对齐 iOS `EpisodeCard`）：16:9 剧照、选中白描边、接着看/已看/缺集/今天角标与进度条，卡下「集号. 集名」 */
   @Builder
-  EpisodeRow(episode: EpisodeView) {
-    Button() {
-      Row({ space: 12 }) {
-        Text(`${episode.episode_number}`)
-          .fontSize(15)
-          .fontWeight(600)
-          .fontColor(this.isPicked(episode) ? Theme.accentStrong : Theme.textFaint)
-          .width(28)
-        Column({ space: 3 }) {
-          Row({ space: 6 }) {
-            if (this.isResumeEpisode(episode)) {
-              Text('接着看')
-                .fontSize(10)
-                .fontWeight(700)
-                .fontColor('#0b0d12')
-                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-                .backgroundColor(Theme.warning)
-                .borderRadius(4)
-            }
-            Text(episode.name !== null && episode.name !== undefined && episode.name.length > 0
-              ? episode.name : `第 ${episode.episode_number} 集`)
-              .fontSize(15)
-              // 还没播的集不再按缺集置灰（issue #547）
-              .fontColor(episode.owned || this.airsToday(episode) || this.isUnaired(episode)
-                ? Theme.text : Theme.textFaint)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-          }
-          .width('100%')
-          if (!episode.owned && this.airsToday(episode)) {
-            // 今天播出：描蓝边、右侧写入库状态
-            Row({ space: 6 }) {
-              Text('今天播出')
-                .fontSize(12)
-                .fontWeight(600)
-                .fontColor(Theme.text)
-              Text(this.todayStatusText(episode))
-                .fontSize(12)
-                .fontColor(this.todayStatusColor(episode))
+  EpisodeCard(episode: EpisodeView) {
+    Column({ space: 6 }) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        if (this.episodeStillUrl(episode).length > 0 && !this.isUnaired(episode)) {
+          RemoteImage({ url: this.episodeStillUrl(episode), placeholderSymbol: $r('sys.symbol.film') })
+            .width('100%')
+            .height('100%')
+        } else {
+          // 无剧照 / 还没播：占位底 + 大字集号（未播的再补一行播出日）
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({ angle: 135, colors: [['#1C212E', 0], ['#0F121C', 1]] })
+          Column({ space: 2 }) {
+            Text(`${episode.episode_number}`)
+              .fontSize(22)
+              .fontWeight(600)
+              .fontColor('rgba(255, 255, 255, 0.22)')
+            if (this.isUnaired(episode)) {
+              Text(this.unairedStatusText(episode))
+                .fontSize(9)
+                .fontColor(Theme.textMuted)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 8, right: 8 })
             }
-          } else if (!episode.owned && this.isUnaired(episode)) {
-            // 之后播出：状态行写播出日（「10月30日 周五 播出 · 3 天后」），没定档「待定档」
-            Text(this.unairedStatusText(episode))
-              .fontSize(12)
-              .fontColor(Theme.textMuted)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          } else if (!episode.owned) {
-            Text('未入库')
-              .fontSize(12)
-              .fontColor(Theme.textFaint)
-          } else if (episode.played) {
-            Text('已看')
-              .fontSize(12)
-              .fontColor(Theme.ok)
-          } else if ((episode.progress_percent ?? 0) > 0) {
-            Text(`已看 ${Math.round(episode.progress_percent ?? 0)}%`)
-              .fontSize(12)
-              .fontColor(Theme.textFaint)
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        }
+        // 今天播出的取片标记由 Stack 外沿描边画（蓝边），这里不再叠内描边
+
+        if (this.isResumeEpisode(episode)) {
+          Text('接着看')
+            .fontSize(10)
+            .fontWeight(700)
+            .fontColor('#0b0d12')
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+            .backgroundColor(Theme.warning)
+            .borderRadius(5)
+            .margin({ left: 6, top: 6 })
+        }
+        // 右上角：已看对勾 / 缺集 / 今天播出
+        Column() {
+          if (episode.played) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(10)
+              .fontColor(['#FFFFFF'])
+              .width(16)
+              .height(16)
+              .backgroundColor(Theme.ok)
+              .borderRadius(8)
+          } else if (this.airsToday(episode)) {
+            Text('今天')
+              .fontSize(10)
+              .fontWeight(600)
+              .fontColor(Theme.text)
+              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+              .backgroundColor('rgba(0, 0, 0, 0.6)')
+              .borderRadius(4)
+          } else if (!episode.owned && !this.isUnaired(episode)) {
+            Text('缺')
+              .fontSize(10)
+              .fontWeight(600)
+              .fontColor(Theme.warning)
+              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+              .backgroundColor('rgba(0, 0, 0, 0.6)')
+              .borderRadius(4)
           }
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-        // 行尾的本机下载小标（本机已下 / 在下才有，见 OfflineEpisodeDownloadMark）
+        .width('100%')
+        .height('100%')
+        .alignItems(HorizontalAlign.End)
+        .padding({ top: 6, right: 6 })
+        // 底部观看进度：在看按百分比；已看完满条；只打开过给一条暗条
+        if (episode.played || (episode.progress_percent ?? 0) > 0 || episode.position_ms > 0) {
+          Column() {
+            Stack({ alignContent: Alignment.Start }) {
+              Column()
+                .width('100%')
+                .height(3)
+                .borderRadius(1.5)
+                .backgroundColor('rgba(255, 255, 255, 0.25)')
+              if (episode.position_ms > 0 && (episode.progress_percent ?? 0) > 0) {
+                Column()
+                  .width(`${Math.min(100, Math.max(1, Math.round(episode.progress_percent ?? 0)))}%`)
+                  .height(3)
+                  .borderRadius(1.5)
+                  .backgroundColor(Theme.accent2)
+              } else if (episode.played) {
+                Column()
+                  .width('100%')
+                  .height(3)
+                  .borderRadius(1.5)
+                  .backgroundColor(Theme.ok)
+              } else {
+                Column()
+                  .width('100%')
+                  .height(3)
+                  .borderRadius(1.5)
+                  .backgroundColor('rgba(159, 176, 201, 0.6)')
+              }
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.End)
+          .padding({ left: 6, right: 6, bottom: 6 })
+        }
+      }
+      .width('100%')
+      .aspectRatio(16 / 9)
+      // 四边恒留 2vp 描边槽：剧照往里缩，选中白框/今天蓝边画在槽里，视觉上落在剧照框外沿
+      .padding(2)
+      .borderRadius(12)
+      .clip(true)
+      .backgroundColor(Theme.surfaceRaised)
+      .border({
+        width: this.isPicked(episode) ? 2 : 1,
+        color: this.isPicked(episode) ? 'rgba(255, 255, 255, 0.85)'
+          : (this.airsToday(episode) ? 'rgba(59, 130, 246, 0.75)'
+            : (this.isUnaired(episode) ? 'rgba(255, 255, 255, 0.25)' : 'rgba(255, 255, 255, 0.08)')),
+        style: this.isUnaired(episode) && !this.airsToday(episode) && !this.isPicked(episode)
+          ? BorderStyle.Dashed : BorderStyle.Solid
+      })
+      Row({ space: 4 }) {
+        Text(this.episodeCardTitle(episode))
+          .fontSize(13)
+          .fontWeight(this.isPicked(episode) ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.isPicked(episode) ? '#FFFFFF' : Theme.text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        // 本机下载小标（本机已下 / 在下才有，见 OfflineEpisodeDownloadMark）
         OfflineEpisodeDownloadMark({
           mediaItemId: this.mediaItemId,
           season: this.season,
@@ -2754,15 +2842,10 @@ export struct LibraryItemDetailPage {
         })
       }
       .width('100%')
-      .padding({ left: 10, right: 10, top: 10, bottom: 10 })
     }
-    .width('100%')
-    .padding({ left: 10, right: 10, top: 10, bottom: 10 })
-    .attributeModifier(new GlassButtonModifier(this.isPicked(episode) ? GlassTone.Strong : GlassTone.Secondary))
-    .backgroundColor(this.rowBackground(episode))
-    .clip(true)
-    .borderRadius(10)
-    .border(this.rowBorder(episode))
+    .width(148)
+    // 没入库且不是「还没播」的集压暗（同 iOS）：缺集一眼看得出
+    .opacity(episode.owned || this.airsToday(episode) || this.isUnaired(episode) ? 1 : 0.45)
     .onClick(() => {
       this.onEpisodePick(episode);
     })
