@@ -111,6 +111,44 @@ def test_sort_date_created_without_fields(client: TestClient, seeded: dict) -> N
     assert "DateCreated" not in body["Items"][0]
 
 
+def test_movie_file_dates_in_items_and_latest(client: TestClient, seeded: dict) -> None:
+    """多版本电影取最新文件的创建时间，普通列表与 Latest 一致。"""
+    import os
+    import sqlite3
+
+    with sqlite3.connect(os.environ["DATABASE_URL"].split("///", 1)[1]) as conn:
+        conn.execute(
+            "UPDATE library_file SET file_created_at = CASE WHEN file_path LIKE '%.mkv' "
+            "THEN '2020-05-01 12:00:00' ELSE '2019-01-01 12:00:00' END WHERE library_id = ?",
+            (seeded["movie_lib"],),
+        )
+        conn.execute(
+            "UPDATE library_file SET file_created_at = '2021-06-01 00:00:00' WHERE library_id = ?",
+            (seeded["tv_lib"],),
+        )
+    params = {
+        "ApiKey": jf_login(client),
+        "parentId": library_guid(seeded["movie_lib"]),
+        "fields": "DateCreated",
+        "sortBy": "DateCreated",
+        "sortOrder": "Descending",
+    }
+    movie = client.get("/Items", params=params).json()["Items"][0]
+    latest = client.get("/Items/Latest", params=params).json()[0]
+    assert movie["DateCreated"] == latest["DateCreated"] == "2020-05-01T12:00:00.0000000Z"
+
+    latest_all = client.get("/Items/Latest", params={"ApiKey": params["ApiKey"]}).json()
+    assert latest_all[0]["Type"] != "Movie"
+    config = "/api/v1/scrape/config"
+    key = "use_file_creation_time_for_date_added"
+    try:
+        assert client.put(config, json={key: False}).status_code == 200
+        stored = client.get("/Items", params=params).json()["Items"][0]
+        assert stored["DateCreated"] != movie["DateCreated"]
+    finally:
+        assert client.put(config, json={key: True}).status_code == 200
+
+
 def test_users_bad_guid_is_400_not_401(client: TestClient) -> None:
     """终验1#1：非法 userId 是 400，绝不能 401（会触发客户端登录循环）。"""
     token = jf_login(client)
@@ -615,7 +653,7 @@ def test_browse_index_covers_latest_and_movie_library_page(
             library_file.season_number,
             library_file.episode_number,
             media_item.kind,
-            max(library_file.created_at)
+            max(coalesce(library_file.file_created_at, library_file.created_at))
         FROM library_file
         JOIN media_item ON media_item.id = library_file.media_item_id
         WHERE library_file.media_item_id IS NOT NULL
@@ -627,7 +665,7 @@ def test_browse_index_covers_latest_and_movie_library_page(
             library_file.episode_number,
             media_item.kind
         ORDER BY
-            max(library_file.created_at) DESC,
+            max(coalesce(library_file.file_created_at, library_file.created_at)) DESC,
             min(library_file.id) ASC,
             library_file.media_item_id ASC,
             library_file.season_number ASC,

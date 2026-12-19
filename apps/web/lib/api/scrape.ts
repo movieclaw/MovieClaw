@@ -15,6 +15,7 @@ async function unwrap<T>(promise: Promise<ApiEnvelope<T>>): Promise<T> {
 
 /** 刮削与整理配置（镜像后端 MetadataScrapeSetting；空值/空列表 = 跟随环境变量）。 */
 export interface ScrapeSetting {
+  use_file_creation_time_for_date_added: boolean;
   language_priority: string[];
   cert_country_priority: string[];
   poster_mode: "default" | "language";
@@ -176,7 +177,7 @@ export function getScrapeConfig(): Promise<ScrapeConfigView> {
   return unwrap(request<ApiEnvelope<ScrapeConfigView>>("/scrape/config"));
 }
 
-export function saveScrapeConfig(payload: ScrapeSetting): Promise<ScrapeConfigView> {
+export function saveScrapeConfig(payload: Partial<ScrapeSetting>): Promise<ScrapeConfigView> {
   return unwrap(
     request<ApiEnvelope<ScrapeConfigView>>("/scrape/config", {
       method: "PUT",

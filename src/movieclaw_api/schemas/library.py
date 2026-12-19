@@ -922,7 +922,7 @@ class LibraryItemView(BaseModel):
         description="已播出但所有媒体库里都没有的正季集数（电影恒 0）——「补齐缺集」的依据",
     )
     added_at: datetime | None = Field(
-        default=None, description="最近一次文件入账时间（首页「最近添加」排序依据）"
+        default=None, description="最近添加时间（按全局设置取文件创建时间或首次入库时间）"
     )
     is_favorite: bool = Field(
         default=False,

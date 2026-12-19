@@ -153,6 +153,7 @@ from movieclaw_api.services.library.access import (
     content_limit_for,
     visible_library_ids,
 )
+from movieclaw_api.services.library.added_date import file_added_at
 from movieclaw_api.services.library.air_schedule import build_season_air_schedule
 from movieclaw_api.services.library.batch_transfer import (
     CONSOLIDATE_JOB_TYPE,
@@ -2609,7 +2610,7 @@ _WallSortParam = Annotated[
     ],
     Query(
         description=(
-            "排序：title=按标题 / added_at=最近入账优先 / "
+            "排序：title=按标题 / added_at=最近添加优先 / "
             "release_date=按内容时间倒序 / release_date_asc=按上映正序"
             "（系列合集用它，筛选栏里不出现）/ probing=待补探优先 / "
             "rating=评分高的在前 / runtime=片长短的在前 / "
@@ -3070,7 +3071,7 @@ def _file_view(
             else None
         ),
         chapters=_chapter_views(row) if chapters_enabled else None,
-        added_at=row.created_at,
+        added_at=file_added_at(row),
     )
 
 
