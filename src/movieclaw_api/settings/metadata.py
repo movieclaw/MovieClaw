@@ -50,6 +50,11 @@ def _dedup(values: list[str]) -> list[str]:
 class MetadataScrapeSetting(SettingSchema):
     """刮削管线的用户偏好。所有字段的默认值即当前写死的行为。"""
 
+    use_file_creation_time_for_date_added: bool = Field(
+        default=True,
+        description="所有媒体库的加入日期使用文件创建时间，关闭时使用首次入库时间",
+    )
+
     # —— STEP 1 元数据 ——————————————————————————————
     # 空列表 = 跟随环境变量 TMDB_LANGUAGE（并以 en-US 兜底），保证老部署不变
     language_priority: list[str] = Field(

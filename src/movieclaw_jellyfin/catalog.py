@@ -27,6 +27,7 @@ from sqlalchemy.orm import Load, load_only
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from movieclaw_api.services.library.access import ContentLimit
+from movieclaw_api.services.library.added_date import added_at_expr, file_added_at
 from movieclaw_api.services.library.chapters import chapter_image_map, effective_chapters
 from movieclaw_api.services.library.thumbs import primary_aspect
 from movieclaw_api.services.playback import trickplay
@@ -270,6 +271,7 @@ def _list_load_columns(
         LibraryFile.episode_number,
         LibraryFile.duration_seconds,
         LibraryFile.created_at,
+        LibraryFile.file_created_at,
         # 叶子条目的恒输出字段（Container/VideoType 等，_apply_leaf_media_fields）
         # 在列表路径也要读；都是短字符串列，不在"大 JSON 列"限制之列
         LibraryFile.file_path,
@@ -699,7 +701,7 @@ async def latest_unit_candidates(
     的话，一次只输出 20 条的 Latest 要把全库六千多个单元逐行搬进 Python 再扔掉
     ——调用方按需放大 N 重试即可覆盖同剧聚合把多行折叠成一条的情况。
     """
-    latest_created = func.max(LibraryFile.created_at).label("latest_created")
+    latest_created = func.max(added_at_expr()).label("latest_created")
     q = (
         select(
             LibraryFile.media_item_id,
@@ -1560,7 +1562,7 @@ def movie_dto(ctx: DtoContext, bundle: ItemBundle, options: DtoOptions) -> dict[
     if options.has("DateCreated"):
         files = bundle.files.get((0, 0), [])
         if files:
-            dto["DateCreated"] = format_datetime(min(f.created_at for f in files))
+            dto["DateCreated"] = format_datetime(max(map(file_added_at, files)))
     if options.has("MediaSources") or options.has("MediaStreams"):
         sources = [s for f in bundle.files.get((0, 0), []) if (s := media_source_dto(f))]
         if options.has("MediaSources"):
@@ -1727,7 +1729,7 @@ def episode_dto(
     if options.has("DateCreated"):
         files = bundle.files.get((season, episode), [])
         if files:
-            dto["DateCreated"] = format_datetime(min(f.created_at for f in files))
+            dto["DateCreated"] = format_datetime(max(map(file_added_at, files)))
     if options.has("MediaSources") or options.has("MediaStreams"):
         sources = [s for f in bundle.files.get((season, episode), []) if (s := media_source_dto(f))]
         if options.has("MediaSources"):

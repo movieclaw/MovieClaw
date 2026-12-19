@@ -333,6 +333,7 @@ class LibraryFileRepository:
         existing.episode_number = row.episode_number
         existing.size_bytes = row.size_bytes
         existing.file_mtime_ns = row.file_mtime_ns
+        existing.file_created_at = row.file_created_at
         existing.container = row.container
         existing.resolution = row.resolution
         existing.video_codec = row.video_codec

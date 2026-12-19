@@ -1,7 +1,7 @@
 """个人评分（PR #1332）撤回后的数据库兼容与端到端回归测试。
 
 硬门禁覆盖三条路径（全部使用独立临时 SQLite，绝不触碰生产库）：
-1. 全新安装：迁移到 head（c4e8a1d7f293 空操作兼容位），不建多余评分列，评分入口已撤回；
+1. 全新安装：迁移到 head，不建多余评分列，评分入口已撤回；
 2. v0.52.1（be3b7498a20c）升级：无损推进到 head，原有观看进度与收藏数据完整保留；
 3. 已跑过评分主干（c4e8a1d7f293）且含评分与观看数据的库：可正常启动、观看/收藏/
    首页/同步/Jellyfin 读写正常，已有 user_rating / rated_at 列与数据保持休眠不丢失，
@@ -16,6 +16,7 @@ import sqlite3
 from pathlib import Path
 
 from alembic import command
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 
 from movieclaw_api.core.config import get_settings
@@ -24,6 +25,7 @@ from movieclaw_api.settings.store import reset_setting_store
 from movieclaw_db.crypto import reset_secret_box
 from movieclaw_db.migrations import _build_config
 
+_HEAD = ScriptDirectory.from_config(_build_config()).get_current_head()
 _ADMIN = {"username": "admin", "password": "Sup3rSecret!"}
 
 
@@ -103,7 +105,7 @@ def test_fresh_install_boots_without_rating_feature(tmp_path: Path, monkeypatch)
 
         with TestClient(create_app()) as client:
             assert client.post("/api/v1/auth/bootstrap", json=_ADMIN).status_code == 200
-            assert _revision(db_path) == "c4e8a1d7f293"
+            assert _revision(db_path) == _HEAD
             cols = _columns(db_path, "playback_state")
             assert "user_rating" not in cols
             assert "rated_at" not in cols
@@ -148,7 +150,7 @@ def test_upgrade_from_v0521_preserves_watch_and_favorite_data(
 
         with TestClient(create_app()) as client:
             assert client.post("/api/v1/auth/bootstrap", json=_ADMIN).status_code == 200
-            assert _revision(db_path) == "c4e8a1d7f293"
+            assert _revision(db_path) == _HEAD
             cols = _columns(db_path, "playback_state")
             assert "user_rating" not in cols
             assert "rated_at" not in cols
@@ -226,7 +228,7 @@ def test_existing_c4e8a1d7f293_db_boots_and_preserves_dormant_rating_data(
 
         with TestClient(create_app()) as client:
             assert client.post("/api/v1/auth/bootstrap", json=_ADMIN).status_code == 200
-            assert _revision(db_path) == "c4e8a1d7f293"
+            assert _revision(db_path) == _HEAD
 
             # 含旧 rated 行的界面偏好可正常读取（读时忽略 rated，不写库删原数据）
             prefs_resp = client.get("/api/v1/ui/preferences")
@@ -349,7 +351,7 @@ def test_existing_c4e8a1d7f293_db_boots_and_preserves_dormant_rating_data(
         # downgrade + 再 upgrade 也不得删除休眠列或评分数据
         command.downgrade(_build_config(), "be3b7498a20c")
         command.upgrade(_build_config(), "head")
-        assert _revision(db_path) == "c4e8a1d7f293"
+        assert _revision(db_path) == _HEAD
         with sqlite3.connect(db_path) as conn:
             kept = dict(
                 conn.execute(
