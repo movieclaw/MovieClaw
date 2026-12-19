@@ -290,6 +290,13 @@ extension I18n {
                 de: "Der Pfad zur ausführbaren App-Datei wurde nicht gefunden",
                 es: "No se encontró la ruta del ejecutable de la aplicación"
             )
+        case .loginItemTransientLocation:
+            return LocalizedEntry(
+                zhHans: "当前正从临时或只读位置运行，请先将 App 移入「应用程序」文件夹后再开启开机自启动",
+                en: "The app is running from a temporary or read-only location. Move it to Applications before enabling Launch at Login",
+                de: "Die App läuft von einem temporären oder schreibgeschützten Ort. Verschiebe sie zuerst in „Programme“, bevor du „Bei der Anmeldung starten“ aktivierst",
+                es: "La app se está ejecutando desde una ubicación temporal o de solo lectura. Muévela a Aplicaciones antes de activar el inicio automático"
+            )
 
         case .pairingHealthNotJSON:
             return LocalizedEntry(
