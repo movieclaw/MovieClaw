@@ -287,6 +287,7 @@ enum L10nKey: String, CaseIterable, Sendable {
     case keychainInvalidTokenFormat
     case keychainHint
     case loginItemMissingExecutable
+    case loginItemTransientLocation
 
     case pairingHealthNotJSON
     case pairingDefaultServiceName
