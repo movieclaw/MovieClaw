@@ -923,7 +923,7 @@ data class FavoriteItemView(
      */
     @SerialName("missing_episode_count") val missingEpisodeCount: Long = 0,
     /**
-     * 最近一次文件入账时间（首页「最近添加」排序依据）
+     * 最近添加时间（按全局设置取文件创建时间或首次入库时间）
      */
     @SerialName("added_at") val addedAt: String? = null,
     /**
@@ -1607,7 +1607,7 @@ data class LibraryItemView(
      */
     @SerialName("missing_episode_count") val missingEpisodeCount: Long = 0,
     /**
-     * 最近一次文件入账时间（首页「最近添加」排序依据）
+     * 最近添加时间（按全局设置取文件创建时间或首次入库时间）
      */
     @SerialName("added_at") val addedAt: String? = null,
     /**

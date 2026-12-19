@@ -24,6 +24,9 @@ from __future__ import annotations
 import ctypes
 import errno
 import os
+import stat
+import struct
+from datetime import UTC, datetime
 from pathlib import Path
 
 # renameat2 的 flag 与 dirfd 常量（Linux 内核 ABI，不随 libc 版本变化）
@@ -34,10 +37,43 @@ _AT_FDCWD = -100
 # 拿不到符号时置 None，永远走回退路径——功能不缺失，只是防覆盖不再原子
 try:
     _libc = ctypes.CDLL(None, use_errno=True)
-    _renameat2 = _libc.renameat2
+    _renameat2 = getattr(_libc, "renameat2", None)
+    _statx = getattr(_libc, "statx", None)
 # Windows 的 ctypes.CDLL(None) 直接抛 TypeError，同属「非 Linux 无 renameat2」
 except (OSError, AttributeError, TypeError):  # pragma: no cover -- 非 Linux/远古 libc
     _renameat2 = None
+    _statx = None
+
+# Linux 的 os.stat 不暴露创建时间。statx 的结构布局由内核 ABI 固定，
+# stx_mask 位于 0，stx_btime 位于 80（秒 + 纳秒），整个结构为 256 字节。
+_STATX_BTIME = 0x800
+
+
+def file_creation_time(path: Path, st: os.stat_result) -> datetime | None:
+    """取文件创建时间。Unix 无创建时间时沿用 Jellyfin 所用 .NET 的回退规则。"""
+    stamp = getattr(st, "st_birthtime", None)
+    if stamp is None and _statx is not None:
+        buf = ctypes.create_string_buffer(256)
+        result = _statx(_AT_FDCWD, os.fsencode(path), 0, _STATX_BTIME, buf)
+        if result == 0 and struct.unpack_from("=I", buf)[0] & _STATX_BTIME:
+            seconds, nanos = struct.unpack_from("=qI", buf, 80)
+            stamp = seconds + nanos / 1_000_000_000
+    if stamp is None:
+        if stat.S_ISDIR(st.st_mode):
+            # 原盘目录会随海报、字幕变动，改取盘内索引文件的时间。
+            for index in (path / "BDMV/index.bdmv", path / "VIDEO_TS/VIDEO_TS.IFO"):
+                try:
+                    index_stat = index.stat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(index_stat.st_mode):
+                    return file_creation_time(index, index_stat)
+            return None
+        stamp = st.st_ctime if os.name == "nt" else min(st.st_mtime, st.st_ctime)
+    if stamp <= 0:
+        return None
+    return datetime.fromtimestamp(stamp, UTC).replace(tzinfo=None)
+
 
 # 「文件系统不支持 NOREPLACE」的 errno：EINVAL（FUSE 未实现 RENAME2）、
 # ENOSYS（旧内核无此系统调用）、ENOTSUP（Linux 上与 EOPNOTSUPP 同值 95）
