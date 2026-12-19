@@ -135,7 +135,8 @@ async def save_scrape_config(payload: MetadataScrapeSetting) -> ApiResponse[Scra
     例：只把海报改成按语言挑，其余配置不动——
     mclaw scrape set --poster-mode language
 
-    改动只影响之后的刮削与整理，不会追改存量内容。改了语言、选图或图片档位，
+    加入日期对所有库立即生效，旧文件的创建时间由下次扫描补齐。
+    其他改动只影响之后的刮削与整理。改了语言、选图或图片档位，
     用 library metadata refresh 重刷存量条目；改了命名模板，用 library
     organize-files 把存量文件改名归位（先 --dry-run 看计划，确认后加 --yes）。
     模板可以反复改、反复整理，条目目录改名时海报和 NFO 会一起搬走，不留空目录。
