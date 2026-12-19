@@ -20,6 +20,7 @@ from movieclaw_api.services.library.access import (
     member_content_limit,
     member_visible_ids,
 )
+from movieclaw_api.services.library.added_date import file_added_at
 from movieclaw_api.services.library.collections import (
     cached_membership,
     count_members,
@@ -725,7 +726,7 @@ def _entry_sort_value(name: str, entry: Entry):
         return bundle.unit_runtime_ms(season, episode) or 0
     if name == "DateCreated":
         units = [(season, episode)] if kind in PLAYABLE_TYPES else bundle.units
-        stamps = [f.created_at for u in units for f in bundle.files.get(u, [])]
+        stamps = [file_added_at(f) for u in units for f in bundle.files.get(u, [])]
         return max(stamps).isoformat() if stamps else ""
     if name == "DatePlayed":
         units = [(season, episode)] if kind in PLAYABLE_TYPES else bundle.units

@@ -125,7 +125,7 @@ class LibraryFile(TimestampMixin, table=True):
         # 最新入库时间；电影库默认分页也会按库/条目检查文件是否在位。把这些
         # 纯标量键放进同一棵索引，SQLite 可只扫描索引而不读取音轨/字幕 JSON。
         #
-        # ``unidentified_code`` 在最后一位：海报墙的排序键查询
+        # ``unidentified_code`` 在索引中：海报墙的排序键查询
         # （``SELECT DISTINCT media_item_id, title … WHERE library_id=? AND
         # state != 'trashed' AND unidentified_code IS NULL``）只差这一列就能
         # 走覆盖索引；缺了它 planner 只好改挑 ``ix_library_file_library_size``
@@ -142,6 +142,7 @@ class LibraryFile(TimestampMixin, table=True):
             "episode_number",
             "created_at",
             "unidentified_code",
+            "file_created_at",
         ),
         # 改名归并的候选池查询（同库同尺寸）。缺了它，首次扫描每落一个新文件
         # 都要扫一遍本库全部台账行，整轮就是 O(文件数²)
@@ -223,6 +224,7 @@ class LibraryFile(TimestampMixin, table=True):
         sa_column=Column(BigInteger, nullable=True),
         description="文件 mtime（纳秒）；NULL=未回填（下次扫描补齐）",
     )
+    file_created_at: datetime | None = Field(default=None, description="媒体文件创建时间（UTC）")
     container: str | None = Field(default=None, description="容器格式（mkv/mp4/…）")
 
     # -- ffprobe 介质规格（探测失败保持 NULL）-------------------------------

@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import errno
 import os
+import struct
+from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,6 +27,39 @@ import movieclaw_api.services.library.organize as organize_mod
 from movieclaw_api.services.library.fsops import rename_no_replace
 from movieclaw_api.services.library.ingest import IngestError, _transfer
 from movieclaw_api.services.library.organize import _move_no_clobber, _MoveError
+
+
+def test_movie_file_creation_time(tmp_path, monkeypatch):
+    path = tmp_path / "电影.mkv"
+    st = SimpleNamespace(st_mtime=1735689600, st_ctime=1767225600, st_mode=0o100644)
+    monkeypatch.setattr(fsops, "_statx", None)
+    assert fsops.file_creation_time(path, st) == datetime(2026 if os.name == "nt" else 2025, 1, 1)
+
+    def statx(dir_fd, name, flags, mask, buf):
+        assert name == os.fsencode(path) and mask == 0x800
+        struct.pack_into("=I", buf, 0, 0x800)
+        struct.pack_into("=qI", buf, 80, 1704067200, 123456000)
+        return 0
+
+    monkeypatch.setattr(fsops, "_statx", statx)
+    assert fsops.file_creation_time(path, st) == datetime(2024, 1, 1, microsecond=123456)
+    st.st_birthtime = 1672531200
+    assert fsops.file_creation_time(path, st) == datetime(2023, 1, 1)
+
+
+@pytest.mark.parametrize("relative", ["BDMV/index.bdmv", "VIDEO_TS/VIDEO_TS.IFO"])
+def test_disc_without_birth_time_uses_index_file(tmp_path, monkeypatch, relative):
+    monkeypatch.setattr(fsops, "_statx", None)
+    st = SimpleNamespace(st_mode=0o040755)
+    assert fsops.file_creation_time(tmp_path, st) is None
+    index = tmp_path / relative
+    index.parent.mkdir()
+    index.touch()
+    expected = fsops.file_creation_time(index, index.stat())
+    (tmp_path / "poster.jpg").touch()
+    assert expected is not None
+    assert fsops.file_creation_time(tmp_path, st) == expected
+
 
 # ---------------------------------------------------------------------------
 # rename_no_replace 原语

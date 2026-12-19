@@ -140,7 +140,7 @@ from movieclaw_api.services.library.config import (
     derive_save_path,
     sanitize_folder_name,
 )
-from movieclaw_api.services.library.fsops import rename_no_replace
+from movieclaw_api.services.library.fsops import file_creation_time, rename_no_replace
 from movieclaw_api.services.library.layout import (
     IN_PROGRESS_MARKERS,
     SCAN_VIDEO_EXTS,
@@ -2274,6 +2274,7 @@ async def _ingest_entry(
                 file_path=str(final),
                 size_bytes=await asyncio.to_thread(_disc_total_size, final),
                 file_mtime_ns=stat.st_mtime_ns,
+                file_created_at=await asyncio.to_thread(file_creation_time, final, stat),
                 container="bluray" if (final / "BDMV").is_dir() else "dvd",
                 resolution=spec.resolution if spec else None,
                 video_codec=spec.video_codec if spec else None,
@@ -2665,6 +2666,7 @@ async def _ingest_entry(
                 file_path=str(final),
                 size_bytes=final_stat.st_size,
                 file_mtime_ns=final_stat.st_mtime_ns,
+                file_created_at=await asyncio.to_thread(file_creation_time, final, final_stat),
                 container=final.suffix.lstrip(".").lower() or None,
                 resolution=file_spec.resolution if file_spec else None,
                 video_codec=file_spec.video_codec if file_spec else None,
@@ -3094,6 +3096,7 @@ async def _ingest_raw_drop(
                 file_path=str(final),
                 size_bytes=final_stat.st_size,
                 file_mtime_ns=final_stat.st_mtime_ns,
+                file_created_at=await asyncio.to_thread(file_creation_time, final, final_stat),
                 container=final.suffix.lstrip(".").lower() or None,
                 resolution=file_spec.resolution if file_spec else None,
                 video_codec=file_spec.video_codec if file_spec else None,

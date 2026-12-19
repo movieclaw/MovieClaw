@@ -908,6 +908,27 @@
   "scrape.metadataSection": {
     "sourceHash": "aeae1c799c943ce9f4f7a0dab148170ff513e8451433d99dbdeabaf4a0ff414c"
   },
+  "scrape.libraryDisplay": {
+    "sourceHash": "a3b2975975a40d0087d852160742e1a02ccfb3978df8dfd0f57e64fa14daf945"
+  },
+  "scrape.dateAdded": {
+    "sourceHash": "b2940c55f581ea0a604b058a7c9d9fda373ad9bbf705419050d9a0dbc2ce6f50"
+  },
+  "scrape.fileCreated": {
+    "sourceHash": "2b01f9c5fd5b79713a0681ea377b26d9c25514319d0bfb19f3caba555d4dba99"
+  },
+  "scrape.firstAdded": {
+    "sourceHash": "e4f7df26053846460175de14705b105d8263194a931384ed0671b4e01990322b"
+  },
+  "scrape.dateAddedHint": {
+    "sourceHash": "a928dc69fc49da72e742544271054ecb7bfff5e64b3a21c0621a39ec3b0e8f79"
+  },
+  "scrape.fileCreatedHint": {
+    "sourceHash": "4162dfac687a58e3ee46e4428c8952e6af639c535726b1d859601e48e91e1fb2"
+  },
+  "scrape.firstAddedHint": {
+    "sourceHash": "ee64bb9874890c6c6621f093e60b8b1b00e4731045cfde6d817cd7c82f84d1f1"
+  },
   "scrape.metadataSectionHint": {
     "sourceHash": "24e4493c860a24c85370d8d7a8445f71a676733f2fc7855163a7b12300643912"
   },

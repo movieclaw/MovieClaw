@@ -84,6 +84,7 @@ from movieclaw_api.services.library.bluray import (
     read_main_playlist_result,
     streams_have_clpi_metadata,
 )
+from movieclaw_api.services.library.fsops import file_creation_time
 from movieclaw_api.services.library.layout import (
     SCAN_VIDEO_EXTS,
     STRM_EXT,
@@ -1594,7 +1595,7 @@ async def _scan(
         min_remaining: float | None = None
         downloader = _DownloaderEvidence()  # 惰性：本轮没有疑似写入中的文件就一次也不问
         deferred_dirs: set[str] = set()
-        mtime_backfilled = 0
+        times_backfilled = 0
         rows_refreshed = 0  # 秒过行的季集/外挂字幕/规格刷新计数（批量一次 commit）
         identity_refreshed = 0  # 秒过行吸收了新出现的 sidecar NFO（同样批量一次 commit）
 
@@ -1730,13 +1731,18 @@ async def _scan(
                         )
                     await advance(done)
                     continue
-                # mtime 一次性回填：ETag 落库特性上线前的旧行没有 mtime，
-                # 趁扫描（用户主动发起）正在遍历目录顺手补上；补齐后的行
-                # 重扫不再 stat，秒过语义不变
-                if existing.file_mtime_ns is None:
+                # 旧文件随首次遍历补齐创建时间，浏览和后续增量对账不再访问文件。
+                need_created = existing.file_created_at is None
+                if existing.file_mtime_ns is None or need_created:
                     try:
-                        existing.file_mtime_ns = (await asyncio.to_thread(file.stat)).st_mtime_ns
-                        mtime_backfilled += 1
+                        st = await asyncio.to_thread(file.stat)
+                        if existing.file_mtime_ns is None:
+                            existing.file_mtime_ns = st.st_mtime_ns
+                        if need_created:
+                            existing.file_created_at = await asyncio.to_thread(
+                                file_creation_time, file, st
+                            )
+                        times_backfilled += 1
                     except OSError:
                         pass
                 # 旧版改名归并只迁路径，可能留下已识别的 S0E0；只补这类
@@ -1888,7 +1894,7 @@ async def _scan(
             await _forget_dir_snapshot(session, library_id, deferred_dirs)
         # 台账行的这几类原地改动都靠这一次 commit 落盘：身份来源改 NFO 不能
         # 指望同轮恰好有规格刷新（没装 ffprobe 的环境里就没有）
-        if mtime_backfilled or rows_refreshed or identity_refreshed or deferred_dirs:
+        if times_backfilled or rows_refreshed or identity_refreshed or deferred_dirs:
             await session.commit()
         if rows_refreshed:
             logger.info(
@@ -3443,6 +3449,7 @@ async def _refresh_known_row(
                 note_probe_success(str(file))
                 row.size_bytes = st.st_size
                 row.file_mtime_ns = st.st_mtime_ns
+                row.file_created_at = await asyncio.to_thread(file_creation_time, file, st)
                 row.resolution = spec.resolution
                 row.video_codec = spec.video_codec
                 row.hdr = spec.hdr
@@ -3655,6 +3662,7 @@ async def _ingest_file(
             spec = replace(
                 spec, duration_seconds=playlist.duration_seconds, chapters=playlist.chapters()
             )
+    file_created_at = None
     if cloud is not None:
         size_bytes = cloud.remote.size
         file_mtime_ns = None
@@ -3665,13 +3673,16 @@ async def _ingest_file(
         container = "bluray" if (file / "BDMV").is_dir() else "dvd"
         # 原盘条目 file_path 是目录，取目录 mtime——语义同样是"变了就变"
         try:
-            file_mtime_ns: int | None = file.stat().st_mtime_ns
+            file_stat = file.stat()
+            file_mtime_ns: int | None = file_stat.st_mtime_ns
+            file_created_at = await asyncio.to_thread(file_creation_time, file, file_stat)
         except OSError:
             file_mtime_ns = None
     else:
         file_stat = file.stat()
         size_bytes = file_stat.st_size
         file_mtime_ns = file_stat.st_mtime_ns
+        file_created_at = await asyncio.to_thread(file_creation_time, file, file_stat)
         container = file.suffix.lstrip(".").lower() or None
 
     # 改名归并（走识别链之前）：新路径可能只是台账里某个旧文件被改了名，
@@ -3792,6 +3803,7 @@ async def _ingest_file(
         file_path=str(file),
         size_bytes=size_bytes,
         file_mtime_ns=file_mtime_ns,
+        file_created_at=file_created_at,
         container=container,
         resolution=spec.resolution if spec else None,
         video_codec=spec.video_codec if spec else None,
