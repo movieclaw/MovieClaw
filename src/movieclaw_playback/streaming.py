@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import stat
 import time
 import weakref
 from collections.abc import Awaitable, Callable, Sequence
@@ -35,8 +36,14 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 import anyio
 import httpx
-from starlette.datastructures import MutableHeaders
-from starlette.responses import FileResponse, Response
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import (
+    FileResponse,
+    MalformedRangeHeader,
+    PlainTextResponse,
+    RangeNotSatisfiable,
+    Response,
+)
 from starlette.types import Message, Receive, Scope, Send
 
 from movieclaw_playback.credential_redirects import (
@@ -228,6 +235,15 @@ class DisconnectAwareFileResponse(FileResponse):
         先用中文说明原因。
 
     断开时最多多读一个已在途的块。
+
+    整个响应流程（stat、If-Range/Range 判定、三种发送路径）由本类自己的 ``__call__`` 驱动，
+    **不调** ``FileResponse.__call__``、也不覆盖它的 ``_handle_*`` 私有方法（2026-12-20 CI
+    全线失败的教训）：Starlette 1.11.2 把"打开文件"挪进父类 ``__call__``，并把打开的
+    文件对象按位置塞进 ``_handle_*`` 原来 ``send_header_only`` 的参数位，旧的覆盖写法因此
+    把每个 GET 都当成 HEAD 发空 body，而 HEAD 反倒去读盘发 body；父类先开文件也让"断连后
+    不再打开文件"失效。父类只沿用 ``__init__``（响应头）、``set_stat_headers``、
+    ``_parse_range_header``、``_should_use_range`` 和 ``generate_multipart``，这几个从
+    0.44 到 1.11.2 签名都没变过。
     """
 
     chunk_size = 1024 * 1024
@@ -249,8 +265,7 @@ class DisconnectAwareFileResponse(FileResponse):
         self._on_close = on_close
         # 响应没发完就结束（客户端断开 / 播放器上报停止 / 读盘出错）时调一次；发完不调。
         # 转码会话的分片响应借它告诉会话「取流断了」，见 SessionManager.note_stream_disconnect。
-        # 不能拿 ``_stopped_early`` 判：Starlette 新版的 FileResponse 自己盯着 receive，
-        # 客户端一走就直接取消发送，根本走不到 ``_should_stop_reading``
+        # 不能拿 ``_stopped_early`` 判：读盘出错、外层取消等路径也走不到 ``_should_stop_reading``
         self._on_disconnect = on_disconnect
         #: 最后一块（more_body=False）是否已交给服务器
         self._completed = False
@@ -314,18 +329,6 @@ class DisconnectAwareFileResponse(FileResponse):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """无论正常结束、客户端断开还是会话取消，都回收设备流登记与监听任务。"""
-        # pathsend 会把文件路径交给 ASGI 服务器，之后应用层既不能观察 Stopped，
-        # 也无法中止服务器的持续读盘。视频流必须由本响应逐块读取和检查。
-        extensions = scope.get("extensions")
-        if extensions and "http.response.pathsend" in extensions:
-            scope = {
-                **scope,
-                "extensions": {
-                    key: value
-                    for key, value in extensions.items()
-                    if key != "http.response.pathsend"
-                },
-            }
 
         async def tracked_send(message: Message) -> None:
             await send(message)
@@ -334,7 +337,7 @@ class DisconnectAwareFileResponse(FileResponse):
 
         watcher = asyncio.ensure_future(self._watch_disconnect(receive))
         try:
-            await super().__call__(scope, receive, tracked_send)
+            await self._respond(scope, receive, tracked_send)
         finally:
             watcher.cancel()
             if self._probe is not None:
@@ -343,6 +346,57 @@ class DisconnectAwareFileResponse(FileResponse):
                 self._on_disconnect()
             if self._on_close is not None:
                 self._on_close()
+
+    async def _respond(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Range 判定与分发，规则同 Starlette ``FileResponse``。
+
+        从不发 ``http.response.pathsend``：pathsend 会把文件路径交给 ASGI 服务器，之后
+        应用层既不能观察 Stopped，也无法中止服务器的持续读盘。视频流必须由本响应逐块
+        读取和检查。
+        """
+        method = scope["method"].upper()
+        send_header_only = method == "HEAD"
+        if self.stat_result is None:
+            try:
+                stat_result = await anyio.to_thread.run_sync(os.stat, self.path)
+            except FileNotFoundError:
+                raise RuntimeError(f"File at path {self.path} does not exist.") from None
+            if not stat.S_ISREG(stat_result.st_mode):
+                raise RuntimeError(f"File at path {self.path} is not a file.")
+            self.set_stat_headers(stat_result)
+        else:
+            stat_result = self.stat_result
+
+        headers = Headers(scope=scope)
+        http_range = headers.get("range")
+        http_if_range = headers.get("if-range")
+        ranges: list[tuple[int, int]] = []
+        if (
+            self.status_code == 200
+            and http_range is not None
+            and method in ("GET", "HEAD")
+            and (http_if_range is None or self._should_use_range(http_if_range))
+        ):
+            try:
+                ranges = self._parse_range_header(http_range, stat_result.st_size)
+            except MalformedRangeHeader as exc:
+                return await PlainTextResponse(exc.content, status_code=400)(scope, receive, send)
+            except RangeNotSatisfiable as exc:
+                response = PlainTextResponse(
+                    status_code=416, headers={"Content-Range": f"bytes */{exc.max_size}"}
+                )
+                return await response(scope, receive, send)
+
+        if len(ranges) == 0:
+            await self._serve_whole(send, send_header_only)
+        elif len(ranges) == 1:
+            start, end = ranges[0]
+            await self._serve_single_range(send, start, end, stat_result.st_size, send_header_only)
+        else:
+            await self._serve_multiple_ranges(send, ranges, stat_result.st_size, send_header_only)
+
+        if self.background is not None:
+            await self.background()
 
     async def _send_span(self, file, send: Send, start: int, end: int | None) -> None:
         """把文件 ``[start, end)`` 区间逐块发出，中途停止则直接返回。
@@ -369,9 +423,7 @@ class DisconnectAwareFileResponse(FileResponse):
             more_body = len(chunk) == self.chunk_size and (end is None or start < end)
             await send({"type": "http.response.body", "body": chunk, "more_body": more_body})
 
-    async def _handle_simple(
-        self, send: Send, send_header_only: bool, _send_pathsend: bool
-    ) -> None:
+    async def _serve_whole(self, send: Send, send_header_only: bool) -> None:
         await send(
             {
                 "type": "http.response.start",
@@ -387,7 +439,7 @@ class DisconnectAwareFileResponse(FileResponse):
         async with await anyio.open_file(self.path, mode="rb") as file:
             await self._send_span(file, send, 0, None)
 
-    async def _handle_single_range(
+    async def _serve_single_range(
         self, send: Send, start: int, end: int, file_size: int, send_header_only: bool
     ) -> None:
         headers = MutableHeaders(raw=list(self.raw_headers))
@@ -408,7 +460,7 @@ class DisconnectAwareFileResponse(FileResponse):
         async with await anyio.open_file(self.path, mode="rb") as file:
             await self._send_span(file, send, start, end)
 
-    async def _handle_multiple_ranges(
+    async def _serve_multiple_ranges(
         self,
         send: Send,
         ranges: list[tuple[int, int]],
