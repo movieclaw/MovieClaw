@@ -456,6 +456,7 @@ async def sweep_released_download_tasks() -> int:
         download_task_finished,
         existing_completed_hashes,
     )
+    from movieclaw_api.services.system_notice import resolve_notices
     from movieclaw_api.settings import DriveReleaseSetting, get_setting_store
 
     policy = await get_setting_store().get(DriveReleaseSetting)
@@ -483,12 +484,14 @@ async def sweep_released_download_tasks() -> int:
             .all()
             if dl_id is not None
         ]
-        if not downloader_ids:
-            return 0
-        completed_by_dl = await existing_completed_hashes(session, downloader_ids)
-        live_hashes = sorted({h for hashes in completed_by_dl.values() for h in hashes})
-        if not live_hashes:
-            return 0
+    if not downloader_ids:
+        return 0
+    # 释放 DB 会话后再发下载器 RPC，避免网络 I/O 期间长占连接
+    completed_by_dl = await existing_completed_hashes(downloader_ids)
+    live_hashes = sorted({h for hashes in completed_by_dl.values() for h in hashes})
+    if not live_hashes:
+        return 0
+    async with db.session() as session:
         released_file_ids: list[int] = []
         for idx in range(0, len(live_hashes), _SWEEP_HASH_CHUNK):
             chunk = live_hashes[idx : idx + _SWEEP_HASH_CHUNK]
@@ -528,6 +531,7 @@ async def sweep_released_download_tasks() -> int:
         assert torrent.downloader_id is not None
         if torrent.info_hash.lower() not in completed_by_dl.get(torrent.downloader_id, ()):
             continue
+        notice_key = f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}"
         try:
             async with db.session() as session:
                 if not await download_task_finished(
@@ -542,20 +546,21 @@ async def sweep_released_download_tasks() -> int:
                     delete_files=True,
                     by_user=False,
                 )
+                await resolve_notices(session, dedupe_key=notice_key)
             removed += 1
             logger.info("网盘库腾空本地巡检补删下载任务：%s", _name(torrent))
         except AppException as exc:
             logger.warning("腾空巡检补删下载任务失败 hash=%s：%s", torrent.info_hash, exc.message)
             await _notify_release_cleanup_failed(
                 db,
-                dedupe_key=f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}",
+                dedupe_key=notice_key,
                 failures=[f"「{_name(torrent)}」：{exc.message}"],
             )
         except Exception as exc:  # noqa: BLE001 -- 单项异常不中断其余
             logger.warning("腾空巡检补删下载任务异常 hash=%s", torrent.info_hash, exc_info=True)
             await _notify_release_cleanup_failed(
                 db,
-                dedupe_key=f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}",
+                dedupe_key=notice_key,
                 failures=[f"「{_name(torrent)}」：{exc}"],
             )
     return removed

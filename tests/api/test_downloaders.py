@@ -3269,6 +3269,158 @@ def test_inplace_same_folder_episodes_scan_release_and_sweep_e2e(
     assert _fake_torrents == []
 
 
+def test_release_sweep_skips_unreachable_downloader_and_resolves_notice_on_recovery(
+    client,
+) -> None:
+    """巡检中某台下载器读列表异常跳过不影响其余台；删种失败告警在下次补删成功后自动消退。"""
+    from movieclaw_api.services.drives import release as drive_release
+    from movieclaw_db.engine import get_database
+    from movieclaw_db.models import (
+        DownloadAttemptStatus,
+        DownloaderClient,
+        DownloadFileSource,
+        FileSource,
+        FileState,
+        Library,
+        LibraryFile,
+        MediaItem,
+        NoticeStatus,
+        RuleSet,
+        Subscription,
+        SubscriptionDownloadAttempt,
+        SystemNotice,
+        utcnow,
+    )
+
+    c, _ = client
+    dl_broken_id = c.post(
+        "/api/v1/downloaders",
+        json={**_PAYLOAD, "name": "坏下载器", "url": "http://task-error.local:8080"},
+    ).json()["data"]["id"]
+    dl_ok_id = c.post(
+        "/api/v1/downloaders",
+        json={**_PAYLOAD, "name": "主下载器", "url": "http://delete-error.local:8080"},
+    ).json()["data"]["id"]
+
+    h_broken = "5" * 40
+    h_retry = "6" * 40
+
+    async def seed() -> None:
+        async with get_database().session() as session:
+            lib = Library(name="网盘库", kind="tv", root_paths=["/cloud/tv"])
+            media = MediaItem(
+                kind="tv", tmdb_id=14229, title="告警恢复剧", original_title="Notice Show"
+            )
+            rule = RuleSet(name="默认")
+            session.add_all([lib, media, rule])
+            await session.flush()
+            sub = Subscription(
+                media_item_id=media.id, kind="tv", selected_seasons=[1], rule_set_id=rule.id
+            )
+            session.add(sub)
+            await session.flush()
+            now = utcnow()
+            f_broken = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E01.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            f_retry = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E02.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            session.add_all([f_broken, f_retry])
+            await session.flush()
+            session.add_all(
+                [
+                    SubscriptionDownloadAttempt(
+                        subscription_id=sub.id,
+                        downloader_id=dl_broken_id,
+                        info_hash=h_broken,
+                        units=[[1, 1]],
+                        status=DownloadAttemptStatus.IMPORTED,
+                        owned_by_movieclaw=True,
+                        last_progress_at=now,
+                    ),
+                    SubscriptionDownloadAttempt(
+                        subscription_id=sub.id,
+                        downloader_id=dl_ok_id,
+                        info_hash=h_retry,
+                        units=[[1, 2]],
+                        status=DownloadAttemptStatus.IMPORTED,
+                        owned_by_movieclaw=True,
+                        last_progress_at=now,
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_broken.id,
+                        info_hash=h_broken,
+                        downloader_id=dl_broken_id,
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_retry.id,
+                        info_hash=h_retry,
+                        downloader_id=dl_ok_id,
+                    ),
+                ]
+            )
+            await session.commit()
+
+    async def notice_status(info_hash: str) -> str | None:
+        key = f"downloads.remove-source:released-sweep:{info_hash}"
+        async with get_database().session() as session:
+            row = (
+                await session.execute(
+                    select(SystemNotice).where(SystemNotice.dedupe_key == key)
+                )
+            ).scalar_one_or_none()
+            return row.status if row is not None else None
+
+    async def heal_ok_downloader() -> None:
+        async with get_database().session() as session:
+            row = await session.get(DownloaderClient, dl_ok_id)
+            assert row is not None
+            row.url = "http://qb.local:8080"
+            session.add(row)
+            await session.commit()
+
+    asyncio.run(seed())
+    _fake_torrents[:] = [
+        TorrentBrief(
+            info_hash=h_broken, name="broken", content_name="broken", completed=True
+        ),
+        TorrentBrief(info_hash=h_retry, name="retry", content_name="retry", completed=True),
+    ]
+    _fake_statuses[h_broken] = TorrentStatus(
+        info_hash=h_broken, name="broken", progress=1.0, completed=True, save_path="/downloads"
+    )
+    _fake_statuses[h_retry] = TorrentStatus(
+        info_hash=h_retry, name="retry", progress=1.0, completed=True, save_path="/downloads"
+    )
+
+    # 1. dl_broken 读列表异常被跳过；dl_ok 尝试删除失败，写入 active 告警
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == []
+    assert asyncio.run(notice_status(h_broken)) is None
+    assert asyncio.run(notice_status(h_retry)) == NoticeStatus.ACTIVE.value
+
+    # 2. dl_ok 恢复后下次巡检补删成功，告警自动消退为 resolved
+    asyncio.run(heal_ok_downloader())
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == [(h_retry, True)]
+    assert asyncio.run(notice_status(h_retry)) == NoticeStatus.RESOLVED.value
+
+
 def test_task_center_rescue_texts_follow_reader_language(client) -> None:
     """换源解释与清理原因：中文原文落库，任务中心按请求语言渲染。"""
     from movieclaw_api.i18n.stored import reference

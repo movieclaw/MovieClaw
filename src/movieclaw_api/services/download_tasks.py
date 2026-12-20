@@ -1018,40 +1018,56 @@ async def download_task_finished(
     return status is not None and status.completed
 
 
-async def existing_completed_hashes(
-    session: AsyncSession, downloader_ids: Collection[int]
-) -> dict[int, set[str]]:
+async def existing_completed_hashes(downloader_ids: Collection[int]) -> dict[int, set[str]]:
     """批量查指定下载器里当前仍在、且已下完的任务 hash（每台下载器一次 list_torrents）。
 
+    先在短会话里读出下载器连接配置再释放会话，网络 RPC 期间不占数据库连接。
     供网盘库腾空巡检兜底清种用：先按在线任务清单过滤，再对命中的任务逐个做
     ``download_task_finished`` 复核，避免对历史已腾空文件产生大量无谓的逐任务请求。
     """
+    from movieclaw_db.engine import get_database
+
     if not downloader_ids:
         return {}
-    repository = DownloaderRepository(session)
+    targets: list[tuple[int, str, DownloaderConfig]] = []
+    async with get_database().session() as session:
+        repository = DownloaderRepository(session)
+        for downloader_id in sorted(set(downloader_ids)):
+            row = await repository.get(downloader_id)
+            if row is None or not row.enabled:
+                continue
+            targets.append(
+                (
+                    downloader_id,
+                    row.name,
+                    DownloaderConfig(
+                        type=row.client_type,
+                        url=row.url,
+                        username=row.username,
+                        password=repository.decrypted_password(row),
+                    ),
+                )
+            )
     result: dict[int, set[str]] = {}
-    for downloader_id in sorted(set(downloader_ids)):
-        row = await repository.get(downloader_id)
-        if row is None or not row.enabled:
-            continue
-        adapter = _adapter_for(repository, row)
+    for downloader_id, name, config in targets:
+        adapter = create_downloader(config)
         try:
             briefs = await adapter.list_torrents()
         except DownloaderException as exc:
             logger.warning(
-                "巡检读取下载器「%s」任务列表失败，本轮跳过：%s", row.name, exc.message
+                "巡检读取下载器「%s」任务列表失败，本轮跳过：%s", name, exc.message
             )
             continue
         except Exception:  # noqa: BLE001 -- 单台下载器异常不影响其余
             logger.warning(
-                "巡检读取下载器「%s」任务列表异常，本轮跳过", row.name, exc_info=True
+                "巡检读取下载器「%s」任务列表异常，本轮跳过", name, exc_info=True
             )
             continue
         finally:
             try:
                 await adapter.close()
             except Exception:  # noqa: BLE001
-                logger.warning("关闭下载器「%s」连接失败", row.name, exc_info=True)
+                logger.warning("关闭下载器「%s」连接失败", name, exc_info=True)
         result[downloader_id] = {
             brief.info_hash.lower()
             for brief in briefs

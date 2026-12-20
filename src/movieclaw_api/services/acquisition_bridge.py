@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable, Collection
 from datetime import date, datetime
 from pathlib import Path
@@ -43,12 +44,27 @@ from movieclaw_matcher.seasons import SeasonMapping, mapping_for_task
 
 logger = logging.getLogger("movieclaw_api.acquisition_bridge")
 
+# 原地下载同名内容根的 task_files 短缓存：watchdog 连续单文件扫描共享同一份文件清单
+_TASK_FILES_TTL_SECONDS = 15.0
+_TASK_FILES_CACHE_LIMIT = 512
+_task_files_cache: dict[tuple[str, str], tuple[float, TaskFiles]] = {}
 
-def _disc_root_for(source: Path) -> Path | None:
+
+def _disc_root_for(source: Path, *, root_path: Path | None = None) -> Path | None:
     """原盘文件（.../BDMV/... 或 .../VIDEO_TS/...）所属的原盘条目目录。"""
     for idx, part in enumerate(source.parts):
         if part.upper() in {"BDMV", "VIDEO_TS"} and idx > 0:
-            return Path(*source.parts[:idx])
+            candidate = Path(*source.parts[:idx])
+            # 拒绝文件系统根（如 /BDMV/index.bdmv → "/"）或越出内容根之上的退化路径
+            if candidate == candidate.parent:
+                return None
+            if (
+                root_path is not None
+                and candidate != root_path
+                and root_path not in candidate.parents
+            ):
+                return None
+            return candidate
     return None
 
 
@@ -126,15 +142,19 @@ class Acquisition:
         )
         return [(save_path, subtitle) for save_path, subtitle in rows.all()]
 
-    async def download_roots(self, session: AsyncSession) -> dict[str, object]:
+    async def download_roots(
+        self, session: AsyncSession, *, paths: Collection[Path] | None = None
+    ) -> dict[str, object]:
         """下载器任务的内容根或具体文件路径 → 来源 token（订阅 token 同时带投递快照）。
 
         原地下载（直接下进库根）的文件由扫描入账，作用域里没有种子信息；按订阅下载记录与手动下载意图
         记下的落点反查，删片时才能找到对应的下载器任务。
 
         逐集单集种子常共用同一个「保存目录/下载名」（issue #1422）：同一内容根下有多颗不同 hash 时，
-        复用下载器文件清单（``task_files()``）按具体文件路径归属到真正写入它的种子，避免按目录名
-        塌缩成同一颗 hash；下载器不可达或这些种子均已离开下载器时，回落到该内容根最新一次投递。
+        复用下载器文件清单（``task_files()``）按具体文件路径归属到真正写入它的种子；下载器不可达、
+        读取失败或这些种子均不在概览中时，宁可不归属也不回落到目录级塌缩（与 ``_DeliveryProvenance``
+        同口径），避免首次落库永久错记 ``info_hash``。传入 ``paths`` 时仅对命中待入账路径的
+        同名内容根按需查询下载器，并对成功结果做短 TTL 缓存。
         """
         candidates_by_root: dict[str, list[tuple[str, object]]] = {}
         seen_by_root: dict[str, set[str]] = {}
@@ -187,12 +207,19 @@ class Acquisition:
                 key = str(Path(save_path.rstrip("/")) / download_name)
                 _add_candidate(key, info_hash, (info_hash.lower(), downloader_id))
 
+        needed: set[str] | None = None
+        if paths is not None:
+            needed = set()
+            for path in paths:
+                needed.add(str(path))
+                needed.update(str(parent) for parent in path.parents)
+
         roots: dict[str, object] = {}
         ambiguous: list[tuple[str, list[tuple[str, object]]]] = []
         for key, candidates in candidates_by_root.items():
             if len(candidates) == 1:
                 roots[key] = candidates[0][1]
-            else:
+            elif needed is None or key in needed:
                 ambiguous.append((key, candidates))
 
         if not ambiguous:
@@ -201,18 +228,27 @@ class Acquisition:
         try:
             briefs = await self.download_tasks()
         except Exception:  # noqa: BLE001 -- 来源反查故障不能阻断媒体库扫描
-            logger.warning("读取下载器任务概览失败，同名内容根回落到最新投递", exc_info=True)
+            logger.warning("读取下载器任务概览失败，跳过同名多候选内容根归属", exc_info=True)
             briefs = None
 
         if briefs is None:
-            for key, candidates in ambiguous:
-                roots.setdefault(key, candidates[0][1])
+            # 状态未知时宁可不记，避免首次落库永久错记 info_hash
             return roots
 
         brief_by_hash = {
             str(b.info_hash).lower(): b for b in briefs if getattr(b, "info_hash", None)
         }
-        files_cache: dict[str, TaskFiles | None] = {}
+        now = time.monotonic()
+        if len(_task_files_cache) > _TASK_FILES_CACHE_LIMIT:
+            expired = [
+                cache_key
+                for cache_key, (cached_at, _) in _task_files_cache.items()
+                if now - cached_at >= _TASK_FILES_TTL_SECONDS
+            ]
+            for cache_key in expired:
+                _task_files_cache.pop(cache_key, None)
+            if len(_task_files_cache) > _TASK_FILES_CACHE_LIMIT:
+                _task_files_cache.clear()
 
         for key, candidates in ambiguous:
             present = [
@@ -221,12 +257,17 @@ class Acquisition:
                 if info_hash in brief_by_hash
             ]
             if not present:
-                roots.setdefault(key, candidates[0][1])
+                # 均不在下载器概览中：没有逐文件证据，宁可不记
                 continue
+            root_path = Path(os.path.normpath(key))
             # 同名内容根在下载器中仍有在场种子：只按文件清单写入逐文件归属，不写目录级兜底，
             # 防止未命中清单的文件被错记到同目录另一颗种子名下（与 _DeliveryProvenance 同口径）。
             for info_hash, token, brief in present:
-                if info_hash not in files_cache:
+                cache_key = (key, info_hash)
+                cached = _task_files_cache.get(cache_key)
+                if cached is not None and now - cached[0] < _TASK_FILES_TTL_SECONDS:
+                    task: TaskFiles | None = cached[1]
+                else:
                     try:
                         found = await self.task_files([brief])
                     except Exception:  # noqa: BLE001 -- 单颗种子清单读取失败不影响其余
@@ -236,8 +277,9 @@ class Acquisition:
                             exc_info=True,
                         )
                         found = None
-                    files_cache[info_hash] = found[0] if found else None
-                task = files_cache[info_hash]
+                    task = found[0] if found else None
+                    if task is not None and task.files:
+                        _task_files_cache[cache_key] = (now, task)
                 if task is None:
                     continue
                 for task_file in task.files:
@@ -245,7 +287,7 @@ class Acquisition:
                         continue
                     source_path = Path(os.path.normpath(str(task_file.source)))
                     roots.setdefault(str(source_path), token)
-                    disc_root = _disc_root_for(source_path)
+                    disc_root = _disc_root_for(source_path, root_path=root_path)
                     if disc_root is not None:
                         roots.setdefault(str(disc_root), token)
 
