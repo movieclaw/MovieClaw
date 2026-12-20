@@ -404,6 +404,94 @@ async def test_byte_patches_apply_across_chunks_ranges_and_multipart(tmp_path: P
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "range_header", "status", "body"),
+    [
+        ("GET", None, 200, b"0123456789" * 20),
+        ("GET", b"bytes=100-109", 206, b"0123456789"),
+        ("GET", b"bytes=0-9,100-109", 206, None),
+        ("HEAD", None, 200, b""),
+        ("HEAD", b"bytes=10-29", 206, b""),
+    ],
+    ids=["whole", "single-range", "multi-range", "head", "head-range"],
+)
+async def test_response_never_runs_starlette_file_response_send_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    range_header: bytes | None,
+    status: int,
+    body: bytes | None,
+) -> None:
+    """回归守卫（2026-12-20 CI 全线失败）：父类 ``FileResponse`` 的发送流程属私有实现。
+
+    Starlette 1.11.2 把开文件挪进父类 ``__call__``、并把文件对象按位置塞进
+    ``_handle_*`` 原先的 ``send_header_only`` 参数位，覆盖它们的旧写法于是 GET 全发空
+    body、HEAD 反去读盘。这里把父类整条发送路径全部换成炸弹，五种请求形态都得照常工作，
+    以后 Starlette 怎么重写这些私有方法都不再影响视频流。
+    """
+    from starlette.responses import FileResponse
+
+    def boom(name: str):
+        def fail(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError(f"不应走父类 FileResponse.{name}")
+
+        return fail
+
+    for name in (
+        "__call__",
+        "_handle_simple",
+        "_handle_single_range",
+        "_handle_multiple_ranges",
+        "_open_file",
+    ):
+        monkeypatch.setattr(FileResponse, name, boom(name), raising=False)
+
+    content = b"0123456789" * 20
+    video = tmp_path / "movie.mkv"
+    video.write_bytes(content)
+    messages: list[dict[str, Any]] = []
+    headers = [(b"range", range_header)] if range_header else []
+
+    response = DisconnectAwareFileResponse(video)
+    await response(_scope(method=method, headers=headers), _receive, _sender(messages))
+
+    start_headers = {key.decode(): value.decode() for key, value in messages[0]["headers"]}
+    sent = b"".join(message.get("body", b"") for message in messages[1:])
+    assert messages[0]["status"] == status
+    assert messages[-1]["more_body"] is False
+    if body is None:  # 多段：multipart 包着两段原始字节
+        assert start_headers["content-length"] == str(len(sent))
+        assert content[:10] in sent and content[100:110] in sent
+    else:
+        assert sent == body
+    if method == "HEAD":
+        expected_length = "20" if range_header else "200"
+        assert start_headers["content-length"] == expected_length
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("range_header", "status"),
+    [(b"bytes=500-600", 416), (b"items=0-1", 400)],
+)
+async def test_unsatisfiable_or_malformed_range_keeps_starlette_errors(
+    tmp_path: Path, range_header: bytes, status: int
+) -> None:
+    video = tmp_path / "movie.mkv"
+    video.write_bytes(b"x" * 128)
+    messages: list[dict[str, Any]] = []
+
+    response = DisconnectAwareFileResponse(video)
+    await response(_scope(headers=[(b"range", range_header)]), _receive, _sender(messages))
+
+    assert messages[0]["status"] == status
+    if status == 416:
+        headers = {key.decode(): value.decode() for key, value in messages[0]["headers"]}
+        assert headers["content-range"] == "bytes */128"
+
+
+@pytest.mark.asyncio
 async def test_wait_is_cancelled_when_client_disconnects() -> None:
     """等转码分片期间客户端掐掉请求：等待被取消（挂号随之注销），抛 ClientDisconnected。"""
     gone = asyncio.Event()

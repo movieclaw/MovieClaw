@@ -16,6 +16,14 @@ dependencies = [
   "babel>=2.17,<3.0",
   "pyicumessageformat>=1.0,<2.0",
   "fastapi>=0.116.0,<1.0.0",
+  # FastAPI 的传递依赖，显式声明是因为 movieclaw_playback.streaming 继承了
+  # FileResponse（复用它的响应头、Range 解析和 multipart 生成）。Starlette 不保证
+  # 私有方法跨小版本稳定：1.11.2 重写 FileResponse 内部后旧的覆盖写法全部发空
+  # body（2026-12-20 CI 全线失败）；镜像构建没有锁文件，会直接装到最新版。
+  # 下限 1.0：更老的版本 generate_multipart 算出的多段 Range Content-Length 少 1 字节。
+  # 上限卡到下一个小版本，新小版本须先跑过 tests/playback/test_streaming.py 等取流
+  # 用例再放开
+  "starlette>=1.0.0,<1.12.0",
   # 库封面拼贴（氛围光货架，双端共用）与 Jellyfin 图片缩放（docs/design/jellyfin-compat.md 5.6）
   "pillow>=10.4.0,<12.0.0",
   "pydantic-settings>=2.10.0,<3.0.0",
