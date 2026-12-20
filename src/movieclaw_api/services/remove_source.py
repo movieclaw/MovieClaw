@@ -546,9 +546,6 @@ async def sweep_released_download_tasks() -> int:
                     delete_files=True,
                     by_user=False,
                 )
-                await resolve_notices(session, dedupe_key=notice_key)
-            removed += 1
-            logger.info("网盘库腾空本地巡检补删下载任务：%s", _name(torrent))
         except AppException as exc:
             logger.warning("腾空巡检补删下载任务失败 hash=%s：%s", torrent.info_hash, exc.message)
             await _notify_release_cleanup_failed(
@@ -556,6 +553,7 @@ async def sweep_released_download_tasks() -> int:
                 dedupe_key=notice_key,
                 failures=[f"「{_name(torrent)}」：{exc.message}"],
             )
+            continue
         except Exception as exc:  # noqa: BLE001 -- 单项异常不中断其余
             logger.warning("腾空巡检补删下载任务异常 hash=%s", torrent.info_hash, exc_info=True)
             await _notify_release_cleanup_failed(
@@ -563,4 +561,12 @@ async def sweep_released_download_tasks() -> int:
                 dedupe_key=notice_key,
                 failures=[f"「{_name(torrent)}」：{exc}"],
             )
+            continue
+        removed += 1
+        logger.info("网盘库腾空本地巡检补删下载任务：%s", _name(torrent))
+        try:
+            async with db.session() as session:
+                await resolve_notices(session, dedupe_key=notice_key)
+        except Exception:  # noqa: BLE001 -- 告警消退失败不能把已成功的删种误报成失败
+            logger.warning("消退腾空巡检告警失败 key=%s", notice_key, exc_info=True)
     return removed
