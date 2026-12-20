@@ -44,6 +44,7 @@ from movieclaw_api.services.library.delete_participants import (
 from movieclaw_db.engine import get_database
 from movieclaw_db.models import (
     DownloadFileSource,
+    FileState,
     LibraryFile,
     MediaItem,
     NoticeSeverity,
@@ -334,6 +335,62 @@ async def run_remove_source(context: jobs.JobContext, input_data: dict[str, Any]
 
 # ---------------------------------------------------------------------- 网盘库腾空本地之后
 
+_SWEEP_HASH_CHUNK = 500
+
+
+async def _still_local_file_ids(session: AsyncSession, torrents: list[FileTorrent]) -> set[int]:
+    others = sorted({i for t in torrents for i in t.other_file_ids})
+    if not others:
+        return set()
+    local: set[int] = set()
+    for idx in range(0, len(others), _SWEEP_HASH_CHUNK):
+        chunk = others[idx : idx + _SWEEP_HASH_CHUNK]
+        local.update(
+            (
+                await session.execute(
+                    select(LibraryFile.id).where(
+                        LibraryFile.id.in_(chunk),  # type: ignore[union-attr]
+                        LibraryFile.local_bytes.is_(True),  # type: ignore[attr-defined]
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return local
+
+
+async def _notify_release_cleanup_failed(
+    db: Any, *, dedupe_key: str, failures: list[str]
+) -> None:
+    from movieclaw_api.services.system_notice import upsert_notice
+
+    async with db.session() as session:
+        await upsert_notice(
+            session,
+            dedupe_key=dedupe_key,
+            severity=NoticeSeverity.WARNING,
+            source="downloads",
+            title_key="notify.cloudSourceKept.title",
+            message_key="notify.cloudSourceKept.body",
+            message_params={
+                "detail": {
+                    "message_list": failures,
+                    "separator_key": "notify.details.separator",
+                }
+            },
+            payload={"action_href": "/downloads"},
+        )
+
+
+def _eligible_for_release_cleanup(torrent: FileTorrent, still_local: set[int]) -> bool:
+    return not (
+        torrent.downloader_id is None
+        or torrent.owned_by_movieclaw is False
+        or torrent.hit_and_run
+        or still_local.intersection(torrent.other_file_ids)
+    )
+
 
 async def after_local_released(released: Any) -> None:
     """库文件传到网盘、本地腾空了：来源种子不再供着任何本地库文件时删掉下载任务
@@ -341,13 +398,13 @@ async def after_local_released(released: Any) -> None:
 
     保留的：设置里关了、不是 MovieClaw 投递的、有 H&R 考核的、下载器配置没了的、还供着库里别的
     本地文件的、还没下完或名下还有没入库单元的（季包一集先腾空不代表整包干完，issue #943；
-    等最后一个文件腾空时再判一次）。硬链接入库时这一步才让空间真正回来。删不掉发系统通知。
+    等最后一个文件腾空时再判一次，并由 ``sweep_released_download_tasks`` 在腾空巡检中兜底重判）。
+    硬链接入库时这一步才让空间真正回来。删不掉发系统通知。
     """
     from movieclaw_api.services.download_tasks import (
         delete_download_task,
         download_task_finished,
     )
-    from movieclaw_api.services.system_notice import upsert_notice
     from movieclaw_api.settings import DriveReleaseSetting, get_setting_store
 
     policy = await get_setting_store().get(DriveReleaseSetting)
@@ -356,30 +413,12 @@ async def after_local_released(released: Any) -> None:
     db = get_database()
     async with db.session() as session:
         torrents = await torrents_for_files(session, [released.file_id])
-        still_local: set[int] = set()
-        others = {i for t in torrents for i in t.other_file_ids}
-        if others:
-            still_local = set(
-                (
-                    await session.execute(
-                        select(LibraryFile.id).where(
-                            LibraryFile.id.in_(others),  # type: ignore[union-attr]
-                            LibraryFile.local_bytes.is_(True),  # type: ignore[attr-defined]
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
+        still_local = await _still_local_file_ids(session, torrents)
     failures: list[str] = []
     for torrent in torrents:
-        if (
-            torrent.downloader_id is None
-            or torrent.owned_by_movieclaw is False
-            or torrent.hit_and_run
-            or still_local.intersection(torrent.other_file_ids)
-        ):
+        if not _eligible_for_release_cleanup(torrent, still_local):
             continue
+        assert torrent.downloader_id is not None
         try:
             async with db.session() as session:
                 if not await download_task_finished(
@@ -401,19 +440,122 @@ async def after_local_released(released: Any) -> None:
             failures.append(f"「{_name(torrent)}」：{exc}")
             logger.warning("腾空后删种异常 hash=%s", torrent.info_hash, exc_info=True)
     if failures:
-        async with db.session() as session:
-            await upsert_notice(
-                session,
-                dedupe_key=f"{NOTICE_PREFIX}released:{released.file_id}",
-                severity=NoticeSeverity.WARNING,
-                source="downloads",
-                title_key="notify.cloudSourceKept.title",
-                message_key="notify.cloudSourceKept.body",
-                message_params={
-                    "detail": {
-                        "message_list": failures,
-                        "separator_key": "notify.details.separator",
-                    }
-                },
-                payload={"action_href": "/downloads"},
+        await _notify_release_cleanup_failed(
+            db, dedupe_key=f"{NOTICE_PREFIX}released:{released.file_id}", failures=failures
+        )
+
+
+async def sweep_released_download_tasks() -> int:
+    """兜底清种：本地已腾空但下载器里仍残留的已完成任务，重跑 ``after_local_released`` 口径。
+
+    腾空那一刻可能因整包未下完、尚有未入库单元或下载器短暂不可达而保留（issue #1422）；
+    挂在 ``drive_release_sweep`` 末尾，避免一次返回 False 后永久跳过。
+    """
+    from movieclaw_api.services.download_tasks import (
+        delete_download_task,
+        download_task_finished,
+        existing_completed_hashes,
+    )
+    from movieclaw_api.settings import DriveReleaseSetting, get_setting_store
+
+    policy = await get_setting_store().get(DriveReleaseSetting)
+    if not policy.remove_download_tasks:
+        return 0
+    db = get_database()
+    async with db.session() as session:
+        downloader_ids = [
+            dl_id
+            for dl_id in (
+                await session.execute(
+                    select(DownloadFileSource.downloader_id)
+                    .distinct()
+                    .join(LibraryFile, LibraryFile.id == DownloadFileSource.library_file_id)
+                    .where(
+                        LibraryFile.local_bytes.is_(False),  # type: ignore[attr-defined]
+                        LibraryFile.local_released_at.is_not(None),  # type: ignore[union-attr]
+                        LibraryFile.state == FileState.IN_PLACE,
+                        DownloadFileSource.info_hash.is_not(None),  # type: ignore[union-attr]
+                        DownloadFileSource.downloader_id.is_not(None),  # type: ignore[union-attr]
+                    )
+                )
             )
+            .scalars()
+            .all()
+            if dl_id is not None
+        ]
+        if not downloader_ids:
+            return 0
+        completed_by_dl = await existing_completed_hashes(session, downloader_ids)
+        live_hashes = sorted({h for hashes in completed_by_dl.values() for h in hashes})
+        if not live_hashes:
+            return 0
+        released_file_ids: list[int] = []
+        for idx in range(0, len(live_hashes), _SWEEP_HASH_CHUNK):
+            chunk = live_hashes[idx : idx + _SWEEP_HASH_CHUNK]
+            rows = (
+                await session.execute(
+                    select(DownloadFileSource.library_file_id)
+                    .join(LibraryFile, LibraryFile.id == DownloadFileSource.library_file_id)
+                    .where(
+                        LibraryFile.local_bytes.is_(False),  # type: ignore[attr-defined]
+                        LibraryFile.local_released_at.is_not(None),  # type: ignore[union-attr]
+                        LibraryFile.state == FileState.IN_PLACE,
+                        DownloadFileSource.info_hash.in_(chunk),  # type: ignore[union-attr]
+                        DownloadFileSource.downloader_id.is_not(None),  # type: ignore[union-attr]
+                    )
+                )
+            ).scalars()
+            released_file_ids.extend(rows)
+        if not released_file_ids:
+            return 0
+        torrents: list[FileTorrent] = []
+        seen_keys: set[tuple[int | None, str]] = set()
+        for idx in range(0, len(released_file_ids), _SWEEP_HASH_CHUNK):
+            batch = await torrents_for_files(
+                session, released_file_ids[idx : idx + _SWEEP_HASH_CHUNK]
+            )
+            for item in batch:
+                key = (item.downloader_id, item.info_hash.lower())
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    torrents.append(item)
+        still_local = await _still_local_file_ids(session, torrents)
+
+    removed = 0
+    for torrent in torrents:
+        if not _eligible_for_release_cleanup(torrent, still_local):
+            continue
+        assert torrent.downloader_id is not None
+        if torrent.info_hash.lower() not in completed_by_dl.get(torrent.downloader_id, ()):
+            continue
+        try:
+            async with db.session() as session:
+                if not await download_task_finished(
+                    session, downloader_id=torrent.downloader_id, info_hash=torrent.info_hash
+                ):
+                    logger.debug("腾空巡检重判：下载任务还没干完，继续保留：%s", _name(torrent))
+                    continue
+                await delete_download_task(
+                    session,
+                    downloader_id=torrent.downloader_id,
+                    info_hash=torrent.info_hash,
+                    delete_files=True,
+                    by_user=False,
+                )
+            removed += 1
+            logger.info("网盘库腾空本地巡检补删下载任务：%s", _name(torrent))
+        except AppException as exc:
+            logger.warning("腾空巡检补删下载任务失败 hash=%s：%s", torrent.info_hash, exc.message)
+            await _notify_release_cleanup_failed(
+                db,
+                dedupe_key=f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}",
+                failures=[f"「{_name(torrent)}」：{exc.message}"],
+            )
+        except Exception as exc:  # noqa: BLE001 -- 单项异常不中断其余
+            logger.warning("腾空巡检补删下载任务异常 hash=%s", torrent.info_hash, exc_info=True)
+            await _notify_release_cleanup_failed(
+                db,
+                dedupe_key=f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}",
+                failures=[f"「{_name(torrent)}」：{exc}"],
+            )
+    return removed

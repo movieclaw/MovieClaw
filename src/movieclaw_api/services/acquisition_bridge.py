@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import Awaitable, Callable, Collection
 from datetime import date, datetime
 from pathlib import Path
@@ -38,6 +40,16 @@ from movieclaw_db.models import (
 )
 from movieclaw_matcher import QualitySnapshot, RuleSetSpec
 from movieclaw_matcher.seasons import SeasonMapping, mapping_for_task
+
+logger = logging.getLogger("movieclaw_api.acquisition_bridge")
+
+
+def _disc_root_for(source: Path) -> Path | None:
+    """原盘文件（.../BDMV/... 或 .../VIDEO_TS/...）所属的原盘条目目录。"""
+    for idx, part in enumerate(source.parts):
+        if part.upper() in {"BDMV", "VIDEO_TS"} and idx > 0:
+            return Path(*source.parts[:idx])
+    return None
 
 
 class Acquisition:
@@ -115,12 +127,26 @@ class Acquisition:
         return [(save_path, subtitle) for save_path, subtitle in rows.all()]
 
     async def download_roots(self, session: AsyncSession) -> dict[str, object]:
-        """下载器任务的内容根 → 来源 token（订阅 token 同时带投递快照）。
+        """下载器任务的内容根或具体文件路径 → 来源 token（订阅 token 同时带投递快照）。
 
         原地下载（直接下进库根）的文件由扫描入账，作用域里没有种子信息；按订阅下载记录与手动下载意图
-        记下的落点反查，删片时才能找到对应的下载器任务。同一内容根投递过多次取最新一次。
+        记下的落点反查，删片时才能找到对应的下载器任务。
+
+        逐集单集种子常共用同一个「保存目录/下载名」（issue #1422）：同一内容根下有多颗不同 hash 时，
+        复用下载器文件清单（``task_files()``）按具体文件路径归属到真正写入它的种子，避免按目录名
+        塌缩成同一颗 hash；下载器不可达或这些种子均已离开下载器时，回落到该内容根最新一次投递。
         """
-        roots: dict[str, object] = {}
+        candidates_by_root: dict[str, list[tuple[str, object]]] = {}
+        seen_by_root: dict[str, set[str]] = {}
+
+        def _add_candidate(key: str, info_hash: str, token: object) -> None:
+            normalized = info_hash.lower()
+            seen = seen_by_root.setdefault(key, set())
+            if normalized in seen:
+                return
+            seen.add(normalized)
+            candidates_by_root.setdefault(key, []).append((normalized, token))
+
         attempts = (
             await session.execute(
                 select(
@@ -138,9 +164,9 @@ class Acquisition:
             )
         ).all()
         for save_path, download_name, info_hash, downloader_id, submission in attempts:
-            if save_path and download_name:
+            if save_path and download_name and info_hash:
                 key = str(Path(save_path.rstrip("/")) / download_name)
-                roots.setdefault(key, (info_hash.lower(), downloader_id, submission))
+                _add_candidate(key, info_hash, (info_hash.lower(), downloader_id, submission))
         manual = (
             await session.execute(
                 select(
@@ -157,9 +183,72 @@ class Acquisition:
             )
         ).all()
         for save_path, download_name, info_hash, downloader_id in manual:
-            if save_path and download_name:
+            if save_path and download_name and info_hash:
                 key = str(Path(save_path.rstrip("/")) / download_name)
-                roots.setdefault(key, (info_hash.lower(), downloader_id))
+                _add_candidate(key, info_hash, (info_hash.lower(), downloader_id))
+
+        roots: dict[str, object] = {}
+        ambiguous: list[tuple[str, list[tuple[str, object]]]] = []
+        for key, candidates in candidates_by_root.items():
+            if len(candidates) == 1:
+                roots[key] = candidates[0][1]
+            else:
+                ambiguous.append((key, candidates))
+
+        if not ambiguous:
+            return roots
+
+        try:
+            briefs = await self.download_tasks()
+        except Exception:  # noqa: BLE001 -- 来源反查故障不能阻断媒体库扫描
+            logger.warning("读取下载器任务概览失败，同名内容根回落到最新投递", exc_info=True)
+            briefs = None
+
+        if briefs is None:
+            for key, candidates in ambiguous:
+                roots.setdefault(key, candidates[0][1])
+            return roots
+
+        brief_by_hash = {
+            str(b.info_hash).lower(): b for b in briefs if getattr(b, "info_hash", None)
+        }
+        files_cache: dict[str, TaskFiles | None] = {}
+
+        for key, candidates in ambiguous:
+            present = [
+                (info_hash, token, brief_by_hash[info_hash])
+                for info_hash, token in candidates
+                if info_hash in brief_by_hash
+            ]
+            if not present:
+                roots.setdefault(key, candidates[0][1])
+                continue
+            # 同名内容根在下载器中仍有在场种子：只按文件清单写入逐文件归属，不写目录级兜底，
+            # 防止未命中清单的文件被错记到同目录另一颗种子名下（与 _DeliveryProvenance 同口径）。
+            for info_hash, token, brief in present:
+                if info_hash not in files_cache:
+                    try:
+                        found = await self.task_files([brief])
+                    except Exception:  # noqa: BLE001 -- 单颗种子清单读取失败不影响其余
+                        logger.warning(
+                            "读取下载任务文件清单失败，跳过该任务的文件归属：hash=%s",
+                            info_hash,
+                            exc_info=True,
+                        )
+                        found = None
+                    files_cache[info_hash] = found[0] if found else None
+                task = files_cache[info_hash]
+                if task is None:
+                    continue
+                for task_file in task.files:
+                    if not task_file.selected or task_file.source is None:
+                        continue
+                    source_path = Path(os.path.normpath(str(task_file.source)))
+                    roots.setdefault(str(source_path), token)
+                    disc_root = _disc_root_for(source_path)
+                    if disc_root is not None:
+                        roots.setdefault(str(disc_root), token)
+
         return roots
 
     def season_mapping(self, token: object | None, current: list | dict | None) -> SeasonMapping:

@@ -2846,6 +2846,429 @@ def test_season_pack_is_kept_after_local_release_until_every_unit_lands(client) 
     assert note is not None and "自动清理" in note and "用户" not in note
 
 
+def test_release_sweep_cleans_up_deferred_download_tasks_after_local_release(client) -> None:
+    """腾空那一刻因未干完而保留的任务，之后由 drive_release_sweep 兜底重判清理（issue #1422）。"""
+    from movieclaw_api.services.drives import release as drive_release
+    from movieclaw_db.engine import get_database
+    from movieclaw_db.models import (
+        DownloadAttemptStatus,
+        DownloadFileSource,
+        FileSource,
+        FileState,
+        Library,
+        LibraryFile,
+        MediaItem,
+        RuleSet,
+        Subscription,
+        SubscriptionDownloadAttempt,
+        WantedItem,
+        WantedStatus,
+        utcnow,
+    )
+
+    c, _ = client
+    downloader_id = c.post("/api/v1/downloaders", json=_PAYLOAD).json()["data"]["id"]
+    h_pack = "1" * 40
+    h_hnr = "2" * 40
+    h_local = "3" * 40
+    h_foreign = "4" * 40
+    ids: dict[str, int] = {}
+
+    def make_status(info_hash: str, name: str, progress: float) -> TorrentStatus:
+        return TorrentStatus(
+            info_hash=info_hash,
+            name=name,
+            progress=progress,
+            completed=progress >= 1.0,
+            save_path="/downloads",
+        )
+
+    def make_brief(info_hash: str, name: str, completed: bool) -> TorrentBrief:
+        return TorrentBrief(
+            info_hash=info_hash, name=name, content_name=name, completed=completed
+        )
+
+    async def seed() -> None:
+        async with get_database().session() as session:
+            lib = Library(name="网盘剧集库", kind="tv", root_paths=["/cloud/tv"])
+            media = MediaItem(
+                kind="tv", tmdb_id=14220, title="测试剧", original_title="Sweep Show"
+            )
+            rule = RuleSet(name="默认")
+            session.add_all([lib, media, rule])
+            await session.flush()
+            sub = Subscription(
+                media_item_id=media.id, kind="tv", selected_seasons=[1], rule_set_id=rule.id
+            )
+            session.add(sub)
+            await session.flush()
+
+            # 1. 季包：E01 已腾空，E02 当时还在途（之后才入库）
+            for ep, st in ((1, WantedStatus.IMPORTED), (2, WantedStatus.GRABBED)):
+                session.add(
+                    WantedItem(
+                        subscription_id=sub.id,
+                        media_item_id=media.id,
+                        season_number=1,
+                        episode_number=ep,
+                        status=st,
+                        info_hash=h_pack,
+                    )
+                )
+            a_pack = SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                downloader_id=downloader_id,
+                info_hash=h_pack,
+                units=[[1, 1], [1, 2]],
+                status=DownloadAttemptStatus.ACTIVE,
+                owned_by_movieclaw=True,
+                last_progress_at=utcnow(),
+            )
+            a_hnr = SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                downloader_id=downloader_id,
+                info_hash=h_hnr,
+                units=[[1, 3]],
+                status=DownloadAttemptStatus.IMPORTED,
+                owned_by_movieclaw=True,
+                hit_and_run=True,
+                last_progress_at=utcnow(),
+            )
+            a_local = SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                downloader_id=downloader_id,
+                info_hash=h_local,
+                units=[[1, 4], [1, 5]],
+                status=DownloadAttemptStatus.IMPORTED,
+                owned_by_movieclaw=True,
+                last_progress_at=utcnow(),
+            )
+            a_foreign = SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                downloader_id=downloader_id,
+                info_hash=h_foreign,
+                units=[[1, 6]],
+                status=DownloadAttemptStatus.IMPORTED,
+                owned_by_movieclaw=False,
+                last_progress_at=utcnow(),
+            )
+            session.add_all([a_pack, a_hnr, a_local, a_foreign])
+
+            now = utcnow()
+            f_pack = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E01.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            f_hnr = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E03.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            f_local_released = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E04.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            f_local_kept = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E05.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=True,
+                local_released_at=None,
+            )
+            f_foreign = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E06.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            session.add_all([f_pack, f_hnr, f_local_released, f_local_kept, f_foreign])
+            await session.flush()
+            session.add_all(
+                [
+                    DownloadFileSource(
+                        library_file_id=f_pack.id, info_hash=h_pack, downloader_id=downloader_id
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_hnr.id, info_hash=h_hnr, downloader_id=downloader_id
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_local_released.id,
+                        info_hash=h_local,
+                        downloader_id=downloader_id,
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_local_kept.id,
+                        info_hash=h_local,
+                        downloader_id=downloader_id,
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_foreign.id,
+                        info_hash=h_foreign,
+                        downloader_id=downloader_id,
+                    ),
+                ]
+            )
+            await session.commit()
+            ids["sub"] = sub.id
+            ids["attempt_pack"] = a_pack.id
+
+    async def set_e02_status(status: WantedStatus) -> None:
+        async with get_database().session() as session:
+            row = (
+                await session.execute(
+                    select(WantedItem).where(
+                        WantedItem.subscription_id == ids["sub"],
+                        WantedItem.episode_number == 2,
+                    )
+                )
+            ).scalar_one()
+            row.status = status
+            session.add(row)
+            await session.commit()
+
+    asyncio.run(seed())
+
+    # 1. h_pack 还在下载（progress 0.5）：巡检跳过全部任务
+    _fake_torrents[:] = [
+        make_brief(h_pack, "pack", False),
+        make_brief(h_hnr, "hnr", True),
+        make_brief(h_local, "local", True),
+        make_brief(h_foreign, "foreign", True),
+    ]
+    _fake_statuses.update(
+        {
+            h_pack: make_status(h_pack, "pack", 0.5),
+            h_hnr: make_status(h_hnr, "hnr", 1.0),
+            h_local: make_status(h_local, "local", 1.0),
+            h_foreign: make_status(h_foreign, "foreign", 1.0),
+        }
+    )
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == []
+
+    # 2. h_pack 下完了，但 E02 仍未入库（DOWNLOADED）：仍保留
+    _fake_torrents[0] = make_brief(h_pack, "pack", True)
+    _fake_statuses[h_pack] = make_status(h_pack, "pack", 1.0)
+    asyncio.run(set_e02_status(WantedStatus.DOWNLOADED))
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == []
+
+    # 3. E02 入库完成，但开关关闭：仍不删
+    asyncio.run(set_e02_status(WantedStatus.IMPORTED))
+    assert (
+        c.put("/api/v1/drives/settings", json={"remove_download_tasks": False}).status_code == 200
+    )
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == []
+
+    # 4. 开关打开后巡检：仅清理 h_pack，H&R / 仍有本地文件 / 非自有种子全部保留
+    assert (
+        c.put("/api/v1/drives/settings", json={"remove_download_tasks": True}).status_code == 200
+    )
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == [(h_pack, True)]
+    assert {t.info_hash for t in _fake_torrents} == {h_hnr, h_local, h_foreign}
+
+    # 5. 再次巡检幂等：不重复删除
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == [(h_pack, True)]
+
+    async def pack_attempt_status() -> str:
+        async with get_database().session() as session:
+            attempt = await session.get(SubscriptionDownloadAttempt, ids["attempt_pack"])
+            assert attempt is not None
+            return attempt.status
+
+    assert asyncio.run(pack_attempt_status()) == DownloadAttemptStatus.CANCELLED
+
+
+def test_inplace_same_folder_episodes_scan_release_and_sweep_e2e(
+    client, tmp_path, monkeypatch
+) -> None:
+    """端到端复现 #1422：同名目录 3 集单集种子 → 扫描入账 → 逐集腾空 → 巡检兜底全清。"""
+    from pathlib import Path
+
+    import movieclaw_api.services.library.scan as scan_mod
+    from movieclaw_api.services import acquisition_ingest
+    from movieclaw_api.services.drives import release as drive_release
+    from movieclaw_api.services.library.acquisition import TaskFile, TaskFiles
+    from movieclaw_api.services.remove_source import after_local_released
+    from movieclaw_db.engine import get_database
+    from movieclaw_db.models import (
+        DownloadAttemptStatus,
+        DownloadFileSource,
+        Library,
+        LibraryFile,
+        MediaItem,
+        RuleSet,
+        Subscription,
+        SubscriptionDownloadAttempt,
+        utcnow,
+    )
+    from movieclaw_sdk.events import LocalReleased
+
+    c, _ = client
+    monkeypatch.setattr(scan_mod, "NEW_FILE_QUIET_SECONDS", 0)
+    downloader_id = c.post("/api/v1/downloaders", json=_PAYLOAD).json()["data"]["id"]
+
+    root = tmp_path / "cloud_tv"
+    shared_name = "Sentencing.S01.2026.1080p.WEB-DL-TEST"
+    shared_dir = root / shared_name
+    shared_dir.mkdir(parents=True)
+    ep_hashes = {1: "a1" * 20, 2: "b2" * 20, 3: "c3" * 20}
+    for ep in ep_hashes:
+        (shared_dir / f"Sentencing.S01E0{ep}.1080p.mkv").write_bytes(f"video-{ep}".encode())
+
+    async def seed() -> int:
+        async with get_database().session() as session:
+            lib = Library(name="网盘剧集", kind="tv", root_paths=[str(root)])
+            media = MediaItem(
+                kind="tv", tmdb_id=14221, title="示范剧", original_title="Sentencing"
+            )
+            rule = RuleSet(name="默认")
+            session.add_all([lib, media, rule])
+            await session.flush()
+            sub = Subscription(
+                media_item_id=media.id, kind="tv", selected_seasons=[1], rule_set_id=rule.id
+            )
+            session.add(sub)
+            await session.flush()
+            for ep, info_hash in ep_hashes.items():
+                session.add(
+                    SubscriptionDownloadAttempt(
+                        subscription_id=sub.id,
+                        downloader_id=downloader_id,
+                        info_hash=info_hash,
+                        save_path=str(root),
+                        download_name=shared_name,
+                        units=[[1, ep]],
+                        status=DownloadAttemptStatus.IMPORTED,
+                        owned_by_movieclaw=True,
+                        last_progress_at=utcnow(),
+                    )
+                )
+            await session.commit()
+            assert lib.id is not None
+            return lib.id
+
+    lib_id = asyncio.run(seed())
+
+    _fake_torrents[:] = [
+        TorrentBrief(
+            info_hash=h, name=shared_name, content_name=shared_name, completed=True
+        )
+        for h in ep_hashes.values()
+    ]
+    for ep, h in ep_hashes.items():
+        # E03 腾空那一刻模拟尚未完成（后由巡检兜底清理）
+        done = ep != 3
+        _fake_statuses[h] = TorrentStatus(
+            info_hash=h,
+            name=shared_name,
+            progress=1.0 if done else 0.9,
+            completed=done,
+            save_path=str(root),
+        )
+
+    files_by_hash = {
+        h: TaskFiles(
+            info_hash=h,
+            completed=True,
+            files=(
+                TaskFile(
+                    source=shared_dir / f"Sentencing.S01E0{ep}.1080p.mkv",
+                    selected=True,
+                    size_bytes=7,
+                    completed=True,
+                ),
+            ),
+        )
+        for ep, h in ep_hashes.items()
+    }
+
+    async def fake_briefs():
+        return list(_fake_torrents)
+
+    async def fake_task_files(matches):
+        return [files_by_hash[m.info_hash.lower()] for m in matches]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", fake_briefs)
+    monkeypatch.setattr(acquisition_ingest, "task_files", fake_task_files)
+
+    # 1. 原地扫描入账：每集来源 hash 精确落库
+    asyncio.run(scan_mod.scan_library(lib_id))
+
+    async def load_files_and_mark_released() -> dict[int, tuple[int, str]]:
+        async with get_database().session() as session:
+            rows = (await session.execute(select(LibraryFile))).scalars().all()
+            sources = {
+                s.library_file_id: s.info_hash
+                for s in (await session.execute(select(DownloadFileSource))).scalars().all()
+            }
+            out: dict[int, tuple[int, str]] = {}
+            now = utcnow()
+            for row in rows:
+                assert row.id is not None
+                name = Path(row.file_path).name
+                ep = int(name.split("S01E0")[1][0])
+                assert sources[row.id] == ep_hashes[ep]
+                row.local_bytes = False
+                row.local_released_at = now
+                session.add(row)
+                out[ep] = (row.id, sources[row.id])
+            await session.commit()
+            return out
+
+    released_map = asyncio.run(load_files_and_mark_released())
+
+    # 2. 逐集腾空触发 after_local_released：E01/E02 当场删种，E03 当时未完成先保留
+    for ep in (1, 2, 3):
+        file_id, _ = released_map[ep]
+        asyncio.run(
+            after_local_released(
+                LocalReleased(library_id=lib_id, file_id=file_id, bytes=7, hardlinked=False)
+            )
+        )
+    assert [h for h, _ in _delete_calls] == [ep_hashes[1], ep_hashes[2]]
+    assert [t.info_hash for t in _fake_torrents] == [ep_hashes[3]]
+
+    # 3. 之后 E03 种子完成：drive_release_sweep 兜底清掉最后一颗，下载器零残留
+    _fake_statuses[ep_hashes[3]] = TorrentStatus(
+        info_hash=ep_hashes[3],
+        name=shared_name,
+        progress=1.0,
+        completed=True,
+        save_path=str(root),
+    )
+    asyncio.run(drive_release.release_sweep())
+    assert [h for h, _ in _delete_calls] == [ep_hashes[1], ep_hashes[2], ep_hashes[3]]
+    assert _fake_torrents == []
+
+
 def test_task_center_rescue_texts_follow_reader_language(client) -> None:
     """换源解释与清理原因：中文原文落库，任务中心按请求语言渲染。"""
     from movieclaw_api.i18n.stored import reference
