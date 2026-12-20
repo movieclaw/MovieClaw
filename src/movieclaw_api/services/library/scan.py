@@ -1393,9 +1393,9 @@ async def _scan(
         episodes_cache: dict[Path, int | None] = {}
         # 下载线索：手动下载提交时锚定的「条目目录 → 副标题」（拼音名种子的救赎）
         hints = await _load_hints(session)
-        # 原地下载的来源种子：下载记录的「保存目录/内容名」→ 下载器任务（plugin-phase2a.md §5.1），
-        # 由获取领域给（library-boundary.md §10）
-        downloads = await acquisition.current().download_roots(session)
+        # 原地下载的来源种子（plugin-phase2a.md §5.1 / library-boundary.md §10）：
+        # 惰性加载——cloud_only、全秒过或无新文件时不查库也不碰下载器
+        downloads: dict[str, object] | None = None
         # 一轮扫描里首次发现的所有文件共享批次号。已存在/回归的台账行不会
         # 覆盖原批次，因此「最近添加」只描述真正的新入账，不把重扫冒充新增。
         added_batch_id = uuid4().hex
@@ -1821,6 +1821,30 @@ async def _scan(
                     await advance(done)
                     continue
             try:
+                if cloud_entry is not None:
+                    torrent = None
+                else:
+                    if downloads is None:
+                        remaining_local = [
+                            candidate_file
+                            for _r, candidate_file, _d in pending[done - 1 :]
+                            if (cloud is None or str(candidate_file) not in cloud.entries)
+                            and (
+                                (row := known.get(str(candidate_file))) is None
+                                or (
+                                    row.ignored_at is None
+                                    and (
+                                        row.state == FileState.MISSING
+                                        or row.media_item_id is None
+                                        or row.unidentified_code is not None
+                                    )
+                                )
+                            )
+                        ]
+                        downloads = await acquisition.current().download_roots(
+                            session, paths=remaining_local
+                        )
+                    torrent = _download_for(file, downloads)
                 await _ingest_file(
                     session,
                     repo,
@@ -1834,7 +1858,7 @@ async def _scan(
                     summary,
                     is_disc=is_disc,
                     hint=_hint_for(file, hints),
-                    torrent=_download_for(file, downloads),
+                    torrent=torrent,
                     existing=existing,
                     dir_names=dir_files.get(str(file.parent)),
                     added_batch_id=added_batch_id,

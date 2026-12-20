@@ -72,15 +72,7 @@ async def _seed_sources(db, root: Path) -> None:
         )
         session.add_all(
             [
-                SubscriptionDownloadAttempt(
-                    subscription_id=sub.id,
-                    downloader_id=downloader.id,
-                    info_hash="OLDHASH",
-                    save_path=str(root),
-                    download_name="Test.Show.S01.1080p",
-                    last_progress_at=utcnow(),
-                ),
-                # 同一个内容根后来又投了一次（换源）：取最新一次
+                # 同一个内容根的单一季包种子（无多 hash 歧义，不依赖下载器即可归属）
                 SubscriptionDownloadAttempt(
                     subscription_id=sub.id,
                     downloader_id=downloader.id,
@@ -622,3 +614,316 @@ async def test_scan_inplace_same_folder_episode_torrents_records_exact_hashes(
     e04 = rows["Demo.Show.S01E04.1080p.mkv"]
     assert e04.info_hash is None
     assert e04.id not in sources
+
+
+async def test_download_roots_ambiguous_fail_closed_when_downloader_unavailable_or_empty(
+    db, tmp_path, monkeypatch
+) -> None:
+    """多 hash 同名内容根在下载器不可达/异常/无在场种子时宁可不归属，绝不回落到目录级塌缩。"""
+    from movieclaw_api.services.library.acquisition import TaskFile, TaskFiles
+    from movieclaw_downloader.models import TorrentBrief
+
+    root = tmp_path / "media" / "tv"
+    shared = root / "Demo.Show.S01.2026.1080p-TEST"
+    _lib_id, dl_id = await _seed_shared_folder_episodes(db, root)
+
+    # 1. download_tasks() 返回 None（下载器不可达）→ 不归属
+    async def briefs_none():
+        return None
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", briefs_none)
+    async with db.session() as session:
+        roots = await Acquisition().download_roots(session)
+    assert scan_mod._download_for(shared / "Demo.Show.S01E01.1080p.mkv", roots) is None
+
+    # 2. download_tasks() 抛异常 → 捕获并不归属，不阻断扫描
+    async def briefs_error():
+        raise RuntimeError("qb timeout")
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", briefs_error)
+    async with db.session() as session:
+        roots = await Acquisition().download_roots(session)
+    assert scan_mod._download_for(shared / "Demo.Show.S01E01.1080p.mkv", roots) is None
+
+    # 3. download_tasks() 返回空列表（候选种子均不在下载器中）→ 无逐文件证据，不归属
+    async def briefs_empty():
+        return []
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", briefs_empty)
+    async with db.session() as session:
+        roots = await Acquisition().download_roots(session)
+    assert scan_mod._download_for(shared / "Demo.Show.S01E01.1080p.mkv", roots) is None
+
+    # 4. 单颗种子 task_files() 抛异常或返回 None 不影响其余种子，也不错记
+    async def briefs_present():
+        return [
+            TorrentBrief(
+                name=shared.name, content_name=shared.name, completed=True, info_hash=h
+            )
+            for h in ("e01hash", "e02hash", "e03hash")
+        ]
+
+    async def partial_task_files(matches):
+        h = matches[0].info_hash.lower()
+        if h == "e01hash":
+            raise RuntimeError("rpc failed")
+        if h == "e03hash":
+            return None
+        return [
+            TaskFiles(
+                info_hash="e02hash",
+                completed=True,
+                files=(
+                    TaskFile(
+                        source=shared / "Demo.Show.S01E02.1080p.mkv",
+                        selected=True,
+                        size_bytes=100,
+                        completed=True,
+                    ),
+                ),
+            )
+        ]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", briefs_present)
+    monkeypatch.setattr(acquisition_ingest, "task_files", partial_task_files)
+    async with db.session() as session:
+        roots = await Acquisition().download_roots(session)
+    assert scan_mod._download_for(shared / "Demo.Show.S01E02.1080p.mkv", roots) == (
+        "e02hash",
+        dl_id,
+        {"ep": 2},
+    )
+    assert scan_mod._download_for(shared / "Demo.Show.S01E01.1080p.mkv", roots) is None
+    assert scan_mod._download_for(shared / "Demo.Show.S01E03.1080p.mkv", roots) is None
+
+
+async def test_download_roots_same_file_replacement_prefers_newest_attempt(
+    db, tmp_path, monkeypatch
+) -> None:
+    """同一文件先后被新旧两颗种子写入（换源）时，有文件清单证据取最新一次投递。"""
+    from movieclaw_api.services.library.acquisition import TaskFile, TaskFiles
+    from movieclaw_downloader.models import TorrentBrief
+
+    root = tmp_path / "media" / "tv"
+    shared = root / "Demo.Show.S01.2026.1080p-TEST"
+    _lib_id, dl_id = await _seed_shared_folder_episodes(db, root)
+    target = shared / "Demo.Show.S01E01.1080p.mkv"
+
+    async def fake_briefs():
+        return [
+            TorrentBrief(
+                name=shared.name, content_name=shared.name, completed=True, info_hash=h
+            )
+            for h in ("e01hash", "e03hash")
+        ]
+
+    async def fake_task_files(matches):
+        h = matches[0].info_hash.lower()
+        return [
+            TaskFiles(
+                info_hash=h,
+                completed=True,
+                files=(TaskFile(source=target, selected=True, size_bytes=100, completed=True),),
+            )
+        ]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", fake_briefs)
+    monkeypatch.setattr(acquisition_ingest, "task_files", fake_task_files)
+    async with db.session() as session:
+        roots = await Acquisition().download_roots(session)
+    # e03hash 的 attempt id 更新，二者都声明写入同一路径时取最新
+    assert scan_mod._download_for(target, roots) == ("e03hash", dl_id, {"ep": 3})
+
+
+async def test_download_roots_disc_paths_and_root_guard(db, tmp_path, monkeypatch) -> None:
+    """BDMV / VIDEO_TS 原盘目录可正确映射到原盘根，退化路径 /BDMV/... 绝不污染根目录 '/'。"""
+    from movieclaw_api.services.acquisition_bridge import _disc_root_for
+    from movieclaw_api.services.library.acquisition import TaskFile, TaskFiles
+    from movieclaw_downloader.models import TorrentBrief
+
+    assert _disc_root_for(Path("/BDMV/index.bdmv")) is None
+    assert _disc_root_for(Path("/VIDEO_TS/VIDEO_TS.IFO")) is None
+    assert _disc_root_for(
+        Path("/media/other/BDMV/index.bdmv"), root_path=Path("/media/movies/Show")
+    ) is None
+
+    root = tmp_path / "media" / "movies"
+    bdmv_root = root / "Demo.Disc.2026.BluRay"
+    dvd_root = root / "Demo.DVD.2026"
+    async with db.session() as session:
+        dl = DownloaderClient(
+            name="qb", client_type="qbittorrent", url="http://qb", is_default=True
+        )
+        item = MediaItem(kind="movie", tmdb_id=14225, title="原盘测试", original_title="Demo Disc")
+        rule = RuleSet(name="默认", spec={})
+        session.add_all([dl, item, rule])
+        await session.flush()
+        sub = Subscription(media_item_id=item.id, kind="movie", rule_set_id=rule.id)
+        session.add(sub)
+        await session.flush()
+        for name, hashes in (
+            (bdmv_root.name, ("oldbdmv", "newbdmv")),
+            (dvd_root.name, ("olddvd", "newdvd")),
+        ):
+            for info_hash in hashes:
+                session.add(
+                    SubscriptionDownloadAttempt(
+                        subscription_id=sub.id,
+                        downloader_id=dl.id,
+                        info_hash=info_hash,
+                        save_path=str(root),
+                        download_name=name,
+                        last_progress_at=utcnow(),
+                    )
+                )
+        await session.commit()
+        dl_id = dl.id
+
+    files_by_hash = {
+        "newbdmv": TaskFiles(
+            info_hash="newbdmv",
+            completed=True,
+            files=(
+                TaskFile(
+                    source=bdmv_root / "BDMV" / "index.bdmv",
+                    selected=True,
+                    size_bytes=100,
+                    completed=True,
+                ),
+                # 退化路径必须被忽略，不能写入 roots["/"]
+                TaskFile(
+                    source=Path("/BDMV/index.bdmv"),
+                    selected=True,
+                    size_bytes=100,
+                    completed=True,
+                ),
+            ),
+        ),
+        "newdvd": TaskFiles(
+            info_hash="newdvd",
+            completed=True,
+            files=(
+                TaskFile(
+                    source=dvd_root / "VIDEO_TS" / "VIDEO_TS.IFO",
+                    selected=True,
+                    size_bytes=100,
+                    completed=True,
+                ),
+            ),
+        ),
+    }
+
+    async def fake_briefs():
+        return [
+            TorrentBrief(
+                name=bdmv_root.name,
+                content_name=bdmv_root.name,
+                completed=True,
+                info_hash="newbdmv",
+            ),
+            TorrentBrief(
+                name=dvd_root.name,
+                content_name=dvd_root.name,
+                completed=True,
+                info_hash="newdvd",
+            ),
+        ]
+
+    async def fake_task_files(matches):
+        return [files_by_hash[m.info_hash.lower()] for m in matches]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", fake_briefs)
+    monkeypatch.setattr(acquisition_ingest, "task_files", fake_task_files)
+
+    async with db.session() as session:
+        roots = await Acquisition().download_roots(session)
+
+    assert "/" not in roots
+    assert scan_mod._download_for(bdmv_root, roots) == ("newbdmv", dl_id, None)
+    assert scan_mod._download_for(dvd_root, roots) == ("newdvd", dl_id, None)
+    assert scan_mod._download_for(tmp_path / "unrelated" / "movie.mkv", roots) is None
+
+
+async def test_download_roots_scopes_by_paths_and_caches_task_files(
+    db, tmp_path, monkeypatch
+) -> None:
+    """只对命中待入账路径的同名内容根按需查下载器，并在 TTL 内复用 task_files 缓存。"""
+    from movieclaw_api.services.library.acquisition import TaskFile, TaskFiles
+    from movieclaw_downloader.models import TorrentBrief
+
+    root = tmp_path / "media" / "tv"
+    shared = root / "Demo.Show.S01.2026.1080p-TEST"
+    _lib_id, dl_id = await _seed_shared_folder_episodes(db, root)
+
+    calls = {"briefs": 0, "task_files": 0}
+
+    async def fake_briefs():
+        calls["briefs"] += 1
+        return [
+            TorrentBrief(
+                name=shared.name, content_name=shared.name, completed=True, info_hash="e01hash"
+            )
+        ]
+
+    async def fake_task_files(matches):
+        calls["task_files"] += 1
+        return [
+            TaskFiles(
+                info_hash="e01hash",
+                completed=True,
+                files=(
+                    TaskFile(
+                        source=shared / "Demo.Show.S01E01.1080p.mkv",
+                        selected=True,
+                        size_bytes=100,
+                        completed=True,
+                    ),
+                ),
+            )
+        ]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", fake_briefs)
+    monkeypatch.setattr(acquisition_ingest, "task_files", fake_task_files)
+
+    # 1. 待扫路径在无关目录：一次下载器 RPC 都不发
+    async with db.session() as session:
+        roots_other = await Acquisition().download_roots(
+            session, paths=[tmp_path / "other_lib" / "Movie.mkv"]
+        )
+    assert calls == {"briefs": 0, "task_files": 0}
+    assert scan_mod._download_for(shared / "Demo.Show.S01E01.1080p.mkv", roots_other) is None
+
+    # 2. 命中同名目录时按需查询一次，第二次在 TTL 内命中缓存不再重复调用 task_files
+    target = shared / "Demo.Show.S01E01.1080p.mkv"
+    async with db.session() as session:
+        roots_1 = await Acquisition().download_roots(session, paths=[target])
+        roots_2 = await Acquisition().download_roots(session, paths=[target])
+    assert scan_mod._download_for(target, roots_1) == ("e01hash", dl_id, {"ep": 1})
+    assert scan_mod._download_for(target, roots_2) == ("e01hash", dl_id, {"ep": 1})
+    assert calls["task_files"] == 1
+
+
+async def test_scan_skips_download_roots_when_no_local_file_needs_ingest(
+    db, tmp_path, monkeypatch
+) -> None:
+    """无关库或无新增待入账文件时，扫描不会触发同名内容根的下载器查询。"""
+    root = tmp_path / "media" / "tv"
+    other_root = tmp_path / "media" / "movies"
+    other_root.mkdir(parents=True)
+    await _seed_shared_folder_episodes(db, root)
+    async with db.session() as session:
+        other_lib = await LibraryRepository(session).create(
+            name="电影库", kind="movie", root_paths=[str(other_root)]
+        )
+    (other_root / "Solo.Movie.2026.mkv").write_bytes(b"movie")
+
+    called = False
+
+    async def fail_if_called():
+        nonlocal called
+        called = True
+        raise AssertionError("扫描无关库不应查询下载器概览")
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", fail_if_called)
+    await scan_mod.scan_library(other_lib.id)
+    assert called is False
