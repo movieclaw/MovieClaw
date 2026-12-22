@@ -94,18 +94,6 @@ extension View {
     }
 }
 
-/// 分区顶部的说明段落（对应 Web 标题下的灰色说明文字）
-struct SettingsBIntro: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(Theme.textMuted)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 // MARK: - 徽标与状态点
 
 /// 语义色（与 Web 的 ok / warn / danger / info 同一套）
@@ -139,28 +127,6 @@ struct SettingsBBadge: View {
             .overlay(Capsule().strokeBorder((tone == .neutral ? Color.white : tone.color).opacity(0.16)))
             .lineLimit(1)
             .fixedSize()
-    }
-}
-
-/// 状态点
-struct SettingsBDot: View {
-    var tone: SettingsBTone
-    var size: CGFloat = 7
-    var body: some View {
-        Circle().fill(tone.color).frame(width: size, height: size)
-    }
-}
-
-/// 规格芯片（小灰底圆角文字，如规则组摘要「2160p > 1080p」）
-struct SettingsBChip: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(Theme.text.opacity(0.75))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 6))
     }
 }
 
@@ -252,28 +218,6 @@ struct SettingsBTextField: View {
     }
 }
 
-/// 数字输入（空串 = 不限 / 未填）
-struct SettingsBNumberField: View {
-    let label: String
-    @Binding var text: String
-    var placeholder = ""
-    var unit: String?
-    var identifier: String?
-
-    var body: some View {
-        HStack {
-            Text(label)
-            Spacer()
-            TextField(placeholder, text: $text)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: 120)
-                .accessibilityIdentifier(identifier ?? label)
-            if let unit { Text(unit).foregroundStyle(Theme.textMuted) }
-        }
-    }
-}
-
 // MARK: - 忙碌按钮
 
 /// 执行异步操作的按钮：执行期间显示转圈并禁用（Web 端 busy 态的按钮）
@@ -309,43 +253,11 @@ extension SettingsBAsyncButton where Label == Text {
 
 // MARK: - 格式化
 
-enum SettingsBFormat {
-    /// 字节 → 「1.5 TB」（与 Web formatBytes 同口径：1024 进制、两位小数以内）
-    static func bytes(_ value: Int?) -> String {
-        guard let value else { return "—" }
-        return bytes(Double(value))
-    }
-
-    static func bytes(_ value: Double) -> String {
-        let units = ["B", "KB", "MB", "GB", "TB", "PB"]
-        var v = value
-        var i = 0
-        while abs(v) >= 1024, i < units.count - 1 {
-            v /= 1024
-            i += 1
-        }
-        if i == 0 { return "\(Int(v)) B" }
-        return String(format: v >= 100 ? "%.0f %@" : v >= 10 ? "%.1f %@" : "%.2f %@", v, units[i])
-    }
-
-    /// 速率 KB/s → 「1.2 MB/s」；0 或 nil = 不限
-    static func speedKB(_ kb: Int?) -> String {
-        guard let kb, kb > 0 else { return String(localized: .settingsMembersAccessUnlimited) }
-        return bytes(Double(kb) * 1024) + "/s"
-    }
-
-    /// 相对时间（空值给「—」）
-    static func relative(_ raw: String?) -> String {
-        let text = Formatters.relative(raw)
-        return text.isEmpty ? "—" : text
-    }
-}
-
 // MARK: - 目录选择器
 
 /// 服务端目录选择器（对应 Web `components/directory-picker.tsx`）。
 ///
-/// 下载器路径映射、自动入库源目录/目标目录都要填服务器上的绝对路径，手打极易出错：
+/// 媒体库根目录要填服务器上的绝对路径，手打极易出错：
 /// 这里用 `GET /fs/browse?path=` 逐级下钻，顶部面包屑可跳回任意一层，
 /// 右上角铅笔切换手动输入（记得路径时不必逐级点）。起始目录无效时回落根目录。
 struct SettingsBDirectoryPicker: View {
@@ -502,101 +414,4 @@ struct SettingsBDirectoryPicker: View {
     }
 }
 
-/// 路径输入 + 「浏览」按钮（打开目录选择器）
-struct SettingsBPathField: View {
-    let label: String
-    @Binding var path: String
-    var placeholder = "/"
-    var hint: String?
-    var identifier: String?
-    @State private var picking = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.subheadline).foregroundStyle(Theme.textMuted)
-            HStack {
-                TextField(placeholder, text: $path)
-                    .font(.body.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier(identifier ?? label)
-                Button(String(localized: .commonActionsBrowse), systemImage: "folder") { picking = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-            }
-            if let hint {
-                Text(hint).font(.caption).foregroundStyle(Theme.textFaint)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .sheet(isPresented: $picking) {
-            SettingsBDirectoryPicker(initialPath: path) { path = $0 }
-                .sheetFeedback()
-        }
-    }
-}
-
 // MARK: - 流式换行布局
-
-/// 芯片墙用的换行布局（SwiftUI 没有内置 flex-wrap）
-struct SettingsBFlow: Layout {
-    var spacing: CGFloat = 6
-    var lineSpacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, maxX: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                x = 0
-                y += lineHeight + lineSpacing
-                lineHeight = 0
-            }
-            x += size.width + spacing
-            maxX = max(maxX, x - spacing)
-            lineHeight = max(lineHeight, size.height)
-        }
-        return CGSize(width: proposal.width ?? maxX, height: y + lineHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += lineHeight + lineSpacing
-                lineHeight = 0
-            }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
-        }
-    }
-}
-
-/// 可多选芯片（选中高亮），用于分类、事件、能力等多选
-struct SettingsBSelectChip: View {
-    let title: String
-    let selected: Bool
-    var identifier: String?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if selected { Image(systemName: "checkmark").font(.caption2.weight(.bold)) }
-                Text(title).font(.footnote.weight(.medium))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .foregroundStyle(selected ? Theme.background : Theme.text.opacity(0.85))
-            .background(selected ? Theme.accentStrong : Color.white.opacity(0.07), in: .capsule)
-            .overlay(Capsule().strokeBorder(Color.white.opacity(selected ? 0 : 0.1)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(identifier ?? title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}

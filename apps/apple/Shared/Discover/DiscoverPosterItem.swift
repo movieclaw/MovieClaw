@@ -2,16 +2,15 @@ import Foundation
 
 /// 海报卡片的最小视觉契约（对应 Web `PosterVisualItem`）。
 ///
-/// 发现页、搜索影视结果、影人作品、详情页相似推荐、媒体库搜索结果（以及后续 AI 卡片）
-/// 都画成同一种海报卡，数据先各自映射成它。字段缺失就不显示（豆瓣轻量搜索没有年份与类型）。
+/// 发现页、影人作品、详情页相似推荐、媒体库搜索结果与 AI 卡片
+/// 都画成同一种海报卡，数据先各自映射成它。字段缺失就不显示。
 nonisolated struct DiscoverPosterItem: Identifiable, Hashable, Sendable, Codable {
-    /// 服务端签发的稳定引用（`tmdb:movie:550` / `douban:1292052`）；历史快照/本地条目可能没有
+    /// 服务端签发的稳定引用（`tmdb:movie:550`）；本地条目没有
     var titleRef: String?
     /// 来源站条目 ID
     var externalId: String
-    /// tmdb / douban
     var source: String = "tmdb"
-    /// movie / tv；豆瓣轻量结果为空
+    /// movie / tv
     var mediaType: String?
     var title: String
     var originalTitle: String = ""
@@ -28,7 +27,7 @@ nonisolated struct DiscoverPosterItem: Identifiable, Hashable, Sendable, Codable
     var libraryStatus: API.MediaLibraryStatus?
     /// 当前观看者已收藏（右上角红心）
     var favorite: Bool = false
-    /// 调用方显式指定的斜标（优先于「已入库」「已订阅」的自动派生）
+    /// 调用方显式指定的斜标（优先于「已入库」的自动派生）
     var ribbon: DiscoverRibbon?
     /// 卡片框宽高比（缺省 2:3；本地抓帧缩略图是 16:9）
     var aspect: CGFloat = 2.0 / 3.0
@@ -38,7 +37,7 @@ nonisolated struct DiscoverPosterItem: Identifiable, Hashable, Sendable, Codable
     /// 进详情用的引用：优先服务端 titleRef，没有时按 Web `titleRef()` 规则拼
     var resolvedTitleRef: String {
         if let titleRef, !titleRef.isEmpty { return titleRef }
-        return source == "douban" ? "douban:\(externalId)" : "tmdb:\(mediaType ?? "movie"):\(externalId)"
+        return "tmdb:\(mediaType ?? "movie"):\(externalId)"
     }
 
     var typeLabel: String? {
@@ -74,9 +73,7 @@ nonisolated extension DiscoverPosterItem {
 
 /// 海报角上的斜标
 nonisolated struct DiscoverRibbon: Hashable, Sendable, Codable {
-    enum Tone: Hashable, Codable { case owned, subscribed }
     var label: String
-    var tone: Tone
 }
 
 /// 详情页首屏预存（同 Web `getMediaSeed`）：站内点海报卡 / Hero 进详情前记下列表字段，

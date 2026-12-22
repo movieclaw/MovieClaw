@@ -178,11 +178,11 @@ final class OfflineReviewReproUITests: XCTestCase {
         manage.tap()
         // 刷新元数据在后台刷新时写作「正在刷新元数据」
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label ENDSWITH '刷新元数据'")).firstMatch.waitForExistence(timeout: 5))
-        for label in ["修正识别", "洗版", "转移到其他库"] {
+        for label in ["修正识别", "转移到其他库"] {
             XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 5), "管理子菜单里应有「\(label)」\n\(app.debugDescription)")
         }
-        XCTAssertTrue(app.buttons["修正识别"].frame.minY < app.buttons["洗版"].frame.minY
-                      && app.buttons["洗版"].frame.minY < app.buttons["转移到其他库"].frame.minY)
+        XCTAssertFalse(app.buttons["洗版"].exists)
+        XCTAssertTrue(app.buttons["修正识别"].frame.minY < app.buttons["转移到其他库"].frame.minY)
         snapshot("item-menu-manage")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
         XCTAssertTrue(waitUntil(timeout: 5) { !app.buttons["转移到其他库"].exists })

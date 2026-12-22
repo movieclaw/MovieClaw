@@ -175,7 +175,7 @@ struct ManageDuplicateFilesTab: View {
         var bullets = facts.gone.prefix(8).map { "\($0.fileName) · \($0.qualityLabel) · \(libraryBytes($0.sizeBytes))" }
         if facts.gone.count > 8 { bullets.append(String(localized: .libraryDuplicatesMoreFiles(facts.gone.count))) }
         let missing = facts.missingEpisodes.map(ManageDupText.episodeLabel).joined(separator: "、")
-        let description = String(localized: .libraryDuplicatesKeepVersionDescription(version.qualityLabel, version.originLabel, version.episodes.count))
+        let description = String(localized: .libraryDuplicatesKeepVersionDescriptionApp(version.qualityLabel, version.episodes.count))
             + (missing.isEmpty ? "" : String(localized: .libraryDuplicatesKeepVersionMissing(missing, facts.missingEpisodes.count)))
             + String(localized: .libraryDuplicatesRecycleDescription(facts.gone.count, libraryBytes(facts.bytes)))
         let ok = await feedback.confirm(
@@ -545,8 +545,8 @@ struct ManageDuplicateFilesTab: View {
                 }
                 // 说明只在"你正要动手"的地方出现一次：三档的那句摘要卡上讲过，手机上这里不重复；
                 // 取舍分组的那句摘要卡上没讲，点进某一组时要显示出来
-                if focus.reviewKind != nil, let hint = group?.hint, !hint.isEmpty {
-                    Text(hint)
+                if focus.reviewKind != nil, let group, !group.hint.isEmpty {
+                    Text(group.key == "unknown" ? String(localized: .libraryDuplicatesBulkUnknown) : group.hint)
                         .font(.caption)
                         .foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -699,15 +699,14 @@ private struct ManageDupSeasonBlock: View {
         let isTv = media.kind == "tv"
         let showVersions = season.uniform && !expanded
         // 几个版本行来源相同时（同一轮扫描发现的多个包），在块头说一次，行里就不再各印一遍
-        let commonOrigin = ManageDupText.sharedVersionOrigin(season.versions)
         VStack(spacing: 0) {
-            header(isTv: isTv, commonOrigin: showVersions ? commonOrigin : nil)
+            header(isTv: isTv)
             Divider().overlay(Color.white.opacity(0.07))
             if showVersions {
                 let suggested = season.versions.first(where: \.suggested)
                 ForEach(Array(season.versions.enumerated()), id: \.element.key) { index, version in
                     if index > 0 { Divider().overlay(Color.white.opacity(0.06)) }
-                    versionRow(version, suggested: suggested, hideOrigin: commonOrigin != nil)
+                    versionRow(version, suggested: suggested)
                 }
             } else {
                 ForEach(Array(season.units.enumerated()), id: \.offset) { _, unit in
@@ -730,7 +729,7 @@ private struct ManageDupSeasonBlock: View {
         .clipShape(.rect(cornerRadius: Theme.cardRadius))
     }
 
-    private func header(isTv: Bool, commonOrigin: String?) -> some View {
+    private func header(isTv: Bool) -> some View {
         let media = item.mediaItem
         let headline = ManageDupText.seasonHeadline(season, kind: media.kind)
         return HStack(spacing: 10) {
@@ -755,9 +754,6 @@ private struct ManageDupSeasonBlock: View {
                 Text(headerSubtitle(headline))
                     .font(.caption)
                     .lineLimit(1)
-                if let commonOrigin {
-                    Text(commonOrigin).font(.caption).foregroundStyle(Theme.textFaint).lineLimit(1)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if season.uniform {
@@ -780,7 +776,7 @@ private struct ManageDupSeasonBlock: View {
     }
 
     /// 版本行：规格（与建议保留版本不同的段加亮）+ 动作一行；覆盖（集数 · 大小）与来源排在下面
-    private func versionRow(_ version: API.DuplicateVersionView, suggested: API.DuplicateVersionView?, hideOrigin: Bool) -> some View {
+    private func versionRow(_ version: API.DuplicateVersionView, suggested: API.DuplicateVersionView?) -> some View {
         let refParts = suggested.map { ($0.qualityKey ?? $0.qualityLabel).split(separator: " ").map(String.init) }
         let segments = (version.qualityKey ?? version.qualityLabel).split(separator: " ").map(String.init).enumerated().map { i, text in
             ManageDupSegment(
@@ -803,19 +799,16 @@ private struct ManageDupSeasonBlock: View {
                 + manageBinRun(" · \(libraryBytes(version.bytes))", Theme.textMuted))
                 .font(.footnote)
                 .monospacedDigit()
-            if !hideOrigin {
-                Text(version.originLabel).font(.footnote).foregroundStyle(Theme.textMuted).lineLimit(1)
-            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 
-    /// 一个单元：剧集先一条集号头（顺带共有的规格 / 来源），电影只在有共有信息时才有头
+    /// 一个单元：剧集先一条集号头（顺带共有的规格），电影只在有共有信息时才有头
     @ViewBuilder
     private func unitSection(_ unit: API.DuplicateUnitView, isTv: Bool) -> some View {
         let shared = ManageDupText.sharedFacts(unit.files)
-        let common = [shared.quality, shared.origin].compactMap { $0 }.joined(separator: " · ")
+        let common = shared.quality ?? ""
         let prefix = ManageDupText.commonNamePrefix(unit.files)
         VStack(spacing: 0) {
             if isTv || !common.isEmpty {
@@ -844,7 +837,7 @@ private struct ManageDupSeasonBlock: View {
  文件行（Web FileRow 的窄屏形态）：
      三体 S01E16 - 2160p H.265 AAC ADWeb.mp4          ← 名字独占整行（公共前缀淡显，差异尾巴亮显）
      2160p · WEB-DL · AAC 2.0            1.22 GB · 8.1 Mbps   ← 规格（共有时隐藏）；体积码率钉在行尾不截断
-     监听目录自动识别入库 / 建议保留 · 同档，最近入库  [留这个]
+     建议保留 · 同档，最近入库  [留这个]
  建议保留者左侧一道绿色细条；「都留着」过的整行半透明。点名字弹出原始文件名与完整路径。
  */
 private struct ManageDupFileRow: View {
@@ -910,9 +903,6 @@ private struct ManageDupFileRow: View {
 
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
-                    if shared.origin == nil {
-                        Text(file.origin.label).font(.footnote).foregroundStyle(Theme.textMuted).lineLimit(1)
-                    }
                     if !note.isEmpty {
                         Text(note).font(.caption).foregroundStyle(Theme.textFaint).lineLimit(1)
                     }
@@ -963,10 +953,9 @@ struct ManageDupSegment {
     var diff: Bool
 }
 
-/// 单元内所有文件都一样的规格与来源（只有一个文件时不算共有）
+/// 单元内所有文件都一样的规格（只有一个文件时不算共有）
 struct ManageDupSharedFacts {
     var quality: String?
-    var origin: String?
 }
 
 /// 「整季留这个版本」确认框的事实
@@ -1041,8 +1030,8 @@ enum ManageDupText {
     /// 页脚那句"不在这里显示的"：两段都为 0 时返回空串
     static func hiddenNote(_ scan: API.DuplicateScanStateView) -> String {
         var parts: [String] = []
-        if scan.upgradingUnits > 0 { parts.append(String(localized: .libraryDuplicatesHiddenUpgrading(scan.upgradingUnits))) }
-        if scan.keepOldItems > 0 { parts.append(String(localized: .libraryDuplicatesHiddenKeepOld(scan.keepOldItems))) }
+        if scan.upgradingUnits > 0 { parts.append(String(localized: .libraryDuplicatesHiddenUpgradingApp(scan.upgradingUnits))) }
+        if scan.keepOldItems > 0 { parts.append(String(localized: .libraryDuplicatesHiddenKeepOldApp(scan.keepOldItems))) }
         return parts.isEmpty ? "" : String(localized: .libraryDuplicatesHiddenNote(AppFormatting.list(parts)))
     }
 
@@ -1115,11 +1104,7 @@ enum ManageDupText {
             let audio = file.audioLabel.flatMap { $0.isEmpty ? nil : [$0] } ?? []
             return (parts + audio + volumeSegments(file).map(\.text)).joined(separator: " · ")
         })
-        let origins = Set(files.map { $0.originKey ?? $0.origin.label })
-        return ManageDupSharedFacts(
-            quality: specs.count == 1 ? specText(files[0]) : nil,
-            origin: origins.count == 1 ? files[0].origin.label : nil
-        )
+        return ManageDupSharedFacts(quality: specs.count == 1 ? specText(files[0]) : nil)
     }
 
     /**
@@ -1135,12 +1120,6 @@ enum ManageDupText {
         if i < 8 || names.contains(where: { $0.count == i }) { return "" }
         if (names.map { $0.count - i }.max() ?? 0) > 28 { return "" }
         return String(names[0][0 ..< i])
-    }
-
-    /// 同构季里几个版本行共有的来源；不同则为 nil
-    static func sharedVersionOrigin(_ versions: [API.DuplicateVersionView]) -> String? {
-        guard versions.count >= 2 else { return nil }
-        return Set(versions.map { $0.originKey ?? $0.originLabel }).count == 1 ? versions[0].originLabel : nil
     }
 
     /// 单元里的建议保留者（没有时取第一个，后端保证一定有）

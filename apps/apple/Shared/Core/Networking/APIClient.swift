@@ -146,7 +146,7 @@ nonisolated struct APIClient: Sendable {
     /// App 全局共用的 URLSession：凭证只走 Authorization 头（设备令牌），不收发任何 Cookie。
     static let sharedSession = makeSession("api")
 
-    /// 外壳常驻数据专用的 URLSession：活动标签的任务 SSE、下载器 / 播放活动轮询与活动总览的预取
+    /// 外壳常驻数据专用的 URLSession：活动标签的任务 SSE、播放活动轮询与活动总览的预取
     /// （`ShellBadges` 的两个数据仓）走这里，配置与 `sharedSession` 相同，只是连接池独立。
     /// 用它建客户端时照样要带上当前账号的令牌（`APIClient(server:token:session:)`）。
     ///
@@ -256,7 +256,7 @@ nonisolated struct APIClient: Sendable {
     // MARK: - 请求
     //
     // 请求与解码一律在后台线程（`@concurrent`）：本工程开着「易上手并发」，不标的话非隔离的 async 函数
-    // 跟着调用方跑——页面在主线程发请求，响应就在主线程解码。订阅清单一次 274KB，冷启动一拨十几个响应
+    // 跟着调用方跑——页面在主线程发请求，响应就在主线程解码。列表一次几百 KB，冷启动一拨十几个响应
     // 挤在首帧前后解码，模拟器实测主线程上光解码就占 30～60ms。
 
     /// 发请求并拆信封，返回 `data`。
@@ -324,7 +324,7 @@ nonisolated struct APIClient: Sendable {
         }
     }
 
-    /// multipart 上传（头像、字幕、种子文件等）。
+    /// multipart 上传（头像、字幕等）。
     @concurrent
     func upload<T: Decodable & Sendable>(
         _ path: String,

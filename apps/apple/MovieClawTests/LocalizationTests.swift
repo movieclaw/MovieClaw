@@ -42,18 +42,6 @@ nonisolated final class LocalizationTests: XCTestCase {
         XCTAssertTrue(AppFormatting.dateTime(now, locale: locale).contains(".09."))
     }
 
-    @MainActor func testSettingsUnixTimestampUsesGermanFormatAndPreservesLegacyLanguages() {
-        let seconds = 1_790_000_000
-        let date = Date(timeIntervalSince1970: TimeInterval(seconds))
-        let legacy = date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute().locale(Locale(identifier: "zh_CN")))
-        let german = SettingsTime.unix(seconds, language: "de")
-
-        XCTAssertEqual(SettingsTime.unix(seconds, language: "en"), legacy)
-        XCTAssertEqual(SettingsTime.unix(seconds, language: "zh-Hans"), legacy)
-        XCTAssertEqual(german, AppFormatting.dateTime(date, locale: Locale(identifier: "de")))
-        XCTAssertNotEqual(german, legacy)
-    }
-
     @MainActor func testEnglishTaskCenterLabelsAndSummaries() throws {
         func job(_ type: String, status: String = "succeeded", message: String = "", params: [String: Any]? = nil,
                  details: [String: Any] = [:], current: Int? = nil, total: Int? = nil) throws -> API.JobView {
@@ -71,9 +59,6 @@ nonisolated final class LocalizationTests: XCTestCase {
             return try JSONDecoder().decode(API.JobView.self, from: JSONSerialization.data(withJSONObject: json))
         }
         XCTAssertEqual(TaskCenter.jobTypeLabel(try job("library.scan")), "Scan media library")
-        // Structured titles replace the quote-scraping of Chinese progress messages; source titles stay raw.
-        XCTAssertEqual(TaskCenter.historicalJobTitle(try job("library.ingest", message: "Imported", params: ["title": "深渊无间"])),
-                       "“深渊无间” · Import completed")
         XCTAssertEqual(TaskCenter.historicalJobTitle(try job("acme:sync", status: "cancelled")), "acme:sync · cancelled")
         XCTAssertEqual(TaskCenter.cardProgressAmount(try job("library.scan", current: 1, total: 1)), "1 / 1 file")
         XCTAssertEqual(TaskCenter.feedProgressAmount(try job("library.scan", current: 3, total: 12)), "Processed 3 / 12 files")
@@ -125,95 +110,14 @@ nonisolated final class LocalizationTests: XCTestCase {
         XCTAssertEqual(keyed.params?["offset"], .int(1))
     }
 
-    func testRuleAndSearchProvenanceRemainsOptionalAndPreservesRawNames() throws {
-        let legacyRule = #"{"id":1,"name":"默认规则组","is_default":true,"spec":{},"match_rules":[],"reference_count":0}"#
-        let legacy = try JSONDecoder().decode(API.RuleSetView.self, from: Data(legacyRule.utf8))
-        XCTAssertEqual(legacy.name, "默认规则组")
-        XCTAssertNil(legacy.nameKey)
-        let keyedRule = legacyRule.replacingOccurrences(of: #""id":1"#, with: #""id":1,"name_key":"subscription.rules.defaultName""#)
-        let keyed = try JSONDecoder().decode(API.RuleSetView.self, from: Data(keyedRule.utf8))
-        XCTAssertEqual(keyed.name, legacy.name)
-        XCTAssertEqual(keyed.nameKey, "subscription.rules.defaultName")
-        let legacyHistory = #"{"id":1,"keyword":"原始片名","vertical":"torrents","label":"电影","categories":["movies"],"site_ids":[],"poster_mode":false,"search_count":1,"last_searched_at":"2026-10-24T00:00:00Z","has_snapshot":true}"#
-        let history = try JSONDecoder().decode(API.SearchHistoryItem.self, from: Data(legacyHistory.utf8))
-        XCTAssertNil(history.labelKey)
-        let keyedHistory = legacyHistory.replacingOccurrences(of: #""id":1"#, with: #""id":1,"label_key":"search.categories.movie""#)
-        let translated = try JSONDecoder().decode(API.SearchHistoryItem.self, from: Data(keyedHistory.utf8))
-        XCTAssertEqual(translated.keyword, history.keyword)
-        XCTAssertEqual(translated.labelKey, "search.categories.movie")
-    }
-
-    func testReaderSpecificPreviewsKeepLegacyDecodingAndStructuredQuestions() throws {
-        let route = try JSONDecoder().decode(API.DispatchPreviewView.self, from: Data(#"{"mode":"inplace","ok":false,"warning":"Legacy warning"}"#.utf8))
-        XCTAssertEqual(route.warning, "Legacy warning")
-        XCTAssertNil(route.warningKey)
-        XCTAssertNil(route.routeReasonParams)
+    func testLibrarySearchMatchKeepsStructuredReason() throws {
         let match = try JSONDecoder().decode(API.LibrarySearchMatch.self, from: Data(#"{"type":"alias","source_field":"aliases","matched_name":"原始别名","label":"Name matched","label_key":"search.match.aliasReason","label_params":{"reason":"原始别名"}}"#.utf8))
         XCTAssertEqual(match.matchedName, "原始别名")
         XCTAssertEqual(match.labelParams?["reason"], .string("原始别名"))
-        let oldPlan = #"{"configured":true,"profile_revision":1,"memory_revision":2,"scope_options":[],"can_edit":true}"#
-        let legacy = try JSONDecoder().decode(API.SmartPlanView.self, from: Data(oldPlan.utf8))
-        XCTAssertNil(legacy.subtitleEditQuestion)
-        let planWithQuestion = oldPlan.replacingOccurrences(of: #""can_edit":true"#, with: #""can_edit":true,"subtitle_edit_question":{"language":"en","prompt":"Do you understand English?","subtitles_label":"Require Chinese subtitles","understood_label":"I understand English"}"#)
-        let next = try JSONDecoder().decode(API.SmartPlanView.self, from: Data(planWithQuestion.utf8))
-        XCTAssertEqual(next.profileRevision, legacy.profileRevision)
-        XCTAssertEqual(next.subtitleEditQuestion?.language, "en")
-        XCTAssertEqual(next.subtitleEditQuestion?.prompt, "Do you understand English?")
-    }
-
-    func testNetworkProbeReferencesRemainOptional() throws {
-        let legacy = try JSONDecoder().decode(API.NetworkTestResult.self, from: Data(#"{"ok":true,"latency_ms":12,"message":"Legacy probe"}"#.utf8))
-        XCTAssertNil(legacy.messageKey)
-        XCTAssertNil(legacy.messageParams)
-        let keyed = try JSONDecoder().decode(API.NetworkTestResult.self, from: Data(#"{"ok":true,"latency_ms":12,"message":"Connected (HTTP 503)","message_key":"settings.network.responses.http","message_params":{"status":503,"raw":"原始错误"}}"#.utf8))
-        XCTAssertEqual(keyed.ok, legacy.ok)
-        XCTAssertEqual(keyed.latencyMs, legacy.latencyMs)
-        XCTAssertEqual(keyed.messageKey, "settings.network.responses.http")
-        XCTAssertEqual(keyed.messageParams?["status"], .int(503))
-        XCTAssertEqual(keyed.messageParams?["raw"], .string("原始错误"))
-    }
-
-    func testPortResetTargetPreservesLegacyDefault() throws {
-        let oldJSON = #"{"external_url":"","web_port":18881,"web_port_source":"setting","web_port_default":3000,"web_port_rejected":null,"web_port_configurable":true}"#
-        let legacy = try JSONDecoder().decode(API.AppConfigView.self, from: Data(oldJSON.utf8))
-        XCTAssertNil(legacy.webPortResetTarget)
-        let nextJSON = oldJSON.replacingOccurrences(of: #""web_port_default":3000"#, with: #""web_port_default":3000,"web_port_reset_target":18880"#)
-        let next = try JSONDecoder().decode(API.AppConfigView.self, from: Data(nextJSON.utf8))
-        XCTAssertEqual(next.webPortDefault, legacy.webPortDefault)
-        XCTAssertEqual(next.webPort, legacy.webPort)
-        XCTAssertEqual(next.webPortResetTarget, 18880)
-    }
-
-    func testEnglishStorageMessagesPreserveCountsAndOriginalNames() {
-        XCTAssertEqual(String(localized: .settingsStorageUiOrphansTitle("原始目录")), "Clean orphan entries in “原始目录”?")
-        XCTAssertEqual(String(localized: .settingsStorageUiClearBytes("2 KB")), "Clear and free 2 KB")
-        XCTAssertEqual(String(localized: .settingsStorageCleaned("2 KB", "1")), "Freed 2 KB; entries removed: 1")
-        XCTAssertEqual(String(localized: .settingsStorageCleanedSkipped("0 B", "0", "1")), "Freed 0 B; entries removed: 0; entries skipped while in use: 1")
-        XCTAssertEqual(String(localized: .settingsStorageComputedUpdating("a few seconds ago")), "Calculated a few seconds ago · Updating")
-    }
-
-    @MainActor func testEnglishScheduleMessagesAndRawCronValues() {
-        func task(_ seconds: Int, cron: String? = nil) -> API.ScheduledTaskView {
-            .init(key: "raw", title: "Raw task", description: "Raw description", enabled: true,
-                  triggerType: cron == nil ? "interval" : "cron",
-                  intervalSeconds: cron == nil ? seconds : nil, cronExpr: cron)
-        }
-        XCTAssertEqual(SettingsSchedule.describe(task(1)), "Every 1 second")
-        XCTAssertEqual(SettingsSchedule.describe(task(2)), "Every 2 seconds")
-        XCTAssertEqual(SettingsSchedule.describe(task(60)), "Every 1 minute")
-        XCTAssertEqual(SettingsSchedule.describe(task(120)), "Every 2 minutes")
-        XCTAssertEqual(SettingsSchedule.describe(task(3600)), "Every 1 hour")
-        XCTAssertEqual(SettingsSchedule.describe(task(7200)), "Every 2 hours")
-        XCTAssertEqual(SettingsSchedule.describe(task(3_600_000)), "Every 1,000 hours")
-        XCTAssertEqual(SettingsSchedule.describe(task(0)), "Interval not set")
-        let daily = task(0, cron: "5 4 * * *")
-        XCTAssertEqual(SettingsSchedule.describe(daily), "Daily at 04:05")
-        XCTAssertEqual(daily.cronExpr, "5 4 * * *")
-        XCTAssertEqual(SettingsSchedule.describe(task(0, cron: "0 4 * * 1")), "cron: 0 4 * * 1")
     }
 
     private func duplicateFile(id: Int = 1, qualityKey: String? = nil,
-                               originKey: String? = nil, label: String = "Same display label") throws -> API.DuplicateFileView {
+                               label: String = "Same display label") throws -> API.DuplicateFileView {
         var data: [String: Any] = [
             "id": id, "file_name": "Fixture.mkv", "file_path": "/fixture/Fixture.mkv",
             "quality_label": label, "size_bytes": 1024,
@@ -221,7 +125,6 @@ nonisolated final class LocalizationTests: XCTestCase {
             "version_key": "raw-version-\(id)", "suggested": id == 1,
         ]
         if let qualityKey { data["quality_key"] = qualityKey }
-        if let originKey { data["origin_key"] = originKey }
         return try JSONDecoder().decode(API.DuplicateFileView.self,
                                         from: JSONSerialization.data(withJSONObject: data))
     }
@@ -229,28 +132,15 @@ nonisolated final class LocalizationTests: XCTestCase {
     @MainActor func testDuplicateLegacyDecodeAndOriginalKeys() throws {
         let old = try duplicateFile()
         XCTAssertNil(old.qualityKey)
-        XCTAssertNil(old.originKey)
-        let file = try duplicateFile(qualityKey: "2160p WEB-DL", originKey: "author-source")
+        let file = try duplicateFile(qualityKey: "2160p WEB-DL")
         XCTAssertEqual(file.qualityKey, "2160p WEB-DL")
-        XCTAssertEqual(file.originKey, "author-source")
         XCTAssertEqual(file.versionKey, "raw-version-1")
-        XCTAssertEqual(file.origin.label, "Same display label")
     }
 
-    @MainActor func testDuplicateEqualLabelsKeepDifferentSourceFacts() throws {
-        let a = try duplicateFile(qualityKey: "2160p WEB-DL", originKey: "source-A")
-        let b = try duplicateFile(id: 2, qualityKey: "1080p WEB-DL", originKey: "source-B")
-        let shared = ManageDupText.sharedFacts([a, b])
-        XCTAssertNil(shared.quality)
-        XCTAssertNil(shared.origin)
-        func version(_ key: String) throws -> API.DuplicateVersionView {
-            let data: [String: Any] = ["key": key, "quality_label": "1080p WEB-DL",
-                                     "origin_label": "Same label", "origin_key": key,
-                                     "episodes": [1], "bytes": 1024, "suggested": true]
-            return try JSONDecoder().decode(API.DuplicateVersionView.self,
-                                            from: JSONSerialization.data(withJSONObject: data))
-        }
-        XCTAssertNil(ManageDupText.sharedVersionOrigin(try [version("A"), version("B")]))
+    @MainActor func testDuplicateEqualLabelsKeepDifferentQuality() throws {
+        let a = try duplicateFile(qualityKey: "2160p WEB-DL")
+        let b = try duplicateFile(id: 2, qualityKey: "1080p WEB-DL")
+        XCTAssertNil(ManageDupText.sharedFacts([a, b]).quality)
     }
 
     @MainActor func testDuplicateUnknownSpecificationUsesOriginalDifferences() throws {
@@ -274,17 +164,6 @@ nonisolated final class LocalizationTests: XCTestCase {
             mirrorImages: false, mirrorNfo: false, mirrorEpisodeThumbs: false
         )
         XCTAssertEqual(SettingsBScrapeSummary.quality(setting), "Quality: original · No poster width limit · Backdrop ≥1920")
-    }
-
-    @MainActor func testEnglishSubscriptionCopy() throws {
-        XCTAssertEqual(SubsFormat.seasonList([2, 1]), "Seasons 1, 2")
-        XCTAssertEqual(SubsFormat.seasonList([3]), "Season 3")
-        let timing = try JSONDecoder().decode(API.ResourceTimingView.self, from: JSONSerialization.data(withJSONObject: [
-            "site_id": "mteam", "torrent_id": "1", "submitted_at": "2026-01-01T00:00:00Z",
-            "publish_to_submit_seconds": 150, "dry_run": false,
-        ]))
-        XCTAssertEqual(WantedLogic.resourceTimingNote(timing, previous: true), "Previous · mteam: submitted to downloader 2 min, 30 sec after release")
-        XCTAssertEqual(SubscriptionsHome.weekday(of: "2026-09-26"), "Sat")
     }
 
     @MainActor func testEnglishAgentAndLibraryCopy() throws {
@@ -323,7 +202,6 @@ nonisolated final class LocalizationTests: XCTestCase {
     @MainActor func testEnglishSearchAndOfflineCopy() {
         XCTAssertEqual(OfflineDownloader.transcodeWaitNote(wait: "queue", ahead: 2), "Waiting to transcode; 2 ahead")
         XCTAssertEqual(OfflineDownloader.transcodeWaitNote(wait: "transcoder", ahead: 0), "Waiting for a free transcoder")
-        XCTAssertEqual(TorrentSearchLogic.elapsedText(1234), "1.2 s")
         XCTAssertEqual(String(localized: .playerSubtitlesRefresh), "Refresh subtitles")
         XCTAssertEqual(String(localized: .playerSubtitlesRefreshedCount(1)), "Updated 1 subtitle")
         XCTAssertEqual(String(localized: .playerSubtitlesRefreshedCount(2)), "Updated 2 subtitles")

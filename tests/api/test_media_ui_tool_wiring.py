@@ -33,7 +33,8 @@ def test_web_session_paths_opt_in_explicitly() -> None:
     retry = inspect.getsource(agent_routes.retry_session_message)
     assert profile.count("generative_ui=True") == 1
     assert "generative_ui=False" not in profile
-    assert 'profile_tools("web"' in retry
+    assert "profile_tools(tool_profile" in retry
+    assert agent_toolkit.session_profile(None) == "web"
 
 
 def test_im_channels_never_carry_the_tool() -> None:

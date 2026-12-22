@@ -1,11 +1,10 @@
 import CryptoKit
 import Foundation
 
-/// 页面快照：媒体库首页、订阅首页上一次加载成功的数据存在本机，下次打开**先原样画出来**、再静默刷新
+/// 页面快照：媒体库首页等上一次加载成功的数据存在本机，下次打开**先原样画出来**、再静默刷新
 /// （stale-while-revalidate，Apple Music / Netflix 这类 App「秒开」的做法）。
 ///
-/// 为什么要有：页面自己的数据要好几跳请求才齐（媒体库首页 4 段串行 + 十几行条目，订阅首页 2 段串行且
-/// 服务端要现算 300 部订阅的进度），冷启动、第一次切过去都要对着骨架等 1～2 秒（模拟器连局域网实测）。
+/// 为什么要有：页面自己的数据要好几跳请求才齐（媒体库首页 4 段串行 + 十几行条目），冷启动、第一次切过去都要对着骨架等 1～2 秒（模拟器连局域网实测）。
 /// 有了快照，页面第一帧就是上次离开时的完整样子，网络只决定「多久之后换成最新的」。
 ///
 /// 约定：
@@ -17,7 +16,7 @@ nonisolated enum PageSnapshots {
     /// 快照格式版本：快照结构有不兼容改动时 +1，旧文件自动作废
     static let version = 1
 
-    /// 主人键：服务器 API 地址 + 用户名（同 `SubscriptionIndex` / `LibraryHomePrefs` 的写法）
+    /// 主人键：服务器 API 地址 + 用户名（同 `LibraryHomePrefs` 的写法）
     static func owner(server: ServerAddress, username: String) -> String {
         "\(server.apiBase.absoluteString)|\(username)"
     }

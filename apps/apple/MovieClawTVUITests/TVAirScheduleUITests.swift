@@ -3,9 +3,8 @@ import XCTest
 /// 播出日历的遥控器验收（issue #547）。只对着专门的夹具跑（apps/android-tv/tests/fixture/air_schedule_fixture.py），
 /// 没设 MC_AIR_FIXTURE=1 时跳过：
 /// - MC_AIR_SERVER（默认 http://127.0.0.1:8840）、MC_AIR_USERNAME / MC_AIR_PASSWORD（默认 admin / mclaw-atv-2026）；
-///   库 1 的条目 1 / 2 / 3 / 4 依次是：在播已订阅缺第 7 集、海外周更未订阅、已播完、两季长剧；
+///   库 1 的条目 1 / 2 / 3 / 4 依次是：在播、海外周更、已播完、两季长剧；
 /// - MC_SHOT_DIR：每一步的截图同时落盘到这个目录。
-/// 「订阅追更」用例真的会建订阅，结束时经接口删掉
 final class TVAirScheduleUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var server: String { env["MC_AIR_SERVER"] ?? "http://127.0.0.1:8840" }
@@ -93,15 +92,14 @@ final class TVAirScheduleUITests: XCTestCase {
 
     // MARK: 用例
 
-    /// 已订阅：入口条一行写清下一集；日程打开落在今天；已播折叠能展开；缺集那一行按确认就补；往左是补集按钮；返回回到入口条
+    /// 入口条一行写清下一集；日程打开落在今天；已播折叠能展开；返回回到入口条
     @MainActor
-    func testAiringSubscribedShow() {
+    func testAiringShow() {
         let app = launch(item: 1)
         snapshot("tv-01 首屏")
         let strip = focusStrip(app)
         XCTAssertTrue(strip.label.contains("第 13–14 集更新"), strip.label)
         XCTAssertTrue(strip.label.contains("还剩 10 集"), strip.label)
-        XCTAssertTrue(strip.label.contains("预计入库"), strip.label)
         XCTAssertFalse(strip.label.contains("缺"), "缺集只在日程里标，入口不提：\(strip.label)")
         snapshot("tv-02 入口条")
 
@@ -143,39 +141,25 @@ final class TVAirScheduleUITests: XCTestCase {
         let past = app.buttons["air-schedule-past"]
         press(.up, expect: past, "今天往上是已播出")
         XCTAssertTrue(past.label.contains("第 1–12 集"), past.label)
-        XCTAssertTrue(past.label.contains("缺第 7 集"), past.label)
         XCTAssertFalse(app.buttons["air-day-\(day(-3))"].exists, "已播出默认折叠")
         XCUIRemote.shared.press(.select)
-        let missingRow = app.buttons["air-day-\(day(-3))"]
-        XCTAssertTrue(missingRow.waitForExistence(timeout: 3), "展开后列出已播出的日子")
+        let airedRow = app.buttons["air-day-\(day(-3))"]
+        XCTAssertTrue(airedRow.waitForExistence(timeout: 3), "展开后列出已播出的日子")
         XCTAssertTrue(past.hasFocus, "展开时焦点不动（实际：\(focusedDescription())）")
         snapshot("tv-04 展开已播出")
 
-        // 缺第 7 集的那天（第 7–8 集）：整行就是「补这一集」
-        press(.down, times: 4, expect: missingRow, "往下走到缺集那天")
-        XCTAssertTrue(missingRow.label.contains("第 7–8 集"), missingRow.label)
-        XCTAssertTrue(missingRow.label.contains("补这一集"), missingRow.label)
-        XCUIRemote.shared.press(.select)
-        let message = app.element("air-schedule-message")
-        XCTAssertTrue(message.waitForExistence(timeout: 5), "补集后写明结果")
-        XCTAssertTrue(message.label.contains("重新排队"), message.label)
-        XCTAssertTrue(missingRow.hasFocus, "补完焦点不动（实际：\(focusedDescription())）")
-        snapshot("tv-05 补集")
-
-        // 往左到左栏的「补第 7 集」，往右回到时间线
-        let find = app.buttons["air-schedule-find"]
-        press(.left, expect: find, "往左是补集按钮")
-        XCTAssertTrue(find.label.contains("补第 7 集"), find.label)
-        XCUIRemote.shared.press(.right)
-        sleep(1)
-        XCTAssertTrue(focusedDescription().contains("air-day-"), "往右回到时间线（实际：\(focusedDescription())）")
+        // 往下走到第 7–8 集那天：只看日期和有没有，没有操作按钮
+        press(.down, times: 4, expect: airedRow, "往下走到第 7–8 集那天")
+        XCTAssertTrue(airedRow.label.contains("第 7–8 集"), airedRow.label)
+        XCTAssertFalse(app.buttons["air-schedule-find"].exists)
+        XCTAssertFalse(app.buttons["air-schedule-subscribe"].exists)
 
         // 返回键关面板，焦点回到入口条
         XCUIRemote.shared.press(.menu)
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "返回关面板")
         XCTAssertTrue(waitForFocus(strip), "焦点回到入口条（实际：\(focusedDescription())）")
 
-        // 往下进横排，往右走到今天播出的集：剧照位换成入库状态
+        // 往下进横排，往右走到今天播出的集：剧照位换成播出状态
         XCUIRemote.shared.press(.down)
         sleep(1)
         for _ in 0 ..< 13 {
@@ -185,61 +169,25 @@ final class TVAirScheduleUITests: XCTestCase {
         let todayCard = app.buttons["tv-episode-13"]
         XCTAssertTrue(todayCard.waitForExistence(timeout: 3))
         XCTAssertTrue(todayCard.label.contains("今天播出"), todayCard.label)
-        XCTAssertTrue(todayCard.label.contains("预计"), todayCard.label)
         XCTAssertFalse(todayCard.label.contains("缺集"), todayCard.label)
         let tomorrowCard = app.buttons["tv-episode-15"]
         XCTAssertTrue(tomorrowCard.label.contains("明天"), tomorrowCard.label)
         snapshot("tv-06 未播出的分集卡")
     }
 
-    /// 海外未订阅：标地区；走一遍「订阅追更」：列出默认值 → 返回先退回 → 确认建好 → 入口收起
+    /// 海外剧：标地区和当地日期
     @MainActor
-    func testSubscribeOverseasShow() async throws {
-        let token = try await AirBackend.login(server: server, username: username, password: password)
-        addTeardownBlock { [server] in
-            try? await AirBackend.deleteSubscriptions(server: server, token: token, mediaItemId: 2)
-            try? await AirBackend.logout(server: server, token: token)
-        }
+    func testOverseasShow() {
         let app = launch(item: 2)
         let strip = focusStrip(app)
         XCTAssertTrue(strip.label.contains("（美国）"), strip.label)
         XCTAssertTrue(strip.label.contains("天后"), strip.label)
         XCTAssertTrue(strip.label.contains("每周"), strip.label)
-        snapshot("tv-07 海外未订阅入口")
-
         XCUIRemote.shared.press(.select)
         XCTAssertTrue(app.element("air-schedule-sheet").waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["播出日期为美国当地日期"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.buttons["air-schedule-find"].exists, "未订阅没有缺集")
-        snapshot("tv-08 未订阅日程")
-
-        let subscribe = app.buttons["air-schedule-subscribe"]
-        press(.left, expect: subscribe, "往左是订阅追更")
-        XCTAssertTrue(subscribe.label.contains("订阅追更"), subscribe.label)
-        XCUIRemote.shared.press(.select)
-        let draft = app.element("air-schedule-subscribe-draft")
-        XCTAssertTrue(draft.waitForExistence(timeout: 8), "按下先列出默认值")
-        XCTAssertTrue(draft.label.contains("第 1 季"), draft.label)
-        XCTAssertTrue(subscribe.hasFocus, "焦点还在同一颗按钮上（实际：\(focusedDescription())）")
-        XCTAssertTrue(subscribe.label.contains("确认订阅"), subscribe.label)
-        snapshot("tv-09 确认订阅")
-
-        // 返回键先退回，不关面板
-        XCUIRemote.shared.press(.menu)
-        XCTAssertTrue(draft.waitForNonExistence(timeout: 3), "返回先退回「订阅追更」")
-        XCTAssertTrue(app.element("air-schedule-sheet").exists, "面板还在")
-        XCTAssertTrue(waitForFocus(subscribe), "焦点回到订阅按钮（实际：\(focusedDescription())）")
-
-        // 这次确认
-        XCUIRemote.shared.press(.select)
-        XCTAssertTrue(draft.waitForExistence(timeout: 8))
-        XCUIRemote.shared.press(.select)
-        XCTAssertTrue(subscribe.waitForNonExistence(timeout: 10), "订阅建好，入口收起")
-        XCTAssertTrue(app.staticTexts["播出日期来自 TMDB · 入库时间是订阅按站点发布规律推算的"].waitForExistence(timeout: 3), "日历刷新成已订阅的样子")
-        XCTAssertTrue(app.element("air-schedule-message").label.contains("已在订阅中"), "写明订阅好了")
-        sleep(1)
-        XCTAssertTrue(focusedDescription().contains("air-day-"), "焦点回到时间线（实际：\(focusedDescription())）")
-        snapshot("tv-10 订阅之后")
+        XCTAssertFalse(app.buttons["air-schedule-subscribe"].exists)
+        snapshot("tv-08 海外剧日程")
     }
 
     /// 英文界面：句子比中文长，入口条和左栏都要放得下（截图 tv-15、tv-16）
@@ -309,50 +257,5 @@ final class TVAirScheduleUITests: XCTestCase {
         press(.up, expect: strip, "段页签往上是入口条")
         press(.up, expect: season2, "入口条往上是选季，落在当前这一季")
         press(.up, expect: app.buttons["tv-item-play"], "选季往上回首屏")
-    }
-}
-
-/// 夹具后端：登录、清掉用例建的订阅（`TVEpisodeRangeUITests` 的 `RangeBackend` 同款做法）
-private enum AirBackend {
-    static func login(server: String, username: String, password: String) async throws -> String {
-        let body: [String: Any] = [
-            "username": username, "password": password,
-            "client": ["kind": "ios", "installation_id": "tv-ui-test-air", "name": "UI Test (air schedule)"],
-        ]
-        let data = try await call(server, "POST", "/api/v1/auth/device/login", body: body, token: nil)
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        guard let token = (json?["data"] as? [String: Any])?["token"] as? String else {
-            throw URLError(.userAuthenticationRequired)
-        }
-        return token
-    }
-
-    static func logout(server: String, token: String) async throws {
-        _ = try await call(server, "DELETE", "/api/v1/auth/devices/current", body: nil, token: token)
-    }
-
-    static func deleteSubscriptions(server: String, token: String, mediaItemId: Int) async throws {
-        let data = try await call(server, "GET", "/api/v1/subscriptions?media_item_id=\(mediaItemId)", body: nil, token: token)
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        for row in (json?["data"] as? [[String: Any]]) ?? [] {
-            if let id = row["id"] as? Int {
-                _ = try await call(server, "DELETE", "/api/v1/subscriptions/\(id)", body: nil, token: token)
-            }
-        }
-    }
-
-    private static func call(_ server: String, _ method: String, _ path: String, body: [String: Any]?, token: String?) async throws -> Data {
-        var request = URLRequest(url: URL(string: server + path)!)
-        request.httpMethod = method
-        if let body {
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
-        return data
     }
 }

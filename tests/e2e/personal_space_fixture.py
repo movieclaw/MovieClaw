@@ -54,6 +54,7 @@ def identity(username):
             allow_search=False,
             allow_direct_download=False,
             allow_video_download=username != "restricted",
+            library_assistant=username == "admin",
         ),
     )
 

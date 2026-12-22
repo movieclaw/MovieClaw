@@ -16,21 +16,21 @@ struct MorePageTests {
         #expect(MoreConversationPeriod.of(nil, now: now, calendar: calendar) == .earlier)
     }
 
-    @Test func administratorHasConversationsDownloadsAndServer() {
+    @Test func administratorHasConversationsDownloadsAndSettings() {
         #expect(MorePageSection.available(isAdmin: true, canDownload: true, hasDownloads: false, isOffline: false)
-                == [.conversations, .downloads, .server])
+                == [.conversations, .downloads, .settings])
     }
 
     @Test func membersNeverSeeConversations() {
         #expect(MorePageSection.available(isAdmin: false, canDownload: true, hasDownloads: false, isOffline: false)
-                == [.downloads, .server])
+                == [.downloads, .settings])
         #expect(MorePageSection.available(isAdmin: false, canDownload: false, hasDownloads: false, isOffline: false)
-                == [.server])
+                == [.settings])
     }
 
     @Test func revokedDownloadPermissionStillAllowsExistingCopies() {
         #expect(MorePageSection.available(isAdmin: false, canDownload: false, hasDownloads: true, isOffline: false)
-                == [.downloads, .server])
+                == [.downloads, .settings])
     }
 
     @Test func offlineOnlyOffersLocalDownloads() {
@@ -45,6 +45,6 @@ struct MorePageTests {
 
     @Test func olderServersDoNotGainAnUnsupportedDownloadEntry() {
         #expect(MorePageSection.available(isAdmin: true, canDownload: false, hasDownloads: false, isOffline: false)
-                == [.conversations, .server])
+                == [.conversations, .settings])
     }
 }

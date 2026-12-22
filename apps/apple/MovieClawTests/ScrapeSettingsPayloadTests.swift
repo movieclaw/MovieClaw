@@ -15,26 +15,7 @@ struct ScrapeSettingsPayloadTests {
         mirrorImages: false, mirrorNfo: true, mirrorEpisodeThumbs: false
     )
 
-    @Test func eachEditorOnlySendsItsOwnFields() throws {
-        for card in SettingsBScrapeCard.allCases {
-            let data = try JSONEncoder().encode(card.payload(setting))
-            let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-            #expect(Set(object.keys) == Set(card.keys))
-        }
-    }
-
     @Test func qualitySummaryKeepsWidthsUngrouped() {
         #expect(SettingsBScrapeSummary.quality(setting) == "画质自定义 w500/original/w300/w185 · 海报 ≥500 · 背景 ≥1920")
-    }
-
-    @Test func directoryWriteDoesNotMaterializeInheritedLanguage() throws {
-        let data = try JSONEncoder().encode(SettingsBScrapeCard.mirror.payload(setting))
-        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(object["language_priority"] == nil)
-        #expect(object["image_quality"] == nil)
-        #expect(object["fanart_enabled"] == nil)
-        #expect(object["logo_language_priority"] == nil)
-        #expect(object["mirror_images"] as? Bool == false)
-        #expect(object["mirror_nfo"] as? Bool == true)
     }
 }

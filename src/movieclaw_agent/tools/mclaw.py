@@ -19,6 +19,7 @@ import asyncio
 import os
 import shlex
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from movieclaw_agent.toolkit import AgentTool
@@ -52,6 +53,7 @@ def _cli_binary() -> str:
         )
     return path
 
+
 # 退出码 → 给模型的下一步指引（与 cli/internal/clierr 的退出码契约一致）
 _EXIT_CODE_NOTES = {
     1: "业务错误——原因与建议见 stderr",
@@ -82,10 +84,16 @@ movieclaw 的官方命令行工具。查询或变更 movieclaw 产品状态都�
 轮询进度，或调大本工具的 timeout 参数。"""
 
 
-def make_mclaw_tool(workdir: Path, extra_env: dict[str, str]) -> AgentTool:
+def make_mclaw_tool(
+    workdir: Path,
+    extra_env: dict[str, str],
+    *,
+    check: Callable[[list[str]], None] | None = None,
+) -> AgentTool:
     """构建 mclaw 工具。
 
     extra_env：MOVIECLAW_SERVER / MOVIECLAW_TOKEN——只进本工具的子进程。
+    check：执行前再看一眼参数，不许的命令抛 ``ValueError``（媒体库助手的命令白名单）。
     """
 
     async def handler(args: dict) -> str:
@@ -103,11 +111,7 @@ def make_mclaw_tool(workdir: Path, extra_env: dict[str, str]) -> AgentTool:
         if any(arg == "--server" or arg.startswith("--server=") for arg in argv):
             raise ValueError("不允许覆盖服务器地址；mclaw 已绑定当前 movieclaw 实例")
         session_action = next(
-            (
-                argv[index + 1]
-                for index, arg in enumerate(argv[:-1])
-                if arg == "session"
-            ),
+            (argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "session"),
             None,
         )
         if session_action in {"start", "retry", "follow"}:
@@ -115,6 +119,8 @@ def make_mclaw_tool(workdir: Path, extra_env: dict[str, str]) -> AgentTool:
                 f"不能在工具里调用 session {session_action}（禁止递归或嵌套跟随）；"
                 "请直接在当前会话完成任务"
             )
+        if check is not None:
+            check(argv)
         full_transcript = session_action == "get-transcript"
 
         proc = await _spawn_reapable(

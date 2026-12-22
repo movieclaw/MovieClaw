@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// 榜单全列表（对应 Web `collection-grid-view.tsx`）：`/discover/{type}/collections/{provider}/{id}`。
+/// 榜单全列表（对应 Web `collection-grid-view.tsx`）：`/discover/{type}/collections/tmdb/{id}`。
 ///
-/// - TMDB 片单每页 20 条，滚到底自动续页（失败给「重试下一页」）；豆瓣片单一次取完（limit 500）；
+/// - TMDB 片单每页 20 条，滚到底自动续页（失败给「重试下一页」）；
 /// - 顶部可按片名搜索、按类型筛选**已加载**的条目（纯本地过滤，不触发请求；过滤期间不自动续页）。
 struct DiscoverCollectionView: View {
     @Environment(\.cardMetrics) private var cards
     let kind: String
-    let provider: String
     let collectionId: String
 
     @Environment(\.api) private var api
@@ -21,8 +20,7 @@ struct DiscoverCollectionView: View {
     @State private var query = ""
     @State private var selectedGenres: [String] = []
 
-    private var collectionRef: String { "\(provider):\(kind):\(collectionId)" }
-    private var isTMDB: Bool { provider == "tmdb" }
+    private var collectionRef: String { "tmdb:\(kind):\(collectionId)" }
 
     private var genres: [(name: String, count: Int)] {
         var counts: [String: Int] = [:]
@@ -94,17 +92,16 @@ struct DiscoverCollectionView: View {
             .padding(.bottom, 32)
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
-                    prompt: isTMDB ? String(localized: .libraryMediaListSearchLoaded) : String(localized: .libraryMediaListSearch))
+                    prompt: String(localized: .libraryMediaListSearchLoaded))
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .appBackground()
-        .tracksSubscriptionIndex()
         .task { if items == nil { await loadFirstPage() } }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(provider.uppercased()) COLLECTION")
+            Text("TMDB COLLECTION")
                 .font(.subheadline.weight(.semibold))
                 .tracking(2)
                 .foregroundStyle(Theme.accent2)
@@ -112,14 +109,14 @@ struct DiscoverCollectionView: View {
                 .font(.title.bold())
                 .foregroundStyle(Theme.text)
             Text(items.map { items in
-                isTMDB ? String(localized: .libraryMediaListLoadedCount(items.count, totalResults)) : String(localized: .libraryMediaListFullCount(items.count))
+                String(localized: .libraryMediaListLoadedCount(items.count, totalResults))
             } ?? String(localized: .libraryMediaListLoading))
                 .font(.subheadline)
                 .foregroundStyle(Theme.textMuted)
             if !genres.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Text(isTMDB ? String(localized: .libraryMediaListLoadedGenres) : String(localized: .mediaDiscoveryType))
+                        Text(String(localized: .libraryMediaListLoadedGenres))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.textMuted)
                         DiscoverChip(label: String(localized: .mediaFiltersAll), active: selectedGenres.isEmpty) { selectedGenres = [] }
@@ -147,11 +144,11 @@ struct DiscoverCollectionView: View {
     private func loadFirstPage() async {
         error = nil
         do {
-            let result = try await api.discoverBrowseCollection(collectionRef: collectionRef, limit: isTMDB ? 20 : 500, page: 1)
+            let result = try await api.discoverBrowseCollection(collectionRef: collectionRef, limit: 20, page: 1)
             items = result.titles.map(DiscoverPosterItem.init)
             title = result.collection.name
             totalResults = result.totalResults
-            hasMore = isTMDB && result.hasMore
+            hasMore = result.hasMore
             nextPage = result.page + 1
         } catch is CancellationError {
         } catch {
@@ -160,7 +157,7 @@ struct DiscoverCollectionView: View {
     }
 
     private func loadNextPage() async {
-        guard isTMDB, hasMore, !loadingMore, items != nil else { return }
+        guard hasMore, !loadingMore, items != nil else { return }
         loadingMore = true
         error = nil
         defer { loadingMore = false }

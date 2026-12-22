@@ -92,7 +92,7 @@ nonisolated extension APIClient {
 enum WatchFormat {
     static func unitLabel(_ media: API.MediaActivityTarget) -> String? {
         guard media.kind == "tv" else { return nil }
-        return "S\(TaskCenter.pad2(media.seasonNumber))E\(TaskCenter.pad2(media.episodeNumber))"
+        return String(format: "S%02dE%02d", media.seasonNumber, media.episodeNumber)
     }
 
     /// 客户端 · 设备名（对齐 Web `deviceLabel`）：自家客户端的「MovieClaw 」品牌前缀没有信息量，去掉；

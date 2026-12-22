@@ -32,7 +32,7 @@ from sqlmodel import select
 from movieclaw_api.exceptions import BadRequestException
 from movieclaw_api.i18n import t
 from movieclaw_api.services.push.audience import lazy_image
-from movieclaw_api.services.push.notify import AlertContent, notify
+from movieclaw_api.services.push.notify import AlertContent, Apps, notify
 from movieclaw_api.settings.cloud import ArrivalsProgress
 from movieclaw_db.engine import get_database
 from movieclaw_db.models import (
@@ -247,8 +247,11 @@ def _long_existing(row: LibraryFile) -> bool:
     return row.created_at - modified > OLD_FILE
 
 
-def recipients(library_id: int):  # type: ignore[no-untyped-def]
-    """打开了「媒体库有新片」、并关心这个库、也看得到这个库的人。"""
+def recipients(library_id: int, *, library_app: bool = False):  # type: ignore[no-untyped-def]
+    """打开了「媒体库有新片」、并关心这个库、也看得到这个库的人。
+
+    ``library_app``：按媒体库 App 的默认值算（没改过 = 打开）。
+    """
 
     async def resolve(session: AsyncSession) -> set[int]:
         from movieclaw_api.services.library.access import member_visible_ids
@@ -264,7 +267,9 @@ def recipients(library_id: int):  # type: ignore[no-untyped-def]
             ).scalars()
             if m is not None
         }
-        wanting = await preferences.wants(session, members, "library.items.arrived")
+        wanting = await preferences.wants(
+            session, members, "library.items.arrived", library_app=library_app
+        )
         selections = await preferences.library_selections(session, wanting)
         result = set()
         for member_id in wanting:
@@ -279,7 +284,11 @@ def recipients(library_id: int):  # type: ignore[no-untyped-def]
 
 
 def announce_summary(
-    library_id: int, member_id: int, items: dict[int, list[tuple[int, int]]]
+    library_id: int,
+    member_id: int,
+    items: dict[int, list[tuple[int, int]]],
+    *,
+    apps: Apps = "full",
 ) -> None:
     """一个人这一批里不止一部：合成「『电影』新增 N 部：A、B、C 等」（安静送达）。
 
@@ -314,7 +323,7 @@ def announce_summary(
             relevance=0.3,
         )
 
-    notify("library.items.arrived", {member_id}, build)
+    notify("library.items.arrived", {member_id}, build, apps=apps)
 
 
 def _image_url(item: MediaItem) -> str | None:

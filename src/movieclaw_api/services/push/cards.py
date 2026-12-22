@@ -127,7 +127,7 @@ def reset_state() -> None:
 # ----------------------------------------------------------------------
 
 
-def _unit_pairs(media: Any, units: Any) -> tuple[Unit, ...]:
+def unit_pairs(media: Any, units: Any) -> tuple[Unit, ...]:
     """事件里的季集 → 剧卡的单元；电影在剧卡里是 (0, 0)。"""
     pairs = tuple((u.season, u.episode) for u in units)
     if not pairs and media.kind == "movie":
@@ -141,7 +141,7 @@ def on_event(name: str, payload: Any) -> None:
             Started(
                 subscription_id=payload.subscription_id,
                 item_id=payload.media.id,
-                units=_unit_pairs(payload.media, payload.units),
+                units=unit_pairs(payload.media, payload.units),
                 detail=payload.torrent.resolution or "",
                 upgrade=payload.upgrade,
                 skip_member_id=payload.actor_member_id,
@@ -149,7 +149,7 @@ def on_event(name: str, payload: Any) -> None:
         )
     elif name == "subscription.fulfilled":
         # 只报还在订阅范围里的季集（用户从订阅里去掉的顺带入库了，不是他在等的）
-        units = _unit_pairs(payload.media, payload.requested_units)
+        units = unit_pairs(payload.media, payload.requested_units)
         if units:
             hub.emit(
                 Imported(
@@ -173,9 +173,7 @@ def on_event(name: str, payload: Any) -> None:
         hub.emit(
             LibraryArrivals(
                 library_id=payload.library_id,
-                items=tuple(
-                    (i.media.id, _unit_pairs(i.media, i.units)) for i in payload.items
-                ),
+                items=tuple((i.media.id, unit_pairs(i.media, i.units)) for i in payload.items),
             )
         )
     elif name == "subscription.status_changed":
@@ -230,7 +228,7 @@ async def handle(event: object) -> None:
         await _on_completed(event)
 
 
-async def _audience(
+async def audience(
     session: AsyncSession, members: set[int], item_id: int, event: str | None
 ) -> list[int]:
     """这些人里：打开了这个事件（None 不看开关）、没静音这部、看得到这部的。"""
@@ -255,8 +253,8 @@ async def _on_started(event: Started) -> None:
     async with get_database().session() as session:
         members = await subscribers(event.subscription_id)(session)
         members.discard(event.skip_member_id)  # type: ignore[arg-type]
-        audience = await _audience(session, members, event.item_id, None)
-    for member_id in audience:
+        targets = await audience(session, members, event.item_id, None)
+    for member_id in targets:
         card = _card((member_id, event.item_id))
         card.started.extend(u for u in event.units if u not in card.started)
         card.started_at = hub.now()
@@ -273,8 +271,8 @@ async def _on_imported(event: Imported) -> None:
 
     async with get_database().session() as session:
         members = await subscribers(event.subscription_id)(session)
-        audience = await _audience(session, members, event.item_id, "subscription.fulfilled")
-    for member_id in audience:
+        targets = await audience(session, members, event.item_id, "subscription.fulfilled")
+    for member_id in targets:
         _arrive((member_id, event.item_id), list(event.units), loud=True, sub=event.subscription_id)
 
 
@@ -284,8 +282,8 @@ async def _on_completed(event: Completed) -> None:
 
     async with get_database().session() as session:
         members = await subscribers(event.subscription_id)(session)
-        audience = await _audience(session, members, event.item_id, "subscription.completed")
-    for member_id in audience:
+        targets = await audience(session, members, event.item_id, "subscription.completed")
+    for member_id in targets:
         if _told((member_id, event.item_id)):
             continue
 
@@ -324,7 +322,7 @@ async def _on_downloaded(event: Downloaded) -> None:
     async with get_database().session() as session:
         mine: dict[int, list[Unit]] = {}
         for item_id, item_units in event.items:
-            if await _audience(session, {member_id}, item_id, "subscription.fulfilled"):
+            if await audience(session, {member_id}, item_id, "subscription.fulfilled"):
                 fresh = _fresh(member_id, item_id, list(item_units))
                 if fresh:
                     mine[item_id] = fresh
@@ -347,7 +345,7 @@ async def _on_library(event: LibraryArrivals) -> None:
         members = await arrivals.recipients(event.library_id)(session)
         per_member: dict[int, dict[int, list[Unit]]] = {}
         for item_id, units in event.items:
-            for member_id in await _audience(session, members, item_id, None):
+            for member_id in await audience(session, members, item_id, None):
                 fresh = _fresh(member_id, item_id, list(units))
                 if fresh:
                     per_member.setdefault(member_id, {})[item_id] = fresh
@@ -593,7 +591,7 @@ async def _flush_upgrade(subscription_id: int) -> None:
         item = await session.get(MediaItem, merging.item_id)
         if item is None:
             return
-        audience = await _audience(
+        targets = await audience(
             session, await subscribers(subscription_id)(session), merging.item_id, None
         )
     units = sorted(merging.changes)
@@ -616,5 +614,5 @@ async def _flush_upgrade(subscription_id: int) -> None:
             relevance=0.3,
         )
 
-    if audience:
-        notify("subscription.upgraded", set(audience), build)
+    if targets:
+        notify("subscription.upgraded", set(targets), build)

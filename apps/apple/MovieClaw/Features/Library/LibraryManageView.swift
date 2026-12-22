@@ -284,7 +284,7 @@ struct LibraryManageView: View {
                 EmptyState(
                     systemImage: "square.stack.3d.up",
                     title: String(localized: .libraryHomeCreateTitle),
-                    message: String(localized: .libraryHomeCreateHint),
+                    message: String(localized: .libraryHomeCreateHintApp),
                     actionTitle: String(localized: .libraryHomeCreate)
                 ) { form = .create }
                     .padding(.top, 40)
@@ -461,7 +461,7 @@ struct LibraryManageView: View {
         Task {
             guard await feedback.confirm(
                 String(localized: .libraryManageDeleteTitle(library.name)),
-                message: String(localized: .libraryManageRemoveHint),
+                message: String(localized: .libraryManageRemoveHintApp),
                 confirmTitle: String(localized: .libraryActionsDelete),
                 destructive: true
             ) else { return }

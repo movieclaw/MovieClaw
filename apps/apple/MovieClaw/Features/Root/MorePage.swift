@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// 「我的」页：居中个人信息 + 会话 / 下载 / 服务器胶囊切换。
-/// 会话保持单行标题、时间、分页、左滑和长按操作；下载管理直接显示在页签中。
-/// 入口按权限与在线状态裁剪，更新和待处理提醒归入服务器，并在胶囊上提示。
+/// 「我的」页：居中个人信息 + 会话 / 下载 / 设置胶囊切换。
+/// 会话保持单行标题、时间、分页、左滑和长按操作；下载管理与设置项直接显示在页签中。
+/// 入口按权限与在线状态裁剪。
 struct MorePage: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(Feedback.self) private var feedback
-    @Environment(ShellBadges.self) private var badges
     @Environment(\.permissions) private var permissions
     @Environment(\.api) private var api
 
@@ -16,7 +15,6 @@ struct MorePage: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedSection: MorePageSection = .conversations
     @State private var sessions: [API.SessionSummary] = []
-    @State private var notices: [API.NoticeView] = []
     /// 还有更早的会话没取回（上一页取满了一整页）
     @State private var hasMoreSessions = false
     @State private var loadingMoreSessions = false
@@ -39,6 +37,7 @@ struct MorePage: View {
             Section {
                 VStack(spacing: 26) {
                     if let session = model.session { profile(session) }
+                    if model.isDemo { demoCard }
                     if availableSections.count > 1 { sectionPicker }
                 }
                 .padding(.top, 8)
@@ -49,7 +48,7 @@ struct MorePage: View {
             switch visibleSection {
             case .conversations: conversations
             case .downloads: OfflineStorageSections(embedded: true)
-            case .server: server
+            case .settings: SettingsSections()
             case nil: EmptyView()
             }
         }
@@ -66,7 +65,12 @@ struct MorePage: View {
         .navigationTitle(String(localized: .navTabsMy))
         .toolbarTitleDisplayMode(.inlineLarge)
         .task { await loadSessions() }
-        .polling(every: 30, immediately: true) { await loadNotices() }
+        // 从别处打开设置（站内链接 /settings、通知直达某个设置分区）时切到「设置」页签
+        .onChange(of: router.rootParameter, initial: true) { _, parameter in
+            guard let parameter, parameter.tab == .more else { return }
+            if let section = MorePageSection(rawValue: parameter.value) { selectedSection = section }
+            router.rootParameter = nil
+        }
     }
 
     private func profile(_ session: API.SessionView) -> some View {
@@ -107,6 +111,26 @@ struct MorePage: View {
         .accessibilityHint(String(localized: .navMoreProfileHint))
     }
 
+    /// 体验演示时说明这是演示内容，并给出回到欢迎页连自己服务器的出口
+    private var demoCard: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(.authDemoActiveTitle).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                Text(.authDemoActiveHint).font(.footnote).foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(String(localized: .authDemoExit)) { Task { await model.logout() } }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .accessibilityIdentifier("demo-exit")
+        }
+        .padding(16)
+        .background(Theme.surfaceInset, in: .rect(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("demo-card")
+    }
+
     private var sectionPicker: some View {
         HStack(spacing: 4) {
             ForEach(availableSections, id: \.self) { section in
@@ -115,15 +139,6 @@ struct MorePage: View {
                         ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 7))
                     layout {
                         Image(systemName: section.systemImage)
-                            .overlay(alignment: .topTrailing) {
-                                if section == .server, permissions.isAdmin,
-                                   !notices.isEmpty || badges.updatePending {
-                                    Circle()
-                                        .fill(notices.isEmpty ? Theme.info : Theme.danger)
-                                        .frame(width: 6, height: 6)
-                                        .offset(x: 4, y: -3)
-                                }
-                            }
                             .accessibilityHidden(true)
                         Text(section.title).multilineTextAlignment(.center)
                     }
@@ -138,8 +153,6 @@ struct MorePage: View {
                 .foregroundStyle(visibleSection == section ? Theme.text : Theme.textMuted)
                 .accessibilityIdentifier("more-tab-\(section.rawValue)")
                 .accessibilityAddTraits(visibleSection == section ? .isSelected : [])
-                .accessibilityValue(section == .server && permissions.isAdmin
-                    ? [notices.isEmpty ? nil : String(localized: .navMorePendingCount(notices.count)), badges.updateLabel].compactMap { $0 }.joined(separator: AppLanguage.identifier == "zh-Hans" ? "，" : ", ") : "")
             }
         }
         .padding(5)
@@ -152,8 +165,10 @@ struct MorePage: View {
             if sessions.isEmpty {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(String(localized: .navMoreNoSessionsYet)).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                        Text(String(localized: .navMoreAskBelow))
+                        // 旧服务器没有媒体库助手：说明要先升级，此时下方也没有输入框
+                        Text(String(localized: permissions.canUseAssistant ? .navMoreNoSessionsYet : .navMoreAssistantUpgradeTitle))
+                            .font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                        Text(String(localized: permissions.canUseAssistant ? .navMoreAskBelow : .navMoreAssistantUpgradeHint))
                             .font(.subheadline).foregroundStyle(Theme.textMuted)
                     }
                     .padding(.vertical, 8)
@@ -187,76 +202,6 @@ struct MorePage: View {
         .listRowBackground(Color.clear)
     }
 
-    private var server: some View {
-        Section {
-            VStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(String(localized: .navMoreCurrentServer)).font(.footnote).foregroundStyle(Theme.textMuted)
-                    if let server = model.server {
-                        Text(server.hostLabel)
-                            .font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                            .accessibilityLabel(String(localized: .navMoreCurrentServerValue(server.hostLabel)))
-                            .accessibilityIdentifier("more-server-address")
-                        ServerRouteLabel(server: server)
-                    }
-                    MoreRouteRow(routes: [.settings], tint: Theme.accent) {
-                        Text(String(localized: .settingsIndexServerSettings)).font(.subheadline.weight(.medium))
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("more-settings")
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.surfaceInset, in: .rect(cornerRadius: 16))
-
-                if permissions.isAdmin {
-                    let layout = dynamicTypeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-                    layout {
-                        if !notices.isEmpty {
-                            NavigationLink { NoticeCenterView() } label: {
-                                serverTile(String(localized: .libraryActionsPending), value: String(localized: .activityTaskCenterItemCount(notices.count)), detail: String(localized: .navMoreViewNotices), tint: Theme.danger)
-                            }
-                            .buttonStyle(.plain)
-                            .navigationLinkIndicatorVisibility(.hidden)
-                            .frame(maxWidth: .infinity)
-                            .accessibilityIdentifier("more-notices")
-                        }
-                        if let label = badges.updateLabel {
-                            MoreRouteRow(routes: [.settingsSection(.app)], showsChevron: false) {
-                                serverTile(String(localized: .settingsUpdateUiAvailable), value: label, detail: String(localized: .navMoreViewRelease), tint: Theme.info)
-                            }
-                            .buttonStyle(.plain)
-                            .frame(maxWidth: .infinity)
-                            .accessibilityIdentifier("more-update")
-                        }
-                    }
-                }
-            }
-            .padding(.top, 12)
-        }
-        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-    }
-
-    private func serverTile(_ title: String, value: String, detail: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.footnote).foregroundStyle(Theme.textMuted)
-            Text(value).font(.body.weight(.semibold)).foregroundStyle(tint)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(detail).font(.footnote).foregroundStyle(Theme.textMuted)
-        }
-        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
-        .padding(16)
-        .background(Theme.surfaceInset, in: .rect(cornerRadius: 16))
-    }
-
     /// 账户卡的身份小字：昵称和用户名不同时带上「@用户名」（相同就不重复），再带角色
     private func identityLine(_ session: API.SessionView) -> String {
         session.nickname != session.username ? "@\(session.username) · \(session.roleLabel)" : session.roleLabel
@@ -271,7 +216,7 @@ struct MorePage: View {
     /// 行的样子仿「信息」（2026-10-12 用户要求美化）：标题 + 右侧最近活动时间，运行中时右侧换成「进行中」+ 呼吸点。
     /// 试过第二行灰字放最近一次提问，用户觉得多余，只留一行。时间已在右侧，不再要箭头
     private func sessionRow(_ item: API.SessionSummary) -> some View {
-        MoreRouteRow(routes: [.session(id: item.id)], showsChevron: false) {
+        MoreRouteRow(route: .session(id: item.id)) {
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
@@ -340,7 +285,7 @@ struct MorePage: View {
 
     /// 取第一页（进页、从会话里回来时刷新）；失败保留上次结果
     private func loadSessions() async {
-        guard permissions.isAdmin, let first = try? await api.sessionList(limit: Self.pageSize) else { return }
+        guard permissions.canUseAssistant, let first = try? await api.sessionList(limit: Self.pageSize, scope: AgentScope.library) else { return }
         sessions = first
         hasMoreSessions = first.count == Self.pageSize
     }
@@ -350,18 +295,10 @@ struct MorePage: View {
         guard hasMoreSessions, !loadingMoreSessions else { return }
         loadingMoreSessions = true
         defer { loadingMoreSessions = false }
-        guard let page = try? await api.sessionList(limit: Self.pageSize, offset: sessions.count) else { return }
+        guard let page = try? await api.sessionList(limit: Self.pageSize, offset: sessions.count, scope: AgentScope.library) else { return }
         let known = Set(sessions.map(\.id))
         sessions += page.filter { !known.contains($0.id) }
         hasMoreSessions = page.count == Self.pageSize
-    }
-
-    private func loadNotices() async {
-        guard permissions.isAdmin else { return }
-        // 拉取失败保留上次结果，下一轮轮询自愈（同 Web）
-        if let list = try? await api.noticesList() {
-            notices = NoticeCenterView.visible(list)
-        }
     }
 
     private func fork(_ item: API.SessionSummary) async {
@@ -413,7 +350,7 @@ enum MoreConversationPeriod: CaseIterable {
 
     var label: String {
         switch self {
-        case .today: String(localized: .subscriptionArrivalsTodayBadge)
+        case .today: String(localized: .commonToday)
         case .yesterday: String(localized: .commonYesterday)
         case .earlier: String(localized: .navMoreEarlier)
         }
@@ -430,13 +367,13 @@ enum MoreConversationPeriod: CaseIterable {
 
 /// 只有当前账号可用的内容才进入切换栏；旧服务器没有下载能力时也不显示空入口。
 enum MorePageSection: String {
-    case conversations, downloads, server
+    case conversations, downloads, settings
 
     var title: String {
         switch self {
         case .conversations: String(localized: .navMoreSessions)
         case .downloads: String(localized: .settingsMembersUiDownload)
-        case .server: String(localized: .authInputServer)
+        case .settings: String(localized: .settingsIndexTitle)
         }
     }
 
@@ -444,7 +381,7 @@ enum MorePageSection: String {
         switch self {
         case .conversations: "bubble.left.and.bubble.right"
         case .downloads: "arrow.down.to.line"
-        case .server: "server.rack"
+        case .settings: "gearshape"
         }
     }
 
@@ -452,7 +389,7 @@ enum MorePageSection: String {
         var sections: [Self] = []
         if isAdmin && !isOffline { sections.append(.conversations) }
         if canDownload || hasDownloads { sections.append(.downloads) }
-        if !isOffline { sections.append(.server) }
+        if !isOffline { sections.append(.settings) }
         return sections
     }
 }
@@ -471,33 +408,18 @@ private struct MoreRunningDot: View {
     }
 }
 
-/// 「我的」页的跳转行：经 Router 在主导航里打开目标页（设置、会话这类不归属任何标签的页面，
-/// 就压在「我的」标签自己的栈里）。
-/// `routes` 依次压栈（第一个走 `open` 定标签，其余 `push`），用于还原 Web 的返回链。
+/// 「我的」页的跳转行：经 Router 在主导航里打开目标页（会话不归属任何标签，就压在「我的」标签自己的栈里）。
 private struct MoreRouteRow<Content: View>: View {
-    let routes: [AppRoute]
-    var tint: Color = Theme.text
-    var showsChevron = true
+    let route: AppRoute
     @ViewBuilder let label: () -> Content
     @Environment(Router.self) private var router
 
     var body: some View {
         Button {
-            guard let first = routes.first else { return }
-            router.open(first)
-            for route in routes.dropFirst() { router.push(route) }
+            router.open(route)
         } label: {
-            HStack {
-                label()
-                if showsChevron {
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.textFaint)
-                }
-            }
-            .contentShape(Rectangle())
+            label().contentShape(Rectangle())
         }
-        .foregroundStyle(tint)
+        .foregroundStyle(Theme.text)
     }
 }

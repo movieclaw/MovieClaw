@@ -49,7 +49,7 @@ final class PersonalSpaceUITests: XCTestCase {
         }
     }
 
-    @MainActor func testNavigationAndServerNotices() {
+    @MainActor func testNavigationAndSections() {
         launch()
         let title = app.navigationBars["我的"].staticTexts["我的"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
@@ -80,25 +80,16 @@ final class PersonalSpaceUITests: XCTestCase {
         tap("offline-settings")
         XCTAssertTrue(cellular.waitForExistence(timeout: 5))
         cellular.tap() // 还原设置，并收起菜单。
-        tap("more-tab-server")
-        XCTAssertTrue(app.buttons["more-update"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["more-notices"].waitForExistence(timeout: 10))
-        let notices = app.buttons["more-notices"]
-        let update = app.buttons["more-update"]
-        snapshot("personal-space-server")
-        XCTAssertEqual(notices.frame.minY, update.frame.minY, accuracy: 1, "服务器提醒并排对齐")
-        XCTAssertEqual(notices.frame.width, update.frame.width, accuracy: 1)
-        XCTAssertLessThan(notices.frame.maxX, update.frame.minX, "两个入口之间留有间隔")
-        tap("more-notices")
-        XCTAssertTrue(app.staticTexts["测试站点需要重新登录"].waitForExistence(timeout: 10))
+        tap("more-tab-settings")
+        for id in ["app-language-settings", "settings-devices", "settings-notifications", "settings-about"] {
+            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 5), "设置项直接铺在页签里：\(id)")
+        }
+        XCTAssertTrue(app.staticTexts["more-server-address"].label.contains("127.0.0.1:18842"), "正常登录保留连接地址")
+        snapshot("personal-space-settings")
+        tap("settings-devices")
+        XCTAssertTrue(app.navigationBars["设备"].waitForExistence(timeout: 10))
         back()
-        tap("more-settings")
-        XCTAssertTrue(app.staticTexts["settings-description"].waitForExistence(timeout: 10))
-        back()
-        tap("more-update")
-        XCTAssertTrue(app.buttons["app-actions"].waitForExistence(timeout: 10))
-        tap("app-changelog")
-        XCTAssertTrue(app.staticTexts["个人页验收更新说明"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["settings-devices"].waitForExistence(timeout: 10), "返回仍停在「设置」页签")
     }
 
     @MainActor func testQuickInputLeavesSettingsBottomReachable() {
@@ -116,8 +107,7 @@ final class PersonalSpaceUITests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
         app.alerts.buttons["取消"].tap()
         back()
-        tap("more-tab-server")
-        tap("more-settings")
+        tap("more-tab-settings")
         let about = app.buttons["settings-about"]
         for _ in 0..<6 { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(about.exists && about.isHittable)
@@ -130,7 +120,6 @@ final class PersonalSpaceUITests: XCTestCase {
         let footer = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH '影视资料与图片由你的服务器'")).firstMatch
         XCTAssertTrue(footer.exists)
         XCTAssertLessThan(footer.frame.maxY, input.frame.minY - 12, "多层导航后的说明文字也应完整可见")
-        back()
         back()
         XCTAssertTrue(app.buttons["more-profile-card"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.descendants(matching: .textField).matching(identifier: "agent-composer-input").count, 1)
@@ -260,19 +249,17 @@ final class PersonalSpaceUITests: XCTestCase {
         launch(user: "member")
         XCTAssertFalse(app.buttons["more-tab-conversations"].exists)
         XCTAssertTrue(app.buttons["offline-settings"].waitForExistence(timeout: 10))
-        tap("more-tab-server")
-        XCTAssertFalse(app.buttons["more-update"].exists)
-        XCTAssertFalse(app.buttons["more-notices"].exists)
+        tap("more-tab-settings")
         snapshot("personal-space-member")
         launch(user: "restricted")
         XCTAssertFalse(app.buttons["more-tab-downloads"].exists)
-        XCTAssertFalse(app.buttons["more-tab-server"].exists, "单一内容不显示切换栏")
-        XCTAssertTrue(app.buttons["more-settings"].exists)
+        XCTAssertFalse(app.buttons["more-tab-settings"].exists, "单一内容不显示切换栏")
+        XCTAssertTrue(app.buttons["settings-devices"].exists)
     }
 
     @MainActor func testAccessibilityTextKeepsSectionControlsUsable() {
         launch(large: true)
-        for section in ["conversations", "downloads", "server"] {
+        for section in ["conversations", "downloads", "settings"] {
             let button = app.buttons["more-tab-" + section]
             XCTAssertTrue(button.exists)
             XCTAssertGreaterThanOrEqual(button.frame.minX, 0)
@@ -280,14 +267,11 @@ final class PersonalSpaceUITests: XCTestCase {
             tap("more-tab-" + section)
         }
         snapshot("personal-space-large-text")
-        let settings = app.buttons["more-settings"]
+        let settings = app.buttons["settings-about"]
         for _ in 0..<6 where !settings.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(settings.isHittable)
-        let update = app.buttons["more-update"]
-        for _ in 0..<6 where !update.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(update.isHittable)
-        XCTAssertLessThanOrEqual(update.frame.maxX, app.frame.width - 16)
-        snapshot("personal-space-server-large-refined")
+        XCTAssertLessThanOrEqual(settings.frame.maxX, app.frame.width)
+        snapshot("personal-space-settings-large")
     }
 
     /// 多条存档覆盖实际阅读场景：下载中、长片名、电影/剧集、滚动到容量面板和超大字号。

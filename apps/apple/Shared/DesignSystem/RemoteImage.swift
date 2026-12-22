@@ -107,7 +107,7 @@ struct CardMetrics: Equatable, Sendable {
     var libraryCover: CGFloat
     /// 首页「按类型找电影 / 剧集」全幅剧照卡（同网页与 Mac 版，196 × 124.6，保持 236:150）
     var genreTile: CGFloat
-    /// 订阅首页「刚刚入库」横卡（16:9）
+    /// 「刚刚入库」横卡（16:9）
     var recent: CGFloat
     /// 「刚刚入库」卡左下角的小号片名 Logo 最宽
     var recentLogo: CGFloat
@@ -145,7 +145,7 @@ struct CardMetrics: Equatable, Sendable {
         return metrics
     }()
 
-    /// 宽窗口：按内容区宽把海报排成整列，首页横排海报、相似推荐、发现 / 订阅的海报行都用这一列的宽——
+    /// 宽窗口：按内容区宽把海报排成整列，首页横排海报、相似推荐、发现的海报行都用这一列的宽——
     /// 同一个窗口宽度下首页和海报墙的海报一样大，展开 / 收起侧边栏时一起变（真机反馈：首页 168、海报墙 157，看着不一致）
     func fitted(contentWidth width: CGFloat) -> CardMetrics {
         guard isWide, width > 0 else { return self }
@@ -261,7 +261,7 @@ extension EnvironmentValues {
 
 @MainActor
 extension ImageWidth {
-    /// 沉浸 Hero（发现页、订阅首页）：屏宽 × `height` 的竖框铺满 16:9 剧照要按高算，再乘慢推的 1.1 倍
+    /// 沉浸 Hero（发现页）：屏宽 × `height` 的竖框铺满 16:9 剧照要按高算，再乘慢推的 1.1 倍
     static func phoneHero(height: CGFloat) -> Int {
         cover(CGSize(width: screenSize.width, height: height), aspect: ImageAspect.backdrop, zoom: 1.1)
     }
@@ -285,7 +285,7 @@ nonisolated enum ImageVariant: String {
 
 nonisolated extension ServerAddress {
     /// 后端给出的图片地址 → 可请求的 URL（同 Web `imageUrl()`）：
-    /// - http(s) 远程图（TMDB、豆瓣、PT 站截图）一律走后端缓存代理 `/images/proxy`；
+    /// - http(s) 远程图（TMDB 等）一律走后端缓存代理 `/images/proxy`；
     /// - 相对路径（`/images/assets/...`、`/libraries/...`、`/auth/avatar`……）补上 `/api/v1` 直连；
     /// - Windows 刮削器写入的反斜杠统一换成 `/`；
     /// - `width`：需要的像素宽，先取到阶梯再拼进 `w`（同一档同一个 URL）。所有服务端出图路由都认它；
@@ -320,14 +320,6 @@ nonisolated extension ServerAddress {
         if path.hasPrefix("/api/v1/") { path = String(path.dropFirst("/api/v1".count)) }
         guard let url = URL(string: apiBase.absoluteString + (path.hasPrefix("/") ? path : "/" + path)) else { return nil }
         return URLComponents(url: url, resolvingAgainstBaseURL: false)
-    }
-
-    /// TMDB 图升级到 original 档再经代理按 `width` 缩（发现页 / 订阅页 Hero 用；非 TMDB 图原样）：
-    /// 代理不会替你换 TMDB 档位，源图只有 w780 时要 2560 档也只能拿到 780
-    func originalTMDBImageURL(_ raw: String?, width: Int?) -> URL? {
-        guard let raw else { return nil }
-        let upgraded = raw.replacingOccurrences(of: #"/t/p/w\d+/"#, with: "/t/p/original/", options: .regularExpression)
-        return imageURL(upgraded, width: width)
     }
 }
 

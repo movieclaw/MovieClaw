@@ -9,11 +9,10 @@ import Observation
 final class DiscoverFeedStore {
     @ObservationIgnored private var feeds: [String: DiscoverFeed] = [:]
 
-    func feed(mediaType: String, provider: String) -> DiscoverFeed {
-        let key = "\(mediaType):\(provider)"
-        if let feed = feeds[key] { return feed }
-        let feed = DiscoverFeed(mediaType: mediaType, provider: provider)
-        feeds[key] = feed
+    func feed(mediaType: String) -> DiscoverFeed {
+        if let feed = feeds[mediaType] { return feed }
+        let feed = DiscoverFeed(mediaType: mediaType)
+        feeds[mediaType] = feed
         return feed
     }
 
@@ -23,7 +22,7 @@ final class DiscoverFeedStore {
     }
 }
 
-/// 一个视角（类型 × 数据源）的发现页数据：展示清单 + Hero + 各行片单。
+/// 一个视角（电影 / 剧集）的发现页数据：展示清单 + Hero + 各行片单。
 ///
 /// 三态约定（同 Web）：hero = nil 加载中（出骨架）/ [] 无或失败（收起）/ 有值轮播；
 /// rows[ref] 缺省 = 加载中，`.failed` = 失败（收起），`.loaded` = 渲染。
@@ -34,23 +33,19 @@ final class DiscoverFeed {
     struct Failure {
         var message: String
         var unreachable: Bool
-        /// 后端给的下一步提示（不可达时的 `details[0].hint`），异步补上
-        var hint: String?
     }
 
     let mediaType: String
-    let provider: String
     private(set) var layout: API.DiscoveryPageView?
     private(set) var hero: [DiscoverPosterItem]?
     private(set) var rows: [String: RowState] = [:]
     private(set) var failure: Failure?
     @ObservationIgnored private var loaded = false
 
-    init(mediaType: String, provider: String) {
+    init(mediaType: String) {
         self.mediaType = mediaType
-        self.provider = provider
         // 本机快照（DiscoverSnapshots）：先原样画出上次的版面、Hero 与各行，再照常刷新
-        if let snapshot = DiscoverSnapshots.snapshot(mediaType: mediaType, provider: provider) {
+        if let snapshot = DiscoverSnapshots.snapshot(mediaType: mediaType) {
             layout = snapshot.layout
             hero = snapshot.hero
             rows = snapshot.rows.mapValues { .loaded($0) }
@@ -99,20 +94,19 @@ final class DiscoverFeed {
         failure = nil
         let page: API.DiscoveryPageView
         do {
-            page = try await api.uiDiscoveryGet(mediaType: mediaType, provider: provider)
+            page = try await api.uiDiscoveryGet(mediaType: mediaType, provider: "tmdb")
         } catch is CancellationError {
             loaded = false
             return
         } catch {
             failure = Failure(message: error.localizedDescription, unreachable: error.isUpstreamUnreachable)
             loaded = false
-            await fillHint(api: api, path: "/ui/discovery/\(mediaType)", query: [URLQueryItem(name: "provider", value: provider)])
             return
         }
         layout = page
         let heroRef = page.sections.first { $0.presentation == "hero" }?.collectionRef
         if heroRef == nil { hero = [] }
-        var firstError: (ref: String, limit: Int?, error: Error)?
+        var firstError: Error?
 
         await withTaskGroup(of: (String, Result<[DiscoverPosterItem], Error>).self) { group in
             for section in page.sections {
@@ -140,29 +134,18 @@ final class DiscoverFeed {
                     if error is CancellationError { continue }
                     if case .loaded = rows[ref] { continue }
                     rows[ref] = .failed
-                    if firstError == nil {
-                        firstError = (ref, page.sections.first { $0.collectionRef == ref }?.previewLimit, error)
-                    }
+                    if firstError == nil { firstError = error }
                 }
             }
         }
         if !allRowsFailed, let layout {
             let loaded = rows.compactMapValues { if case let .loaded(items) = $0 { items } else { nil } }
-            DiscoverSnapshots.save(DiscoverFeedSnapshot(layout: layout, hero: hero, rows: loaded), mediaType: mediaType, provider: provider)
+            DiscoverSnapshots.save(DiscoverFeedSnapshot(layout: layout, hero: hero, rows: loaded), mediaType: mediaType)
         }
         if allRowsFailed, let firstError {
-            failure = Failure(message: firstError.error.localizedDescription, unreachable: firstError.error.isUpstreamUnreachable)
+            failure = Failure(message: firstError.localizedDescription, unreachable: firstError.isUpstreamUnreachable)
             loaded = false
-            await fillHint(api: api, path: "/discover/collections/\(firstError.ref)/titles",
-                           query: firstError.limit.map { [URLQueryItem(name: "limit", value: "\($0)")] } ?? [])
         }
-    }
-
-    /// 不可达时补上后端的下一步提示（错误态先出原因，提示随后显示在原因下方）
-    private func fillHint(api: APIClient, path: String, query: [URLQueryItem]) async {
-        guard failure?.unreachable == true else { return }
-        let hint = await api.discoverUnreachableHint(path: path, query: query)
-        if let hint, failure?.unreachable == true { failure?.hint = hint }
     }
 }
 

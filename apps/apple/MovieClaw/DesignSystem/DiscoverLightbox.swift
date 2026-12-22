@@ -2,10 +2,10 @@ import NukeUI
 import SwiftUI
 
 /// 全屏看图灯箱（对应 Web `ImageLightbox` / `ZoomLightbox`）：左右滑动翻页、双指/双击缩放、
-/// 顶部标题与序号，右上可挂调用方的操作键（种子图集的 详情 / 投给订阅 / 下载），底部是缩略图条（点击直达）。
+/// 顶部标题与序号，右上可挂调用方的操作键，底部是缩略图条（点击直达）。
 /// 网页剧照灯箱底部的「设为背景」App 不做（App 没有背景图设定）。
 ///
-/// 三级地址（同 Web 媒体库/种子灯箱）：缩略条用小图，舞台用屏幕档，放大后才换原图（`originals`）。
+/// 三级地址（同 Web 媒体库灯箱）：缩略条用小图，舞台用屏幕档，放大后才换原图（`originals`）。
 ///
 /// 用法：`.fullScreenCover(item: $lightbox) { DiscoverLightbox(content: $0).sheetFeedback() }`
 struct DiscoverLightboxContent: Identifiable {
@@ -14,7 +14,7 @@ struct DiscoverLightboxContent: Identifiable {
     var urls: [URL?]
     var initialIndex: Int = 0
     var title: String
-    /// 图片加载失败时的补充说明（种子图床常失效）
+    /// 图片加载失败时的补充说明
     var brokenHint: String?
     /// 底部缩略图条的地址（nil = 不显示缩略条；只有一张图时也不显示）
     var thumbnails: [URL?]?

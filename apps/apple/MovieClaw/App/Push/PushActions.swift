@@ -46,7 +46,7 @@ nonisolated enum PushActions {
         }
     }
 
-    /// 在后台用推这条通知的那个账号调服务器静音（只关推送，订阅照常下载）
+    /// 在后台用推这条通知的那个账号调服务器静音（只关推送）
     @MainActor
     static func mute(_ request: MuteRequest) async {
         guard let server = request.login.server,

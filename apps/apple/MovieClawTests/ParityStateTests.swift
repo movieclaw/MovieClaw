@@ -72,15 +72,24 @@ struct ParityStateTests {
         #expect(PlayRequest(webPath: "/play/abc") == nil)
     }
 
-    @Test func settingsSectionBackChainGoesThroughSettingsList() {
+    @Test func settingsLinksLandOnTheSettingsTabOfMyPage() {
         let router = Router()
         router.selectedTab = .library
-        router.open(.settingsSection(.app))
-        #expect(router.paths[.tab(.library)] == [.settings, .settingsSection(.app)])
-        // 从一个分区直达另一个分区：返回同样先回设置列表
-        router.open(.settingsSection(.playback))
-        let tail = Array((router.paths[.tab(.library)] ?? []).suffix(2))
-        #expect(tail == [.settings, .settingsSection(.playback)])
+        router.open(.settings)
+        #expect(router.selectedTab == .more)
+        #expect(router.currentPath.isEmpty)
+        #expect(router.rootParameter?.tab == .more)
+        #expect(router.rootParameter?.value == MorePageSection.settings.rawValue)
+
+        // 直达某个分区：切到「我的」再压栈，返回落在「设置」页签；原标签的栈不动
+        router.selectedTab = .library
+        router.paths = [.tab(.library): [.favorites]]
+        router.rootParameter = nil
+        router.open(.settingsSection(.devices))
+        #expect(router.selectedTab == .more)
+        #expect(router.currentPath == [.settingsSection(.devices)])
+        #expect(router.rootParameter?.value == MorePageSection.settings.rawValue)
+        #expect(router.paths[.tab(.library)] == [.favorites])
     }
 }
 

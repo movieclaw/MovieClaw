@@ -120,6 +120,7 @@ def _apply(rule: rules.Rule, payload: Any) -> None:
             rule.exclude_devices(payload) if rule.exclude_devices is not None else frozenset()
         ),
         to_im=rule.to_im,
+        apps="all" if rule.library_app is not None and rule.library_app(payload) else "full",
     )
 
 

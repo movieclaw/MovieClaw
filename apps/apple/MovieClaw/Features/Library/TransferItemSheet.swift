@@ -6,7 +6,7 @@ import SwiftUI
 /// 分错库时的补救：把条目**磁盘上的目录**连同库存记录搬到另一个同类型库。
 /// 界面上必须讲清的三件事（都在预览步骤里，与 Web 一致）：
 /// 1. 搬的是磁盘目录，不是「从列表里挪一下」——源 / 目标路径并排列出；
-/// 2. 跨盘要完整复制：耗时按体积走，且断开与做种目录的硬链接（占用翻倍），必须显式警示；
+/// 2. 跨盘要完整复制：耗时按体积走，且断开与其他目录的硬链接（占用翻倍），必须显式警示；
 /// 3. 目标已有同名目录就不干（`blocked` 非空不给执行），绝不覆盖或合并。
 ///
 /// 流程：选目标库 → 立即只读预检 `transfer-preview` → 确认转移 `POST …/transfers`
@@ -398,7 +398,7 @@ private struct TransferPlanPreviewView: View {
     }
 }
 
-/// 转移结论页：搬了哪些路径、随迁多少台账、订阅是否跟着改挂
+/// 转移结论页：搬了哪些路径、随迁多少台账
 private struct TransferResultView: View {
     let status: API.TransferStatusView
 
@@ -440,7 +440,6 @@ private struct TransferResultView: View {
         var text = String(localized: .libraryTransferRecordsMoved(status.filesRelocated, Formatters.bytes(status.bytesMoved)))
         if status.removedDirs > 0 { text += String(localized: .libraryTransferEmptyDirsRemoved(status.removedDirs)) }
         text += "。"
-        if status.subscriptionMoved { text += String(localized: .libraryTransferSubscriptionMoved) }
         return text
     }
 }

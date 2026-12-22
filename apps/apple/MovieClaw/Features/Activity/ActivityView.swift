@@ -4,13 +4,13 @@ import SwiftUI
 ///
 /// 2026-09-26 用户拍板取代 Web 式的「观看 / 任务」分段 + 二级切片胶囊（Web 的 `/activity?view=` 不变，App 与之结构不同）：
 /// - **不分段**：打开就是「现在有没有要我管的事、家里在发生什么」，按紧急程度自上而下——
-///   需要处理 → 正在播放 → 正在下载 → 进行中（含刷流）→ 最近播放 → 观看统计 → 最近完成；没内容的分组不出现；
+///   需要处理 → 正在播放 → 正在下载 → 进行中 → 最近播放 → 观看统计 → 最近完成；没内容的分组不出现；
 /// - **大标题下一行实时摘要**（「2 项需要处理 · 1 台设备在播放 · 5 个任务进行中」，需要处理标红），
 ///   不用 navigationSubtitle：它会把大标题压成小号，与其它标签页不一致；
 /// - **历史与统计只露一小段**（3 条 / 一张 7 天摘要卡），分组标题右侧「查看全部」压栈到二级页
 ///   （`ActivityPageView`），成员 / 周期 / 范围筛选在二级页右上角；
 /// - **系统分组列表**：行自带按压高亮、左滑操作、长按菜单、下拉刷新；「需要处理」例外，保留完整卡片——
-///   每种故障的补救动作不同（换种、重试、交给 AI、删除、忽略），压成一行反而要多点一层；
+///   失败原因、进度与补救动作（重试、忽略）都要看得见，压成一行反而要多点一层；
 /// - **浏览范围**（我的浏览范围 / 全部）不占顶栏：只在确有被隐藏的内容时以分组脚注出现、就地切换。
 ///
 /// 数据全部来自外壳常驻的 `ShellBadges.tasks / media`（SSE + 轮询，来回切标签不打断）：最近播放与 7 天统计
@@ -23,26 +23,10 @@ struct ActivityView: View {
 
     @State private var taskActions = TaskCenterActions()
     @State private var deviceActions = ActivityDeviceActions()
-    /// 刷流在池概况（刷流行要按站点开关状态、待清理数写文案）；只在有刷流种子时取
-    @State private var boostPool: API.BoostPoolView?
-
     /// 总览上「进行中」最多露几条，其余进二级页
     private static let activeLimit = 5
     /// 最近完成露几条（最近播放的条数见 MediaActivityStore.recentPlaysLimit）
     private static let recentLimit = 3
-
-    /// 进行中的一条：下载组或后台作业（两者在二级页的时间线里也是这个顺序）
-    private enum ActiveItem: Identifiable {
-        case group(TaskCenter.DownloadGroup)
-        case job(API.JobView)
-
-        var id: String {
-            switch self {
-            case let .group(group): "group:\(group.id)"
-            case let .job(job): "job:\(job.id)"
-            }
-        }
-    }
 
     var body: some View {
         let tasks = badges.tasks
@@ -60,40 +44,25 @@ struct ActivityView: View {
                     .accessibilityValue("\(tasks.streamConnected ? "live" : "poll")-\(tasks.streamEventCount)")
             }
 
-            if media.error != nil || tasks.downloadsError != nil || tasks.sources.contains(where: { $0.status != "active" }) {
+            if let error = media.error {
                 Section {
-                    VStack(spacing: 8) {
-                        if let error = media.error { ActivityWarningBanner(message: error) }
-                        TaskSourceWarning(store: tasks)
-                    }
+                    ActivityWarningBanner(message: error)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 }
             }
 
             if activity.attentionTotal > 0 {
-                let lastGroupId = activity.standaloneAttentionJobs.isEmpty ? activity.attentionDownloadGroups.last?.id : nil
-                let lastJobId = activity.standaloneAttentionJobs.last?.id
+                let lastJobId = activity.attentionJobs.last?.id
                 Section {
-                    ForEach(activity.attentionDownloadGroups) { group in
-                        DownloadTaskGroupCard(
-                            group: group, ingestJobsByHash: activity.ingestJobsByHash,
-                            replacingTaskId: taskActions.replacingTaskId,
-                            onDelete: { taskActions.pendingDelete = $0 },
-                            onReplace: { taskActions.replace($0, api: api, feedback: feedback, store: tasks) }
-                        )
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: group.id == lastGroupId ? 0 : 10, trailing: 0))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    }
-                    ForEach(activity.standaloneAttentionJobs, id: \.id) { job in
+                    ForEach(activity.attentionJobs, id: \.id) { job in
                         JobCard(job: job, store: tasks, onDismiss: { taskActions.pendingDismiss = job })
                             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: job.id == lastJobId ? 0 : 10, trailing: 0))
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }
                 } header: {
-                    let canDismissAll = activity.standaloneAttentionJobs.contains { $0.status == "failed" }
+                    let canDismissAll = activity.attentionJobs.contains { $0.status == "failed" }
                     ActivitySectionHeader(
                         title: String(localized: .activityJobStatusBlocked), count: activity.attentionTotal, tint: Theme.danger,
                         trailing: canDismissAll ? (taskActions.bulkDismissing ? String(localized: .activityJobsDismissing) : String(localized: .activityTaskCenterDismissAll)) : nil,
@@ -127,20 +96,13 @@ struct ActivityView: View {
                 }
             }
 
-            if activity.activeTotal > 0 || !activity.boostTasks.isEmpty {
+            if activity.activeTotal > 0 {
                 Section {
-                    ForEach(activeItems(activity).prefix(Self.activeLimit)) { item in
-                        activeRow(item, activity: activity)
-                    }
-                    if !activity.boostTasks.isEmpty {
-                        NavigationLink(value: AppRoute.activityPage(.boost)) {
-                            ActivityBoostSummaryRow(tasks: activity.boostTasks, pool: boostPool)
-                        }
-                    }
+                    ForEach(activity.activeJobs.prefix(Self.activeLimit), id: \.id) { job in activeRow(job) }
                 } header: {
                     ActivitySectionHeader(
-                        title: String(localized: .activityJobStatusRunning), count: activity.activeTotal > 0 ? activity.activeTotal : nil,
-                        trailing: activity.activeTotal > 0 ? String(localized: .activityOverviewSeeAll) : nil, trailingIdentifier: "activity-active-all",
+                        title: String(localized: .activityJobStatusRunning), count: activity.activeTotal,
+                        trailing: String(localized: .activityOverviewSeeAll), trailingIdentifier: "activity-active-all",
                         action: { router.push(.activityPage(.active)) }
                     )
                 }
@@ -174,9 +136,9 @@ struct ActivityView: View {
                 }
             }
 
-            if !activity.standaloneHistoricalJobs.isEmpty {
+            if !activity.historicalJobs.isEmpty {
                 Section {
-                    ForEach(activity.standaloneHistoricalJobs.prefix(Self.recentLimit), id: \.id) { job in
+                    ForEach(activity.historicalJobs.prefix(Self.recentLimit), id: \.id) { job in
                         finishedRow(job, store: tasks)
                     }
                 } header: {
@@ -193,15 +155,12 @@ struct ActivityView: View {
         .scrollContentBackground(.hidden)
         .refreshable {
             tasks.refreshJobs()
-            tasks.refreshDownloads()
             media.refresh()
             await media.refreshExtras()
-            await loadBoostPool()
         }
         .navigationTitle(String(localized: .activityNavTitle))
         .toolbarTitleDisplayMode(.inlineLarge)
         .appBackground()
-        .taskDeleteSheet(taskActions, store: tasks)
         .sheet(item: $taskActions.pendingDismiss) { job in
             DismissJobSheet(job: job) { mute in
                 await taskActions.dismiss(job, muteSource: mute, api: api, feedback: feedback, store: tasks)
@@ -210,7 +169,6 @@ struct ActivityView: View {
         }
         // 外壳已预取过，这里只为拿最新（观看时长、看到哪会一直变），回来后就地更新
         .task { await media.refreshExtras() }
-        .task(id: activity.boostTasks.isEmpty) { await loadBoostPool() }
         .onChange(of: router.rootParameter, initial: true) { _, parameter in
             // 站内链接 /activity?view=…：点名二级页的（plays / stats / history / active）接着压栈打开，
             // 其余（需要处理、正在播放、全部、缺省）都落在总览本身
@@ -261,34 +219,16 @@ struct ActivityView: View {
 
     // MARK: 行
 
-    private func activeItems(_ activity: TaskCenter.Activity) -> [ActiveItem] {
-        activity.activeDownloadGroups.map(ActiveItem.group) + activity.standaloneActiveJobs.map(ActiveItem.job)
-    }
-
-    /// 进行中的一行：点进「进行中」二级页看完整过程；左滑删种（单资源）/ 取消作业
-    @ViewBuilder
-    private func activeRow(_ item: ActiveItem, activity: TaskCenter.Activity) -> some View {
-        let tasks = badges.tasks
-        switch item {
-        case let .group(group):
-            NavigationLink(value: AppRoute.activityPage(.active)) {
-                ActivityActiveDownloadRow(group: group, ingestJobsByHash: activity.ingestJobsByHash)
-            }
-            .swipeActions(allowsFullSwipe: false) {
-                if group.tasks.count == 1, let task = group.tasks.first, task.downloaderId != nil {
-                    Button(String(localized: .commonDelete), systemImage: "trash") { taskActions.pendingDelete = task }.tint(.red)
-                }
-            }
-        case let .job(job):
-            NavigationLink(value: AppRoute.activityPage(.active)) {
-                ActivityActiveJobRow(job: job)
-            }
-            .swipeActions(allowsFullSwipe: false) {
-                if job.status != "cancelling" {
-                    Button(String(localized: .activityJobsCancelAction), systemImage: "xmark") { taskActions.cancel(job, api: api, feedback: feedback, store: tasks) }
-                        .tint(.orange)
-                        .disabled(taskActions.cancellingJobId != nil)
-                }
+    /// 进行中的一行：点进「进行中」二级页看完整过程；左滑取消
+    private func activeRow(_ job: API.JobView) -> some View {
+        NavigationLink(value: AppRoute.activityPage(.active)) {
+            ActivityActiveJobRow(job: job)
+        }
+        .swipeActions(allowsFullSwipe: false) {
+            if job.status != "cancelling" {
+                Button(String(localized: .activityJobsCancelAction), systemImage: "xmark") { taskActions.cancel(job, api: api, feedback: feedback, store: badges.tasks) }
+                    .tint(.orange)
+                    .disabled(taskActions.cancellingJobId != nil)
             }
         }
     }
@@ -311,12 +251,5 @@ struct ActivityView: View {
                 .tint(.blue)
             }
         }
-    }
-
-    // MARK: 数据
-
-    /// 刷流在池概况：只在有刷流种子时取
-    private func loadBoostPool() async {
-        if !badges.tasks.activity.boostTasks.isEmpty, let loaded = await ActivityBoostPoolLoader.load(api) { boostPool = loaded.pool }
     }
 }

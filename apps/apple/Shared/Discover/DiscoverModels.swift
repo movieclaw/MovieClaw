@@ -74,14 +74,13 @@ extension DiscoveryFilters {
     }
 }
 
-/// 发现页视角：类型 × 数据源 × 筛选，与 Web 地址 `/discover/{type}?source=&genres=…` 一一对应。
+/// 发现页视角：类型 × 筛选，与 Web 地址 `/discover/{type}?genres=…` 一一对应。
 ///
-/// Web 上地址是视角的唯一状态源：切类型、切数据源都跳到不带筛选的新地址（筛选随之清空），
+/// Web 上地址是视角的唯一状态源：切类型跳到不带筛选的新地址（筛选随之清空），
 /// 站内链接也能完整恢复视角。原生没有地址栏，由路由切到发现标签时把参数交给 `DiscoverView`：
-/// 参数可以只是类型（`tv`），也可以带上查询串（`tv?source=douban&genres=18`）。
+/// 参数可以只是类型（`tv`），也可以带上查询串（`tv?genres=18`）。
 struct DiscoverViewpoint: Equatable {
     var mediaType: String
-    var source: String
     var filters: DiscoveryFilters
 
     init(parameter: String) {
@@ -91,9 +90,7 @@ struct DiscoverViewpoint: Equatable {
         if parts.count > 1 {
             for item in URLComponents(string: "?\(parts[1])")?.queryItems ?? [] { query[item.name] = item.value ?? "" }
         }
-        // 未知数据源安全回退到默认 TMDB 视角；筛选只对 TMDB 生效
-        source = query["source"] == "douban" ? "douban" : "tmdb"
-        filters = source == "tmdb" ? DiscoveryFilters(query: query) : .empty
+        filters = DiscoveryFilters(query: query)
     }
 }
 
@@ -109,47 +106,23 @@ enum DiscoverRegions {
     }
 }
 
-/// 片单引用 `provider:type:id` 的拆解
+/// 片单引用 `tmdb:type:id` 的拆解
 struct CollectionRef {
-    let provider: String
     let mediaType: String
     let collectionId: String
 
     init?(_ raw: String) {
         let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 3, ["tmdb", "douban"].contains(parts[0]), ["movie", "tv"].contains(parts[1]) else { return nil }
+        guard parts.count >= 3, parts[0] == "tmdb", ["movie", "tv"].contains(parts[1]) else { return nil }
         let id = parts[2...].joined(separator: ":")
         guard !id.isEmpty else { return nil }
-        provider = parts[0]
         mediaType = parts[1]
         collectionId = id
-    }
-
-}
-
-/// 影视引用 `tmdb:movie:550` / `douban:1292052` 的拆解（详情页订阅状态查询与外链用）
-struct TitleRefParts {
-    let source: String
-    let mediaType: String?
-    let externalId: String
-
-    init(_ raw: String) {
-        let parts = raw.split(separator: ":").map(String.init)
-        if parts.first == "douban" {
-            source = "douban"
-            // douban:tv:123 与 douban:123 两种写法都认
-            mediaType = parts.count >= 3 ? parts[1] : nil
-            externalId = parts.last ?? ""
-        } else {
-            source = "tmdb"
-            mediaType = parts.count >= 3 ? parts[1] : nil
-            externalId = parts.last ?? ""
-        }
     }
 }
 
 extension APIError {
-    /// 后端统一错误码（UPSTREAM_UNREACHABLE = 网络级不可达，发现页据此给「前往网络设置」）
+    /// 后端统一错误码（UPSTREAM_UNREACHABLE = 网络级不可达）
     var discoverErrorCode: String? {
         if case let .http(_, _, code, _) = self { return code }
         return nil
@@ -157,7 +130,7 @@ extension APIError {
 }
 
 extension Error {
-    /// 上游数据源（TMDB/豆瓣）不可达：发现页错误态给出网络设置入口
+    /// 上游数据源（TMDB）不可达
     var isUpstreamUnreachable: Bool {
         (self as? APIError)?.discoverErrorCode == "UPSTREAM_UNREACHABLE"
     }

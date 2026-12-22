@@ -87,7 +87,7 @@ func formatRecentAddition(_ addition: API.LibraryRecentAdditionView) -> String? 
 func formatInventorySummary(_ summary: API.LibraryInventorySummaryView) -> String {
     let episodes: String
     if summary.allEpisodesOwned {
-        episodes = String(localized: .subscriptionCollectionAllEpisodes(summary.episodeCount))
+        episodes = String(localized: .libraryScheduleAllEpisodes(summary.episodeCount))
     } else if summary.seasonNumber != nil, let total = summary.totalEpisodeCount {
         episodes = String(localized: .libraryInventoryEpisodeFraction(summary.episodeCount, total))
     } else {
@@ -96,21 +96,8 @@ func formatInventorySummary(_ summary: API.LibraryInventorySummaryView) -> Strin
     if let season = summary.seasonNumber {
         return (season == 0 ? String(localized: .libraryItemSpecials) : String(localized: .librarySeasonLabel(season))) + " · " + episodes
     }
-    let seasons = summary.allSeasonsOwned ? String(localized: .subscriptionCollectionAllSeasons(summary.seasonCount)) : String(localized: .subscriptionCollectionSeasons(summary.seasonCount))
+    let seasons = summary.allSeasonsOwned ? String(localized: .libraryScheduleAllSeasons(summary.seasonCount)) : String(localized: .libraryScheduleSeasonCount(summary.seasonCount))
     return "\(seasons) · \(episodes)"
-}
-
-/// 库存条目的订阅动作（Web `libraryInventoryAction`）：季集未齐 →「补齐缺集」，齐了 →「自动续订」
-enum LibraryInventoryAction {
-    case follow, backfill
-
-    static func of(kind: String, summary: API.LibraryInventorySummaryView?) -> LibraryInventoryAction? {
-        guard kind == "tv", let summary else { return nil }
-        return summary.allSeasonsOwned && summary.allEpisodesOwned ? .follow : .backfill
-    }
-
-    var label: String { self == .follow ? String(localized: .mediaCardsAutoRenew) : String(localized: .mediaCardsFillMissing) }
-    var systemImage: String { self == .follow ? "bell" : "arrow.down.circle" }
 }
 
 /// 收藏层级说明（Web `favoriteLevelLabel`）：整剧与电影不解释

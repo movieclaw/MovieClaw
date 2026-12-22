@@ -53,4 +53,10 @@ struct ServerCompatibilityTests {
         let text = APIClient.networkMessage(URLError(.cannotConnectToHost))
         #expect(text.hasPrefix("服务器拒绝连接"))
     }
+
+    /// 新增的响应字段旧服务器不返回：缺了也要能解析，否则一个字段就让整页打不开
+    @Test func newResponseFieldsMayBeMissing() throws {
+        let stream = #"{"codec":"srt","language":"chi","title":null,"forced":false,"default":false,"external":true,"file_name":"a.srt"}"#
+        #expect(try JSONDecoder().decode(API.SubtitleStreamView.self, from: Data(stream.utf8)).empty == nil)
+    }
 }

@@ -41,12 +41,12 @@ struct TrackSubtitlePreviewPage: View {
             }
             if let calibrationNotice {
                 Section {
-                    SubsNoticeRow(text: calibrationNotice, tone: .info)
+                    SheetNoticeRow(text: calibrationNotice, tone: .info)
                 }
             }
             content
         }
-        .subsFormStyle()
+        .sheetFormStyle()
         .navigationTitle(label)
         .navigationSubtitle(data.map { String(localized: .librarySubtitlePreviewCues($0.eventCount)) } ?? "")
         .navigationBarTitleDisplayMode(.inline)
@@ -89,7 +89,7 @@ struct TrackSubtitlePreviewPage: View {
     private var content: some View {
         if let error {
             Section {
-                SubsNoticeRow(text: String(localized: .librarySubtitlePreviewUnavailableReason(error)), tone: .error)
+                SheetNoticeRow(text: String(localized: .librarySubtitlePreviewUnavailableReason(error)), tone: .error)
                 Button(String(localized: .librarySubtitlePreviewReload)) { retryKey += 1 }
             }
         } else if let data {

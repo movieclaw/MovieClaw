@@ -2,7 +2,7 @@ import Foundation
 
 /// 账号就绪的那一刻（冷启动秒开、登录、切换账号）为它预热 Mac 版的页面。
 /// 名字与 iPhone、Apple TV 版相同（共享的 `AppModel` 只认这个名字），预热的内容按 Mac 上的页面来：
-/// 首页、媒体库清单。发现与订阅本轮不做（docs/design/macos-app.md §2），不预热。
+/// 首页、媒体库清单。发现不做（docs/design/macos-app.md §2），不预热。
 enum SessionPrewarm {
     static func start(server: ServerAddress, session: API.SessionView, landing: MainTab? = nil) {
         // 播放器按网络环境记画质：服务器配的是域名时先在后台查好地址，第一次播放就判得出在家还是在外面

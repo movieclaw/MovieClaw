@@ -106,8 +106,6 @@ struct CollectionDetailView: View {
             }
         }
         .task { await load() }
-        // 缺片格的「追踪中 / 管理订阅」要读全站订阅索引（同 Web subscriptionOf）
-        .tracksSubscriptionIndex()
         .task(id: "\(sortKey)|\(sortLoaded)") {
             guard sortLoaded else { return }
             // `.task` 每次重新出现都会重跑：排序没变（从条目详情返回）就只整窗对账、位置不动，
@@ -581,52 +579,24 @@ private struct CollectionRulesSheet: View {
     }
 }
 
-/// 系列里库中还没有的一部（Web `MissingPartCell`）：点开去发现页详情，长按订阅 / 管理订阅。
-///
-/// 「追踪中」= 接口标了已订阅，**或**全站订阅索引里已有这部 TMDB 电影（刚在别处订上、合集数据还没刷新）；
-/// 已追踪时长按给「管理订阅」而不是再订一遍。只压暗海报图、不压暗片名（同 Web）。
-/// 系列里缺的那一部（合集页的海报墙、条目详情页的系列一行共用）：压暗，点进 TMDB 详情，长按订阅
+/// 系列里库中还没有的一部（合集页的海报墙、条目详情页的系列一行共用）：只压暗海报图、不压暗片名，点进发现页的影片详情
 struct MissingPartCell: View {
     let part: API.SeriesPartView
     /// 取图宽度（点）：海报墙按格宽，横排按卡宽
     var imageWidth: CGFloat = LibraryGridColumn.width(minimum: 140)
     @Environment(\.api) private var api
-    @Environment(\.permissions) private var permissions
-    @Environment(Router.self) private var router
-
-    private var subscription: API.SubscriptionView? {
-        SubscriptionIndex.shared.subscription(source: "tmdb", externalId: String(part.tmdbId), mediaType: "movie")
-    }
 
     var body: some View {
-        let tracked = part.subscribed || subscription != nil
         NavigationLink(value: AppRoute.mediaDetail(titleRef: "tmdb:movie:\(part.tmdbId)")) {
             LibraryPosterCell(
                 title: part.title,
                 year: part.releaseDate.flatMap { Int($0.prefix(4)) },
-                extent: tracked ? String(localized: .libraryCollectionsTracking) : String(localized: .libraryCollectionsNotOwned),
+                extent: String(localized: .libraryCollectionsNotOwned),
                 url: api.image(part.posterUrl, width: ImageWidth.points(imageWidth)),
                 artworkOpacity: 0.4
             )
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            if permissions.canSubscribe {
-                if let subscription {
-                    Button {
-                        router.push(.subscription(id: subscription.id))
-                    } label: {
-                        Label(String(localized: .subscriptionInspectorManage), systemImage: "checkmark.circle")
-                    }
-                } else if !part.subscribed {
-                    Button {
-                        router.present(.subscribe(SubscribeRequest(titleRef: "tmdb:movie:\(part.tmdbId)", title: part.title)))
-                    } label: {
-                        Label(String(localized: .mediaDiscoverySubscribe), systemImage: "plus")
-                    }
-                }
-            }
-        }
     }
 }
 

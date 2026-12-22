@@ -134,7 +134,7 @@ private struct MacWallCell: View {
         if let year = item.year { parts.append(String(year)) }
         if item.kind == "tv" {
             let seasons = item.seasons.filter { $0 > 0 }.count
-            if seasons > 1 { parts.append(String(localized: .subscriptionCollectionSeasons(seasons))) }
+            if seasons > 1 { parts.append(String(localized: .libraryScheduleSeasonCount(seasons))) }
         }
         return parts.joined(separator: " · ")
     }
@@ -147,7 +147,7 @@ enum MacItemMenu {
             router.play(PlayRequest(mediaItemId: item.mediaItemId))
         }]
         if let libraryId {
-            actions.append(MacCardAction(title: String(localized: .searchTorrentViewDetails), symbol: "info.circle") {
+            actions.append(MacCardAction(title: String(localized: .commonViewDetails), symbol: "info.circle") {
                 router.push(.item(libraryId: libraryId, itemId: item.mediaItemId))
             })
         }

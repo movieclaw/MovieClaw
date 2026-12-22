@@ -92,12 +92,12 @@ struct RootView: View {
         .onChange(of: model.session != nil) { _, ready in
             if ready { PerfTrace.record("session.ready") }
         }
-        // 已经登录着（含冷启动直接进主界面）：还没问过通知权限就补问一次（升级前登录的人）
+        // 已经登录着（含冷启动直接进主界面）：还没问过通知权限就补问一次（升级前登录的人）。体验演示不问
         .onChange(of: model.session != nil, initial: true) { _, ready in
-            if ready { push.sessionReady() }
+            if ready, !model.isDemo { push.sessionReady() }
         }
         // 刚登录进一个账号：马上请求通知权限、登记推送（docs/design/cloud-push.md §9）
-        .onChange(of: model.freshLogins) { push.didLogIn() }
+        .onChange(of: model.freshLogins) { if !model.isDemo { push.didLogIn() } }
         // 点开通知时人在欢迎页（本机没有能直接进的账号）：只是打开 App，不跳转。主界面里的由 MainTabView 处理
         .onChange(of: push.pendingTap, initial: true) { dropPushTapIfSignedOut() }
         .onChange(of: model.phase) { dropPushTapIfSignedOut() }

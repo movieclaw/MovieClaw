@@ -1,11 +1,11 @@
 import XCTest
 
 /// 剧集详情页播出日历（issue #547）的端到端验收：分集标题下的两行摘要入口、未播出的集不再按缺集置灰、日程弹层
-/// （已播折叠 / 展开、本周 / 下周分组、今天的入库预告、补缺集入口）、未订阅的海外剧（地区标注 + 订阅追更）、已完结剧不出日历。
+/// （已播折叠 / 展开、本周 / 下周分组）、海外剧（地区标注）、已完结剧不出日历。
 ///
 /// 依赖专门灌好的夹具后端（MC_TEST_SERVER / MC_TEST_USERNAME / MC_TEST_PASSWORD）：库 1 里
-/// 条目 1「长街夜行」24 集、连续四天每天两集、今天播第 13–14 集、已订阅且缺第 7 集；
-/// 条目 2「Harbor Lights」美国周更、未订阅；条目 3「旧城往事」已播完。
+/// 条目 1「长街夜行」24 集、连续四天每天两集、今天播第 13–14 集、库里没有第 7 集；
+/// 条目 2「Harbor Lights」美国周更；条目 3「旧城往事」已播完。
 final class AirScheduleUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var server: String { env["MC_TEST_SERVER"].flatMap { $0.isEmpty ? nil : $0 } ?? "http://127.0.0.1:18547" }
@@ -47,14 +47,13 @@ final class AirScheduleUITests: XCTestCase {
     }
 
     @MainActor
-    func testAiringSubscribedShow() {
+    func testAiringShow() {
         let app = launch(item: 1)
         let card = revealCard(app)
         XCTAssertTrue(card.waitForExistence(timeout: 10), "在播剧应出现播出日历入口")
         XCTAssertTrue(card.label.contains("第 13–14 集更新"), card.label)
         XCTAssertTrue(card.label.contains("还剩 10 集"), card.label)
         XCTAssertFalse(card.label.contains("缺第 7 集"), "缺集只在日程里标，入口不提")
-        XCTAssertTrue(card.label.contains("预计入库"), card.label)
         XCTAssertTrue(app.buttons["air-schedule-open"].exists, "分集标题右侧应有「播出日历」入口")
         snapshot("01 入口摘要")
 
@@ -76,7 +75,7 @@ final class AirScheduleUITests: XCTestCase {
         XCTAssertTrue(dayRows.matching(NSPredicate(format: "label CONTAINS '大结局'")).firstMatch.exists)
         let comingDays = dayRows.count
         XCTAssertTrue(app.buttons["air-schedule-past"].label.contains("第 1–12 集"), "已播出的日子默认折叠成一行")
-        XCTAssertTrue(app.buttons["air-schedule-find"].exists, "缺集应有补集入口")
+        XCTAssertFalse(app.buttons["air-schedule-find"].exists, "日历只看播出时间")
         snapshot("02 日程弹层")
 
         app.buttons["air-schedule-past"].tap()
@@ -87,7 +86,7 @@ final class AirScheduleUITests: XCTestCase {
     }
 
     @MainActor
-    func testUnsubscribedOverseasShow() {
+    func testOverseasShow() {
         let app = launch(item: 2)
         let card = revealCard(app)
         XCTAssertTrue(card.waitForExistence(timeout: 10))
@@ -95,10 +94,9 @@ final class AirScheduleUITests: XCTestCase {
         XCTAssertTrue(card.label.contains("天后"), card.label)
         XCTAssertTrue(card.label.contains("每周"), card.label)
         card.tap()
-        XCTAssertTrue(app.buttons["订阅追更"].waitForExistence(timeout: 5), "未订阅应给订阅入口")
-        XCTAssertTrue(app.staticTexts["播出日期为美国当地日期"].exists)
-        XCTAssertFalse(app.buttons["air-schedule-find"].exists, "未订阅没有缺集")
-        snapshot("04 未订阅海外剧")
+        XCTAssertTrue(app.staticTexts["播出日期为美国当地日期"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["订阅追更"].exists)
+        snapshot("04 海外剧")
     }
 
     @MainActor

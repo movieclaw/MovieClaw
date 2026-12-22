@@ -158,6 +158,8 @@ class Rule:
     """也发到收件人绑定的 IM（微信、Telegram…）。
 
     人就在 App 里盯着的事（AI 回复完成）不必再进 IM。"""
+    library_app: Callable[[Any], bool] | None = None
+    """媒体库 App（registration.is_library_app）收不收；默认不收。"""
     owner: str = "core"
 
     @property

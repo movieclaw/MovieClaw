@@ -1,13 +1,11 @@
 import XCTest
 
-/// 活动 / 待处理事项模块的端到端验收（只含安全操作）。
+/// 活动模块的端到端验收（只含安全操作）。
 ///
 /// 服务器是用户正在使用的真实 MovieClaw，因此硬规则：
 /// - 每次点击前都经 `safeTap`：断言目标存在、`isHittable`、且不与底部标签栏重叠（被遮挡时 XCUITest
-///   会按坐标点到下层控件——另一个模块真出过误建订阅的事故），否则用例直接失败；
-/// - 不出现任何真实写操作的**确认**点击：结束播放 / 注销设备 / 删除种子任务 / 取消、重试任务 /
-///   全部忽略 / 忽略通知 都只打开确认界面，然后点「取消」离开；
-/// - 「交给 AI 分析」会真实创建会话、消耗模型额度，默认跳过，只有显式设置 MC_ALLOW_HANDOFF=1 才跑一次。
+///   会按坐标点到下层控件——曾真出过误操作的事故），否则用例直接失败；
+/// - 不出现任何真实写操作的**确认**点击：结束播放 / 注销设备 / 取消、重试任务 / 全部忽略 都只打开确认界面，然后点「取消」离开。
 ///
 /// 环境变量（scripts/test.sh 以 TEST_RUNNER_ 前缀转交）：MC_TEST_SERVER / MC_TEST_USERNAME / MC_TEST_PASSWORD。
 final class ActivityUITests: XCTestCase {
@@ -206,30 +204,6 @@ final class ActivityUITests: XCTestCase {
         }
     }
 
-    /// 删除种子任务：只打开确认弹层、检查「同时删除数据文件」开关与按钮文案，然后取消（绝不确认）
-    @MainActor
-    func testDeleteTorrentDialogOnlyOpens() throws {
-        let hash = backend.firstMediaTaskHash()
-        try XCTSkipIf(hash == nil, "没有可删除的非刷流种子任务")
-        // 需要处理的种子在总览上（完整卡片），进行中的在「进行中」二级页
-        let app = launch(route: "/activity")
-        let menu = element(app, "download-actions-\(hash!)")
-        if !menu.waitForExistence(timeout: 15) {
-            safeTap(app, app.buttons["activity-active-all"], "进行中 · 查看全部")
-        }
-        XCTAssertTrue(menu.waitForExistence(timeout: 25))
-        scrollClearOfTabBar(app, menu)
-        safeTap(app, menu, "种子任务操作菜单")
-        safeTap(app, app.buttons["删除任务"].firstMatch, "删除任务（菜单项，仅打开确认弹层）")
-        let confirm = app.buttons["delete-task-confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        XCTAssertTrue(confirm.label.contains("仅删除任务"), "默认只删任务不删文件")
-        snapshot("删除种子任务确认")
-        safeTap(app, app.buttons["取消"].firstMatch, "弹层的取消")
-        XCTAssertFalse(confirm.waitForExistence(timeout: 3))
-        XCTAssertTrue(backend.hasDownloadTask(hash!), "取消后种子任务应仍在")
-    }
-
     /// 忽略 → 撤销忽略（允许的唯一 Job 写操作）：需要一个失败且未忽略的任务，没有就跳过
     @MainActor
     func testDismissThenUndismissFailedJob() throws {
@@ -258,22 +232,6 @@ final class ActivityUITests: XCTestCase {
         scrollClearOfTabBar(app, undo)
         safeTap(app, undo, "撤销忽略")
         XCTAssertTrue(waitUntil { self.backend.jobDismissed(jobId!) == false }, "撤销后应恢复为未忽略")
-    }
-
-    /// 交给 AI 分析：真实创建会话，默认跳过；MC_ALLOW_HANDOFF=1 时对第一张需要处理的下载卡跑一次
-    @MainActor
-    func testHandoffCreatesSession() throws {
-        try XCTSkipUnless(env["MC_ALLOW_HANDOFF"] == "1", "会消耗模型额度，需显式 MC_ALLOW_HANDOFF=1")
-        let hash = backend.attentionDownloadHash()
-        try XCTSkipIf(hash == nil, "没有需要处理的下载任务")
-        let before = backend.sessionCount()
-        let app = launch(route: "/activity")
-        let button = app.buttons["handoff-download-\(hash!)"]
-        XCTAssertTrue(button.waitForExistence(timeout: 25))
-        scrollClearOfTabBar(app, button)
-        safeTap(app, button, "交给 AI 分析")
-        XCTAssertTrue(waitUntil(timeout: 60) { self.backend.sessionCount() > before }, "应新建一个 AI 会话")
-        snapshot("交给 AI 分析后")
     }
 
     private func waitUntil(timeout: TimeInterval = 20, _ condition: @escaping () -> Bool) -> Bool {
@@ -360,40 +318,15 @@ private final class ActivityBackend {
         return Array(merged.values)
     }
 
-    private func downloads() -> [[String: Any]] {
-        (request("GET", "/downloaders/tasks") as? [String: Any])?["items"] as? [[String: Any]] ?? []
-    }
-
-    /// 与 App（Web task-activity）同口径的「已结束」计数：终态 + 已忽略的失败，去掉已串进下载生命周期的入库 Job
+    /// 与 App 同口径的「已结束」计数：只算媒体库自己的任务，终态 + 已忽略的失败
     func historicalJobCount() -> Int {
-        let hashes = Set(downloads().compactMap { ($0["info_hash"] as? String)?.lowercased() })
-        return jobs().filter { job in
+        jobs().filter { job in
+            let type = job["job_type"] as? String ?? ""
+            guard type != "library.ingest", ["library.", "media.", "subtitle.", "reels."].contains(where: type.hasPrefix) else { return false }
             let status = job["status"] as? String ?? ""
             let dismissed = !(job["dismissed_at"] is NSNull) && job["dismissed_at"] != nil
-            guard status == "succeeded" || status == "cancelled" || (status == "failed" && dismissed) else { return false }
-            if job["job_type"] as? String == "library.ingest" {
-                let linked = (job["resources"] as? [[String: Any]] ?? []).contains {
-                    $0["resource_type"] as? String == "download" && hashes.contains(($0["resource_id"] as? String ?? "").lowercased())
-                }
-                if linked { return false }
-            }
-            return true
+            return status == "succeeded" || status == "cancelled" || (status == "failed" && dismissed)
         }.count
-    }
-
-    func firstMediaTaskHash() -> String? {
-        downloads().first { $0["source"] as? String != "boost" && !($0["downloader_id"] is NSNull) }?["info_hash"] as? String
-    }
-
-    func attentionDownloadHash() -> String? {
-        downloads().first { task in
-            task["source"] as? String != "boost" && task["source"] as? String != "external"
-                && (task["can_replace"] as? Bool == true || ["error", "missing"].contains(task["state"] as? String ?? ""))
-        }?["info_hash"] as? String
-    }
-
-    func hasDownloadTask(_ hash: String) -> Bool {
-        downloads().contains { ($0["info_hash"] as? String) == hash }
     }
 
     func failedUndismissedJobId() -> String? {
@@ -403,9 +336,5 @@ private final class ActivityBackend {
     func jobDismissed(_ id: String) -> Bool? {
         guard let job = request("GET", "/jobs/\(id)") as? [String: Any] else { return nil }
         return !(job["dismissed_at"] == nil || job["dismissed_at"] is NSNull)
-    }
-
-    func sessionCount() -> Int {
-        (request("GET", "/sessions?limit=200") as? [Any])?.count ?? 0
     }
 }

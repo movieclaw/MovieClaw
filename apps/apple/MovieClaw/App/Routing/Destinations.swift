@@ -18,8 +18,7 @@ extension AppRoute {
         switch self {
         // 发现
         case let .discover(kind): OfflineGate { DiscoverView(kind: kind) }
-        case let .discoverCollection(kind, provider, collectionId):
-            DiscoverCollectionView(kind: kind, provider: provider, collectionId: collectionId)
+        case let .discoverCollection(kind, collectionId): DiscoverCollectionView(kind: kind, collectionId: collectionId)
         case let .mediaDetail(titleRef): OfflineGate { MediaDetailView(titleRef: titleRef) }
         case let .person(tmdbId): PersonDetailView(tmdbId: tmdbId)
         case let .discoveredPerson(tmdbId): DiscoveredPersonView(tmdbId: tmdbId)
@@ -46,12 +45,7 @@ extension AppRoute {
         case let .libraryManage(create, tab, item): LibraryManageView(openCreate: create, initialTab: tab, initialItemId: item)
         case .reels: ReelsView()
         // 搜索
-        case let .searchHome(mode): OfflineGate { SearchHomeView(initialMode: mode) }
-        case let .search(query): OfflineGate { SearchResultsView(query: query) }
-        // 订阅
-        case .subscriptions: OfflineGate { SubscriptionsView() }
-        case let .subscription(id, upgradeRun): OfflineGate { SubscriptionDetailView(subscriptionId: id, openUpgradeRun: upgradeRun) }
-        case let .subscriptionWall(kind): SubscriptionWallView(kind: kind)
+        case let .search(query): OfflineGate { LibrarySearchView(query: query) }
         // 活动
         case .activity: ActivityView()
         case let .activityPage(page): ActivityPageView(page: page)
@@ -59,10 +53,9 @@ extension AppRoute {
         case .newSession: OfflineGate { AgentNewSessionView() }
         case let .session(id): OfflineGate { AgentConversationView(sessionId: id) }
         // 我的 / 设置
-        case .my: MorePage()
+        case .my, .settings: MorePage()
         case .offlineStorage: OfflineStorageView()
-        case .settings: OfflineGate { SettingsIndexView() }
-        case let .settingsSection(section, query): OfflineGate { SettingsSectionView(section: section).environment(\.routeQuery, query) }
+        case let .settingsSection(section): OfflineGate { SettingsSectionView(section: section) }
         // Router 把它改成全屏呈现，不会真的压栈；这里只为穷举
         case let .deviceApproval(code, scannedHost): DeviceApprovalFlow(launch: DeviceApprovalLaunch(code: code, host: scannedHost))
         // 分享
@@ -75,7 +68,6 @@ extension AppSheet {
     @ViewBuilder
     var content: some View {
         switch self {
-        case let .subscribe(request): SubscribeSheet(request: request)
         case .accountSwitcher: AccountSwitcherSheet()
         case .customizeHome: LibraryCustomizeView()
         }

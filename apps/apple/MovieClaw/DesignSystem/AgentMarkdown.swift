@@ -387,16 +387,6 @@ private final class AttributedBox {
 
 // MARK: - 视图
 
-/// Markdown 正文。`size` 为正文字号（阅读正文档 17pt；卡片里的紧凑档可传更小值）。
-struct AgentMarkdownView: View {
-    let text: String
-    var size: CGFloat = 17
-
-    var body: some View {
-        AgentMarkdownBlocks(blocks: AgentMarkdownParser.parse(text), size: size)
-    }
-}
-
 struct AgentMarkdownBlocks: View {
     let blocks: [AgentMarkdownBlock]
     var size: CGFloat

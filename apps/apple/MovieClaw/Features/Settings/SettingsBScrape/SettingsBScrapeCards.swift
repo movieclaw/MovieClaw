@@ -1,10 +1,10 @@
 import SwiftUI
 
-// 刮削设置编辑器和媒体库覆盖编辑器共用的原生表单行。
+// 「编辑库 → 刮削设置」用的原生表单行（见 ManageScrapeOverrides）。
 
 /// 卡片清单：顺序、标题、说明、覆盖判定所用的后端字段名都与 Web 一致
 enum SettingsBScrapeCard: String, CaseIterable, Identifiable {
-    case metaLanguage, certCountry, sources, poster, backdrop, logo, quality, naming, mirror
+    case metaLanguage, certCountry, poster, backdrop, quality
 
     var id: String { rawValue }
 
@@ -12,13 +12,9 @@ enum SettingsBScrapeCard: String, CaseIterable, Identifiable {
         switch self {
         case .metaLanguage: String(localized: .settingsScrapeMetadataLanguage)
         case .certCountry: String(localized: .settingsMembersAccessContentRating)
-        case .sources: String(localized: .settingsScrapeImageSources)
-        case .logo: String(localized: .settingsScrapeTitleLogo)
         case .poster: String(localized: .settingsScrapePoster)
         case .backdrop: String(localized: .settingsAppearanceBackdropTab)
         case .quality: String(localized: .settingsScrapeCardsQuality)
-        case .naming: String(localized: .settingsScrapeNamingTemplates)
-        case .mirror: String(localized: .settingsScrapeMediaDirectoryWrites)
         }
     }
 
@@ -28,20 +24,12 @@ enum SettingsBScrapeCard: String, CaseIterable, Identifiable {
             String(localized: .settingsScrapeCardsLanguagesHint)
         case .certCountry:
             String(localized: .settingsScrapeContentRatingHint)
-        case .sources:
-            String(localized: .settingsScrapeCardsImagesHint)
-        case .logo:
-            String(localized: .settingsScrapeCardsLogoHint)
         case .poster:
             String(localized: .settingsScrapePosterHint)
         case .backdrop:
             String(localized: .settingsScrapeCardsBackdropHint)
         case .quality:
             String(localized: .settingsScrapeCardsQualityHint)
-        case .naming:
-            String(localized: .settingsScrapeNamingHint)
-        case .mirror:
-            String(localized: .settingsScrapeCardsMirrorHint)
         }
     }
 
@@ -50,60 +38,19 @@ enum SettingsBScrapeCard: String, CaseIterable, Identifiable {
         switch self {
         case .metaLanguage: ["language_priority"]
         case .certCountry: ["cert_country_priority"]
-        case .sources: ["fanart_enabled", "poster_source_order", "backdrop_source_order", "logo_source_order", "season_poster_source_order"]
-        case .logo: ["logo_language_priority"]
         case .poster: ["poster_mode", "poster_language_priority"]
         case .backdrop: ["backdrop_language_priority"]
         case .quality: ["poster_min_width", "backdrop_min_width", "poster_size", "backdrop_size", "still_size", "profile_size", "image_quality"]
-        case .naming: SettingsBScrapeNaming.fields.map(\.key)
-        case .mirror: SettingsBScrapeMirrorRow.all.map(\.key)
         }
-    }
-
-    /// 服务端支持部分更新；只提交当前编辑项，保留其他分类和新版本新增的字段。
-    func payload(_ s: API.MetadataScrapeSetting) -> API.MetadataScrapeSettingInput {
-        API.MetadataScrapeSettingInput(
-            languagePriority: self == .metaLanguage ? s.languagePriority : nil,
-            certCountryPriority: self == .certCountry ? s.certCountryPriority : nil,
-            posterMode: self == .poster ? s.posterMode : nil,
-            posterLanguagePriority: self == .poster ? s.posterLanguagePriority : nil,
-            backdropLanguagePriority: self == .backdrop ? s.backdropLanguagePriority : nil,
-            posterMinWidth: self == .quality ? s.posterMinWidth : nil,
-            backdropMinWidth: self == .quality ? s.backdropMinWidth : nil,
-            posterSize: self == .quality ? s.posterSize : nil,
-            backdropSize: self == .quality ? s.backdropSize : nil,
-            stillSize: self == .quality ? s.stillSize : nil,
-            profileSize: self == .quality ? s.profileSize : nil,
-            imageQuality: self == .quality ? s.imageQuality : nil,
-            logoLanguagePriority: self == .logo ? s.logoLanguagePriority : nil,
-            fanartEnabled: self == .sources ? s.fanartEnabled : nil,
-            posterSourceOrder: self == .sources ? s.posterSourceOrder : nil,
-            backdropSourceOrder: self == .sources ? s.backdropSourceOrder : nil,
-            logoSourceOrder: self == .sources ? s.logoSourceOrder : nil,
-            seasonPosterSourceOrder: self == .sources ? s.seasonPosterSourceOrder : nil,
-            namingEntryDir: self == .naming ? s.namingEntryDir : nil,
-            namingMovieFile: self == .naming ? s.namingMovieFile : nil,
-            namingSeasonDir: self == .naming ? s.namingSeasonDir : nil,
-            namingEpisodeFile: self == .naming ? s.namingEpisodeFile : nil,
-            mirrorImages: self == .mirror ? s.mirrorImages : nil,
-            mirrorNfo: self == .mirror ? s.mirrorNfo : nil,
-            mirrorEpisodeThumbs: self == .mirror ? s.mirrorEpisodeThumbs : nil
-        )
     }
 
     func summary(_ s: API.MetadataScrapeSetting) -> String {
         switch self {
         case .metaLanguage: SettingsBScrapeSummary.metaLanguage(s)
         case .certCountry: SettingsBScrapeSummary.certCountry(s)
-        case .sources: s.fanartEnabled == true ? String(localized: .settingsScrapeCardsSourcesBoth) : String(localized: .settingsScrapeCardsSourcesTmdb)
-        case .logo: (s.logoLanguagePriority ?? ["meta", "en", "orig", "null"]).map { id in
-            SettingsBScrapeCatalog.commonImageLangs.first { $0.id == id }?.name ?? id
-        }.joined(separator: " → ")
         case .poster: SettingsBScrapeSummary.poster(s)
         case .backdrop: SettingsBScrapeSummary.backdrop(s)
         case .quality: SettingsBScrapeSummary.quality(s)
-        case .naming: SettingsBScrapeSummary.naming(s)
-        case .mirror: SettingsBScrapeSummary.mirror(s)
         }
     }
 }
@@ -116,7 +63,7 @@ struct SettingsBScrapePosterRows: View {
     let extraImageLangs: [SettingsBScrapeChipOption]
 
     private let modes: [(id: String, title: String, desc: String)] = [
-        ("default", String(localized: .settingsScrapeTmdbDefault), String(localized: .settingsScrapeDefaultPosterDescription)),
+        ("default", String(localized: .settingsScrapeTmdbDefault), String(localized: .settingsScrapeDefaultPosterDescriptionApp)),
         ("language", String(localized: .settingsScrapeLanguagePoster), String(localized: .settingsScrapeLanguagePosterDescription)),
     ]
 
@@ -321,172 +268,5 @@ struct SettingsBScrapeQualityRows: View {
         }
         .pickerStyle(.menu)
         .accessibilityIdentifier(id)
-    }
-}
-
-// MARK: - 命名模板
-
-/// 命名模板：四个模板输入 + 占位符点击插入 + 实时预览 + 恢复默认。
-///
-/// 占位符插入到「最后聚焦的输入框」的光标处（默认剧集文件名，同 Web），
-/// 用 iOS 18 起的 `TextField(selection:)` 拿光标；插入后光标移到占位符之后并保持聚焦。
-struct SettingsBScrapeNamingRows: View {
-    @Binding var setting: API.MetadataScrapeSetting
-
-    @FocusState private var focusedKey: String?
-    @State private var lastFocused = "naming_episode_file"
-    @State private var selections: [String: TextSelection] = [:]
-
-    private var fields: [SettingsBScrapeNaming.Field] { SettingsBScrapeNaming.fields }
-    private var errors: [String?] { fields.map { SettingsBScrapeNaming.error(for: $0, template: setting[keyPath: $0.keyPath]) } }
-    private var focusedField: SettingsBScrapeNaming.Field { fields.first { $0.key == lastFocused } ?? fields[3] }
-
-    var body: some View {
-        ForEach(Array(fields.enumerated()), id: \.element.key) { index, field in
-            VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(field.label).font(.subheadline.weight(.semibold))
-                    if !field.note.isEmpty {
-                        Text(field.note).font(.caption).foregroundStyle(Theme.textFaint)
-                    }
-                }
-                TextField(field.fallback, text: $setting[dynamicMember: field.keyPath], selection: selectionBinding(field.key), axis: .vertical)
-                    .font(.subheadline.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($focusedKey, equals: field.key)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(errors[index] == nil ? Color.clear : Theme.danger.opacity(0.55)))
-                    .accessibilityIdentifier("scrape-\(field.key)")
-                if let error = errors[index] {
-                    Text(error).font(.caption).foregroundStyle(Theme.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("scrape-\(field.key)-error")
-                }
-            }
-            .padding(.vertical, 4)
-        }
-
-        Menu {
-            ForEach(SettingsBScrapeNaming.tokenGroups, id: \.label) { group in
-                let tokens = group.tokens.filter { focusedField.tokens.contains($0.key) }
-                if !tokens.isEmpty {
-                    SettingsFormSection(group.label) {
-                        ForEach(tokens, id: \.key) { token in
-                            Button(token.name) { insert(token.key) }
-                                .accessibilityIdentifier("scrape-token-\(token.key)")
-                        }
-                    }
-                }
-            }
-        } label: {
-            Label(String(localized: .settingsScrapeCardsInsertToken(focusedField.label)), systemImage: "plus.circle")
-                .frame(minHeight: 44)
-        }
-        .accessibilityIdentifier("scrape-token-menu")
-        // 挂在单一行上（挂在 ForEach 上会被分发成每行一份）
-        .onChange(of: focusedKey) { _, key in
-            if let key { lastFocused = key }
-        }
-
-        preview
-
-        Text(String(localized: .settingsScrapeCardsNamingHint))
-            .font(.caption).foregroundStyle(Theme.textFaint)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// 实时预览：两条样例路径（模板有误时只显示「✕ 模板有误」）
-    private var preview: some View {
-        let valid = errors.allSatisfy { $0 == nil }
-        let tpl = { (key: String) in
-            SettingsBScrapeNaming.effective(fields.first { $0.key == key }!, in: setting)
-        }
-        let movie = SettingsBScrapeNaming.sampleMovie
-        let episode = SettingsBScrapeNaming.sampleEpisode
-        let render = SettingsBScrapeNaming.render
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(String(localized: .settingsScrapeLivePreview)).font(.caption2).foregroundStyle(Theme.textFaint)
-                Spacer()
-                Text(valid ? String(localized: .settingsScrapeTemplateValid) : String(localized: .settingsScrapeTemplateInvalid))
-                    .font(.caption)
-                    .foregroundStyle(valid ? Theme.success : Theme.danger)
-                    .accessibilityIdentifier("scrape-naming-validity")
-            }
-            if valid {
-                previewLine(
-                    caption: String(localized: .settingsScrapeMovieExample),
-                    root: String(localized: .settingsScrapeMovieExampleRoot),
-                    path: "\(render(tpl("naming_entry_dir"), movie))/\(render(tpl("naming_movie_file"), movie)).mkv",
-                    id: "scrape-preview-movie"
-                )
-                previewLine(
-                    caption: String(localized: .settingsScrapeEpisodeExample),
-                    root: String(localized: .settingsScrapeEpisodeExampleRoot),
-                    path: "\(render(tpl("naming_entry_dir"), episode))/\(render(tpl("naming_season_dir"), episode))/\(render(tpl("naming_episode_file"), episode)).mkv",
-                    id: "scrape-preview-episode"
-                )
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func previewLine(caption: String, root: String, path: String, id: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(caption).font(.caption).foregroundStyle(Theme.textFaint)
-            Text("\(Text(root).foregroundStyle(Theme.textFaint))\(Text(path).foregroundStyle(Theme.accent))")
-                .font(.footnote.monospaced())
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(id)
-        }
-    }
-
-    private func selectionBinding(_ key: String) -> Binding<TextSelection?> {
-        Binding(mcGet: { selections[key] }, set: { selections[key] = $0 })
-    }
-
-    /// 在最后聚焦的输入框光标处插入占位符；输入框为空时以默认模板为底（同 Web：`setting[key] || fallback`）
-    private func insert(_ token: String) {
-        let field = focusedField
-        let raw = setting[keyPath: field.keyPath]
-        let current = raw.isEmpty ? field.fallback : raw
-        let utf16 = current.utf16.count
-        var start = utf16
-        var end = utf16
-        if !raw.isEmpty, let selection = selections[field.key], case let .selection(range) = selection.indices {
-            start = min(max(range.lowerBound.utf16Offset(in: current), 0), utf16)
-            end = min(max(range.upperBound.utf16Offset(in: current), start), utf16)
-        }
-        let ns = current as NSString
-        let inserted = "{\(token)}"
-        let next = ns.replacingCharacters(in: NSRange(location: start, length: end - start), with: inserted)
-        setting[keyPath: field.keyPath] = next
-        let caret = String.Index(utf16Offset: start + inserted.utf16.count, in: next)
-        selections[field.key] = TextSelection(insertionPoint: caret)
-        focusedKey = field.key
-    }
-}
-
-// MARK: - 媒体目录写入
-
-struct SettingsBScrapeMirrorRows: View {
-    @Binding var setting: API.MetadataScrapeSetting
-
-    var body: some View {
-        ForEach(SettingsBScrapeMirrorRow.all, id: \.key) { row in
-            Toggle(isOn: $setting[dynamicMember: row.keyPath]) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.label).font(.body.weight(.medium))
-                    Text(row.hint).font(.caption).foregroundStyle(Theme.textFaint)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityIdentifier("scrape-\(row.key)")
-        }
     }
 }

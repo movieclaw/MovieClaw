@@ -78,26 +78,6 @@ struct DiscoverChip: View {
     }
 }
 
-/// 小号只读徽标（促销 / 属性 / 站点名）
-struct DiscoverTag: View {
-    let text: String
-    var foreground: Color = Theme.textMuted
-    var background: Color = Color.white.opacity(0.06)
-    var weight: Font.Weight = .medium
-
-    var body: some View {
-        Text(text)
-            .lineLimit(1)
-            .fixedSize()
-            .font(.system(size: 11, weight: weight))
-            .monospacedDigit()
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(background, in: .rect(cornerRadius: 6))
-    }
-}
-
 extension View {
     /// 强调按钮：液态玻璃强调底（App tint 是冷银浅色）+ 深色文字，避免白底白字
     func discoverProminentButton() -> some View {

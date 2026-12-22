@@ -8,7 +8,7 @@ import SwiftUI
 @Observable
 @MainActor
 final class AgentQuickDraft {
-    /// 切页时保留草稿、图片和技能，下次回到快捷输入时继续。
+    /// 切页时保留草稿和图片，下次回到快捷输入时继续。
     var draft = AgentDraft()
     /// 正在打字：同一个容器内展开完整输入框
     var editing = false
@@ -21,7 +21,7 @@ final class AgentQuickDraft {
     var canSend: Bool { !draft.isEmpty && !sending }
 
     func loadModels(api: APIClient) async {
-        applyModelOptions(await AgentCatalog.modelOptions(api: api))
+        applyModelOptions(await AgentCatalog.modelOptions(api: api) ?? [])
     }
 
     func applyModelOptions(_ options: [API.LlmModelOptionView]) {
@@ -50,7 +50,7 @@ final class AgentQuickDraft {
         guard canSend else { return }
         guard AgentAIConsent.granted else {
             Task {
-                consentProviders = AgentAIConsent.providers(await AgentCatalog.modelOptions(api: api))
+                consentProviders = AgentAIConsent.providers(await AgentCatalog.modelOptions(api: api) ?? [])
                 askingConsent = true
             }
             return
@@ -66,7 +66,7 @@ final class AgentQuickDraft {
         Task {
             defer { sending = false }
             do {
-                let choice = selected.reconciled(with: await AgentCatalog.modelOptions(api: api))
+                let choice = selected.reconciled(with: await AgentCatalog.modelOptions(api: api) ?? [])
                 let id = try await AgentConversationRegistry.start(
                     api: api, input: message, images: images, thinking: choice.thinking, model: choice.model
                 )

@@ -332,13 +332,8 @@ struct MacItemDetailView: View {
                     title: detail.title,
                     seasonLabel: season == 0 ? String(localized: .mediaSeasonSpecials) : String(localized: .mediaSeasonTitle(season)),
                     episodes: browseEpisodes,
-                    schedule: schedule,
-                    canSubscribe: permissions.canSubscribe,
-                    tmdbId: detail.tmdbId,
-                    libraryId: permissions.canManageSubscriptions ? libraryId : nil
-                ) {
-                    await refreshBrowse()
-                }
+                    schedule: schedule
+                )
             }
             .padding(.horizontal, MacMetrics.edge)
     }
@@ -432,7 +427,7 @@ struct MacItemDetailView: View {
         let played = episodes.filter(\.played).count
         if played > 0 { parts.append(String(localized: .libraryWatchedEpisodes(played))) }
         let missing = episodes.filter { !$0.owned && !AirSchedule.isUnaired($0, schedule) }.count
-        if missing > 0 { parts.append(String(localized: .subscriptionProgressMissing(missing))) }
+        if missing > 0 { parts.append(String(localized: .libraryScheduleMissingEpisodes(missing))) }
         return parts.joined(separator: " · ")
     }
 
@@ -504,7 +499,7 @@ struct MacItemDetailView: View {
         if isMovie, let runtime = meta?.runtimeMinutes, runtime > 0 { facts.append((String(localized: .libraryFiltersRuntime), Formatters.runtime(runtime))) }
         if !isMovie {
             let seasons = detail.seasons.filter { $0 > 0 }.count
-            if seasons > 0 { facts.append((String(localized: .librarySeasonsFact), String(localized: .subscriptionCollectionSeasons(seasons)))) }
+            if seasons > 0 { facts.append((String(localized: .librarySeasonsFact), String(localized: .libraryScheduleSeasonCount(seasons)))) }
         }
         let inPlace = detail.files.filter { $0.state == "in_place" }
         facts.append((String(localized: .libraryItemFiles), inPlace.isEmpty ? String(localized: .libraryNoFilesInPlace) : String(localized: .libraryIssuesGroupSize(inPlace.count, Formatters.bytes(inPlace.reduce(0) { $0 + $1.sizeBytes })))))
@@ -578,7 +573,7 @@ struct MacItemDetailView: View {
             if let runtime, runtime > 0 { facts.append(Formatters.runtime(runtime)) }
         } else {
             let seasons = detail.seasons.filter { $0 > 0 }.count
-            if seasons >= 2 { facts.append(String(localized: .subscriptionCollectionSeasons(seasons))) }
+            if seasons >= 2 { facts.append(String(localized: .libraryScheduleSeasonCount(seasons))) }
         }
         return facts.joined(separator: " · ")
     }
@@ -1092,7 +1087,7 @@ private struct MacEpisodeGridCell: View {
     var body: some View {
         let progress = episode.positionMs > 0 ? episode.progressPercent : nil
         let states: [String?] = [anchor ? String(localized: .libraryItemContinue) : nil, episode.owned ? nil : String(localized: .libraryItemMissingEpisode), episode.played ? String(localized: .libraryItemPlayedTag) : nil,
-                                 progress.map { String(localized: .subscriptionFeedWatchedPercent($0)) }]
+                                 progress.map { String(localized: .libraryItemWatchedPercent($0)) }]
         let fill: Color = selected ? .white.opacity(0.92) : !episode.owned ? .clear
             : .white.opacity(hovering ? 0.16 : episode.played ? 0.04 : 0.08)
         let ink: Color = selected ? .black : !episode.owned ? .white.opacity(0.35) : episode.played ? .white.opacity(0.6) : .white

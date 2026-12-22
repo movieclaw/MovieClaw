@@ -3,32 +3,25 @@ import SwiftUI
 /// 权限快照（同 Web `lib/permissions.ts`）：客户端据此裁剪入口，安全边界仍在后端 403。
 struct Permissions: Equatable {
     var isAdmin: Bool
-    var canSubscribe: Bool
-    var canSearch: Bool
-    var canDirectDownload: Bool
     /// 下载影片到设备（docs/design/offline-download.md §9）：旧服务器没有这个字段 = 不支持离线下载，入口不出现
     var canDownloadVideo: Bool
+    /// 服务器支持媒体库版 App（只查媒体库的助手、只发媒体库相关的通知）；旧服务器没有这个字段 = 不支持，
+    /// 助手和通知设置都换成「升级服务器」的说明
+    var serverSupportsLibraryApp: Bool
+    var canUseAssistant: Bool { isAdmin && serverSupportsLibraryApp }
     var canManageLibraries: Bool { isAdmin }
-    var canManageSubscriptions: Bool { isAdmin }
-    /// 订阅详情「手动选种」/ 资源结果「投给订阅」：在站点资源里挑一条种子直接投给订阅（member-permissions-v2 §3.7）。
-    /// 投递本身要一键下载权限，挑种子要先能搜资源；订阅归属（只能投给自己发起的订阅）由后端校验
-    var canGrabForSubscription: Bool { isAdmin || (canSubscribe && canSearch && canDirectDownload) }
 
     init(session: API.SessionView) {
         isAdmin = session.role == "admin"
-        canSubscribe = isAdmin || session.capabilities.allowSubscribe == true
-        canSearch = isAdmin || session.capabilities.allowSearch == true
-        canDirectDownload = isAdmin || session.capabilities.allowDirectDownload == true
         canDownloadVideo = session.capabilities.allowVideoDownload == true
+        serverSupportsLibraryApp = session.capabilities.libraryAssistant == true
     }
 
     static let none = Permissions()
     private init() {
         isAdmin = false
-        canSubscribe = false
-        canSearch = false
-        canDirectDownload = false
         canDownloadVideo = false
+        serverSupportsLibraryApp = false
     }
 }
 

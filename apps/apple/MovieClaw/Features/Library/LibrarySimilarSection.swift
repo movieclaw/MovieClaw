@@ -34,7 +34,7 @@ struct LibrarySimilarSection: View {
 }
 
 /// 电影的作品系列一行（排在相似推荐下面，同 Apple TV / Mac / Web）：整个系列按上映顺序，标题旁写「已有 7 / 共 8」。
-/// 这一部标「本片」；库里有的点进库内详情；缺的那部与合集页同一张缺片卡（压暗，点进 TMDB 详情、长按订阅）
+/// 这一部标「本片」；库里有的点进库内详情；缺的那部与合集页同一张缺片卡（压暗，点进 TMDB 详情）
 struct LibrarySeriesSection: View {
     @Environment(\.cardMetrics) private var cards
     let series: API.CollectionSeriesView

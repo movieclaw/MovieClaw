@@ -53,7 +53,7 @@ nonisolated struct AgentTurn: Equatable, Identifiable, Sendable {
     var id: String
     /// 开启本轮的 user message 稳定编号：「改写这条提问」的 retry 锚点（乐观轮次在服务端受理前为空）
     var messageId: String?
-    /// 用户输入（显式技能调用还原成 `/skill:名字` token 形态）
+    /// 用户输入
     var input: String
     var images: [AgentTurnImage] = []
     /// 本轮生效的思维链档位：外层 nil = 未知（乐观轮次没显式指定），内层 nil = 模型默认
@@ -213,7 +213,7 @@ enum AgentTimeline {
                     turns.append(AgentTurn(
                         id: m.messageId,
                         messageId: m.messageId,
-                        input: AgentSkillText.toTokenForm(message.text),
+                        input: message.text,
                         images: message.images,
                         thinkingLevel: .some(m.thinkingLevel),
                         modelRef: .some(m.model),

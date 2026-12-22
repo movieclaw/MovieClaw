@@ -381,12 +381,12 @@ struct PushTapTargetTests {
         #expect(PushTapTarget(userInfo: ["mc_key_id": PushCryptoTests.vectorKeyID, "mc_open": "/activate?code=EVIL-CODE",
                                          "e": "v1.\(PushCryptoTests.vectorKeyID).AAAA.BBBB"], store: isolated.store) == nil)
         // 密文解得开：按明文里的 open 走，旁边塞的键不管
-        let payload = try PushCrypto.seal(Data(#"{"v":1,"type":"alert","title":"T","open":"/subscriptions/42"}"#.utf8),
+        let payload = try PushCrypto.seal(Data(#"{"v":1,"type":"alert","title":"T","open":"/library/3/item/7"}"#.utf8),
                                           key: PushCryptoTests.vectorKey, keyID: PushCryptoTests.vectorKeyID)
         let target = PushTapTarget(userInfo: ["mc_open": "/activate?code=EVIL-CODE", "e": payload], store: isolated.store)
-        #expect(target == PushTapTarget(login: nas, openPath: "/subscriptions/42"))
+        #expect(target == PushTapTarget(login: nas, openPath: "/library/3/item/7"))
         #expect(target?.login.server == ServerAddress(origin: URL(string: "http://192.168.1.10:3000")!))
-        #expect(AppRoute(webPath: target?.openPath ?? "") == .subscription(id: 42), "用现有的网页路径路由打开")
+        #expect(AppRoute(webPath: target?.openPath ?? "") == .libraryItem(libraryId: 3, itemId: 7, season: nil, episode: nil), "用现有的网页路径路由打开")
     }
 
     /// 点开时在 App 里解密：从明文取是哪个登录、去哪
@@ -464,7 +464,7 @@ struct PushRegistrationTests {
     @Test func authorizedWithTokenSendsKey() throws {
         let body = API.PushRegistrationRequest.make(permission: .authorized, apnsToken: "a1b2c3", topic: "io.movieclaw.app",
                                              environment: "development", clientVersion: "0.3.0") { key }
-        #expect(body == API.PushRegistrationRequest(token: "a1b2c3", topic: "io.movieclaw.app", environment: "development", types: ["alert"],
+        #expect(body == API.PushRegistrationRequest(token: "a1b2c3", topic: "io.movieclaw.app", environment: "development", types: ["alert", "library"],
                                                     keyId: "k7Qm2xP9Hn4", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", permission: "authorized",
                                                     clientVersion: "0.3.0"))
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any]

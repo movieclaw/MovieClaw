@@ -60,14 +60,12 @@ struct CardView: View {
 /// 一季的格子：第 1 集起每集一个状态
 struct EpisodeCells: Equatable {
     enum State: Character, CaseIterable {
-        case watched = "s", ready = "d", downloading = "w", missing = "m", other = "-"
+        case watched = "s", ready = "d", other = "-"
 
         var label: String? {
             switch self {
             case .ready: String(localized: .notificationCellsReady)
             case .watched: String(localized: .notificationCellsWatched)
-            case .downloading: String(localized: .notificationCellsDownloading)
-            case .missing: String(localized: .notificationCellsMissing)
             case .other: nil
             }
         }
@@ -84,7 +82,7 @@ struct EpisodeCells: Equatable {
 
     /// 图例：只列格子里出现了的状态，顺序固定
     var legend: [State] {
-        [.ready, .watched, .downloading, .missing].filter(states.contains)
+        [.ready, .watched].filter(states.contains)
     }
 }
 
@@ -136,8 +134,6 @@ struct EpisodeGrid: View {
             return switch state {
             case .ready: String(localized: .notificationCellsReadyCount(count))
             case .watched: String(localized: .notificationCellsWatchedCount(count))
-            case .downloading: String(localized: .notificationCellsDownloadingCount(count))
-            case .missing: String(localized: .notificationCellsMissingCount(count))
             case .other: nil
             }
         }.joined(separator: String(localized: .notificationCellsSeparator))
@@ -147,7 +143,6 @@ struct EpisodeGrid: View {
 struct EpisodeCell: View {
     let number: Int
     let state: EpisodeCells.State
-    @State private var dim = false
 
     var body: some View {
         Self.swatch(state)
@@ -158,19 +153,12 @@ struct EpisodeCell: View {
                     .foregroundStyle(textStyle)
                     .minimumScaleFactor(0.7)
             }
-            .opacity(state == .downloading && dim ? 0.55 : 1)
-            .onAppear {
-                guard state == .downloading else { return }
-                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true }
-            }
     }
 
     private var textStyle: AnyShapeStyle {
         switch state {
         case .ready: AnyShapeStyle(Color(uiColor: .systemBackground))
         case .watched: AnyShapeStyle(.primary)
-        case .downloading: AnyShapeStyle(.secondary)
-        case .missing: AnyShapeStyle(Color.red)
         case .other: AnyShapeStyle(.tertiary)
         }
     }
@@ -181,8 +169,6 @@ struct EpisodeCell: View {
         switch state {
         case .ready: shape.fill(Color.primary.opacity(0.85))
         case .watched: shape.fill(Color.primary.opacity(0.3))
-        case .downloading: shape.fill(Color.primary.opacity(0.12))
-        case .missing: shape.strokeBorder(Color.red.opacity(0.8), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2]))
         case .other: shape.fill(Color.primary.opacity(0.05))
         }
     }

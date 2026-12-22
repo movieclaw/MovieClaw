@@ -5,7 +5,7 @@ import SwiftUI
 /// 批量改名是半不可逆操作，交互按"手术确认单"打造：
 /// - **先看后动**：打开即拉取完整预览（`POST …/file-organization-preview`，只读不动磁盘）——
 ///   每个文件改成什么名、哪些跳过及原因逐条可查；
-/// - **风险前置**：无法一键撤销 / 做种会断 / 播放器会重识别三条风险醒目告知，
+/// - **风险前置**：无法一键撤销 / 别的程序会找不到旧文件名 / 播放器会重识别三条风险醒目告知，
 ///   勾选「我已了解」后执行按钮才亮起；
 /// - **执行可离场**：确认后任务在后端跑（`POST …/file-organizations`），这里轮询单库详情画进度；
 ///   关掉面板不影响整理；
@@ -210,7 +210,7 @@ struct LibraryOrganizeSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(String(localized: .libraryOrganizeBeforeStart)).font(.subheadline.weight(.semibold))
                         bullet(LocalizedStringKey(String(localized: .libraryOrganizeNoUndoMarkdown)))
-                        bullet(LocalizedStringKey(String(localized: .libraryOrganizeSeedingMarkdown)))
+                        bullet(LocalizedStringKey(String(localized: .libraryOrganizeOtherProgramsMarkdown)))
                         bullet(LocalizedStringKey(String(localized: .libraryOrganizePlayerHint)))
                     }
                     .foregroundStyle(Theme.warning)

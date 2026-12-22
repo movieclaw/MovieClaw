@@ -6,7 +6,7 @@ import SwiftUI
 
 // MARK: - 入口：分集标题下的两行摘要
 
-/// 左边今天 / 下次更新哪一集 + 一行本季节奏，右边入库时刻或还有几天；整块点开日程
+/// 左边今天 / 下次更新哪一集 + 一行本季节奏，右边已入库或还有几天；整块点开日程
 struct AirScheduleSummary: View {
     let episodes: [API.EpisodeView]
     let schedule: API.SeasonAirScheduleView
@@ -40,7 +40,7 @@ struct AirScheduleSummary: View {
                 if let side = summary.side {
                     Rectangle().fill(.white.opacity(0.18)).frame(width: 0.5, height: 38)
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(side.value).font(side.large ? .title2.weight(.semibold) : .body.weight(.semibold))
+                        Text(side.value).font(.body.weight(.semibold))
                             .monospacedDigit().foregroundStyle(side.color)
                         if let caption = side.caption {
                             Text(caption).font(.caption2).foregroundStyle(Theme.textMuted)
@@ -66,20 +66,14 @@ struct AirScheduleSheet: View {
     let seasonLabel: String
     let episodes: [API.EpisodeView]
     let schedule: API.SeasonAirScheduleView
-    let canSubscribe: Bool
-    /// 未订阅时底部「订阅追更」；nil 不显示
-    var onSubscribe: (() -> Void)?
-    @Environment(\.api) private var api
-    @Environment(Feedback.self) private var feedback
     @Environment(\.dismiss) private var dismiss
     @State private var pastOpen = false
-    @State private var searching = false
 
     var body: some View {
         let days = AirSchedule.airDays(episodes, schedule)
         let past = days.filter(\.past)
         let coming = days.filter { !$0.past }
-        let counts = AirSchedule.counts(episodes, schedule)
+        let upcoming = AirSchedule.upcomingCount(episodes, schedule)
         let finale = AirSchedule.finale(schedule)
         VStack(spacing: 0) {
             HStack {
@@ -97,8 +91,8 @@ struct AirScheduleSheet: View {
                 Text([title, seasonLabel, AirSchedule.cadence(schedule.weekdays)].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote).foregroundStyle(Theme.textMuted).lineLimit(1)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    if counts.upcoming > 0 {
-                        Text(String(localized: .libraryItemAirRemaining(counts.upcoming))).font(.title.weight(.bold))
+                    if upcoming > 0 {
+                        Text(String(localized: .libraryItemAirRemaining(upcoming))).font(.title.weight(.bold))
                         if let finale { Text(finale).font(.subheadline).foregroundStyle(Theme.textMuted) }
                     } else if let finale {
                         Text(finale).font(.title.weight(.bold))
@@ -116,27 +110,12 @@ struct AirScheduleSheet: View {
                     if let region = schedule.region {
                         footnote(String(localized: .libraryItemAirRegionNote(AirSchedule.regionName(region))))
                     }
-                    if schedule.subscriptionId != nil { footnote(String(localized: .libraryItemAirSource)) }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 12)
-            }
-            if schedule.subscriptionId == nil, let onSubscribe {
-                VStack(spacing: 8) {
-                    Button(action: onSubscribe) {
-                        Text(String(localized: .libraryItemAirSubscribe)).font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black).clipShape(.capsule)
-                    Text(String(localized: .libraryItemAirSubscribeHint)).font(.caption).foregroundStyle(Theme.textMuted)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.horizontal, 20).padding(.vertical, 12)
             }
         }
         .accessibilityIdentifier("air-schedule-sheet")
     }
-
-    private var canFind: Bool { AirSchedule.canFind(schedule, canSubscribe: canSubscribe) }
 
     private func footnote(_ text: String) -> some View {
         Text(text).font(.caption2).foregroundStyle(Theme.textMuted)
@@ -144,43 +123,27 @@ struct AirScheduleSheet: View {
     }
 
     private func pastSummary(_ past: [AirDay]) -> some View {
-        let summary = AirPastSummary(past, schedule)
-        return HStack(spacing: 8) {
-            Button { withAnimation(.snappy) { pastOpen.toggle() } } label: {
-                HStack(spacing: 12) {
-                    ZStack {
-                        Circle().fill((summary.missing.isEmpty ? Theme.success : Theme.warning).opacity(0.18))
-                        if summary.missing.isEmpty {
-                            Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(Theme.success)
-                        } else {
-                            Text(verbatim: "!").font(.subheadline.weight(.bold)).foregroundStyle(Theme.warning)
-                        }
-                    }
+        let summary = AirPastSummary(past)
+        return Button { withAnimation(.snappy) { pastOpen.toggle() } } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(summary.allOwned ? Theme.success : Theme.textMuted)
                     .frame(width: 26, height: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(summary.range).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.text)
-                        Text(summary.aired).font(.caption).monospacedDigit().foregroundStyle(Theme.textMuted).lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if let text = AirSchedule.missingText(summary.missing) {
-                        // 能补集时右边的「补第 7 集」已经说了缺哪集，这里不再重复
-                        if !canFind { Text(text).font(.caption).foregroundStyle(Theme.warning) }
-                    } else {
-                        Text(summary.allOwned ? String(localized: .libraryItemAirLegendOwned) : String(localized: .libraryItemAirStatOwned(summary.owned)))
-                            .font(.caption).monospacedDigit().foregroundStyle(summary.allOwned ? Theme.success : Theme.textMuted)
-                    }
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.textMuted)
-                        .rotationEffect(.degrees(pastOpen ? 90 : 0))
+                    .background((summary.allOwned ? Theme.success : .white).opacity(summary.allOwned ? 0.18 : 0.1), in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary.range).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.text)
+                    Text(summary.aired).font(.caption).monospacedDigit().foregroundStyle(Theme.textMuted).lineLimit(1)
                 }
-                .frame(minHeight: 44).contentShape(.rect)
+                Spacer(minLength: 4)
+                Text(summary.allOwned ? String(localized: .libraryItemAirLegendOwned) : String(localized: .libraryItemAirStatOwned(summary.owned)))
+                    .font(.caption).monospacedDigit().foregroundStyle(summary.allOwned ? Theme.success : Theme.textMuted)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.textMuted)
+                    .rotationEffect(.degrees(pastOpen ? 90 : 0))
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(pastOpen ? .isSelected : [])
-            .accessibilityIdentifier("air-schedule-past")
-            if canFind {
-                findButton(AirSchedule.findTitle(schedule), filled: true)
-            }
+            .frame(minHeight: 44).contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(pastOpen ? .isSelected : [])
+        .accessibilityIdentifier("air-schedule-past")
         .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 6)
         .background(.white.opacity(0.06), in: .rect(cornerRadius: 16))
     }
@@ -222,7 +185,6 @@ struct AirScheduleSheet: View {
     }
 
     private func dayRow(_ day: AirDay) -> some View {
-        let dayMissing = AirSchedule.missing(day, schedule)
         // 星期单独占一行；日期、圆点、集号、右侧状态排在同一行按文字基线对齐，集号不会落在两行日期的中间
         return VStack(alignment: .leading, spacing: 1) {
             Text(day.today ? String(localized: .libraryItemAirToday) : AirSchedule.weekday(day.date))
@@ -252,19 +214,11 @@ struct AirScheduleSheet: View {
                         .font(.caption).foregroundStyle(Theme.success).labelStyle(.titleAndIcon)
                 case .absent:
                     Text(String(localized: .libraryItemAirAbsent)).font(.caption).foregroundStyle(Theme.textMuted)
-                case .missing:
-                    if canFind { findButton(String(localized: .libraryItemAirFindEpisode), filled: false) }
-                case let .arrival(text, color):
-                    Text(text).font(.caption.weight(.semibold)).foregroundStyle(color).lineLimit(1)
                 case let .relative(text):
                     Text(text).font(.caption).monospacedDigit().foregroundStyle(Theme.textMuted)
                 case .none:
                     EmptyView()
                 }
-            }
-            if day.past, let text = AirSchedule.missingText(dayMissing) {
-                // 与集号左缘对齐：日期 72 + 间距 12 + 圆点 10 + 间距 12
-                Text(text).font(.caption).foregroundStyle(Theme.warning).padding(.leading, 106)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -274,46 +228,18 @@ struct AirScheduleSheet: View {
         .accessibilityIdentifier("air-day-\(day.date)")
     }
 
-    /// 时间线上的点：今天实心蓝、大结局琥珀圈、已播按入库与否，之后的空心圈
+    /// 时间线上的点：今天实心蓝、大结局琥珀圈、已入库绿点，其余空心圈
     @ViewBuilder
     private func dot(_ day: AirDay) -> some View {
         Group {
             switch AirSchedule.dot(day, schedule) {
             case .today: Circle().fill(Theme.info)
             case .finale: Circle().strokeBorder(Theme.warning, lineWidth: 2)
-            case .missing: Circle().fill(Theme.warning)
             case .owned: Circle().fill(Theme.success)
             case .upcoming: Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1.5)
             }
         }
         .frame(width: 10, height: 10)
         .accessibilityHidden(true)
-    }
-
-    private func findButton(_ title: String, filled: Bool) -> some View {
-        Button {
-            Task { await findMissing() }
-        } label: {
-            Text(title).font(.caption.weight(.semibold))
-                .foregroundStyle(filled ? Color(red: 0x24 / 255, green: 0x1A / 255, blue: 0x02 / 255) : Theme.warning)
-                .padding(.horizontal, 12).frame(minHeight: 32)
-                .background(filled ? Theme.warning : .clear, in: .capsule)
-                .overlay(Capsule().strokeBorder(Theme.warning.opacity(filled ? 0 : 0.55)))
-        }
-        .buttonStyle(.plain)
-        .disabled(searching)
-        .accessibilityIdentifier("air-schedule-find")
-    }
-
-    private func findMissing() async {
-        guard let id = schedule.subscriptionId, !searching else { return }
-        searching = true
-        defer { searching = false }
-        do {
-            let result = try await api.subscriptionsSearchMissingResources(subscriptionId: id)
-            feedback.success(String(localized: .subscriptionInspectorRequeued(result.resetCount)))
-        } catch {
-            feedback.error(error)
-        }
     }
 }

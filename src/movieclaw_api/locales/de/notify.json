@@ -56,7 +56,7 @@
     "moreEpisodesTitle": "Möglicherweise weitere Folgen",
     "moreEpisodesDescription": "Wenn ein Tracker oder Douban mehr Folgen für diese Staffel aufführt als TMDB; nach deiner Bestätigung wird weiterverfolgt",
     "libraryArrivedTitle": "Neu in deiner Mediathek",
-    "libraryArrivedDescription": "Wenn in einer Mediathek, der du folgst, neue Filme oder Folgen hinzukommen – unabhängig davon, wer sie heruntergeladen hat",
+    "libraryArrivedDescription": "Wenn in einer Mediathek, der du folgst, neue Filme oder Folgen hinzukommen",
     "deviceSignedInTitle": "Anmeldung auf neuem Gerät",
     "deviceSignedInDescription": "Wenn sich eine neue App, ein Player, ein Kommandozeilen-Client oder ein Transcoder in deinem Konto anmeldet",
     "alertRaisedTitle": "Erfordert Aufmerksamkeit",

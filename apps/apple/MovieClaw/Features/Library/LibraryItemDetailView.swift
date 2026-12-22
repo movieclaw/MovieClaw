@@ -24,7 +24,7 @@ struct LibraryWideActionLabel: View {
 ///   关掉播放器、服务端收下「停止」后重拉（`.playbackStopReported`），按钮立即跟上刚才看到的位置；
 /// - 收藏针对整部作品，已看针对当前单元（电影本身 / 选中的那一集），都走 `POST /playback/marks`；
 /// - 刮削进行中每 2 秒、章节图生成中每 3 秒（最多 20 次）重拉详情；
-/// - ⋯ 菜单（带图标、分区）：剧集下载（按当前季：选中的集 / 本季未看 / 本季全部）/ 加入合集 / 分享 / 洗版 / 修正识别 / 刷新元数据 /
+/// - ⋯ 菜单（带图标、分区）：剧集下载（按当前季：选中的集 / 本季未看 / 本季全部）/ 加入合集 / 分享 / 修正识别 / 刷新元数据 /
 ///   重新生成章节 / 更换图片 / 转移到其他库 / 从媒体库删除——对话框各自是独立的 sheet 组件；
 /// - 页面底色取剧照露出部分底边的颜色，剧照底部渐变进去、整页铺满（同 Apple Music 专辑页，见 `HeroEdgeColor`）。
 struct LibraryItemDetailView: View {
@@ -249,7 +249,7 @@ struct LibraryItemDetailView: View {
 
     /// 当前单元对应的文件列表：电影取 `detail.files`；剧集始终从最新的 `detail.files` 按选中集的 `(season, episode)`
     /// 实时解析（按 `episode.fileIds` 顺序优先排前，无季集匹配时再按 `fileIds` 兜底），避免 `reload()` 更新 `detail`
-    /// （本地快照秒开后在线刷新、AI 字幕生成/删除回调、下拉刷新、多版本增删/洗版但 `fileCount` 不变）时停在旧快照（issue #1336）。
+    /// （本地快照秒开后在线刷新、AI 字幕生成/删除回调、下拉刷新、多版本增删/替换但 `fileCount` 不变）时停在旧快照（issue #1336）。
     static func resolvedTrackFiles(
         detail: API.LibraryItemDetailView,
         selectedEpisode: SelectedEpisode?
@@ -736,7 +736,7 @@ struct LibraryItemDetailView: View {
             .shadow(color: .black.opacity(0.4), radius: 8)
     }
 
-    /// 片名：有片名 Logo（透明底 PNG，语言档同订阅首页 Hero）就画 Logo，没有或加载失败回落文字。
+    /// 片名：有片名 Logo（透明底 PNG，语言档同片名）就画 Logo，没有或加载失败回落文字。
     /// Logo 区高度固定，加载前后下面的集名 / 事实行不跳；整块合成一个静态文本读屏元素，
     /// 读屏与 UI 测试（item-title）照旧拿到片名。
     /// 本地 Logo 资产存的是 TMDB 原图（给电视端 clearlogo 用，常见 4000px 宽）：按 Logo 框宽（260 点）取 `w`；
@@ -1080,8 +1080,6 @@ struct LibraryItemDetailView: View {
         let identifiable = library?.capabilities.scraped ?? scraped
         let readsNfo = detail.kind == "video"
         let scraping = detail.scraping || kicking
-        let tmdb = detail.tmdbId ?? 0
-        let canUpgrade = permissions.canSubscribe && tmdb > 0 && detail.kind != "video" && detail.kind != "photo"
         let canShare = permissions.isAdmin && detail.kind != "photo"
         // 这部剧 / 这部电影还在下的（排队、准备、下载中、暂停、失败）：有才出现「取消下载」，下完自动消失
         let active = offlineStore.activeByItem[itemId] ?? []
@@ -1123,7 +1121,7 @@ struct LibraryItemDetailView: View {
                 ControlGroup {
                     if canDownload {
                         // 离线下载（docs/design/offline-download.md §8）：剧集在下载面板里选范围；电影直接选画质
-                        Button(String(localized: .subscriptionMilestoneDownload), systemImage: "arrow.down.circle") {
+                        Button(String(localized: .activityTasksDownload), systemImage: "arrow.down.circle") {
                             if isMovie {
                                 downloadingMovie = downloadableFiles.first?.id
                             } else {
@@ -1159,7 +1157,6 @@ struct LibraryItemDetailView: View {
                         }
                     }
                     Section {
-                        if canUpgrade { upgradeButton(detail) }
                         Button(String(localized: .libraryItemTransferShort), systemImage: "arrow.left.arrow.right") { sheet = .transfer }
                     }
                 } label: {
@@ -1168,9 +1165,6 @@ struct LibraryItemDetailView: View {
                     if scraping { Text(scraped ? String(localized: .libraryDetailRefreshing) : readsNfo ? String(localized: .libraryItemReadingNfoShort) : String(localized: .libraryItemGeneratingCoverShort)) }
                 }
                 .accessibilityIdentifier("item-manage")
-            } else if canUpgrade {
-                // 能订阅、不能管理库的成员：洗版单独一组
-                Section { upgradeButton(detail) }
             }
             if manage {
                 Section {
@@ -1392,18 +1386,6 @@ struct LibraryItemDetailView: View {
         }
     }
 
-    /// 洗版：已有订阅直接去订阅详情跑一轮洗版；没有则以洗版模式打开订阅对话框
-    private func upgrade(_ detail: API.LibraryItemDetailView) async {
-        let tmdb = detail.tmdbId ?? 0
-        let kind = detail.kind == "tv" ? "tv" : "movie"
-        if let subs = try? await api.subscriptionsList(kind: kind),
-           let existing = subs.first(where: { $0.media.tmdbId == tmdb }) {
-            router.push(.subscription(id: existing.id, upgradeRun: true))
-            return
-        }
-        router.present(.subscribe(SubscribeRequest(titleRef: "tmdb:\(kind):\(tmdb)", title: detail.title, upgrade: true, libraryItemId: detail.mediaItemId)))
-    }
-
     private func refreshMetadata(_ detail: API.LibraryItemDetailView) async {
         let ok: Bool
         if detail.kind == "video" {
@@ -1441,10 +1423,6 @@ struct LibraryItemDetailView: View {
         } catch {
             feedback.error(error)
         }
-    }
-
-    private func upgradeButton(_ detail: API.LibraryItemDetailView) -> some View {
-        Button(String(localized: .mediaCardsUpgrade), systemImage: "sparkles") { Task { await upgrade(detail) } }
     }
 
     /// 选中的这一集要下的文件（选中的版本在前）；已在本机的不算
@@ -1497,7 +1475,7 @@ struct LibraryItemDetailView: View {
         guard await feedback.confirm(
             String(localized: .libraryItemPurgeTitle(file.fileName)),
             message: seeding
-                ? String(localized: .libraryItemPurgeOriginalHint)
+                ? String(localized: .libraryItemPurgeOriginalHintApp)
                 : String(localized: .libraryItemPurgeTrashHint),
             confirmTitle: String(localized: .libraryItemPurgeNow), destructive: true
         ) else { return }
@@ -1740,9 +1718,7 @@ struct SeasonEpisodesSection: View {
                     if let schedule {
                         AirScheduleSheet(
                             title: detail.title, seasonLabel: seasonLabel(currentSeason),
-                            episodes: data.episodes, schedule: schedule,
-                            canSubscribe: permissions.canSubscribe,
-                            onSubscribe: permissions.canSubscribe && (detail.tmdbId ?? 0) > 0 ? { subscribe() } : nil
+                            episodes: data.episodes, schedule: schedule
                         )
                         .adaptiveDetents([.medium, .large])
                     }
@@ -1831,16 +1807,6 @@ struct SeasonEpisodesSection: View {
         }
     }
 
-    /// 播出日历底部「订阅追更」：先收起弹层，再弹订阅（两个 sheet 不能同时在）
-    private func subscribe() {
-        guard let tmdb = detail.tmdbId else { return }
-        showsAir = false
-        Task {
-            try? await Task.sleep(for: .milliseconds(400))
-            router.present(.subscribe(SubscribeRequest(titleRef: "tmdb:tv:\(tmdb)", title: detail.title)))
-        }
-    }
-
     /// 离线时直接用本机存档（走同一段落点逻辑之外的捷径）
     private struct OfflineFallback: Error {
         let view: API.SeasonEpisodesView
@@ -1910,7 +1876,7 @@ private struct EpisodeCard: View {
     @State private var justFinished = false
 
     private var tone: AirTone? { schedule.flatMap { episode.owned ? nil : AirSchedule.tone(episode, $0) } }
-    private var airsToday: Bool { tone == .today || tone == .todayFree }
+    private var airsToday: Bool { tone == .today }
     /// 还没播：不置灰、不标「缺」，剧照位换成播出日
     private var unaired: Bool { airsToday || tone == .upcoming }
 
@@ -1943,8 +1909,8 @@ private struct EpisodeCard: View {
                             if download?.playable == true {
                                 HStack(spacing: 2) {
                                     Image(systemName: "arrow.down").font(.system(size: 9, weight: .heavy)).foregroundStyle(Theme.success)
-                                        .accessibilityLabel(String(localized: .activityBoostDownloaded))
-                                    Text(String(localized: .activityBoostDownloaded)).font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                                        .accessibilityLabel(String(localized: .libraryEpisodeCardDownloaded))
+                                    Text(String(localized: .libraryEpisodeCardDownloaded)).font(.caption2.weight(.semibold)).foregroundStyle(.white)
                                         .accessibilityHidden(true)
                                 }
                                 .padding(.horizontal, 6).frame(height: 18)
@@ -1964,7 +1930,7 @@ private struct EpisodeCard: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         if justFinished {
-                            badge(String(localized: .activityLifecycleDownloadComplete), tint: Theme.success.opacity(0.9))
+                            badge(String(localized: .libraryEpisodeCardDownloadComplete), tint: Theme.success.opacity(0.9))
                                 .transition(.opacity)
                         }
                     }
@@ -2266,7 +2232,7 @@ struct LibraryFileRow: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             if file.state == "trashed" {
-                Text(Self.purgeCountdown(file.purgeAfter) + (file.trashNote.map { " · \($0)" } ?? ""))
+                Text(Self.purgeCountdown(file.purgeAfter))
                     .font(.caption).foregroundStyle(Theme.textFaint)
                     .padding(.horizontal, 14).padding(.bottom, 8)
             }
@@ -2311,15 +2277,6 @@ struct LibraryFileRow: View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
             row(String(localized: .libraryItemSaveDirectory), Self.directory(file.filePath), mono: true)
             row(String(localized: .libraryRowsAddedHint), "\(Formatters.dateTime(file.addedAt)) · \(libraryFromNow(file.addedAt))")
-            GridRow {
-                Text(String(localized: .libraryCollectionsSource)).foregroundStyle(Theme.textFaint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(file.origin.label).foregroundStyle(Theme.text)
-                    if let detail = file.origin.detail {
-                        Text(detail).font(.caption.monospaced()).foregroundStyle(Theme.textFaint)
-                    }
-                }
-            }
             if let kept = file.keptAt {
                 row(String(localized: .libraryItemVersions), String(localized: .libraryItemKeptVersion(Formatters.dateTime(kept))))
             }

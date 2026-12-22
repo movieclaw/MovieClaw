@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +44,11 @@ from movieclaw_api.services.push.images import resolve_image
 from movieclaw_db.engine import get_database, get_session
 
 _HIDDEN = {"x-cli-hidden": True}
+
+LibraryApp = Annotated[
+    bool,
+    Query(description="媒体库 App 用：只给它会收到的那几个开关，默认值也按它的"),
+]
 
 admin_router = APIRouter(prefix="/push", tags=["push"])
 member_router = APIRouter(prefix="/push/me", tags=["push"])
@@ -156,8 +163,9 @@ async def refresh_relay(relay_id: str) -> ApiResponse[PushChannelsView]:
 async def my_push(
     principal: Principal = Depends(require_login),
     session: AsyncSession = Depends(get_session),
+    library_app: LibraryApp = False,
 ) -> ApiResponse[MyPushView]:
-    return ok(await me.build_view(session, principal))
+    return ok(await me.build_view(session, principal, library_app=library_app))
 
 
 @member_router.put(
@@ -171,6 +179,7 @@ async def update_preferences(
     payload: PushPreferencesRequest,
     principal: Principal = Depends(require_login),
     session: AsyncSession = Depends(get_session),
+    library_app: LibraryApp = False,
 ) -> ApiResponse[MyPushView]:
     await preferences.update(
         session,
@@ -181,7 +190,7 @@ async def update_preferences(
             payload.library_ids if "library_ids" in payload.model_fields_set else preferences.KEEP
         ),
     )
-    return ok(await me.build_view(session, principal))
+    return ok(await me.build_view(session, principal, library_app=library_app))
 
 
 @member_router.put(
@@ -195,13 +204,14 @@ async def mute_item(
     item_id: int,
     principal: Principal = Depends(require_login),
     session: AsyncSession = Depends(get_session),
+    library_app: LibraryApp = False,
 ) -> ApiResponse[MyPushView]:
     from movieclaw_db.models import MediaItem
 
     if await session.get(MediaItem, item_id) is None:
         raise NotFoundException(message_key="errors.push.mediaMissing")
     await preferences.set_muted(session, principal.owner_id, item_id, True)
-    return ok(await me.build_view(session, principal))
+    return ok(await me.build_view(session, principal, library_app=library_app))
 
 
 @member_router.delete(
@@ -215,9 +225,10 @@ async def unmute_item(
     item_id: int,
     principal: Principal = Depends(require_login),
     session: AsyncSession = Depends(get_session),
+    library_app: LibraryApp = False,
 ) -> ApiResponse[MyPushView]:
     await preferences.set_muted(session, principal.owner_id, item_id, False)
-    return ok(await me.build_view(session, principal))
+    return ok(await me.build_view(session, principal, library_app=library_app))
 
 
 @member_router.post(

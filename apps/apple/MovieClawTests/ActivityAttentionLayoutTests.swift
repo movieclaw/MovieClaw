@@ -12,11 +12,10 @@ import UIKit
 struct ActivityAttentionLayoutTests {
     private static func makeStubAPI(
         host: String,
-        jobsJSON: [[String: Any]] = [],
-        downloadsJSON: [[String: Any]] = []
+        jobsJSON: [[String: Any]] = []
     ) throws -> (APIClient, URLSession) {
         ActivityLayoutStubRegistry.shared.install(
-            ActivityLayoutStubData(jobs: jobsJSON, downloads: downloadsJSON),
+            ActivityLayoutStubData(jobs: jobsJSON),
             host: host
         )
         let config = URLSessionConfiguration.ephemeral
@@ -108,13 +107,13 @@ struct ActivityAttentionLayoutTests {
         ]
     }
 
-    private static func activeIngestJobDict(index: Int) -> [String: Any] {
+    private static func activeScanJobDict(index: Int) -> [String: Any] {
         let stamp = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_795_500_000 - Double(index * 30)))
         return [
             "id": String(format: "active-%02d", index),
-            "job_type": "library.ingest",
+            "job_type": "library.scan",
             "job_type_label": NSNull(),
-            "subject": "Eyes Wide Shut \(index)",
+            "subject": "Library \(index)",
             "definition_version": 1,
             "handler_revision": "fixture",
             "status": "running",
@@ -124,11 +123,11 @@ struct ActivityAttentionLayoutTests {
             "usage": [:],
             "progress": [
                 "mode": "determinate",
-                "phase": "ingesting",
+                "phase": "scanning",
                 "percent": Double(6 + index * 5),
                 "current": 100,
                 "total": 1000,
-                "message": "Waiting for connection",
+                "message": "Scanning",
                 "details": [:],
             ],
             "resources": [],
@@ -140,27 +139,6 @@ struct ActivityAttentionLayoutTests {
             "dismissed_at": NSNull(),
             "created_at": stamp,
             "updated_at": stamp,
-        ]
-    }
-
-    private static func attentionDownloadDict(index: Int) -> [String: Any] {
-        [
-            "id": "dl-attn-\(index)",
-            "info_hash": String(format: "deadbeef1283%04d", index),
-            "name": "Mayday.S08E0\(index + 1).1080p.WEB-DL.mkv",
-            "downloader_id": 1,
-            "downloader_name": "qBittorrent",
-            "progress": 0.12,
-            "size_bytes": 4_200_000_000,
-            "state": "error",
-            "source": "subscription",
-            "remux": false,
-            "media_item_id": 100 + index,
-            "media_title": "Air Crash Investigation \(index + 1)",
-            "media_kind": "tv",
-            "plan": NSNull(),
-            "subscriptions": [],
-            "can_replace": true,
         ]
     }
 
@@ -273,15 +251,13 @@ struct ActivityAttentionLayoutTests {
         hostName: String,
         failedJobs: [[String: Any]],
         activeCount: Int = 11,
-        downloads: [[String: Any]] = [],
-        assertThreeLineVsOneLineAtIndices: (threeLine: Int, oneLine: Int)? = nil,
-        assertMiddleRowInsetIndex: Int? = nil
+        assertThreeLineVsOneLineAtIndices: (threeLine: Int, oneLine: Int)? = nil
     ) async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
 
-        let activeJobs = (0 ..< activeCount).map { activeIngestJobDict(index: $0) }
-        let (api, session) = try makeStubAPI(host: hostName, jobsJSON: failedJobs + activeJobs, downloadsJSON: downloads)
+        let activeJobs = (0 ..< activeCount).map { activeScanJobDict(index: $0) }
+        let (api, session) = try makeStubAPI(host: hostName, jobsJSON: failedJobs + activeJobs)
         defer {
             session.invalidateAndCancel()
             ActivityLayoutStubRegistry.shared.remove(host: hostName)
@@ -294,7 +270,7 @@ struct ActivityAttentionLayoutTests {
         let storeTask = Task { await badges.tasks.run(api: api) }
         defer { storeTask.cancel() }
 
-        let expectedAttentionCount = failedJobs.count + downloads.count
+        let expectedAttentionCount = failedJobs.count
         let loaded = await waitUntil(timeout: .seconds(5)) {
             badges.tasks.activity.attentionTotal == expectedAttentionCount
                 && badges.tasks.activity.activeTotal == activeCount
@@ -383,24 +359,6 @@ struct ActivityAttentionLayoutTests {
             #expect(delta >= 24, "3-line summary card should be >=24pt taller than 1-line card (got \(delta)pt)")
         }
 
-        // Optional check for an intermediate row's 10pt bottom inset (e.g. last DownloadTaskGroupCard before JobCards).
-        if let midIdx = assertMiddleRowInsetIndex {
-            let midPath = IndexPath(item: midIdx, section: attentionSection)
-            cv.scrollToItem(at: midPath, at: .centeredVertically, animated: false)
-            cv.layoutIfNeeded()
-            _ = await waitUntil { cv.cellForItem(at: midPath) != nil }
-            try? await Task.sleep(for: .milliseconds(100))
-            let midCell = try #require(cv.cellForItem(at: midPath))
-            let midScreen = midCell.convert(midCell.bounds, to: window)
-            let midRGBA = try snapshotRGBA(of: window)
-            let midBotGap = lastLitOffsetFromBottom(
-                in: midRGBA,
-                endY: midScreen.maxY,
-                xRange: (midScreen.minX + 10) ... (midScreen.maxX - 10)
-            )
-            #expect(midBotGap >= 7 && midBotGap <= 13, "Expected ~10pt bottom inset on row \(midIdx), got \(midBotGap)pt")
-        }
-
         // Scroll to the final row of the attention section and verify 0pt trailing inset / no blank gap.
         let lastPath = IndexPath(item: itemCount - 1, section: attentionSection)
         cv.scrollToItem(at: lastPath, at: .top, animated: false)
@@ -458,33 +416,6 @@ struct ActivityAttentionLayoutTests {
         )
     }
 
-    @Test @MainActor func attentionSectionMixedDownloadGroupsAndJobsRespectsRowInsets() async throws {
-        let downloads = (0 ..< 2).map { Self.attentionDownloadDict(index: $0) }
-        let jobs = (0 ..< 2).map { idx in
-            Self.failedSubtitleJobDict(index: idx, summaryLines: 3, includeUsage: true, extraTag: false)
-        }
-        // Row 1 is the last DownloadTaskGroupCard before JobCards: it must keep the 10pt bottom inset,
-        // while Row 3 (last JobCard) must have 0pt bottom inset.
-        try await Self.verifyAttentionSectionGeometry(
-            hostName: "layout-mixed.test",
-            failedJobs: jobs,
-            activeCount: 2,
-            downloads: downloads,
-            assertMiddleRowInsetIndex: 1
-        )
-    }
-
-    @Test @MainActor func attentionSectionDownloadGroupsOnlyHasNoTrailingGap() async throws {
-        let downloads = (0 ..< 2).map { Self.attentionDownloadDict(index: $0) }
-        // Row 1 is the last DownloadTaskGroupCard with no following jobs: it must have 0pt bottom inset.
-        try await Self.verifyAttentionSectionGeometry(
-            hostName: "layout-dl-only.test",
-            failedJobs: [],
-            activeCount: 2,
-            downloads: downloads
-        )
-    }
-
     @Test @MainActor func hoistedDismissActionClearsPendingDismissAndUpdatesStore() async throws {
         let jobDict = Self.failedSubtitleJobDict(index: 0, summaryLines: 3, includeUsage: false, extraTag: false)
         let job: API.JobView = Self.decode(jobDict)
@@ -511,7 +442,6 @@ struct ActivityAttentionLayoutTests {
 
 private nonisolated struct ActivityLayoutStubData: @unchecked Sendable {
     var jobs: [[String: Any]]
-    var downloads: [[String: Any]]
 }
 
 private nonisolated final class ActivityLayoutStubRegistry: @unchecked Sendable {
@@ -563,20 +493,6 @@ private nonisolated final class ActivityLayoutStubProtocol: URLProtocol, @unchec
                 return respondJSON(["success": true, "data": ["dismissed": true, "muted": false, "job": matched]])
             }
             return respondJSON(["success": false], status: 404)
-        }
-        if path.hasSuffix("/downloaders/tasks") {
-            let sources: [[String: Any]] = data.downloads.isEmpty ? [] : [[
-                "id": 1,
-                "name": "qBittorrent",
-                "client_type": "qbittorrent",
-                "status": "active",
-                "message": NSNull(),
-                "task_count": data.downloads.count,
-            ]]
-            return respondJSON(["success": true, "data": ["items": data.downloads, "sources": sources]])
-        }
-        if path.hasSuffix("/llm/providers") {
-            return respondJSON(["success": true, "data": []])
         }
         if path.hasSuffix("/playback/activity") {
             return respondJSON(["success": true, "data": ["sessions": [], "downloads": [], "hidden_session_count": 0, "hidden_download_count": 0]])

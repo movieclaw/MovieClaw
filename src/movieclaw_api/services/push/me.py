@@ -69,9 +69,11 @@ def device_status(device: LoginDevice, channels: list[Channel]) -> tuple[str, st
     )
 
 
-async def build_view(session: AsyncSession, principal: Principal) -> MyPushView:
+async def build_view(
+    session: AsyncSession, principal: Principal, *, library_app: bool = False
+) -> MyPushView:
     channels = await channel_registry.load_channels()
-    effective = await preferences.effective(session, principal.owner_id)
+    effective = await preferences.effective(session, principal.owner_id, library_app=library_app)
     events = [
         PushEventView(
             key=e.key,
@@ -82,7 +84,7 @@ async def build_view(session: AsyncSession, principal: Principal) -> MyPushView:
             enabled=effective[e.key],
             default=e.default,
         )
-        for e in preferences.events_for(is_admin=principal.is_admin)
+        for e in preferences.events_for(is_admin=principal.is_admin, library_app=library_app)
     ]
     rows = await session.execute(
         select(LoginDevice)
@@ -217,6 +219,7 @@ async def register(
         status=status,
         status_text=text,
         channel_name=channel_name,
+        library_app=registration.is_library_app(device),
     )
 
 

@@ -25,10 +25,8 @@ struct AgentConversationView: View {
     /// 外层 nil = 没动过选择器；.some(nil) = 显式「默认」
     @State private var thinkingChoice: String??
     @State private var modelChoice: String??
-    @State private var modelOptions: [API.LlmModelOptionView] = []
-    @State private var knownSkills: Set<String>?
-    /// false = 明确未接入模型（锁定追问并引导去设置）
-    @State private var llmConfigured: Bool?
+    /// nil = 还没拿到（或拉取失败）；空 = 服务器未接入模型，锁定追问
+    @State private var modelOptions: [API.LlmModelOptionView]?
     /// 正在改写的提问（message_id）
     @State private var retryTarget: String?
     @State private var retrying = false
@@ -82,9 +80,8 @@ struct AgentConversationView: View {
                 }
                 return .systemAction
             })
-            .tracksSubscriptionIndex()
             .sheet(isPresented: $askingConsent) {
-                AgentAIConsentSheet(providers: AgentAIConsent.providers(modelOptions), onAgree: send)
+                AgentAIConsentSheet(providers: AgentAIConsent.providers(modelOptions ?? []), onAgree: send)
             }
             .task(id: sessionId) {
                 // 第一次出现由上面的抢跑负责；之后每次重新出现（从子页面返回）再刷新一次轨迹
@@ -92,12 +89,7 @@ struct AgentConversationView: View {
                 await conversation.open(api: api)
             }
             .task {
-                async let configured = AgentCatalog.llmConfigured(api: api)
-                async let options = AgentCatalog.modelOptions(api: api)
-                async let skills = AgentCatalog.knownSkills(api: api)
-                llmConfigured = await configured
-                modelOptions = await options
-                knownSkills = await skills
+                modelOptions = await AgentCatalog.modelOptions(api: api)
             }
             .task {
                 // 页面出现（首帧已排版提交）后的下一轮就换上真输入框，见 composerReady
@@ -153,7 +145,7 @@ struct AgentConversationView: View {
             }
         }
         .agentCompanion(.resolve(turn: conversation.turns.last, busy: conversation.running,
-                                 unavailable: llmConfigured == false || !conversation.loaded),
+                                 unavailable: modelOptions?.isEmpty == true || !conversation.loaded),
                         attentive: composerAttentive)
     }
 
@@ -170,7 +162,6 @@ struct AgentConversationView: View {
                     AgentTranscriptRowView(
                         row: row,
                         sessionId: sessionId,
-                        knownSkills: knownSkills,
                         onEdit: running || retrying ? nil : { messageId, input in
                             retryTarget = messageId
                             draft.load(input)
@@ -248,7 +239,7 @@ struct AgentConversationView: View {
         let sessionModel = turns.last(where: { $0.modelRef != nil })?.modelRef ?? nil
         let displayedThinking = thinkingChoice ?? sessionThinking
         let displayedModel = modelChoice ?? sessionModel
-        let locked = llmConfigured == false
+        let locked = modelOptions?.isEmpty == true
 
         return VStack(alignment: .leading, spacing: 8) {
             if retryTarget != nil {
@@ -276,7 +267,7 @@ struct AgentConversationView: View {
                 // 改写模式不开图片入口：retry 沿用原消息的图，新加的图无处安放，藏起入口比静默丢弃诚实
                 imageUpload: retryTarget == nil,
                 onAttentionChange: { composerAttentive = $0 },
-                modelOptions: modelOptions,
+                modelOptions: modelOptions ?? [],
                 modelValue: displayedModel,
                 onModelChange: { ref in
                     modelChoice = .some(ref)
@@ -485,22 +476,16 @@ final class AgentLoadKickoff {
     }
 }
 
-/// 未接入模型时的公共引导（对应 Web `LlmSetupNotice`）：说明能解锁什么，并给唯一的设置入口
+/// 服务器未接入模型时的说明：接入在服务器网页上完成，App 里没有这项设置
 struct AgentLLMSetupNotice: View {
-    @Environment(Router.self) private var router
-
     var body: some View {
-        HStack(spacing: 4) {
-            Text(String(localized: .agentConversationConnectModelHint))
-                .foregroundStyle(Theme.textMuted)
-            Button(String(localized: .settingsLlmConnectModel)) { router.push(.settingsSection(.llm)) }
-                .foregroundStyle(Theme.accent)
-                .accessibilityIdentifier("agent-llm-setup")
-        }
-        .font(.system(size: 14))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(Theme.surfaceRaised, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        Text(String(localized: .agentConversationConnectModelHint))
+            .foregroundStyle(Theme.textMuted)
+            .font(.system(size: 14))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Theme.surfaceRaised, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+            .accessibilityIdentifier("agent-llm-setup")
     }
 }

@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// 任务中心的纯逻辑（无 UI、无请求，可单测）。逐条移植自 Web：
-/// - `lib/job-attention.ts`、`lib/download-attention.ts`、`lib/task-activity.ts`（归类与**唯一计数口径**）；
-/// - `components/task-center-view.tsx` / `job-center.tsx` 里的文案与状态推导函数；
-/// - `lib/episode-units.ts`（季集摘要）、`lib/ingest-history.ts`（入库历史明细）。
+/// 任务中心的纯逻辑（无 UI、无请求，可单测）：归类与**唯一计数口径**、文案与状态推导，逐条移植自 Web
+/// `lib/job-attention.ts`、`lib/task-activity.ts`、`components/job-center.tsx`。
 ///
 /// 为什么集中成一个命名空间：外壳角标、活动页一级切换器、任务视角的状态选项卡必须读
 /// 同一份判定，各算各的就会出现「角标 3、进行中 2」的自相矛盾（Web 的真实教训）。
@@ -47,9 +45,15 @@ extension TaskCenter {
     }
 }
 
-// MARK: - 状态判定（job-attention / download-attention）
+// MARK: - 状态判定（job-attention）
 
 extension TaskCenter {
+    /// App 只展示媒体库自己的后台任务：扫描、元数据、字幕、章节、片头片尾、整理、转移、重复检查、短片等。
+    /// 按前缀认，媒体库以后新增的任务类型不用跟着改
+    static func isLibraryJob(_ job: API.JobView) -> Bool {
+        job.jobType != "library.ingest" && ["library.", "media.", "subtitle.", "reels."].contains { job.jobType.hasPrefix($0) }
+    }
+
     /// 需要用户判断的 Job 状态；与「需要处理」同口径
     static let attentionJobStatuses: Set<String> = ["blocked", "failed"]
     /// 「现在」时间线里的进行中状态
@@ -75,113 +79,29 @@ extension TaskCenter {
     static func isSystemCancelled(_ job: API.JobView) -> Bool {
         job.status == "cancelled" && (job.cancelRequestedBy?.hasPrefix("system:") ?? false)
     }
-
-    /// 内容核验证明种子里没有的集（「S01E05」或「S01E05 等 3 集」）
-    static func contentMissingLabel(_ task: API.DownloadTaskView) -> String? {
-        let units = (task.subscriptions.first?.units ?? []).filter(\.contentMissing)
-        guard let first = units.first else { return nil }
-        let label = "S\(pad2(first.seasonNumber))E\(pad2(first.episodeNumber))"
-        return units.count == 1 ? label : String(localized: .activityTasksMissingUnits(label, units.count))
-    }
-
-    /// 下载任务是否要用户处理。外部任务（非 MovieClaw 投递）只观察不报警。
-    static func downloadTaskNeedsAttention(_ task: API.DownloadTaskView, ingestJob: API.JobView?) -> Bool {
-        if task.source == "external" { return false }
-        return task.canReplace
-            || task.state == "error"
-            || task.state == "missing"
-            || task.landingError != nil
-            || contentMissingLabel(task) != nil
-            || (ingestJob.map(jobNeedsAttention) ?? false)
-    }
-
-    /// 只有进入救援窗口且仍能定位下载器任务时，才提供「立即换种」
-    static func shouldOfferInlineReplacement(_ task: API.DownloadTaskView) -> Bool {
-        task.canReplace && task.downloaderId != nil
-    }
-
-    static func pad2(_ value: Int) -> String { String(format: "%02d", value) }
 }
 
-// MARK: - 分组与计数（task-activity）
+// MARK: - 归类与计数（task-activity）
 
 extension TaskCenter {
-    /// 同一部作品的多个下载资源合并为一组（只按媒体条目主键合并，未识别的各自一组）
-    struct DownloadGroup: Identifiable {
-        var key: String
-        var mediaItemId: Int?
-        var title: String
-        var kind: String?
-        var posterUrl: String?
-        var tasks: [API.DownloadTaskView]
-        var id: String { key }
-    }
-
-    static func groupDownloadTasks(_ tasks: [API.DownloadTaskView]) -> [DownloadGroup] {
-        var groups: [DownloadGroup] = []
-        var index: [String: Int] = [:]
-        for task in tasks {
-            let key = task.mediaItemId.map { "media:\($0)" } ?? "task:\(task.id)"
-            if let position = index[key] {
-                groups[position].tasks.append(task)
-                if groups[position].posterUrl == nil, let poster = task.posterUrl { groups[position].posterUrl = poster }
-                continue
-            }
-            index[key] = groups.count
-            groups.append(DownloadGroup(
-                key: key, mediaItemId: task.mediaItemId,
-                title: nonEmpty(task.mediaTitle) ?? nonEmpty(task.name) ?? task.infoHash,
-                kind: task.mediaKind, posterUrl: task.posterUrl, tasks: [task]
-            ))
-        }
-        return groups
-    }
-
-    static func groupNeedsAttention(_ group: DownloadGroup, ingestJobsByHash: [String: API.JobView]) -> Bool {
-        group.tasks.contains { downloadTaskNeedsAttention($0, ingestJob: ingestJobsByHash[$0.infoHash.lowercased()]) }
-    }
-
     /// 任务活动的归类结果。外壳角标、活动页切换器、任务视角的选项卡都读它。
     struct Activity {
-        /// infohash（小写）→ 关联的入库 Job：下载与入库是同一件事的两段
-        var ingestJobsByHash: [String: API.JobView] = [:]
-        var attentionDownloadGroups: [DownloadGroup] = []
-        var activeDownloadGroups: [DownloadGroup] = []
-        /// 刷流做种：没有入库/救援语义，不进时间线、不参与计数
-        var boostTasks: [API.DownloadTaskView] = []
-        var standaloneAttentionJobs: [API.JobView] = []
-        var standaloneActiveJobs: [API.JobView] = []
-        var standaloneHistoricalJobs: [API.JobView] = []
+        var attentionJobs: [API.JobView] = []
+        var activeJobs: [API.JobView] = []
+        var historicalJobs: [API.JobView] = []
 
-        var attentionTotal: Int { attentionDownloadGroups.count + standaloneAttentionJobs.count }
-        var activeTotal: Int { activeDownloadGroups.count + standaloneActiveJobs.count }
-        var historyTotal: Int { standaloneHistoricalJobs.count }
+        var attentionTotal: Int { attentionJobs.count }
+        var activeTotal: Int { activeJobs.count }
+        var historyTotal: Int { historicalJobs.count }
     }
 
     /// 汇总任务活动（Web `useTaskActivity`）。jobs 需已按更新时间倒序。
-    static func buildActivity(jobs: [API.JobView], downloads: [API.DownloadTaskView]) -> Activity {
+    static func buildActivity(jobs: [API.JobView]) -> Activity {
         var result = Activity()
-        for job in jobs where job.jobType == "library.ingest" {
-            for resource in job.resources where resource.resourceType == "download" {
-                let key = resource.resourceId.lowercased()
-                if result.ingestJobsByHash[key] == nil { result.ingestJobsByHash[key] = job }
-            }
-        }
-        result.boostTasks = downloads.filter { $0.source == "boost" }
-        let groups = groupDownloadTasks(downloads.filter { $0.source != "boost" })
-        for group in groups {
-            if groupNeedsAttention(group, ingestJobsByHash: result.ingestJobsByHash) {
-                result.attentionDownloadGroups.append(group)
-            } else {
-                result.activeDownloadGroups.append(group)
-            }
-        }
-        // 已串进下载生命周期的入库 Job 不再作为第二件事重复出现（既不渲染也不计数）
-        let linked = Set(downloads.compactMap { result.ingestJobsByHash[$0.infoHash.lowercased()]?.id })
-        for job in jobs where !linked.contains(job.id) {
-            if jobNeedsAttention(job) { result.standaloneAttentionJobs.append(job) }
-            if activeFeedJobStatuses.contains(job.status) { result.standaloneActiveJobs.append(job) }
-            if jobIsHistorical(job) { result.standaloneHistoricalJobs.append(job) }
+        for job in jobs {
+            if jobNeedsAttention(job) { result.attentionJobs.append(job) }
+            if activeFeedJobStatuses.contains(job.status) { result.activeJobs.append(job) }
+            if jobIsHistorical(job) { result.historicalJobs.append(job) }
         }
         return result
     }
@@ -221,7 +141,6 @@ extension TaskCenter {
         "reels.clips": String(localized: .activityJobTypesReelClips),
         "library.organize": String(localized: .activityJobTypesOrganize),
         "library.transfer": String(localized: .activityJobTypesTransfer),
-        "library.ingest": String(localized: .activityJobTypesIngest),
     ]
 
     static let jobStatusLabels: [String: String] = [
@@ -248,7 +167,7 @@ extension TaskCenter {
         "media.metadata.refresh": String(localized: .activityRunningJobsMediaMetadata), "library.chapter_images": String(localized: .activityRunningJobsChapters), "library.organize": String(localized: .activityRunningJobsOrganize),
         "library.skip_segments": String(localized: .activityRunningJobsSkipSegments), "media.skip_segments": String(localized: .activityRunningJobsSkipSegments),
         "reels.clips": String(localized: .activityRunningJobsClips),
-        "library.transfer": String(localized: .activityRunningJobsTransfer), "library.ingest": String(localized: .activityRunningJobsIngest),
+        "library.transfer": String(localized: .activityRunningJobsTransfer),
     ]
 
     static let completedJobActions: [String: String] = [
@@ -256,7 +175,7 @@ extension TaskCenter {
         "media.metadata.refresh": String(localized: .activityFinishedJobsMetadata), "library.chapter_images": String(localized: .activityFinishedJobsChapters), "library.organize": String(localized: .activityFinishedJobsOrganize),
         "library.skip_segments": String(localized: .activityFinishedJobsSkipSegments), "media.skip_segments": String(localized: .activityFinishedJobsSkipSegments),
         "reels.clips": String(localized: .activityFinishedJobsClips),
-        "library.transfer": String(localized: .activityFinishedJobsTransfer), "library.ingest": String(localized: .activityFinishedJobsIngest),
+        "library.transfer": String(localized: .activityFinishedJobsTransfer),
     ]
 
     /// 有自动来源的任务类型：忽略时可以连来源一起静音
@@ -264,43 +183,11 @@ extension TaskCenter {
         "subtitle.generate": String(localized: .activityJobsMuteSubtitle),
     ]
 
-    /// Job 卡片错误动作里 App 能执行的类型
-    static let supportedErrorActions: Set<String> = ["retry_job", "open_settings", "inspect_logs", "update_runtime", "handoff_agent"]
-
-    static let neutral = Color(red: 0xCB / 255, green: 0xD5 / 255, blue: 0xE1 / 255)
-
     /// 一个状态的展示三件套：文字、颜色（进度条与状态点共用）、是否呼吸
     struct StateMeta {
         var label: String
         var color: Color
         var pulse: Bool = false
-    }
-
-    static func downloadStateMeta(_ state: String) -> StateMeta {
-        switch state {
-        case "downloading": StateMeta(label: String(localized: .activityDownloadStateDownloading), color: Theme.info, pulse: true)
-        case "stalled": StateMeta(label: String(localized: .activityDownloadStateStalled), color: Theme.warning)
-        case "paused": StateMeta(label: String(localized: .activityDownloadStatePaused), color: Theme.warning)
-        case "queued": StateMeta(label: String(localized: .activityDownloadStateQueued), color: neutral)
-        case "checking": StateMeta(label: String(localized: .activityDownloadStateChecking), color: Theme.info, pulse: true)
-        case "completed": StateMeta(label: String(localized: .activityDownloadStateCompleted), color: Theme.success)
-        case "error": StateMeta(label: String(localized: .activityDownloadStateError), color: Theme.danger)
-        case "missing": StateMeta(label: String(localized: .activityDownloadStateMissing), color: Theme.danger)
-        default: StateMeta(label: String(localized: .activityDownloadStateUnknown), color: neutral)
-        }
-    }
-
-    static func ingestStateMeta(_ status: String) -> StateMeta {
-        switch status {
-        case "queued": StateMeta(label: String(localized: .activityIngestStateQueued), color: neutral)
-        case "running": StateMeta(label: String(localized: .activityIngestStateRunning), color: Theme.success, pulse: true)
-        case "retry_wait": StateMeta(label: String(localized: .activityIngestStateRetryWait), color: Theme.warning)
-        case "cancelling": StateMeta(label: String(localized: .activityIngestStateCancelling), color: Theme.warning)
-        case "waiting": StateMeta(label: String(localized: .activityIngestStateWaiting), color: neutral)
-        case "blocked", "failed": StateMeta(label: String(localized: .activityIngestStateBlocked), color: Theme.danger)
-        case "succeeded": StateMeta(label: String(localized: .activityIngestStateSucceeded), color: Theme.success)
-        default: StateMeta(label: String(localized: .activityIngestStateCancelled), color: neutral)
-        }
     }
 
     /// Job 状态点颜色（job-center STATUS_STYLE）
@@ -333,19 +220,10 @@ extension TaskCenter {
     /// Job 的错误信息（error.message）
     static func errorMessage(_ job: API.JobView) -> String? { string(job.error, "message") }
 
-    /// Job 错误里附带的补救动作
-    struct ErrorAction: Hashable {
-        var type: String
-        var label: String
-        var target: String?
-    }
-
-    static func errorActions(_ job: API.JobView) -> [ErrorAction] {
-        guard case let .array(items)? = job.error?["actions"] else { return [] }
-        return items.compactMap { item in
-            guard let type = item["type"]?.stringValue, let label = item["label"]?.stringValue else { return nil }
-            return ErrorAction(type: type, label: label, target: item["target"]?.stringValue)
-        }
+    /// 错误里服务端给的「重试」动作文案；没有给 = 这个失败重试没有意义
+    static func retryActionLabel(_ job: API.JobView) -> String? {
+        guard case let .array(items)? = job.error?["actions"] else { return nil }
+        return items.first { $0["type"]?.stringValue == "retry_job" }?["label"]?.stringValue
     }
 
     /// Feed 主标题优先使用执行结果确认过的作品名（结构化参数；旧记录从《》里取）
@@ -361,7 +239,7 @@ extension TaskCenter {
         if job.jobType == "library.duplicate-scan", title == "重复文件" { return String(localized: .libraryManageDuplicates) }
         if title.wholeMatch(of: /^[《「].+[》」]$/) != nil { return title }
         if job.jobType == "library.scan" { return String(localized: .activityTasksLibraryTitle(title)) }
-        if job.jobType == "library.ingest" || job.jobType == "subtitle.generate" || job.jobType.contains("metadata.refresh") {
+        if job.jobType == "subtitle.generate" || job.jobType.contains("metadata.refresh") {
             return String(localized: .activityTasksMediaTitle(title))
         }
         return title
@@ -370,9 +248,6 @@ extension TaskCenter {
     /// 「现在」时间线的处理量（带「已处理」前缀）
     static func feedProgressAmount(_ job: API.JobView) -> String? {
         guard let current = job.progress.current, let total = job.progress.total else { return nil }
-        if job.jobType == "library.ingest" {
-            return String(localized: .activityTasksProcessedBytes(ActivityFormat.bytes(Double(current)), ActivityFormat.bytes(Double(total))))
-        }
         return switch job.jobType {
         case "subtitle.generate": String(localized: .activityTasksProcessedChunks(current, total))
         case "library.scan": String(localized: .activityTasksProcessedFiles(current, total))
@@ -385,9 +260,6 @@ extension TaskCenter {
     /// Job 卡片进度条下的处理量
     static func cardProgressAmount(_ job: API.JobView) -> String? {
         guard let current = job.progress.current, let total = job.progress.total else { return nil }
-        if job.jobType == "library.ingest" {
-            return "\(ActivityFormat.bytes(Double(current))) / \(ActivityFormat.bytes(Double(total)))"
-        }
         return switch job.jobType {
         case "subtitle.generate": String(localized: .activityJobsProgressChunks(current, total))
         case "library.scan", "library.organize": String(localized: .activityJobsProgressFiles(current, total))
@@ -425,7 +297,7 @@ extension TaskCenter {
         return jobStatusLabels[job.status] ?? job.status
     }
 
-    /// 历史标题：「《某剧》入库完成」「「电影」扫描已取消」；忽略的失败如实写「未完成」
+    /// 历史标题：「《某剧》元数据刷新完成」「「电影」扫描已取消」；忽略的失败如实写「未完成」
     static func historicalJobTitle(_ job: API.JobView) -> String {
         let identity = jobFeedIdentity(job)
         if let identity, let action = completedJobActions[job.jobType] {
@@ -505,8 +377,6 @@ extension TaskCenter {
                 items.append(DetailItem(label: String(localized: .activityJobsTotalBytes(ActivityFormat.bytes(total)))))
             }
             if details["cross_device"]?.boolValue == true { items.append(DetailItem(label: String(localized: .activityJobsCrossDevice))) }
-        case "library.ingest":
-            if let name = string(details, "file_name") { items.append(DetailItem(label: name)) }
         case "library.metadata.refresh", "media.metadata.refresh":
             // 同 Web：正在刷新哪部、到哪一步已写在摘要文案里，这里只补失败（琥珀色）与图片记账
             if let failed = int("failed"), failed != 0 {
@@ -558,390 +428,6 @@ extension TaskCenter {
         if milliseconds <= 0 { return "—" }
         if milliseconds < 1000 { return String(localized: .activityJobsMilliseconds(Int(milliseconds.rounded()))) }
         return ActivityFormat.duration(seconds: max(1, (milliseconds / 1000).rounded()))
-    }
-}
-
-// MARK: - 下载任务的状态推导
-
-extension TaskCenter {
-    /// 入库轴什么时候接管卡片主状态：入库受阻需要人处理，或整包已下完
-    static func ingestOwnsTaskState(_ task: API.DownloadTaskView, ingestJob: API.JobView?) -> Bool {
-        guard let ingestJob, ingestJob.status != "cancelled" else { return false }
-        if jobNeedsAttention(ingestJob) { return true }
-        return task.state == "completed"
-    }
-
-    static func isUpgradeTask(_ task: API.DownloadTaskView) -> Bool {
-        task.subscriptions.first?.purpose == "upgrade"
-    }
-
-    /// 按逐集工单汇总交付进度：补缺数「已入库」、洗版数「已替换」
-    struct UnitSummary {
-        var done: Int
-        var total: Int
-        var upgrade: Bool
-    }
-
-    static func ingestUnitSummary(_ task: API.DownloadTaskView) -> UnitSummary? {
-        guard let subscription = task.subscriptions.first, !subscription.units.isEmpty else { return nil }
-        let upgrade = subscription.purpose == "upgrade"
-        let done = subscription.units.filter { upgrade ? $0.replaced : $0.status == "imported" }.count
-        return UnitSummary(done: done, total: subscription.units.count, upgrade: upgrade)
-    }
-
-    static func partialIngestLabel(_ task: API.DownloadTaskView) -> String? {
-        guard let summary = ingestUnitSummary(task), summary.total > 1 else { return nil }
-        return summary.upgrade
-            ? String(localized: .activityLifecyclePartialReplacedUnits(summary.done, summary.total))
-            : String(localized: .activityLifecyclePartialImportedUnits(summary.done, summary.total))
-    }
-
-    /// 时间线圆点：有在执行的（下载中/校验中/正在入库）为蓝，否则黄（等待）
-    static func groupTimelineExecuting(_ group: DownloadGroup, ingestJobsByHash: [String: API.JobView]) -> Bool {
-        group.tasks.contains { task in
-            ingestJobsByHash[task.infoHash.lowercased()]?.status == "running" || ["downloading", "checking"].contains(task.state)
-        }
-    }
-
-    static func sourceLabel(_ task: API.DownloadTaskView) -> String {
-        switch task.source {
-        case "subscription": String(localized: .activityTaskCenterSubscriptionSource)
-        case "manual": String(localized: .activityTaskCenterManualSource)
-        default: String(localized: .activityTaskCenterDownloaderSource)
-        }
-    }
-
-    /// 下载任务的说明文字（Web `downloadTaskNote`）：原因优先，出路其次
-    static func downloadTaskNote(_ task: API.DownloadTaskView, ingestJob: API.JobView?) -> String? {
-        if let missing = contentMissingLabel(task) {
-            return String(localized: .activityLifecycleContentMissingHint(missing))
-        }
-        if let ingestJob {
-            switch ingestJob.status {
-            case "succeeded":
-                if let summary = ingestUnitSummary(task), summary.done < summary.total {
-                    return summary.upgrade
-                        ? String(localized: .activityLifecyclePartialReplaceHint(summary.done, summary.total))
-                        : String(localized: .activityLifecyclePartialImportHint(summary.done, summary.total))
-                }
-                if ingestUnitSummary(task)?.upgrade == true {
-                    return task.state != "completed" ? String(localized: .activityLifecyclePartialReplacedHint) : String(localized: .activityLifecycleReplaceSyncPending)
-                }
-                return task.state != "completed" ? String(localized: .activityLifecyclePartialImportedHint) : String(localized: .activityLifecycleImportSyncPending)
-            case "cancelled":
-                return String(localized: .activityLifecyclePreviousImportCancelled)
-            case "blocked", "failed":
-                return errorMessage(ingestJob) ?? ingestJob.progress.message
-            default:
-                return ingestJob.progress.message
-            }
-        }
-        if let landing = task.landingError { return landing }
-        switch task.state {
-        case "error":
-            let reason = nonEmpty(task.errorMessage) ?? String(localized: .activityLifecycleDownloaderError)
-            if task.source == "external" { return String(localized: .activityLifecycleExternalError(reason)) }
-            if let rescue = nonEmpty(task.rescueMessage) { return String(localized: .activityLifecycleRescueError(reason, rescue)) }
-            return reason
-        default: break
-        }
-        if let rescue = nonEmpty(task.rescueMessage) { return rescue }
-        switch task.state {
-        case "missing": return String(localized: .activityLifecycleMissingTaskHint)
-        case "completed": return String(localized: .activityLifecycleCompletedTaskHint)
-        case "paused": return String(localized: .activityLifecyclePausedTaskHint)
-        case "queued": return String(localized: .activityLifecycleQueuedTaskHint)
-        case "checking": return String(localized: .activityLifecycleCheckingTaskHint)
-        case "stalled": return String(localized: .activityLifecycleStalledTaskHint)
-        case "unknown": return String(localized: .activityLifecycleUnknownTaskHint)
-        default: return nil
-        }
-    }
-}
-
-// MARK: - 任务完整过程（DownloadLifecycle）
-
-extension TaskCenter {
-    enum StepTone { case done, current, waiting, attention, future }
-
-    struct LifecycleStep: Hashable {
-        var label: String
-        var detail: String
-        var tone: StepTone
-    }
-
-    /// 下载完成后还没发生的几步，按后端推导的落点如实展开
-    static func plannedSteps(_ task: API.DownloadTaskView, downloaded: Bool, upgrade: Bool, keepOld: Bool) -> [LifecycleStep] {
-        guard let plan = task.plan else {
-            return [LifecycleStep(label: downloaded ? String(localized: .activityLifecycleWaitImport) : String(localized: .activityLifecycleWaitDownload), detail: String(localized: .commonNext), tone: .future)]
-        }
-        if plan.mode == "downloader_default" {
-            return [LifecycleStep(label: String(localized: .activityLifecycleNoAutoImport), detail: String(localized: .activityLifecycleNoAutoImportHint), tone: .attention)]
-        }
-        let libraryText = plan.libraryName.map { String(localized: .activityLifecycleNamedLibrary($0)) } ?? String(localized: .activityLifecycleMatchedLibrary)
-        var steps: [LifecycleStep] = []
-        if plan.mode == "watch" {
-            let step: LifecycleStep = switch plan.strategy {
-            case "hardlink": LifecycleStep(
-                label: String(localized: .activityLifecyclePendingHardlink),
-                detail: plan.destPath.map { String(localized: .activityLifecycleHardlinkTo($0)) } ?? String(localized: .activityLifecycleHardlinkToTarget),
-                tone: .future)
-            case "copy": LifecycleStep(
-                label: String(localized: .activityLifecyclePendingCopy),
-                detail: plan.destPath.map { String(localized: .activityLifecycleCopyTo($0)) } ?? String(localized: .activityLifecycleCopyToTarget),
-                tone: .future)
-            default: LifecycleStep(
-                label: String(localized: .activityLifecyclePendingOrganize),
-                detail: plan.destPath.map { String(localized: .activityLifecycleOrganizeTo($0)) } ?? String(localized: .activityLifecycleOrganizeToTarget),
-                tone: .future)
-            }
-            steps.append(step)
-        }
-        if !plan.entersLibrary {
-            steps.append(LifecycleStep(label: String(localized: .activityLifecycleNoDirectImport), detail: String(localized: .activityLifecycleNoDirectImportHint), tone: .future))
-            return steps
-        }
-        steps.append(LifecycleStep(
-            label: String(localized: .activityLifecyclePendingImport),
-            detail: plan.mode == "inplace" && plan.destPath != nil
-                ? String(localized: .activityLifecycleScanIntoLibrary(libraryText, plan.destPath!))
-                : String(localized: .activityLifecycleImportAndScrape(libraryText)),
-            tone: .future
-        ))
-        if upgrade {
-            steps.append(LifecycleStep(label: String(localized: .activityLifecyclePendingReplace), detail: String(localized: .activityLifecycleVerifyReplacement(libraryText)), tone: .future))
-            steps.append(keepOld
-                ? LifecycleStep(label: String(localized: .activityLifecycleKeepOld), detail: String(localized: .activityLifecycleKeepOldHint), tone: .future)
-                : LifecycleStep(label: String(localized: .activityLifecyclePendingRecycle), detail: String(localized: .activityLifecyclePendingRecycleHint), tone: .future))
-        }
-        return steps
-    }
-
-    /// 把下载器状态与关联入库 Job 投影成同一条业务过程（每一步都能回溯到事实源）
-    static func lifecycleSteps(_ task: API.DownloadTaskView, ingestJob: API.JobView?) -> [LifecycleStep] {
-        let downloaded = task.state == "completed"
-        let downloadAttention = task.state == "error" || task.state == "missing"
-        let downloadWaiting = ["stalled", "paused", "queued", "unknown"].contains(task.state)
-        let percent = task.progress.map { Int(($0 * 100).rounded(.down)) }
-        let source = nonEmpty(task.downloaderName) ?? String(localized: .activityTasksDownloader)
-
-        let downloadStep: LifecycleStep
-        if downloadAttention {
-            downloadStep = LifecycleStep(
-                label: downloadStateMeta(task.state).label,
-                detail: task.state == "missing" ? String(localized: .activityLifecycleWaitAssociation) : String(localized: .activityLifecycleHandleInDownloader),
-                tone: .attention
-            )
-        } else if downloaded {
-            downloadStep = LifecycleStep(label: String(localized: .activityLifecycleDownloadComplete), detail: task.sizeBytes.map { ActivityFormat.bytes(Double($0)) } ?? String(localized: .activityLifecycleFilesReady), tone: .done)
-        } else {
-            downloadStep = LifecycleStep(
-                label: downloadStateMeta(task.state).label,
-                detail: percent.map { "\($0)%" } ?? String(localized: .activityLifecycleReadProgress),
-                tone: downloadWaiting ? .waiting : .current
-            )
-        }
-
-        let partial = partialIngestLabel(task)
-        let summary = ingestUnitSummary(task)
-        let missing = contentMissingLabel(task)
-        let fullyDelivered = summary.map { $0.done >= $0.total } ?? true
-        let upgrade = summary?.upgrade == true
-
-        var ingestStep: LifecycleStep?
-        if let job = ingestJob, jobNeedsAttention(job) {
-            ingestStep = LifecycleStep(label: String(localized: .activityLifecycleImportAttention), detail: errorMessage(job) ?? job.progress.message, tone: .attention)
-        } else if let job = ingestJob, job.status == "failed", isDismissed(job) {
-            ingestStep = LifecycleStep(label: String(localized: .activityLifecycleImportDismissed), detail: String(localized: .activityLifecycleImportDismissedHint), tone: .waiting)
-        } else if let job = ingestJob, job.status == "running" {
-            ingestStep = LifecycleStep(label: String(localized: .activityLifecycleImporting), detail: job.progress.message, tone: .current)
-        } else if let job = ingestJob, activeFeedJobStatuses.contains(job.status) {
-            ingestStep = LifecycleStep(label: ingestStateMeta(job.status).label, detail: job.progress.message, tone: .waiting)
-        } else if let missing {
-            ingestStep = LifecycleStep(
-                label: String(localized: .activityLifecycleContentMismatch),
-                detail: partial.map { String(localized: .activityLifecycleContentMissingPartial($0, missing)) }
-                    ?? String(localized: .activityLifecycleContentMissingOnly(missing)),
-                tone: .attention
-            )
-        } else if (ingestJob?.status == "succeeded" && !upgrade) || (summary.map { $0.done > 0 } ?? false) {
-            let done = downloaded && fullyDelivered
-            let label = done ? (upgrade ? String(localized: .activityLifecycleReplaceComplete) : String(localized: .activityLifecycleImportComplete)) : (upgrade ? String(localized: .activityLifecyclePartialReplace) : String(localized: .activityLifecyclePartialImport))
-            let detail = done
-                ? (upgrade ? String(localized: .activityLifecycleAllReplaced) : (ingestJob?.progress.message ?? String(localized: .activityLifecycleAllImported)))
-                : upgrade
-                    ? partial.map { String(localized: .activityLifecyclePartialReplaceWaitWith($0)) } ?? String(localized: .activityLifecyclePartialReplaceWaitOnly)
-                    : partial.map { String(localized: .activityLifecyclePartialImportWaitWith($0)) } ?? String(localized: .activityLifecyclePartialImportWaitOnly)
-            ingestStep = LifecycleStep(label: label, detail: detail, tone: done ? .done : .waiting)
-        } else if ingestJob?.status == "cancelled" {
-            ingestStep = LifecycleStep(label: String(localized: .activityLifecycleImportCancelled), detail: String(localized: .activityLifecycleWaitReprocess), tone: .waiting)
-        } else if task.landingError != nil {
-            ingestStep = LifecycleStep(label: String(localized: .activityLifecycleCannotImport), detail: String(localized: .activityLifecycleFilesInvisible), tone: .attention)
-        } else if upgrade {
-            ingestStep = LifecycleStep(
-                label: downloaded ? String(localized: .activityLifecycleWaitReplace) : String(localized: .activityLifecycleWaitDownload),
-                detail: downloaded ? String(localized: .activityLifecycleVerifyAfterImport) : String(localized: .commonNext),
-                tone: .future
-            )
-        }
-        let tail = ingestStep.map { [$0] } ?? plannedSteps(
-            task, downloaded: downloaded, upgrade: upgrade,
-            keepOld: task.subscriptions.first?.upgradeKeepOld == true
-        )
-        return [LifecycleStep(label: String(localized: .activityLifecycleDispatched), detail: source, tone: .done), downloadStep] + tail
-    }
-}
-
-// MARK: - 季集摘要（episode-units）
-
-extension TaskCenter {
-    struct EpisodeSummary {
-        var isMovie: Bool
-        var label: String
-        var fullLabel: String
-        var episodeCount: Int
-        var seasons: [(season: Int, episodes: [Int])]
-    }
-
-    private struct EpisodeRange {
-        var season: Int
-        var start: Int
-        var end: Int
-    }
-
-    private static func formatRanges(_ ranges: [EpisodeRange]) -> String {
-        var seasons: [(season: Int, labels: [String])] = []
-        for range in ranges {
-            let label = range.start == range.end ? "E\(pad2(range.start))" : "E\(pad2(range.start))–E\(pad2(range.end))"
-            if seasons.last?.season == range.season {
-                seasons[seasons.count - 1].labels.append(label)
-            } else {
-                seasons.append((range.season, [label]))
-            }
-        }
-        return seasons.map { "S\(pad2($0.season))\($0.labels.joined(separator: rangeSeparator))" }.joined(separator: " · ")
-    }
-
-    /// 同季多个区间的分隔：中文顿号，其它语言逗号（同 Web episode-units）
-    static var rangeSeparator: String { AppLanguage.identifier == "zh-Hans" ? "、" : ", " }
-
-    /// 连续集号压成区间；超过 3 个区间时只保留前 2 个并标出隐藏集数
-    static func summarizeEpisodeUnits(_ units: [API.DownloadTaskUnitView]) -> EpisodeSummary? {
-        guard !units.isEmpty else { return nil }
-        if units.contains(where: { $0.seasonNumber == 0 && $0.episodeNumber == 0 }) {
-            let feature = String(localized: .mediaKindFeature)
-            return EpisodeSummary(isMovie: true, label: feature, fullLabel: feature, episodeCount: 0, seasons: [])
-        }
-        var unique = Set<[Int]>()
-        let sorted = units.filter { unique.insert([$0.seasonNumber, $0.episodeNumber]).inserted }
-            .sorted { ($0.seasonNumber, $0.episodeNumber) < ($1.seasonNumber, $1.episodeNumber) }
-        var seasons: [(season: Int, episodes: [Int])] = []
-        for unit in sorted {
-            if seasons.last?.season == unit.seasonNumber {
-                seasons[seasons.count - 1].episodes.append(unit.episodeNumber)
-            } else {
-                seasons.append((unit.seasonNumber, [unit.episodeNumber]))
-            }
-        }
-        var ranges: [EpisodeRange] = []
-        for season in seasons {
-            for episode in season.episodes {
-                if let last = ranges.last, last.season == season.season, episode == last.end + 1 {
-                    ranges[ranges.count - 1].end = episode
-                } else {
-                    ranges.append(EpisodeRange(season: season.season, start: episode, end: episode))
-                }
-            }
-        }
-        let full = formatRanges(ranges)
-        if ranges.count <= 3 {
-            return EpisodeSummary(isMovie: false, label: full, fullLabel: full, episodeCount: sorted.count, seasons: seasons)
-        }
-        let hidden = ranges.dropFirst(2).reduce(0) { $0 + $1.end - $1.start + 1 }
-        return EpisodeSummary(
-            isMovie: false, label: String(localized: .activityTasksMoreEpisodes(formatRanges(Array(ranges.prefix(2))), hidden)),
-            fullLabel: full, episodeCount: sorted.count, seasons: seasons
-        )
-    }
-}
-
-// MARK: - 入库历史明细（ingest-history）
-
-extension TaskCenter {
-    struct IngestHistoryDetail {
-        var summary: String
-        var context: String?
-        var fileGroups: [(label: String, files: [String])]
-    }
-
-    private static func readyFilePaths(_ value: API.JSONValue?) -> [String] {
-        guard case let .array(items)? = value else { return [] }
-        var seen = Set<String>()
-        return items.compactMap { item -> String? in
-            let path: String? = switch item {
-            case let .string(value): value
-            case let .object(object): object["path"]?.stringValue
-            default: nil
-            }
-            guard let path, !path.isEmpty, seen.insert(path).inserted else { return nil }
-            return path
-        }
-    }
-
-    /// 从文件名提取 SxxEyy 并按季压缩连续集号
-    private static func episodeLabel(_ files: [String]) -> String? {
-        var seasons: [Int: Set<Int>] = [:]
-        for file in files {
-            for match in file.matches(of: /(?i)S(\d{1,3})[\s._-]*E(\d{1,4})/) {
-                if let season = Int(match.1), let episode = Int(match.2) { seasons[season, default: []].insert(episode) }
-            }
-        }
-        guard !seasons.isEmpty else { return nil }
-        return seasons.keys.sorted().map { season in
-            var ranges: [(Int, Int)] = []
-            for episode in seasons[season]!.sorted() {
-                if let last = ranges.last, episode == last.1 + 1 { ranges[ranges.count - 1].1 = episode } else { ranges.append((episode, episode)) }
-            }
-            let text = ranges.map { $0.0 == $0.1 ? "E\(pad2($0.0))" : "E\(pad2($0.0))–E\(pad2($0.1))" }.joined(separator: rangeSeparator)
-            return "S\(pad2(season))\(text)"
-        }.joined(separator: " · ")
-    }
-
-    /// 历史入库行只陈述本次作业可以证实的结果
-    static func ingestHistoryDetail(_ job: API.JobView) -> IngestHistoryDetail? {
-        guard job.jobType == "library.ingest" else { return nil }
-        let message = job.progress.message
-        let imported = strings(job.progress.details, "imported_files")
-        let present = strings(job.progress.details, "already_present_files")
-        let ready = readyFilePaths(job.inputData["ready_files"])
-        let noMove = message.contains(/已全部在库|无需搬运|未复制/)
-        let context = message.firstMatch(of: /入库到(?:订阅指定的)?[「“\x{22}]([^」”\x{22}]+)[」”\x{22}]/).map { String(localized: .activityIngestHistoryTarget(String($0.1))) }
-        let existingGroup = String(localized: .activityIngestHistoryExistingGroup)
-
-        if !imported.isEmpty {
-            let summary = episodeLabel(imported).map { String(localized: .activityIngestHistoryAddedEpisodes($0, imported.count)) }
-                ?? String(localized: .activityIngestHistoryAddedFiles(imported.count))
-            var groups: [(String, [String])] = [(String(localized: .activityIngestHistoryAddedGroup), imported)]
-            if !present.isEmpty { groups.append((existingGroup, present)) }
-            return IngestHistoryDetail(summary: summary, context: context, fileGroups: groups)
-        }
-        if noMove {
-            let existing = present.isEmpty ? ready : present
-            let inspected = episodeLabel(existing).map { String(localized: .activityIngestHistoryCheckedEpisodes($0)) }
-                ?? (existing.isEmpty ? String(localized: .activityIngestHistoryCheckedDone) : String(localized: .activityIngestHistoryCheckedFiles(existing.count)))
-            return IngestHistoryDetail(summary: String(localized: .activityIngestHistoryNoCopy(inspected)), context: context,
-                                       fileGroups: existing.isEmpty ? [] : [(existingGroup, existing)])
-        }
-        if let match = message.firstMatch(of: /复制\s*(\d+)\s*个文件/), let copied = Int(match.1), !ready.isEmpty {
-            let inspected = episodeLabel(ready).map { String(localized: .activityIngestHistoryCheckedEpisodes($0)) }
-                ?? String(localized: .activityIngestHistoryCheckedFiles(ready.count))
-            return IngestHistoryDetail(summary: String(localized: .activityIngestHistoryLegacyCopy(inspected, copied)), context: context,
-                                       fileGroups: [(String(localized: .activityIngestHistoryCheckGroup), ready)])
-        }
-        return IngestHistoryDetail(
-            summary: nonEmpty(message) ?? (job.status == "cancelled" ? String(localized: .activityTasksCancelled) : String(localized: .activityTasksCompleted)),
-            context: context, fileGroups: present.isEmpty ? [] : [(existingGroup, present)]
-        )
     }
 }
 

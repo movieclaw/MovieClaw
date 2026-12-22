@@ -76,7 +76,7 @@ private struct CloudSettingsContent: View {
                 .sheetFeedback()
         }
         .sheet(isPresented: $showingDetails) {
-            SubsSheetScaffold(title: String(localized: .settingsCloudConnectionDetails), closeTitle: String(localized: .commonClose)) {
+            SheetScaffold(title: String(localized: .settingsCloudConnectionDetails), closeTitle: String(localized: .commonClose)) {
                 if let status = connection.value {
                     SettingsFormSection {
                         SettingsBValueRow(label: String(localized: .settingsCloudServerLabel), value: status.connection?.instanceName ?? status.serverName)
@@ -165,11 +165,6 @@ private struct CloudSettingsContent: View {
             if status.customCloudUrl {
                 SettingsBValueRow(label: String(localized: .settingsCloudCloudUrl), value: status.cloudUrl, mono: true)
             }
-            NavigationLink(value: AppRoute.settingsSection(.imPush)) {
-                Label(SettingsSection.imPush.title, systemImage: SettingsSection.imPush.systemImage)
-            }
-        } footer: {
-            Text(String(localized: .settingsCloudImHint))
         }
     }
 
@@ -373,7 +368,7 @@ private struct CloudConnectSheet: View {
     @State private var discarding = false
 
     var body: some View {
-        SubsSheetScaffold(title: String(localized: .settingsCloudConnectButton), onClose: {
+        SheetScaffold(title: String(localized: .settingsCloudConnectButton), onClose: {
             if name.isEmpty { dismiss() } else { discarding = true }
         }, confirm: .init(title: String(localized: .commonContinue), busy: busy, identifier: "cloud-connect-continue") {
             Task {

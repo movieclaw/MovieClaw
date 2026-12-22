@@ -6,7 +6,7 @@ import SwiftUI
 // 按 UTC 零点换算，「今天」由服务端按站点日历给出，不用本机时钟。
 
 enum AirTone {
-    case owned, missing, today, todayFree, upcoming, absent
+    case owned, today, upcoming, absent
 }
 
 struct AirDay: Identifiable, Equatable {
@@ -37,30 +37,24 @@ enum AirRow: Identifiable {
 enum AirDayStatus {
     /// 全部入库
     case owned
-    /// 已播、库里没有、也不在订阅范围内
+    /// 已播、库里没有
     case absent
-    /// 已播、订阅在找：能补时给补集入口，不能补时只在集号下面写「缺第 N 集」
-    case missing
-    /// 今天的入库进度
-    case arrival(text: String, color: Color)
     /// 「明天 / 6 天后」
     case relative(String)
     case none
 }
 
-/// 时间线上的点：今天实心蓝、大结局琥珀圈、已播按入库与否，之后的空心圈
+/// 时间线上的点：今天实心蓝、大结局琥珀圈、已入库绿点，其余空心圈
 enum AirDot {
-    case today, finale, missing, owned, upcoming
+    case today, finale, owned, upcoming
 }
 
-/// 入口摘要：今天 / 下次更新哪一集 + 本季节奏，另一头是入库时刻或还有几天
+/// 入口摘要：今天 / 下次更新哪一集 + 本季节奏，另一头是已入库或还有几天
 struct AirSummary {
     struct Side {
         let value: String
         var caption: String?
         let color: Color
-        /// 预计今天入库：时刻放大
-        var large = false
     }
 
     let next: AirDay?
@@ -76,9 +70,9 @@ struct AirSummary {
 
     init(episodes: [API.EpisodeView], schedule: API.SeasonAirScheduleView) {
         let next = AirSchedule.airDays(episodes, schedule).first { !$0.past }
-        let counts = AirSchedule.counts(episodes, schedule)
+        let upcoming = AirSchedule.upcomingCount(episodes, schedule)
         let cadence = AirSchedule.cadence(schedule.weekdays)
-        let remaining = counts.upcoming > 0 ? String(localized: .libraryItemAirRemaining(counts.upcoming)) : nil
+        let remaining = upcoming > 0 ? String(localized: .libraryItemAirRemaining(upcoming)) : nil
         let finale = AirSchedule.finale(schedule)
         self.next = next
         tag = next.map { $0.today ? String(localized: .libraryItemAirToday) : AirSchedule.weekday($0.date) }
@@ -94,22 +88,14 @@ struct AirSummary {
 
     private static func join(_ parts: [String?]) -> String { parts.compactMap { $0 }.joined(separator: " · ") }
 
-    /// 今天的看入库进度（预计时刻放大），之后的看还有几天
+    /// 今天的看入库了没有，之后的看还有几天
     private static func side(_ day: AirDay, _ schedule: API.SeasonAirScheduleView) -> Side? {
         guard day.today else {
             let date = AirSchedule.shortDate(day.date)
             let caption = schedule.region.map { String(localized: .libraryItemAirDateRegion(date, AirSchedule.regionName($0))) } ?? date
             return Side(value: AirSchedule.relative(day.date, schedule), caption: caption, color: Theme.text)
         }
-        if day.episodes.allSatisfy(\.owned) {
-            return Side(value: String(localized: .libraryItemAirLegendOwned), color: Theme.success)
-        }
-        if let at = AirSchedule.expectedAt(day.episodes, schedule) {
-            let sameDay = Formatters.date(at).map { Calendar.current.isDateInToday($0) } ?? false
-            return Side(value: AirSchedule.expectedTime(at), caption: String(localized: .libraryItemAirExpectedShort),
-                        color: Theme.info, large: sameDay)
-        }
-        return AirSchedule.arrival(day.episodes, schedule).map { Side(value: $0.text, color: $0.color) }
+        return day.episodes.allSatisfy(\.owned) ? Side(value: String(localized: .libraryItemAirLegendOwned), color: Theme.success) : nil
     }
 }
 
@@ -118,16 +104,14 @@ struct AirPastSummary {
     let range: String
     /// 「已播出 · 10月20日–10月31日」
     let aired: String
-    let missing: [Int]
     let owned: Int
     let total: Int
 
     var allOwned: Bool { owned == total }
 
-    init(_ past: [AirDay], _ schedule: API.SeasonAirScheduleView) {
+    init(_ past: [AirDay]) {
         let all = past.flatMap(\.episodes)
         range = AirSchedule.rangeLabel(all)
-        missing = all.filter { schedule.missingEpisodes.contains($0.episodeNumber) }.map(\.episodeNumber)
         owned = all.filter(\.owned).count
         total = all.count
         if let first = past.first, let last = past.last {
@@ -216,19 +200,17 @@ enum AirSchedule {
 
     static func tone(_ episode: API.EpisodeView, _ schedule: API.SeasonAirScheduleView) -> AirTone {
         if episode.owned { return .owned }
-        if schedule.missingEpisodes.contains(episode.episodeNumber) { return .missing }
         guard let air = episode.airDate else { return .upcoming }
         let offset = days(from: schedule.today, to: air)
         if offset > 0 { return .upcoming }
-        if offset == 0 { return schedule.subscriptionId != nil ? .today : .todayFree }
+        if offset == 0 { return .today }
         return .absent
     }
 
-    /// 库里没有、今天播出的集（分集卡剧照位写入库状态）
+    /// 库里没有、今天播出的集
     static func airsToday(_ episode: API.EpisodeView, _ schedule: API.SeasonAirScheduleView?) -> Bool {
         guard let schedule, !episode.owned else { return false }
-        let tone = tone(episode, schedule)
-        return tone == .today || tone == .todayFree
+        return tone(episode, schedule) == .today
     }
 
     /// 库里没有、但还没播的集（今天播出或之后）：不置灰、不标「缺」，剧照位换成播出日。
@@ -236,17 +218,12 @@ enum AirSchedule {
     static func isUnaired(_ episode: API.EpisodeView, _ schedule: API.SeasonAirScheduleView?) -> Bool {
         guard let schedule, !episode.owned else { return false }
         let tone = tone(episode, schedule)
-        return tone == .today || tone == .todayFree || tone == .upcoming
+        return tone == .today || tone == .upcoming
     }
 
-    struct Counts { let owned: Int, missing: Int, upcoming: Int }
-
-    static func counts(_ episodes: [API.EpisodeView], _ schedule: API.SeasonAirScheduleView) -> Counts {
-        Counts(
-            owned: episodes.filter(\.owned).count,
-            missing: schedule.missingEpisodes.count,
-            upcoming: episodes.filter { !$0.owned && ($0.airDate.map { days(from: schedule.today, to: $0) > 0 } ?? true) }.count
-        )
+    /// 还没播的集数
+    static func upcomingCount(_ episodes: [API.EpisodeView], _ schedule: API.SeasonAirScheduleView) -> Int {
+        episodes.filter { !$0.owned && ($0.airDate.map { days(from: schedule.today, to: $0) > 0 } ?? true) }.count
     }
 
     /// 有日期的集按播出日分组，升序
@@ -319,48 +296,19 @@ enum AirSchedule {
         return offset == 1 ? String(localized: .libraryItemAirTomorrow) : String(localized: .libraryItemAirInDays(offset))
     }
 
-    static func missingText(_ numbers: [Int]) -> String? {
-        guard let first = numbers.first else { return nil }
-        return numbers.count == 1
-            ? String(localized: .libraryItemAirStatMissingOne(first))
-            : String(localized: .libraryItemAirStatMissing(numbers.count))
-    }
-
-    /// 这一天的集里哪些是缺集
-    static func missing(_ day: AirDay, _ schedule: API.SeasonAirScheduleView) -> [Int] {
-        day.episodes.filter { schedule.missingEpisodes.contains($0.episodeNumber) }.map(\.episodeNumber)
-    }
-
     /// 日程一行右侧的状态
     static func status(_ day: AirDay, _ schedule: API.SeasonAirScheduleView) -> AirDayStatus {
-        if day.past {
-            if day.episodes.allSatisfy(\.owned) { return .owned }
-            return missing(day, schedule).isEmpty ? .absent : .missing
-        }
-        if day.today {
-            return arrival(day.episodes, schedule).map { .arrival(text: $0.text, color: $0.color) } ?? .none
-        }
+        if day.episodes.allSatisfy(\.owned), day.past || day.today { return .owned }
+        if day.past { return .absent }
+        if day.today { return .none }
         return .relative(relative(day.date, schedule))
     }
 
     static func dot(_ day: AirDay, _ schedule: API.SeasonAirScheduleView) -> AirDot {
         if day.today { return .today }
         if day.finale { return .finale }
-        if day.past, !missing(day, schedule).isEmpty { return .missing }
         if day.past, day.episodes.allSatisfy(\.owned) { return .owned }
         return .upcoming
-    }
-
-    /// 能不能「补缺集」：有订阅、有缺集、账号能订阅
-    static func canFind(_ schedule: API.SeasonAirScheduleView, canSubscribe: Bool) -> Bool {
-        canSubscribe && schedule.subscriptionId != nil && !schedule.missingEpisodes.isEmpty
-    }
-
-    /// 「补第 7 集 / 补 3 集」
-    static func findTitle(_ schedule: API.SeasonAirScheduleView) -> String {
-        schedule.missingEpisodes.count == 1
-            ? String(localized: .libraryItemAirFindOne(schedule.missingEpisodes[0]))
-            : String(localized: .libraryItemAirFindMany(schedule.missingEpisodes.count))
     }
 
     /// 两个播出日之间的停更说明。头部已经写了「周五至周六更新」，按节奏空着的日子不说，
@@ -377,44 +325,11 @@ enum AirSchedule {
         if skipped == 1 { return String(localized: .libraryItemAirNoUpdateDay(first)) }
         return String(localized: .libraryItemAirNoUpdateRange(first, weekday(calendar.date(byAdding: .day, value: -1, to: end)!)))
     }
-
-    /// 一组同日播出的集在订阅里走到哪了（日程「今天」行右侧）
-    static func arrival(_ episodes: [API.EpisodeView], _ schedule: API.SeasonAirScheduleView) -> (text: String, color: Color)? {
-        if let at = expectedAt(episodes, schedule) {
-            return (String(localized: .libraryItemAirExpected(expectedTime(at))), Theme.info)
-        }
-        let pending = Set(episodes.filter { !$0.owned }.map(\.episodeNumber))
-        if pending.isEmpty { return (String(localized: .libraryItemAirInLibrary), Theme.success) }
-        if schedule.subscriptionId == nil { return (String(localized: .libraryItemAirNotSubscribed), Theme.textMuted) }
-        let arrivals = schedule.arrivals.filter { pending.contains($0.episodeNumber) }
-        if arrivals.contains(where: { $0.stage == "organizing" }) { return (String(localized: .libraryItemAirOrganizing), Theme.info) }
-        if arrivals.contains(where: { $0.stage == "downloading" }) { return (String(localized: .libraryItemAirDownloading), Theme.info) }
-        return arrivals.isEmpty ? nil : (String(localized: .libraryItemAirWaiting), Theme.textMuted)
-    }
-
-    /// 还没入库、也不在下载 / 整理中的那几集最早的预计入库时刻
-    static func expectedAt(_ episodes: [API.EpisodeView], _ schedule: API.SeasonAirScheduleView) -> String? {
-        let pending = Set(episodes.filter { !$0.owned }.map(\.episodeNumber))
-        guard !pending.isEmpty, schedule.subscriptionId != nil else { return nil }
-        let arrivals = schedule.arrivals.filter { pending.contains($0.episodeNumber) }
-        if arrivals.contains(where: { $0.stage == "organizing" || $0.stage == "downloading" }) { return nil }
-        return arrivals.compactMap(\.expectedAt).sorted().first
-    }
-
-    /// 预计入库时刻：今天只给时分，跨天带上日期
-    static func expectedTime(_ iso: String) -> String {
-        guard let value = Formatters.date(iso) else { return "" }
-        let clock = SubsFormat.clock(value)
-        if Calendar.current.isDateInToday(value) { return clock }
-        let local = Calendar.current.dateComponents([.year, .month, .day], from: value)
-        let day = String(format: "%04d-%02d-%02d", local.year ?? 0, local.month ?? 0, local.day ?? 0)
-        return "\(shortDate(day)) \(clock)"
-    }
 }
 
 // MARK: - 还没播的集的剧照位
 
-/// 今天播出描蓝边、写入库状态；之后的虚线框写播出日；没日期写待定档。
+/// 今天播出描蓝边；之后的虚线框写播出日；没日期写待定档。
 /// 字号、圆角按各端的卡片来（默认是 iPhone 的分集卡）
 struct UnairedStill: View {
     let episode: API.EpisodeView
@@ -430,12 +345,7 @@ struct UnairedStill: View {
             if today {
                 RoundedRectangle(cornerRadius: corner).fill(Color(red: 0x11 / 255, green: 0x15 / 255, blue: 0x1D / 255))
                 RoundedRectangle(cornerRadius: corner).strokeBorder(Color(red: 0x3B / 255, green: 0x82 / 255, blue: 0xF6 / 255).opacity(0.75), lineWidth: 1.5 * lineScale)
-                VStack(spacing: 4 * lineScale) {
-                    Text(String(localized: .libraryItemAirAirsToday)).font(titleFont.weight(.bold)).foregroundStyle(Theme.text)
-                    if let status = AirSchedule.arrival([episode], schedule) {
-                        Text(status.text).font(captionFont).foregroundStyle(status.color).lineLimit(1)
-                    }
-                }
+                Text(String(localized: .libraryItemAirAirsToday)).font(titleFont.weight(.bold)).foregroundStyle(Theme.text)
             } else {
                 RoundedRectangle(cornerRadius: corner).fill(Color(red: 0x0E / 255, green: 0x0F / 255, blue: 0x13 / 255))
                 RoundedRectangle(cornerRadius: corner).strokeBorder(.white.opacity(0.25), style: StrokeStyle(lineWidth: lineScale, dash: [4 * lineScale, 3 * lineScale]))

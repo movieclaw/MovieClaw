@@ -309,7 +309,7 @@ struct TVHomeView: View {
     private func stageActions(_ stage: API.UpNextItemView) -> some View {
         HStack(spacing: 24) {
             Button { resume(stage) } label: {
-                Label(stage.positionMs > 0 ? String(localized: .subscriptionFeedResume) : String(localized: .libraryHeroPlay), systemImage: "play.fill")
+                Label(stage.positionMs > 0 ? String(localized: .libraryItemContinuePlaying) : String(localized: .libraryHeroPlay), systemImage: "play.fill")
                     .padding(.horizontal, 8)
             }
             .focused($focus, equals: .play)
@@ -318,7 +318,7 @@ struct TVHomeView: View {
             Button {
                 router.push(.item(libraryId: stage.libraryId, itemId: stage.mediaItemId))
             } label: {
-                Label(String(localized: .searchTorrentDetails), systemImage: "info.circle")
+                Label(String(localized: .commonDetails), systemImage: "info.circle")
                     .padding(.horizontal, 8)
             }
             .focused($focus, equals: .details)
@@ -536,8 +536,8 @@ private struct TVContinueCard: View, Equatable {
             resume(item)
         }
         .contextMenu {
-            Button(item.positionMs > 0 ? String(localized: .subscriptionFeedResume) : String(localized: .libraryHeroPlay), systemImage: "play.fill") { resume(item) }
-            Button(String(localized: .searchTorrentViewDetails), systemImage: "info.circle") { details(item) }
+            Button(item.positionMs > 0 ? String(localized: .libraryItemContinuePlaying) : String(localized: .libraryHeroPlay), systemImage: "play.fill") { resume(item) }
+            Button(String(localized: .commonViewDetails), systemImage: "info.circle") { details(item) }
         }
     }
 }

@@ -57,6 +57,10 @@ struct WelcomeView: View {
     /// 用焦点而不是键盘通知判断：转场动画中途弹键盘时，通知的先后顺序不可靠，片名会残留在状态栏下
     @State private var editing = false
 
+    /// 正在进入演示
+    @State private var enteringDemo = false
+    @State private var demoError: String?
+
     private static let panelID = "welcome-panel"
 
     /// 每句台词停留的时长（点一下换句后重新计时）
@@ -101,6 +105,7 @@ struct WelcomeView: View {
                                 .animation(.easeInOut(duration: 1.4).delay(revealed ? 2.2 : 0), value: revealed)
                             Spacer(minLength: 40)
                             startButton
+                            demoButton
                         case .form:
                             WelcomeSignInPanel(
                                 editing: $editing,
@@ -183,7 +188,7 @@ struct WelcomeView: View {
     private var prefill: WelcomeSignInPanel.Prefill {
         if let override { return override }
         switch mode {
-        case let .addAccount(server, username): return .init(server: server ?? model.server, username: username)
+        case let .addAccount(server, username): return .init(server: server ?? (model.isDemo ? nil : model.server), username: username)
         case .root: return .init(server: model.server, username: model.expiredUsername)
         }
     }
@@ -234,6 +239,50 @@ struct WelcomeView: View {
         .offset(y: revealed ? 0 : 12)
         .animation(.easeOut(duration: 1.0).delay(revealed ? 2.8 : 0), value: revealed)
         .accessibilityIdentifier("welcome-start")
+    }
+
+    /// 没有服务器也能先进去看看：连官方演示站（见 `DemoServer`），不用填地址和密码
+    private var demoButton: some View {
+        VStack(spacing: 6) {
+            Button {
+                enterDemo()
+            } label: {
+                Text(.authDemoStart)
+                    .font(.welcomeSerif(size: 15))
+                    .tracking(AppLanguage.identifier == "zh-Hans" ? 2 : 0.5)
+                    .foregroundStyle(Theme.textMuted)
+                    .opacity(enteringDemo ? 0 : 1)
+                    .overlay { if enteringDemo { ProgressView().controlSize(.small) } }
+                    .frame(minWidth: 132, minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(enteringDemo)
+            .accessibilityIdentifier("welcome-demo")
+            if let demoError {
+                Text(demoError)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("welcome-demo-error")
+            }
+        }
+        .padding(.top, 10)
+        .opacity(revealed ? 1 : 0)
+        .animation(.easeOut(duration: 1.0).delay(revealed ? 3.0 : 0), value: revealed)
+    }
+
+    private func enterDemo() {
+        enteringDemo = true
+        demoError = nil
+        Task {
+            defer { enteringDemo = false }
+            do {
+                try await model.enterDemo()
+            } catch {
+                demoError = error.localizedDescription
+            }
+        }
     }
 
     /// 片头调度：先点亮星空、再依次浮出片名、台词、按钮

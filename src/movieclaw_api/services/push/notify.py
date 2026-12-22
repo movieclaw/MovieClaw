@@ -24,6 +24,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -77,6 +78,9 @@ class AlertContent:
 ContentBuilder = Callable[[AsyncSession, int], Awaitable[AlertContent | None]]
 #: 收件人：现成的成员 id 集合，或在后台会话里现查（订阅的关注者等）
 Recipients = set[int] | Callable[[AsyncSession], Awaitable[set[int]]]
+#: 发给哪种 App：full = 媒体库 App 以外的（默认，新通知不会误发给它）；library = 只发媒体库 App
+#: （不发 IM、实时通知）；all = 都发。见 registration.is_library_app
+Apps = Literal["full", "library", "all"]
 
 
 async def server_identity() -> dict:
@@ -210,6 +214,7 @@ async def prepare(
     exclude_device_ids: frozenset[int] = frozenset(),
     collapse: tuple[str, str] | None = None,
     to_im: bool = True,
+    apps: Apps = "full",
 ) -> Prepared:
     """算出这次要发的每一条。``event`` 为 None 表示不看偏好（测试推送）。
 
@@ -217,22 +222,26 @@ async def prepare(
     ``to_im``：也发到收件人的 IM 账号（剧卡的进度更新不发，IM 消息不能原地替换）。
     """
     recipients = (
-        await preferences.wants(session, member_ids, event) if event is not None else member_ids
+        await preferences.wants(session, member_ids, event, library_app=apps == "library")
+        if event is not None
+        else member_ids
     )
     if not recipients:
         return Prepared()
     devices = [
         d
         for d in await registration.registered_devices(session, member_ids=recipients)
-        if d.id is not None and d.id not in exclude_device_ids
+        if d.id is not None
+        and d.id not in exclude_device_ids
+        and (apps == "all" or registration.is_library_app(d) == (apps == "library"))
     ]
     devices = await alert_devices(session, devices)
     streams = [
         d
         for d in await registration.stream_devices(session, member_ids=recipients)
-        if d.id is not None and d.id not in exclude_device_ids
+        if d.id is not None and d.id not in exclude_device_ids and apps != "library"
     ]
-    im_members = sorted(recipients & im.owners()) if to_im else []
+    im_members = sorted(recipients & im.owners()) if to_im and apps != "library" else []
     if not devices and not streams and not im_members:
         return Prepared()
     server = await server_identity()
@@ -353,12 +362,13 @@ def notify(
     exclude_device_ids: frozenset[int] = frozenset(),
     collapse: tuple[str, str] | None = None,
     to_im: bool = True,
+    apps: Apps = "full",
 ) -> None:
     """业务侧唯一入口：后台推送，不阻塞、不抛错。
 
     ``build(session, member_id)`` 给每个收件人写文案；返回 None 表示这个人不该收到。
     查询都在后台任务自己的会话里做，调用方的会话提交之后就可以关掉。
-    ``to_im`` 见 ``prepare``。
+    ``to_im`` 见 ``prepare``，``apps`` 见 ``Apps``。
     """
 
     async def _run() -> None:
@@ -375,6 +385,7 @@ def notify(
                     exclude_device_ids=exclude_device_ids,
                     collapse=collapse,
                     to_im=to_im,
+                    apps=apps,
                 )
             if not prepared.relay and not prepared.stream and not prepared.im:
                 return
@@ -404,5 +415,7 @@ async def send_test(member_id: int) -> list[Outcome]:
         )
 
     async with get_database().session() as session:
-        prepared = await prepare(session, event=None, member_ids={member_id}, build=build)
+        prepared = await prepare(
+            session, event=None, member_ids={member_id}, build=build, apps="all"
+        )
     return prepared.stream + await deliver(prepared.relay) + await im.deliver(prepared.im)

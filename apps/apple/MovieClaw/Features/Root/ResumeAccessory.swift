@@ -85,7 +85,7 @@ private struct ResumeBar: View {
         var parts: [String] = []
         if isEpisode { parts.append(episodeCode(season: item.seasonNumber, episode: item.episodeNumber)) }
         if item.positionMs > 0, let percent = item.progressPercent {
-            parts.append(String(localized: .subscriptionFeedWatchedPercent(percent)))
+            parts.append(String(localized: .libraryItemWatchedPercent(percent)))
         } else if item.advanced {
             parts.append(String(localized: .playerControlsNextEpisode))
         }
@@ -93,7 +93,7 @@ private struct ResumeBar: View {
     }
 
     private var playVerb: String {
-        if item.positionMs > 0 { return String(localized: .subscriptionFeedResume) }
+        if item.positionMs > 0 { return String(localized: .libraryItemContinuePlaying) }
         return item.advanced ? String(localized: .activityUpNextNext) : String(localized: .libraryHeroPlay)
     }
 
@@ -144,7 +144,7 @@ private struct ResumeBar: View {
             .accessibilityIdentifier("resume-accessory-dismiss")
         }
         .contextMenu {
-            Button(String(localized: .searchTorrentViewDetails), systemImage: "film") {
+            Button(String(localized: .commonViewDetails), systemImage: "film") {
                 router.open(.libraryItem(libraryId: item.libraryId, itemId: item.mediaItemId,
                                          season: isEpisode ? item.seasonNumber : nil,
                                          episode: isEpisode ? item.episodeNumber : nil))

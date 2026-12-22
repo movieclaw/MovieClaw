@@ -56,7 +56,7 @@
     "moreEpisodesTitle": "Puede haber más episodios",
     "moreEpisodesDescription": "Cuando un tracker o Douban muestra más episodios que TMDB en esta temporada; confirma la cantidad para seguirlos",
     "libraryArrivedTitle": "Novedades en tu biblioteca",
-    "libraryArrivedDescription": "Cuando llegan nuevas películas o episodios a una biblioteca que sigues, sin importar quién los haya descargado",
+    "libraryArrivedDescription": "Cuando llegan nuevas películas o episodios a una biblioteca que sigues",
     "deviceSignedInTitle": "Inicio de sesión en nuevo dispositivo",
     "deviceSignedInDescription": "Cuando una aplicación, reproductor, cliente de línea de comandos o transcodificador inicia sesión en tu cuenta",
     "alertRaisedTitle": "Requiere atención",

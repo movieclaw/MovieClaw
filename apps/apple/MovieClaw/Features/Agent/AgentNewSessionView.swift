@@ -7,15 +7,15 @@ import SwiftUI
 /// （不叠两层：返回键直接回到进入新任务前的页面，与 Web `router.replace` 一致）。
 ///
 /// 新会话没有可沿用的历史：模型/思维链以本机记住的上次选择为起点，用户一改就记下、并显式随消息提交。
-/// 未接入模型时锁定输入框并引导去设置。
+/// 服务器未接入模型时锁定输入框并说明。
 struct AgentNewSessionView: View {
     @Environment(\.api) private var api
     @Environment(Router.self) private var router
 
     @State private var draft = AgentDraft()
     @State private var choice = AgentComposerPrefs.load()
-    @State private var modelOptions: [API.LlmModelOptionView] = []
-    @State private var llmConfigured: Bool?
+    /// nil = 还没拿到（或拉取失败）；空 = 服务器未接入模型
+    @State private var modelOptions: [API.LlmModelOptionView]?
     @State private var creating = false
     @State private var error: String?
     @State private var askingConsent = false
@@ -25,7 +25,7 @@ struct AgentNewSessionView: View {
     @State private var tabBarLift: CGFloat = 0
 
     var body: some View {
-        let locked = llmConfigured == false
+        let locked = modelOptions?.isEmpty == true
         Color.clear
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
@@ -38,7 +38,7 @@ struct AgentNewSessionView: View {
                         disabled: locked,
                         autoFocus: !locked,
                         onAttentionChange: { composerAttentive = $0 },
-                        modelOptions: modelOptions,
+                        modelOptions: modelOptions ?? [],
                         modelValue: choice.model,
                         // 换模型后旧档位可能不在新菜单里，清回默认
                         onModelChange: { update(AgentComposerPrefs(model: $0, thinking: nil)) },
@@ -70,15 +70,12 @@ struct AgentNewSessionView: View {
             .navigationBarTitleDisplayMode(.inline)
             .background { HidesTabBarWhenPushed(composerLift: $tabBarLift) }
             .sheet(isPresented: $askingConsent) {
-                AgentAIConsentSheet(providers: AgentAIConsent.providers(modelOptions), onAgree: send)
+                AgentAIConsentSheet(providers: AgentAIConsent.providers(modelOptions ?? []), onAgree: send)
             }
             .task {
-                async let configured = AgentCatalog.llmConfigured(api: api)
-                async let options = AgentCatalog.modelOptions(api: api)
-                llmConfigured = await configured
-                modelOptions = await options
+                modelOptions = await AgentCatalog.modelOptions(api: api)
                 // 清单回来后校验记忆：模型被删了 / 档位不在菜单里的记忆直接丢弃
-                choice = choice.reconciled(with: modelOptions)
+                choice = choice.reconciled(with: modelOptions ?? [])
             }
     }
 

@@ -244,7 +244,11 @@ class PushRegistrationRequest(BaseModel):
     token: str | None = Field(default=None, max_length=400)
     topic: str | None = Field(default=None, max_length=155)
     environment: str | None = Field(default=None, max_length=16)
-    types: list[str] | None = Field(default=None, max_length=8)
+    types: list[str] | None = Field(
+        default=None,
+        max_length=8,
+        description="支持的推送类型；带 library 表示媒体库 App，只收媒体库相关的通知",
+    )
     key_id: str | None = Field(default=None, max_length=16)
     key: str | None = Field(default=None, max_length=64)
     permission: str = Field(max_length=16)
@@ -271,6 +275,11 @@ class PushAckView(BaseModel):
 
 class PushRegistrationView(BaseModel):
     registered: bool
+    library_app: bool | None = Field(
+        default=None,
+        description="按媒体库 App 登记上了。旧服务器没有这个字段：它会把订阅、下载的通知也发来，"
+        "App 收到空值就撤销登记",
+    )
     status: str
     status_text: str
     channel_name: str | None

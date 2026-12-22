@@ -258,7 +258,7 @@ private enum IssueTab: String, CaseIterable, Hashable {
     var explanation: String {
         switch self {
         case .missing:
-            String(localized: .libraryIssuesMissingHint)
+            String(localized: .libraryIssuesMissingHintApp)
         case .unidentified:
             String(localized: .libraryIssuesAssignHint)
         case .review:
@@ -387,22 +387,10 @@ private struct IssueMissingRow: View {
                     .font(.caption)
                     .foregroundStyle(Theme.textMuted)
             }
-            if let done {
-                Text(done).font(.subheadline).foregroundStyle(Theme.success)
-            } else {
-                HStack(spacing: 8) {
-                    Button(String(localized: .libraryIssuesDownloadAgain)) { Task { await redownload() } }
-                        .buttonStyle(.glassProminent)
-                        .fontWeight(.semibold)
-                    Button(String(localized: .libraryIssuesClearRecords)) { Task { await clear() } }
-                        .buttonStyle(.glass)
-                }
+            Button(String(localized: .libraryIssuesClearRecords)) { Task { await clear() } }
+                .buttonStyle(.glass)
                 .controlSize(.small)
                 .disabled(busy)
-            }
-            if item.subscriptionId != nil, done == nil {
-                Text(String(localized: .libraryIssuesTracked)).font(.caption).foregroundStyle(Theme.warning.opacity(0.8))
-            }
             if let error {
                 Text(error).font(.caption).foregroundStyle(Theme.danger)
             }
@@ -421,19 +409,10 @@ private struct IssueMissingRow: View {
         .joined(separator: "、")
     }
 
-    private func redownload() async {
-        await issueRun(busy: $busy, error: $error, onChanged: onChanged) {
-            let result = try await api.libraryMissingRedownload(body: .init(libraryId: libraryId, mediaItemId: item.mediaItemId))
-            done = String(localized: .libraryIssuesRequeued(result["requeued"]?.intValue ?? 0))
-        }
-    }
-
     private func clear() async {
         guard await feedback.confirm(
             String(localized: .libraryIssuesClearTitle(item.title, item.files.count)),
-            message: item.subscriptionId != nil
-                ? String(localized: .libraryIssuesTrackedClearHint)
-                : String(localized: .libraryIssuesRecordsOnly),
+            message: String(localized: .libraryIssuesRecordsOnly),
             confirmTitle: String(localized: .libraryIssuesClearRecords),
             destructive: true
         ) else { return }

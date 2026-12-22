@@ -17,7 +17,7 @@ struct TVSearchView: View {
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: TVMetrics.rowSpacing) {
                 if model.searching {
-                    ProgressView(String(localized: .subscriptionPipelineSearching)).padding(.horizontal, TVMetrics.edge)
+                    ProgressView(String(localized: .commonSearching)).padding(.horizontal, TVMetrics.edge)
                 }
                 if !model.people.isEmpty {
                     TVShelf(title: String(localized: .searchPalettePerson)) {
