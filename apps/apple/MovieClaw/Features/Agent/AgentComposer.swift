@@ -3,27 +3,18 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// 撰写中的一条消息（输入框的全部状态，由页面持有，便于「改写重问」回填、发送成功后清空）。
-///
-/// 技能不混在文字里：Web 的 Lexical 编辑器把 `/skill:名字` 渲染成输入框内的原子 chip，
-/// 原生输入框做不了行内原子节点，于是把技能拆成输入框上方的 chip 行——发送时按
-/// `/skill:a /skill:b 正文` 的 token 形态拼回去，服务端展开逻辑完全一致。
 struct AgentDraft {
     var text = ""
-    var skills: [String] = []
     var images: [AgentComposerImage] = []
 
-    /// 提交给服务端的正文（token 形态）
-    var message: String {
-        (skills.map(AgentSkillText.token).joined() + text).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    /// 提交给服务端的正文
+    var message: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var isEmpty: Bool { message.isEmpty && images.isEmpty }
 
-    /// 回填一条 token 形态的原文（改写重问）
+    /// 回填一条原文（改写重问）
     mutating func load(_ input: String) {
-        let parsed = AgentSkillText.parseTokens(input)
-        skills = parsed.names
-        text = parsed.text
+        text = input
         images = []
     }
 
@@ -40,9 +31,9 @@ struct AgentComposerImage: Identifiable {
 
 /// 输入框（对应 Web `components/composer.tsx`，会话页的 flat 形态）。
 ///
-///   ┌─ 附件托盘（有附件/技能才出现）：缩略图 chip、技能 chip、上传中、错误 ─┐
-///   ├─ 多行输入区（最多 6 行，超出框内滚动）；行首或空白后敲「/」弹技能快选 ─┤
-///   └─ 工具行：＋（上传图片 / 使用技能） · 模型（菜单里连带调思维链强度）  · 发送/停止 ─┘
+///   ┌─ 附件托盘（有附件才出现）：缩略图 chip、上传中、错误 ─┐
+///   ├─ 多行输入区（最多 6 行，超出框内滚动） ─┤
+///   └─ 工具行：＋（上传图片） · 模型（菜单里连带调思维链强度）  · 发送/停止 ─┘
 ///
 /// 上传图片的三种来源同 Web 在 iPhone 上 `<input type=file accept=image/*>` 弹出的系统选择：
 /// 照片图库 / 拍照 / 选取文件，三者走同一条「压缩 → 上传 → 进托盘」链路，文件名保留原名（压缩后改 .jpg）。
@@ -80,12 +71,7 @@ struct AgentComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var capturingPhoto = false
     @State private var importingFiles = false
-    /// 「/」快选的技能清单：每次触发现拉（服务端改技能即生效）
-    @State private var slashSkills: [API.SkillView] = []
-    @State private var slashActive = false
-    /// 技能快选里高亮的那一项（外接键盘上下键移动、回车选中，同 Web Lexical typeahead）
-    @State private var slashHighlight = 0
-    /// 选完图片 / 技能后把焦点放回输入框接着打字（取消菜单不放回，算收起）
+    /// 选完图片后把焦点放回输入框接着打字（取消菜单不放回，算收起）
     @State private var resumeTyping = false
 
     /// 每条消息的图片上限（与服务端 MAX_ATTACHMENTS_PER_MESSAGE 一致）
@@ -104,15 +90,9 @@ struct AgentComposer: View {
     private var presenting: Bool { openingPlusMenu || showsPlusMenu || showsModelMenu || pickingPhotos || capturingPhoto || importingFiles || uploading > 0 }
     private var collapsed: Bool { expansion?.wrappedValue == false }
     private var showStop: Bool { busy && onStop != nil }
-    private var slash: (query: String, range: Range<String.Index>)? {
-        disabled ? nil : AgentSkillText.slashQuery(in: draft.text)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !collapsed, slashActive, let slash {
-                slashMenu(query: slash.query)
-            }
             if !collapsed { tray }
             inputField
                 .padding(.horizontal, collapsed ? 52 : 14)
@@ -159,25 +139,6 @@ struct AgentComposer: View {
             }
             checkIdle()
         }
-        .onChange(of: draft.text) { old, text in
-            // 屏幕键盘在技能快选展开时按换行：同网页（Lexical typeahead 先吃回车），撤掉这个换行、选中高亮技能，
-            // 而不是在查询后面留一个换行（第三轮复核 P2-4）。只认「快选开着、恰好多了一个 \n」这一种编辑
-            if slashActive, text.count == old.count + 1, text.filter({ $0 == "\n" }).count == old.filter({ $0 == "\n" }).count + 1,
-               let query = AgentSkillText.slashQuery(in: old)?.query {
-                let matches = slashMatches(query)
-                if !matches.isEmpty {
-                    draft.text = old
-                    pickSlash(matches[min(slashHighlight, matches.count - 1)].name)
-                    return
-                }
-            }
-            absorbTypedTokens(text)
-            let active = AgentSkillText.slashQuery(in: text) != nil
-            if active, !slashActive { Task { slashSkills = (try? await api.skillsList()) ?? [] } }
-            slashActive = active
-            // 查询变了高亮回到第一项
-            slashHighlight = 0
-        }
         .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: max(1, Self.maxImages - draft.images.count - uploading), matching: .images)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
@@ -203,24 +164,8 @@ struct AgentComposer: View {
 
     @ViewBuilder
     private var tray: some View {
-        if !draft.skills.isEmpty || !draft.images.isEmpty || uploading > 0 || uploadError != nil {
+        if !draft.images.isEmpty || uploading > 0 || uploadError != nil {
             AgentFlowLayout(spacing: 8) {
-                ForEach(draft.skills, id: \.self) { name in
-                    HStack(spacing: 4) {
-                        Text("⚡ \(name)").font(.system(size: 13)).foregroundStyle(Theme.text)
-                        Button {
-                            draft.skills.removeAll { $0 == name }
-                        } label: {
-                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 18, height: 18)
-                                .contentShape(Rectangle().inset(by: -6))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Theme.textFaint)
-                        .accessibilityLabel(String(localized: .agentComposerRemoveSkill(name)))
-                    }
-                    .padding(.leading, 8).padding(.trailing, 2).padding(.vertical, 4)
-                    .background(Theme.accent.opacity(0.14), in: .rect(cornerRadius: 8))
-                }
                 ForEach(draft.images) { image in
                     HStack(spacing: 8) {
                         Group {
@@ -270,10 +215,7 @@ struct AgentComposer: View {
     // MARK: 输入框
 
     private var inputPlaceholder: String {
-        if collapsed {
-            if !draft.images.isEmpty { return String(localized: .agentComposerImagesAdded(draft.images.count)) }
-            if !draft.skills.isEmpty { return draft.skills.map { "⚡ \($0)" }.joined(separator: " ") }
-        }
+        if collapsed, !draft.images.isEmpty { return String(localized: .agentComposerImagesAdded(draft.images.count)) }
         return placeholder ?? (busy ? String(localized: .agentComposerBusyPlaceholder) : String(localized: .agentComposerPlaceholder))
     }
 
@@ -289,25 +231,11 @@ struct AgentComposer: View {
                 expansion?.wrappedValue = true
                 focused = true
             })
-            // 外接键盘同 Web：回车发送、Shift+回车换行；技能快选展开时回车选中高亮的技能、上下键移动高亮。
+            // 外接键盘同 Web：回车发送、Shift+回车换行。
             // 屏幕键盘的换行键仍是换行、发送靠发送键，符合 iOS 多行输入习惯
             .onKeyPress(.return, phases: .down) { press in
                 guard !press.modifiers.contains(.shift) else { return .ignored }
-                if slashActive, let slash {
-                    let matches = slashMatches(slash.query)
-                    guard !matches.isEmpty else { return .ignored }
-                    pickSlash(matches[min(slashHighlight, matches.count - 1)].name)
-                    return .handled
-                }
                 submit()
-                return .handled
-            }
-            .onKeyPress(keys: [.upArrow, .downArrow], phases: .down) { press in
-                guard slashActive, let slash else { return .ignored }
-                let count = slashMatches(slash.query).count
-                guard count > 0 else { return .ignored }
-                let step = press.key == .upArrow ? -1 : 1
-                slashHighlight = (min(slashHighlight, count - 1) + step + count) % count
                 return .handled
             }
             .accessibilityIdentifier("agent-composer-input")
@@ -317,7 +245,7 @@ struct AgentComposer: View {
 
     private var toolRow: some View {
         HStack(spacing: Self.inset) {
-            plusButton
+            if imageUpload { plusButton }
 
             if !collapsed { modelControl }
 
@@ -390,10 +318,10 @@ struct AgentComposer: View {
         .buttonStyle(.plain)
         .foregroundStyle(Theme.text)
         .disabled(disabled)
-        .accessibilityLabel(String(localized: .agentComposerAddImageOrSkill))
+        .accessibilityLabel(String(localized: .agentComposerUploadImage))
         .accessibilityIdentifier("agent-composer-plus")
         .popover(isPresented: $showsPlusMenu, arrowEdge: .bottom) {
-            AgentPlusMenu(imageUpload: imageUpload) { source in
+            AgentPlusMenu { source in
                 resumeTyping = true
                 showsPlusMenu = false
                 switch source {
@@ -401,10 +329,6 @@ struct AgentComposer: View {
                 case .camera: capturingPhoto = true
                 case .files: importingFiles = true
                 }
-            } onPickSkill: { name in
-                resumeTyping = true
-                showsPlusMenu = false
-                addSkill(name)
             }
             .presentationCompactAdaptation(.popover)
         }
@@ -438,73 +362,6 @@ struct AgentComposer: View {
     private func checkIdle() {
         guard let expansion, !presenting, !focused else { return }
         expansion.wrappedValue = false
-    }
-
-    // MARK: 「/」技能快选
-
-    /// 快选候选（最多 8 项）
-    private func slashMatches(_ query: String) -> [API.SkillView] {
-        Array(slashSkills.filter {
-            query.isEmpty || $0.name.lowercased().contains(query) || $0.description.lowercased().contains(query)
-        }.prefix(8))
-    }
-
-    private func slashMenu(query: String) -> some View {
-        let matches = slashMatches(query)
-        return Group {
-            if !matches.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(String(localized: .agentComposerUseSkill)).font(.system(size: 13)).foregroundStyle(Theme.textFaint).padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 2)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(matches.enumerated()), id: \.element.name) { index, skill in
-                                Button {
-                                    pickSlash(skill.name)
-                                } label: {
-                                    AgentSkillRow(skill: skill)
-                                        .background(
-                                            index == min(slashHighlight, matches.count - 1) ? Color.white.opacity(0.08) : .clear,
-                                            in: .rect(cornerRadius: 10)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 220)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(6)
-                .background(Theme.surfaceRaised, in: .rect(cornerRadius: 16))
-                .padding(8)
-                .accessibilityIdentifier("agent-slash-menu")
-            }
-        }
-    }
-
-    private func pickSlash(_ name: String) {
-        if let slash { draft.text.replaceSubrange(slash.range, with: "") }
-        addSkill(name)
-    }
-
-    private func addSkill(_ name: String) {
-        if !draft.skills.contains(where: { $0.lowercased() == name.lowercased() }) { draft.skills.append(name) }
-        focused = true
-    }
-
-    /// 手敲完整的 `/skill:名字 `（带尾随空格）也收成 chip，与 Lexical 的 token 转换行为一致
-    private func absorbTypedTokens(_ text: String) {
-        guard text.contains("/skill:"), text.range(of: #"(^|\s)/skill:[A-Za-z0-9._-]+\s"#, options: .regularExpression) != nil else { return }
-        var remaining = text
-        var names: [String] = []
-        while let range = remaining.range(of: #"(^|(?<=\s))/skill:[A-Za-z0-9._-]+[ \t]"#, options: .regularExpression) {
-            let token = remaining[range]
-            names.append(String(token.dropFirst("/skill:".count).dropLast()))
-            remaining.removeSubrange(range)
-        }
-        guard !names.isEmpty else { return }
-        for name in names { addSkill(name) }
-        draft.text = remaining
     }
 
     // MARK: 发送 / 图片
@@ -687,73 +544,23 @@ struct AgentCameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// 技能菜单项：⚡ 名字 + 一行描述
-struct AgentSkillRow: View {
-    let skill: API.SkillView
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("⚡ \(skill.name)").font(.system(size: 15)).foregroundStyle(Theme.text)
-            Text(skill.description).font(.system(size: 13)).foregroundStyle(Theme.textMuted).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .contentShape(.rect)
-    }
-}
-
-/// 加号菜单：上传图片（照片图库 / 拍照 / 选取文件）+ 使用技能（技能列表每次展开现拉，与服务端「改技能即生效」一致）
+/// 加号菜单：上传图片（照片图库 / 拍照 / 选取文件）
 struct AgentPlusMenu: View {
     enum ImageSource { case library, camera, files }
 
-    var imageUpload: Bool
     var onPickImage: (ImageSource) -> Void
-    var onPickSkill: (String) -> Void
-
-    @Environment(\.api) private var api
-    /// nil = 加载中
-    @State private var skills: [API.SkillView]?
-    @State private var failed = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if imageUpload {
-                    Text(String(localized: .agentComposerUploadImage)).font(.system(size: 13)).foregroundStyle(Theme.textFaint).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
-                    imageSourceRow(String(localized: .agentComposerPhotoLibrary), systemImage: "photo.on.rectangle", source: .library, id: "agent-pick-image")
-                    if AgentCameraPicker.isAvailable {
-                        imageSourceRow(String(localized: .agentComposerTakePhoto), systemImage: "camera", source: .camera, id: "agent-pick-camera")
-                    }
-                    imageSourceRow(String(localized: .agentComposerChooseFile), systemImage: "folder", source: .files, id: "agent-pick-file")
-                    Divider().padding(.horizontal, 10).padding(.vertical, 4)
-                }
-                Text(String(localized: .agentComposerUseSkill)).font(.system(size: 13)).foregroundStyle(Theme.textFaint).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
-                if let skills {
-                    if skills.isEmpty {
-                        Text(failed ? String(localized: .agentComposerSkillsFailed) : String(localized: .agentComposerNoSkills))
-                            .font(.system(size: 13)).foregroundStyle(Theme.textFaint).padding(.horizontal, 10).padding(.vertical, 6)
-                    }
-                    ForEach(skills, id: \.name) { skill in
-                        Button { onPickSkill(skill.name) } label: { AgentSkillRow(skill: skill) }
-                            .buttonStyle(.plain)
-                    }
-                } else {
-                    Text(String(localized: .commonLoadingProgress)).font(.system(size: 13)).foregroundStyle(Theme.textFaint).padding(.horizontal, 10).padding(.vertical, 6)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(String(localized: .agentComposerUploadImage)).font(.system(size: 13)).foregroundStyle(Theme.textFaint).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 2)
+            imageSourceRow(String(localized: .agentComposerPhotoLibrary), systemImage: "photo.on.rectangle", source: .library, id: "agent-pick-image")
+            if AgentCameraPicker.isAvailable {
+                imageSourceRow(String(localized: .agentComposerTakePhoto), systemImage: "camera", source: .camera, id: "agent-pick-camera")
             }
-            .padding(6)
+            imageSourceRow(String(localized: .agentComposerChooseFile), systemImage: "folder", source: .files, id: "agent-pick-file")
         }
-        .frame(width: 290)
-        .frame(maxHeight: 340)
-        .fixedSize(horizontal: false, vertical: true)
-        .task {
-            do {
-                skills = try await api.skillsList()
-            } catch {
-                skills = []
-                failed = true
-            }
-        }
+        .padding(6)
+        .frame(width: 220)
         .accessibilityIdentifier("agent-plus-menu")
     }
 

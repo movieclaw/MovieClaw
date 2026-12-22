@@ -19,7 +19,7 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let controller {
-                PlayerContent(controller: controller, exit: exit, openRemoteSettings: openRemoteSettings)
+                PlayerContent(controller: controller, exit: exit)
             }
         }
         // 强调色显式钉成冷银：玻璃强调按钮（重试、开启并播放、立即播放）不依赖呈现方传下来的 tint
@@ -253,12 +253,6 @@ struct PlayerScreen: View {
         PlayerOrientation.release()
     }
 
-    /// 同意弹窗里的「去设置远程转码」：关掉播放器再跳到设置的「播放」分区
-    private func openRemoteSettings() {
-        exit()
-        router.open(.settingsSection(.playback))
-    }
-
     #if DEBUG
     /// 自动测试步骤 "<秒>:<引用>[,<秒>:<引用>…]"（引用本身可含冒号，如 embedded:1），按时间排好
     /// 自动测试动作的日志：带墙钟（对齐 nettop 的每秒流量）和系统开机时长（对齐引擎日志算耗时）
@@ -283,7 +277,6 @@ struct PlayerScreen: View {
 private struct PlayerContent: View {
     let controller: PlaybackController
     let exit: () -> Void
-    let openRemoteSettings: () -> Void
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -456,7 +449,7 @@ private struct PlayerContent: View {
                     PlayerErrorView(message: message, suggestion: controller.errorSuggestion, retry: controller.retry, exit: exit)
                 }
                 if controller.phase == .consent, let decision = controller.pendingDecision {
-                    PlayerConsentView(decision: decision, grant: controller.grantConsent, openRemoteSettings: openRemoteSettings, cancel: exit)
+                    PlayerConsentView(decision: decision, grant: controller.grantConsent, cancel: exit)
                 }
                 if let infoError = controller.infoError {
                     // 条目信息都拿不到（无权访问、已删除）：同 Web player-page 整页换成原因 +「返回」

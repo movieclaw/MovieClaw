@@ -484,8 +484,8 @@ struct LibraryDetailView: View {
                 .padding(.top, 12)
         } else if pager.items != nil, items.isEmpty, provisional.isEmpty {
             Text(String(localized: .libraryDetailEmpty) + "\n" + (permissions.canManageLibraries
-                ? String(localized: .libraryDetailEmptyAdminHint)
-                : String(localized: .libraryDetailEmptyMemberHint)))
+                ? String(localized: .libraryDetailEmptyAdminHintApp)
+                : String(localized: .libraryDetailEmptyMemberHintApp)))
                 .font(.subheadline)
                 .foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)

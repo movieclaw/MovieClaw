@@ -19,12 +19,13 @@ def apple_decoder(tmp_path_factory):
         pytest.skip("需要与 Apple App 相同的 Swift 工具链")
     target = tmp_path_factory.mktemp("apple-subscriptions") / "decode"
     api = REPO / "apps/apple/Shared/Core/API"
+    fixtures = Path(__file__).parent / "fixtures"
     compiled = subprocess.run(
         [
             swiftc,
             str(api / "JSONValue.swift"),
-            str(api / "Generated/Models.swift"),
-            str(Path(__file__).parent / "fixtures/LegacySubscriptions.swift"),
+            str(fixtures / "PublishedSubscriptionModels.swift"),
+            str(fixtures / "LegacySubscriptions.swift"),
             "-o",
             str(target),
         ],

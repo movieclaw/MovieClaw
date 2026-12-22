@@ -131,8 +131,6 @@ struct OfflineSubtitleRefresh1387Tests {
             missing: false,
             state: "in_place",
             purgeAfter: nil,
-            trashNote: nil,
-            origin: API.FileOriginView(kind: "scan", label: "存量扫描发现", detail: nil),
             keptAt: nil,
             audioStreams: [
                 API.AudioStreamView(codec: "aac", profile: nil, channels: 1, channelLayout: "mono", language: "eng", title: nil, default: true),

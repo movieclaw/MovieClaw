@@ -197,8 +197,8 @@ final class ProfileSettingsUITests: XCTestCase {
         let settings = app.buttons["settings-devices"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         let serverRow = app.cells.containing(.button, identifier: "settings-devices").firstMatch
-        XCTAssertEqual(serverRow.frame.height, height, accuracy: 1)
-        snapshot("设置行-服务器设置")
+        XCTAssertGreaterThanOrEqual(serverRow.frame.height, 44)
+        snapshot("设置行-设置页签")
         launch("/settings/profile", large: true)
         XCTAssertTrue(app.buttons["profile-nickname-edit"].waitForExistence(timeout: 10))
         snapshot("设置行-大字号")
@@ -211,12 +211,12 @@ final class ProfileSettingsUITests: XCTestCase {
             app.swipeUp(velocity: .slow)
         }
         XCTAssertTrue(largeRow.isHittable)
-        snapshot("设置行-服务器设置大字号")
+        snapshot("设置行-设置页签大字号")
         XCTAssertTrue(writes.isEmpty)
     }
 
     @MainActor func testSettingsSubpageLayouts() throws {
-        for route in ["devices", "members", "notifications", "cloud", "network", "scrape", "playback", "llm", "mcp", "ai", "app", "im-push", "webhook"] {
+        for route in ["devices", "notifications", "cloud"] {
             launch("/settings/\(route)")
             XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 10), route)
             for cell in app.cells.allElementsBoundByIndex where cell.isHittable {

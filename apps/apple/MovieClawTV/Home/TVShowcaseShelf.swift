@@ -280,7 +280,7 @@ private struct TVShowcaseInfo: View {
         parts += (detail?.genres ?? []).prefix(2)
         if let year = entry.year { parts.append(String(year)) }
         if entry.kind == "tv" {
-            if entry.seasonCount > 0 { parts.append(String(localized: .subscriptionCollectionSeasons(entry.seasonCount))) }
+            if entry.seasonCount > 0 { parts.append(String(localized: .libraryScheduleSeasonCount(entry.seasonCount))) }
         } else if let minutes = detail?.runtimeMinutes, minutes > 0 {
             parts.append(TVItemDetailView.runtimeText(minutes))
         }

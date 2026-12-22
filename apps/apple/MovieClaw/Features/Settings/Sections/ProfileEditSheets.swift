@@ -45,8 +45,8 @@ struct ProfileNicknameSheet: View {
     private var validation: String? { ProfileSettingsValidation.nickname(draft) }
 
     var body: some View {
-        SubsSheetScaffold(title: String(localized: .settingsProfileEditNicknameTitle), onClose: cancel,
-            confirm: SubsSheetConfirm(title: String(localized: .commonSave), enabled: changed && validation == nil,
+        SheetScaffold(title: String(localized: .settingsProfileEditNicknameTitle), onClose: cancel,
+            confirm: SheetConfirm(title: String(localized: .commonSave), enabled: changed && validation == nil,
                                       busy: busy, identifier: "profile-nickname-save", action: save)) {
             SettingsFormSection {
                 TextField(String(localized: .settingsProfileNickname), text: $draft)
@@ -94,8 +94,8 @@ struct ProfilePasswordSheet: View {
     @State private var discarding = false
 
     var body: some View {
-        SubsSheetScaffold(title: String(localized: .settingsProfileChangePassword), onClose: cancel,
-            confirm: SubsSheetConfirm(title: String(localized: .commonSave), enabled: draft.valid, busy: busy,
+        SheetScaffold(title: String(localized: .settingsProfileChangePassword), onClose: cancel,
+            confirm: SheetConfirm(title: String(localized: .commonSave), enabled: draft.valid, busy: busy,
                                       identifier: "profile-change-password", action: save)) {
             SettingsFormSection {
                 LabeledContent(String(localized: .settingsProfileCurrentPassword)) {

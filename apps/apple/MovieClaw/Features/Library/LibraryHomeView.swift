@@ -89,7 +89,7 @@ struct LibraryHomeView: View {
         .navigationTitle(sidebarShell ? String(localized: .libraryCollectionsHomeTab) : String(localized: .libraryCustomizeLibrary))
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            // 页面级动作都是低频的配置入口，收进一个 ⋯ 菜单：顶栏与发现、订阅页一致，
+            // 页面级动作都是低频的配置入口，收进一个 ⋯ 菜单：顶栏与发现页一致，
             // 只有「一个页面按钮 + 最右的搜索圆钮」。原先平铺的 list.bullet / 齿轮图标
             // 在 iOS 里分别像「切列表视图」「App 设置」，含义对不上（2026-09-26 用户要求整理）
             // 「片段」的入口 2026-10-28 改成下拉二楼（见 ReelsFloor，用户要求省掉顶栏一颗按钮），顶栏只剩「⋯ · 搜索」；
@@ -271,7 +271,7 @@ struct LibraryHomeView: View {
                     systemImage: "film.stack",
                     title: permissions.canManageLibraries ? String(localized: .libraryHomeCreateTitle) : String(localized: .libraryHomeNoVisible),
                     message: permissions.canManageLibraries
-                        ? String(localized: .libraryHomeCreateHint)
+                        ? String(localized: .libraryHomeCreateHintApp)
                         : String(localized: .libraryHomeNoAccessHint),
                     actionTitle: permissions.canManageLibraries ? String(localized: .libraryHomeCreate) : nil,
                     action: permissions.canManageLibraries ? { router.push(.libraryManage(create: true)) } : nil
@@ -907,7 +907,7 @@ private struct ClearLibraryHistorySheet: View {
 
 /// 「我的媒体库」行的卡片名：库卡与合集卡共用，封面下方居中、只占一行（Web `ShelfCardCaption`，
 /// Emby / Jellyfin「我的媒体」同款）。不写部数（页头已有总数，入口卡只负责认出是哪个）；
-/// 「默认」是订阅 / 下载的落库设置，只在库管理页标注；合集的区分是封面左下的 `CollectionCoverTag`，不占名称行
+/// 「默认」是自动入库的落库设置，只在库管理页标注；合集的区分是封面左下的 `CollectionCoverTag`，不占名称行
 private struct ShelfCardCaption: View {
     let name: String
 

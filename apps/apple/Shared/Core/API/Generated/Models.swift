@@ -22,16 +22,6 @@ nonisolated extension API {
         }
     }
 
-    /// 切换当前生效背景图的请求体。``backdrop_id`` 为空表示切回内置默认背景。
-    struct ActiveBackdropUpdate: Codable, Hashable, Sendable {
-        /// 要启用的背景图 id；为空表示使用内置默认背景
-        var backdropId: String?
-
-        enum CodingKeys: String, CodingKey {
-            case backdropId = "backdrop_id"
-        }
-    }
-
     /// 一条正在进行的整文件下载（播放器的离线缓存）。
     struct ActiveFileDownloadView: Codable, Hashable, Sendable {
         var deviceId: String
@@ -112,29 +102,6 @@ nonisolated extension API {
         }
     }
 
-    /// 活动时间线的一条记录：message 已是完整中文句子，前端直接展示。
-    struct ActivityView: Codable, Hashable, Sendable {
-        var id: Int
-        var type: String
-        var message: String
-        var messageKey: String?
-        var messageParams: [String: API.JSONValue]?
-        var payload: [String: API.JSONValue]
-        var createdAt: String
-        var wantedItemId: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case type
-            case message
-            case messageKey = "message_key"
-            case messageParams = "message_params"
-            case payload
-            case createdAt = "created_at"
-            case wantedItemId = "wanted_item_id"
-        }
-    }
-
     /// 本地刮削（NFO）的一位演员。
     struct ActorView: Codable, Hashable, Sendable {
         var name: String
@@ -149,165 +116,6 @@ nonisolated extension API {
             case role
             case thumbUrl = "thumb_url"
             case tmdbPersonId = "tmdb_person_id"
-        }
-    }
-
-    struct AddedView: Codable, Hashable, Sendable {
-        /// channel / task / ingest / job / site / service（提供的服务） / background（常驻后台工作）/ delete（删除时的选项） / other（其他登记） / command / trigger / decision / event（会发出的事件）/ notification（会发的通知）
-        var kind: String
-        /// 人话：它给系统加了什么、什么时候被触发、会影响什么
-        var title: String
-        var detail: String
-        /// 去哪里看 / 调整（站内路径）
-        var href: String?
-
-        enum CodingKeys: String, CodingKey {
-            case kind
-            case title
-            case detail
-            case href
-        }
-    }
-
-    /// 网页手工创建令牌（给没有人能按批准的无人值守环境）。
-    struct ApiTokenCreateRequest: Codable, Hashable, Sendable {
-        /// 令牌名字，如 'nas-cron'，便于识别与注销
-        var name: String
-        /// full=与你相同的完全权限；transcode=只能转码（给命令行模式的转码器用）
-        var scope: String?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case scope
-        }
-    }
-
-    /// 创建成功的返回体：token 明文仅此一次，请立即保存。
-    struct ApiTokenCreatedView: Codable, Hashable, Sendable {
-        /// 设备 id（在「设备」列表里注销时使用）
-        var id: String
-        var name: String
-        var scope: String
-        var createdAt: String
-        /// 令牌明文；服务端只存哈希，之后无法再次查看
-        var token: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case scope
-            case createdAt = "created_at"
-            case token
-        }
-    }
-
-    /// 保存请求体：与 ``AppServerSetting`` 配置域字段一一对应（整体覆盖语义）。
-    struct AppConfigPayload: Codable, Hashable, Sendable {
-        /// 网络可访问到本应用的完整地址（http/https），如 http://192.168.1.10:3000；空 = 未配置
-        var externalUrl: String?
-
-        enum CodingKeys: String, CodingKey {
-            case externalUrl = "external_url"
-        }
-    }
-
-    /// 读取响应 = 可保存字段 + 对外端口的运行时状态（只读，端口另有专用端点）。
-    /// 端口没有并进 ``AppConfigPayload``：其它字段是「失焦即存、保存即生效」，
-    /// 而改端口要重启整个应用、且改错会把用户关在门外，两者的交互语义完全不同，
-    /// 混在一个整体覆盖的请求体里会让改地址时误触发重启。
-    struct AppConfigView: Codable, Hashable, Sendable {
-        /// 网络可访问到本应用的完整地址（http/https），如 http://192.168.1.10:3000；空 = 未配置
-        var externalUrl: String
-        /// 当前生效的对外端口（前端监听口）
-        var webPort: Int
-        /// 端口来源：setting（应用内设置）/ env（环境变量）/ default（默认）
-        var webPortSource: String
-        /// 内置默认端口，用于「恢复默认」的展示
-        var webPortDefault: Int
-        /// Port after clearing the override, including environment defaults
-        var webPortResetTarget: Int?
-        /// 上次启动时因无法绑定而被自动废弃的端口；null = 无
-        var webPortRejected: Int?
-        /// 当前部署形态是否支持应用内改端口（仅由容器入口托管进程的 Docker 部署）
-        var webPortConfigurable: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case externalUrl = "external_url"
-            case webPort = "web_port"
-            case webPortSource = "web_port_source"
-            case webPortDefault = "web_port_default"
-            case webPortResetTarget = "web_port_reset_target"
-            case webPortRejected = "web_port_rejected"
-            case webPortConfigurable = "web_port_configurable"
-        }
-    }
-
-    struct AppEntry: Codable, Hashable, Sendable {
-        /// 侧边栏文字（manifest 的 short_name / name）
-        var label: String
-        /// 落点：相对插件网页根目录的子路径，主入口通常为空
-        var path: String
-        /// 图标地址；没有则用默认图标
-        var icon: String?
-        /// manifest 标了 purpose: monochrome：按遮罩用当前文字颜色着色
-        var monochrome: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case label
-            case path
-            case icon
-            case monochrome
-        }
-    }
-
-    struct AppErrorReport: Codable, Hashable, Sendable {
-        /// 报错信息（error.message）
-        var message: String
-        /// 出处与调用栈
-        var detail: String?
-
-        enum CodingKeys: String, CodingKey {
-            case message
-            case detail
-        }
-    }
-
-    struct AppView: Codable, Hashable, Sendable {
-        /// 插件 id；主程序地址是 /apps/<id>/
-        var id: String
-        var name: String
-        /// 用户同意加到侧边栏
-        var nav: Bool
-        /// iframe 加载的地址前缀
-        var base: String
-        /// 侧边栏项：主入口在前，manifest shortcuts 依次在后
-        var entries: [API.AppEntry]
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case nav
-            case base
-            case entries
-        }
-    }
-
-    /// 外观设置的对外视图。
-    /// 背景图是按账号隔离的「图库」：用户上传的图全部保留（``backdrops``，按上传
-    /// 时间升序），其中至多一张为当前生效图（``active_id`` / ``active_url``）。
-    /// 二者为空表示正在使用内置默认背景——默认背景是前端内置资源，不出现在图库列表里。
-    struct AppearanceView: Codable, Hashable, Sendable {
-        /// 当前生效的背景图 id；为空表示使用内置默认背景
-        var activeId: String?
-        /// 当前生效背景图的相对 URL（含版本号）；为空表示内置默认
-        var activeUrl: String?
-        /// 图库中的全部自定义背景图（上传时间升序）
-        var backdrops: [API.BackdropItem]
-
-        enum CodingKeys: String, CodingKey {
-            case activeId = "active_id"
-            case activeUrl = "active_url"
-            case backdrops
         }
     }
 
@@ -395,28 +203,6 @@ nonisolated extension API {
         }
     }
 
-    /// 图片附件上传成功的回执；attachment_id 随后交给 session.start 引用。
-    struct AttachmentUploadView: Codable, Hashable, Sendable {
-        /// 附件稳定编号，绑定会话前 24 小时内有效
-        var attachmentId: String
-        /// 原始文件名（服务端截断到 120 字符）
-        var name: String
-        /// 图片像素宽度
-        var width: Int
-        /// 图片像素高度
-        var height: Int
-        /// 原始字节数
-        var bytes: Int
-
-        enum CodingKeys: String, CodingKey {
-            case attachmentId = "attachment_id"
-            case name
-            case width
-            case height
-            case bytes
-        }
-    }
-
     struct AudioPlanView: Codable, Hashable, Sendable {
         var action: String
         var trackRef: String?
@@ -485,245 +271,6 @@ nonisolated extension API {
         }
     }
 
-    /// 站点认证方式。与 ``movieclaw_tracker`` 的三种 AuthProvider 一一对应。
-    /// - ``COOKIE``：用户直接粘贴浏览器 cookie（最简单，见 CookieAuthProvider）
-    /// - ``APIKEY``：走站点 API 的密钥认证（如 M-Team，见 ApiKeyAuthProvider）
-    /// - ``CREDENTIAL``：用户名 + 密码，由程序模拟登录（见 CredentialAuthProvider）
-    typealias AuthType = String
-    // 取值：'cookie', 'apikey', 'credential'
-
-    /// 某授权类型及其要求用户填写的字段，供前端渲染表单。
-    struct AuthTypeRequirement: Codable, Hashable, Sendable {
-        var authType: API.AuthType
-        /// 该授权类型需要填写的字段名
-        var requiredFields: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case authType = "auth_type"
-            case requiredFields = "required_fields"
-        }
-    }
-
-    /// 图库中的一张背景图。
-    /// ``url`` 是**带版本号**的相对地址（形如 ``/api/v1/appearance/backdrops/<id>?v=…``），
-    /// 版本号取文件修改时间的纳秒值，用来强制刷新浏览器与 WebGL 着色器对旧图的缓存。
-    struct BackdropItem: Codable, Hashable, Sendable {
-        /// 背景图 id（uuid4 hex）
-        var id: String
-        /// 图片文件的相对 URL（含版本号）
-        var url: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case url
-        }
-    }
-
-    /// 批量转移的请求体：目标库 + 选择集 + 冲突策略。
-    /// 选择集**只有两种形态**：显式 id 列表，或整库（``all_items``）。刻意不收
-    /// 筛选表达式——筛选面已经在 ``library.items.list`` 上，在这里复制一份必然
-    /// 分叉（面板说 593 部、实际搬了 586 部，而且没人说得清差在哪）。
-    struct BatchTransferPayload: Codable, Hashable, Sendable {
-        /// 转移目标库 id（必须与当前库同类型）
-        var targetLibraryId: Int
-        /// 要转移的条目 id 列表（最多 2000 个）
-        var mediaItemIds: [Int]?
-        /// true=转移该库的全部条目，忽略 id 列表
-        var allItems: Bool?
-        /// 目标已有同名目录时：skip=跳过这一条、其余照搬（缺省）；merge=目标那个目录若属于同一部作品就把文件并进去（撞名的按多版本约定退让成「标题 - 分辨率.ext」，绝不覆盖；只是目录重名的另一部片、以及原盘目录仍然跳过）；fail=整批中止（脚本场景要求要么全成要么不动）
-        var onConflict: String?
-
-        enum CodingKeys: String, CodingKey {
-            case targetLibraryId = "target_library_id"
-            case mediaItemIds = "media_item_ids"
-            case allItems = "all_items"
-            case onConflict = "on_conflict"
-        }
-    }
-
-    /// 批量转移预检：执行前把「将要发生什么」一次摆清。
-    struct BatchTransferPreviewView: Codable, Hashable, Sendable {
-        var targetLibraryId: Int
-        var targetLibraryName: String
-        var targetRoot: String
-        var onConflict: String
-        /// 选中的条目数
-        var selected: Int
-        /// 其中真正会搬的条目数
-        var movable: Int
-        var totalBytes: Int
-        var members: [API.PreflightMemberView]
-        var crossDeviceItems: Int
-        /// 需要完整复制的字节数（同盘搬运是 rename，不占新空间）
-        var crossDeviceBytes: Int
-        var targetFreeBytes: Int
-        /// 目标盘需要的空间（只算跨盘部分，含余量）
-        var targetRequiredBytes: Int
-        /// 源盘预计释放的字节数——已扣掉硬链接文件。全硬链接库跨盘搬时这个数是 0：下载目录还引用着，删源不释放空间
-        var sourceReclaimableBytes: Int
-        var hardlinkedItems: Int
-        var hardlinkedBytes: Int
-        /// null 表示下载器不可达、无法确认（不阻断执行）
-        var seedingInPlaceItems: Int?
-        /// 同名冲突按锚分类的计数
-        var conflicts: [String: Int]
-        /// 整批阻断（目标根不可访问、空间不足、库正忙）；非空则不给执行
-        var blocked: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case targetLibraryId = "target_library_id"
-            case targetLibraryName = "target_library_name"
-            case targetRoot = "target_root"
-            case onConflict = "on_conflict"
-            case selected
-            case movable
-            case totalBytes = "total_bytes"
-            case members
-            case crossDeviceItems = "cross_device_items"
-            case crossDeviceBytes = "cross_device_bytes"
-            case targetFreeBytes = "target_free_bytes"
-            case targetRequiredBytes = "target_required_bytes"
-            case sourceReclaimableBytes = "source_reclaimable_bytes"
-            case hardlinkedItems = "hardlinked_items"
-            case hardlinkedBytes = "hardlinked_bytes"
-            case seedingInPlaceItems = "seeding_in_place_items"
-            case conflicts
-            case blocked
-        }
-    }
-
-    struct BlockedBy: Codable, Hashable, Sendable {
-        var key: String
-        var reason: String
-        /// 提供这个服务的插件；没有插件提供为空
-        var provider: String?
-        /// 提供方当前的状态
-        var providerState: String?
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case reason
-            case provider
-            case providerState = "provider_state"
-        }
-    }
-
-    /// 清理残留刷流种子的请求体。
-    struct BoostCleanupRequest: Codable, Hashable, Sendable {
-        /// 只清理这些站点；null=全部有在池种子的站点
-        var siteIds: [String]?
-        /// 先关闭这些站点的刷流（不关的话引擎几分钟内会重新拉新种）
-        var disableBoost: Bool?
-        /// true=保留期内的也立即删除（可能被站点记 H&R）；false=保留期内的先标记，到期后由引擎自动删除
-        var force: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case siteIds = "site_ids"
-            case disableBoost = "disable_boost"
-            case force
-        }
-    }
-
-    /// 清理结果。
-    struct BoostCleanupResult: Codable, Hashable, Sendable {
-        /// 已连数据删除的种子数
-        var deletedCount: Int
-        /// 已释放的体积（字节）
-        var deletedBytes: Int
-        /// 保留期内、已标记到期自动删除的种子数
-        var scheduledCount: Int
-        /// 标记的种子里最晚的到期时刻
-        var scheduledUntil: String?
-        /// 下载器不可达等原因这次没删成的种子数（已标记，下一轮巡检自动重试）
-        var failedCount: Int
-        /// 本次顺带关闭了刷流的站点
-        var disabledSites: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case deletedCount = "deleted_count"
-            case deletedBytes = "deleted_bytes"
-            case scheduledCount = "scheduled_count"
-            case scheduledUntil = "scheduled_until"
-            case failedCount = "failed_count"
-            case disabledSites = "disabled_sites"
-        }
-    }
-
-    /// 某站点在池刷流种子的概况：开关状态、体积、能否立即删。
-    struct BoostPoolSiteView: Codable, Hashable, Sendable {
-        /// 站点标识
-        var siteId: String
-        /// 站点显示名
-        var siteName: String
-        /// 该站当前是否开着刷流（站点配置已删除时为 false）
-        var boostEnabled: Bool
-        /// 该站刷流是否处于暂停
-        var boostPaused: Bool
-        /// 在池种子数
-        var taskCount: Int
-        /// 在池种子总体积（字节）
-        var sizeBytes: Int
-        /// 现在就能删的种子数（已过保留期或未下完）
-        var deletableCount: Int
-        /// 现在就能删的体积（字节）
-        var deletableBytes: Int
-        /// 还在保留期内的种子数（现在删可能被记 H&R）
-        var protectedCount: Int
-        /// 还在保留期内的体积（字节）
-        var protectedBytes: Int
-        /// 保留期内种子里最晚的到期时刻；null=没有保留期内的种子
-        var protectedUntil: String?
-        /// 已请求清理、等待自动删除的种子数
-        var scheduledCount: Int
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case siteName = "site_name"
-            case boostEnabled = "boost_enabled"
-            case boostPaused = "boost_paused"
-            case taskCount = "task_count"
-            case sizeBytes = "size_bytes"
-            case deletableCount = "deletable_count"
-            case deletableBytes = "deletable_bytes"
-            case protectedCount = "protected_count"
-            case protectedBytes = "protected_bytes"
-            case protectedUntil = "protected_until"
-            case scheduledCount = "scheduled_count"
-        }
-    }
-
-    /// 在池刷流任务的清理相关状态（逐种子，供界面在对应行上标注）。
-    struct BoostPoolTaskView: Codable, Hashable, Sendable {
-        /// 种子 infohash（小写）
-        var infoHash: String
-        /// 站点标识
-        var siteId: String
-        /// 保留期到期时刻（站点保留天数与 H&R 考核时长取大）；null=现在删不涉及保留期
-        var protectedUntil: String?
-        /// 已请求清理，等保留期满（或下载器恢复可达）后自动删除
-        var cleanupScheduled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case infoHash = "info_hash"
-            case siteId = "site_id"
-            case protectedUntil = "protected_until"
-            case cleanupScheduled = "cleanup_scheduled"
-        }
-    }
-
-    /// 刷流在池概况：按站点汇总 + 逐种子的清理状态。
-    struct BoostPoolView: Codable, Hashable, Sendable {
-        /// 有在池种子的站点
-        var sites: [API.BoostPoolSiteView]
-        /// 在池种子的清理状态
-        var tasks: [API.BoostPoolTaskView]
-
-        enum CodingKeys: String, CodingKey {
-            case sites
-            case tasks
-        }
-    }
-
     /// 首次初始化：创建超级管理员账号。
     struct BootstrapRequest: Codable, Hashable, Sendable {
         /// 管理员用户名
@@ -737,7 +284,7 @@ nonisolated extension API {
         }
     }
 
-    /// 首次初始化状态：前端据此决定进引导页（/setup）还是登录页（/login）。
+    /// 首次初始化状态及公开的原生设备登录能力，不包含账号或凭据信息。
     struct BootstrapStatus: Codable, Hashable, Sendable {
         var initialized: Bool
         /// 服务端接受的原生 App 设备类型；旧服务端可能不提供
@@ -746,18 +293,6 @@ nonisolated extension API {
         enum CodingKeys: String, CodingKey {
             case initialized
             case nativeDeviceKinds = "native_device_kinds"
-        }
-    }
-
-    struct BundledUninstallView: Codable, Hashable, Sendable {
-        /// 取消了的后台任务数
-        var cancelledJobs: Int
-        /// 删除的插件数据行数（没勾选删除数据为 0）
-        var purgedRows: Int
-
-        enum CodingKeys: String, CodingKey {
-            case cancelledJobs = "cancelled_jobs"
-            case purgedRows = "purged_rows"
         }
     }
 
@@ -789,105 +324,6 @@ nonisolated extension API {
         }
     }
 
-    struct CallbackIssuedView: Codable, Hashable, Sendable {
-        var id: Int
-        var endpoint: String
-        var scope: String
-        /// 完整地址，填到平台后台；只在这里出现一次
-        var url: String
-        /// 是否带上了外部访问地址；为 false 时要先在设置里配外部访问地址
-        var absolute: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case endpoint
-            case scope
-            case url
-            case absolute
-        }
-    }
-
-    struct CallbackKeyView: Codable, Hashable, Sendable {
-        var id: Int
-        /// 插件条目 id
-        var entryId: String
-        /// 端点名
-        var endpoint: String
-        /// 归属：plugin / account:<通道>:<账号> / entity:<类型>:<id>
-        var scope: String
-        /// 地址（密钥打码；要完整地址就换一个新的）
-        var url: String
-        var createdAt: String
-        /// 插件在运行、端点已登记（否则调进来回 503）
-        var running: Bool
-        /// 本次启动以来的调用次数
-        var calls: Int
-        /// 本次启动以来插件回 401 / 403 的次数（验证没通过）
-        var failures: Int
-        var lastCalledAt: String?
-        var lastStatus: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case entryId = "entry_id"
-            case endpoint
-            case scope
-            case url
-            case createdAt = "created_at"
-            case running
-            case calls
-            case failures
-            case lastCalledAt = "last_called_at"
-            case lastStatus = "last_status"
-        }
-    }
-
-    /// 目录项：一个系统支持的可配置站点。
-    struct CatalogItem: Codable, Hashable, Sendable {
-        var siteId: String
-        var displayName: String
-        var baseUrl: String
-        /// 支持的授权类型及各自的必填字段
-        var supportedAuthTypes: [API.AuthTypeRequirement]
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case displayName = "display_name"
-            case baseUrl = "base_url"
-            case supportedAuthTypes = "supported_auth_types"
-        }
-    }
-
-    /// 标签栏里的内置分类标签；在列表中的位置即展示顺序。
-    /// ``id`` 用枚举类型：未知分类在请求校验阶段即被拒（422），
-    /// 存储层无需再防脏数据。
-    struct CategoryTabItem: Codable, Hashable, Sendable {
-        var type: String
-        var id: API.TorrentCategory
-        var visible: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case type
-            case id
-            case visible
-        }
-    }
-
-    /// 标签栏里的内置分类标签；在列表中的位置即展示顺序。
-    /// ``id`` 用枚举类型：未知分类在请求校验阶段即被拒（422），
-    /// 存储层无需再防脏数据。
-    struct CategoryTabItemInput: Codable, Hashable, Sendable {
-        var type: String?
-        var id: API.TorrentCategory
-        var visible: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case type
-            case id
-            case visible
-        }
-    }
-
     struct ChangePasswordRequest: Codable, Hashable, Sendable {
         /// 当前密码（校验身份）
         var oldPassword: String
@@ -900,170 +336,6 @@ nonisolated extension API {
             case oldPassword = "old_password"
             case newPassword = "new_password"
             case signOutPaired = "sign_out_paired"
-        }
-    }
-
-    struct ChannelAccountView: Codable, Hashable, Sendable {
-        var channelId: String
-        var accountId: String
-        var displayName: String
-        var boundUserId: String?
-        /// active / stale（凭据失效，须重新绑定）
-        var status: String
-        var running: Bool
-        var channelAvailable: Bool
-        var lastError: String?
-        var boundAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case channelId = "channel_id"
-            case accountId = "account_id"
-            case displayName = "display_name"
-            case boundUserId = "bound_user_id"
-            case status
-            case running
-            case channelAvailable = "channel_available"
-            case lastError = "last_error"
-            case boundAt = "bound_at"
-        }
-    }
-
-    /// 发起绑定：通道与表单字段（交互式绑定字段留空）。
-    struct ChannelBindPayload: Codable, Hashable, Sendable {
-        /// 通道 id（见 GET /channels）
-        var channelId: String
-        var fields: [String: String]?
-
-        enum CodingKeys: String, CodingKey {
-            case channelId = "channel_id"
-            case fields
-        }
-    }
-
-    /// 交互式绑定里提交输入（如微信配对数字）。
-    struct ChannelBindingInputPayload: Codable, Hashable, Sendable {
-        var value: String
-
-        enum CodingKeys: String, CodingKey {
-            case value
-        }
-    }
-
-    struct ChannelBindingSpecView: Codable, Hashable, Sendable {
-        /// form：填表单；flow：插件驱动的交互式流程（如扫码）
-        var kind: String
-        var fields: [API.ChannelFieldView]
-        /// code：提交后私聊 bot 发 6 位配对码；none：提交即完成
-        var pairing: String
-        var hint: String
-
-        enum CodingKeys: String, CodingKey {
-            case kind
-            case fields
-            case pairing
-            case hint
-        }
-    }
-
-    /// 绑定状态（发起返回 + 前端轮询同一结构）。
-    /// status：pending / scanned / need_input / confirmed / already_bound / expired / failed。
-    struct ChannelBindingView: Codable, Hashable, Sendable {
-        var bindingId: String
-        var channelId: String
-        /// pairing：等用户发配对码；flow：交互式；done：已完成
-        var kind: String
-        var status: String
-        var message: String
-        var pairCode: String
-        var qrImage: String
-        var qr: String
-        var inputLabel: String?
-        var account: API.ChannelAccountView?
-        var callbackUrl: String?
-        var callbackNote: String
-
-        enum CodingKeys: String, CodingKey {
-            case bindingId = "binding_id"
-            case channelId = "channel_id"
-            case kind
-            case status
-            case message
-            case pairCode = "pair_code"
-            case qrImage = "qr_image"
-            case qr
-            case inputLabel = "input_label"
-            case account
-            case callbackUrl = "callback_url"
-            case callbackNote = "callback_note"
-        }
-    }
-
-    struct ChannelFieldView: Codable, Hashable, Sendable {
-        var key: String
-        var label: String
-        /// 凭据类字段：输入框打码
-        var secret: Bool
-        var placeholder: String
-        var help: String
-        var required: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case label
-            case secret
-            case placeholder
-            case help
-            case required
-        }
-    }
-
-    /// 推送内容开关（GET 返回与 PUT 载荷同构）。
-    struct ChannelPushConfigView: Codable, Hashable, Sendable {
-        /// 订阅开始下载时推送
-        var pushDispatch: Bool
-        /// 入库完成时推送
-        var pushImported: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case pushDispatch = "push_dispatch"
-            case pushImported = "push_imported"
-        }
-    }
-
-    /// 一个可用的通道（注册表里有它的驱动）。
-    struct ChannelView: Codable, Hashable, Sendable {
-        var id: String
-        var title: String
-        var description: String
-        /// 提供这个通道的插件
-        var entryId: String
-        /// 能收消息（能对话 AI 助手）；false 表示只能推送
-        var receive: Bool
-        /// 推送能带配图
-        var photo: Bool
-        /// 靠平台回调收消息：绑定后要把给出的回调地址填到平台后台，且服务器要能从外网访问
-        var webhook: Bool
-        var binding: API.ChannelBindingSpecView
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case title
-            case description
-            case entryId = "entry_id"
-            case receive
-            case photo
-            case webhook
-            case binding
-        }
-    }
-
-    struct ChannelsView: Codable, Hashable, Sendable {
-        var channels: [API.ChannelView]
-        var accounts: [API.ChannelAccountView]
-
-        enum CodingKeys: String, CodingKey {
-            case channels
-            case accounts
         }
     }
 
@@ -1143,32 +415,6 @@ nonisolated extension API {
         }
     }
 
-    struct CleanPayload: Codable, Hashable, Sendable {
-        /// all=全部清空，orphans=只删孤儿条目
-        var mode: String
-
-        enum CodingKeys: String, CodingKey {
-            case mode
-        }
-    }
-
-    struct CleanResultView: Codable, Hashable, Sendable {
-        var key: String
-        var mode: String
-        var removed: Int
-        /// 因正在使用而跳过的条目数
-        var skippedBusy: Int
-        var freedBytes: Int
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case mode
-            case removed
-            case skippedBusy = "skipped_busy"
-            case freedBytes = "freed_bytes"
-        }
-    }
-
     /// 客户端解码能力快照。前端探测后随决策请求上送，并缓存在 localStorage。
     struct ClientCapabilityIn: Codable, Hashable, Sendable {
         var video: [API.VideoSupportIn]?
@@ -1209,44 +455,6 @@ nonisolated extension API {
             case mp4SampleLimit = "mp4_sample_limit"
             case hevcTranscode = "hevc_transcode"
             case pgsOverlay = "pgs_overlay"
-        }
-    }
-
-    /// Android 手机 / 电视客户端的最新正式版（GitHub Release 附带的包信息 JSON）。
-    /// App 拿 ``build`` 与自己的 versionCode 比较；下载走 ``/app/clients/{product}/apk``，
-    /// 由服务器经「设置 → 网络」里的 GitHub 出口代取（电视、手机常常直连不了 GitHub）。
-    struct ClientReleaseView: Codable, Hashable, Sendable {
-        /// android / androidtv
-        var product: String
-        /// versionName，如 0.4.0
-        var version: String
-        /// versionCode：App 比这个数决定有没有新版
-        var build: Int
-        /// APK 字节数
-        var size: Int
-        /// APK 的 sha256（小写十六进制），下载完 App 自己核对
-        var sha256: String
-        /// 签名证书指纹：与本机安装包不同时覆盖安装会失败
-        var certificateSha256: String?
-        /// 最低 Android API 级别
-        var minimumSdk: Int?
-        /// Release 正文（Markdown）
-        var changelog: String
-        var publishedAt: String?
-        /// GitHub Release 页面
-        var releaseUrl: String
-
-        enum CodingKeys: String, CodingKey {
-            case product
-            case version
-            case build
-            case size
-            case sha256
-            case certificateSha256 = "certificate_sha256"
-            case minimumSdk = "minimum_sdk"
-            case changelog
-            case publishedAt = "published_at"
-            case releaseUrl = "release_url"
         }
     }
 
@@ -1627,215 +835,6 @@ nonisolated extension API {
         }
     }
 
-    /// 站点配置的验证状态机。
-    /// 用户填入授权信息后并不立刻可用，需异步验证通过才算数。状态流转：
-    /// PENDING ──► VERIFYING ──► ACTIVE   （验证成功，可用）
-    /// └─────► FAILED   （验证失败，见 last_error）
-    /// - ``PENDING``：已保存，等待验证（刚配置或刚更新后的初始态）。
-    /// - ``VERIFYING``：验证进行中（异步任务已接手）。
-    /// - ``ACTIVE``：验证通过，凭据真实有效。
-    /// - ``FAILED``：验证失败（密码错误、cookie 过期、网络不通等，原因见 last_error）。
-    /// 注意：「一个站点是否可用」= ``enabled=True`` 且 ``status=ACTIVE``。
-    /// ``enabled`` 是用户的启用开关（意图），``status`` 是系统的验证结果，二者正交。
-    typealias ConfigStatus = String
-    // 取值：'pending', 'verifying', 'active', 'failed'
-
-    /// 已配置站点的对外视图（**脱敏**：绝不回传 cookie/api_key/密码）。
-    struct ConfiguredSite: Codable, Hashable, Sendable {
-        var siteId: String
-        var authType: API.AuthType
-        var enabled: Bool
-        var status: API.ConfigStatus
-        /// 是否可用 = 已启用且验证通过（status=active）
-        var usable: Bool
-        /// 站点保护开关：订阅链路绕开该站，手动搜索/下载不受影响
-        var protected: Bool
-        /// 自动刷分享率开关
-        var boostEnabled: Bool
-        /// 刷流暂停中：做种压到极低上传限速，停止汰换与拉新种（任务保留）
-        var boostPaused: Bool
-        /// 刷流存储预算（字节）
-        var boostBudgetBytes: Int
-        /// 刷流汰换最低保留天数；0=不保护
-        var boostHoldDays: Int
-        /// 刷流投递的下载器 id；null=跟随默认下载器
-        var boostDownloaderId: Int?
-        /// 最近验证成功时间
-        var lastVerifiedAt: String?
-        /// 最近验证尝试时间
-        var lastCheckedAt: String?
-        /// 最近验证失败原因（清晰中文）
-        var lastError: String?
-        /// 站点用户资料快照；从未验证成功过则为 null
-        var profile: API.SiteUserProfileView?
-        var createdAt: String
-        var updatedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case authType = "auth_type"
-            case enabled
-            case status
-            case usable
-            case protected
-            case boostEnabled = "boost_enabled"
-            case boostPaused = "boost_paused"
-            case boostBudgetBytes = "boost_budget_bytes"
-            case boostHoldDays = "boost_hold_days"
-            case boostDownloaderId = "boost_downloader_id"
-            case lastVerifiedAt = "last_verified_at"
-            case lastCheckedAt = "last_checked_at"
-            case lastError = "last_error"
-            case profile
-            case createdAt = "created_at"
-            case updatedAt = "updated_at"
-        }
-    }
-
-    /// 根路径归并的请求体：并到哪个根、从哪些根并过来。
-    struct ConsolidateRootsPayload: Codable, Hashable, Sendable {
-        /// 要并到的目标根路径。**允许是当前还不在媒体库配置里的新路径**（换盘、换挂载点场景）：归并会先把它加进配置再开始搬
-        var into: String
-        /// 要并过来的源根路径；留空表示「除 into 之外的全部根」
-        var fromRoots: [String]?
-
-        enum CodingKeys: String, CodingKey {
-            case into
-            case fromRoots = "from_roots"
-        }
-    }
-
-    /// 根路径归并预检：与批量转移同一套影响面，外加根配置的变化。
-    struct ConsolidateRootsPreviewView: Codable, Hashable, Sendable {
-        var libraryId: Int
-        var into: String
-        var fromRoots: [String]
-        /// true=归并前会先把 into 加进媒体库配置
-        var intoIsNewRoot: Bool
-        var selected: Int
-        var movable: Int
-        var totalBytes: Int
-        var members: [API.PreflightMemberView]
-        var crossDeviceItems: Int
-        var crossDeviceBytes: Int
-        var targetFreeBytes: Int
-        var targetRequiredBytes: Int
-        var sourceReclaimableBytes: Int
-        var hardlinkedItems: Int
-        var hardlinkedBytes: Int
-        var seedingInPlaceItems: Int?
-        var conflicts: [String: Int]
-        var blocked: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case libraryId = "library_id"
-            case into
-            case fromRoots = "from_roots"
-            case intoIsNewRoot = "into_is_new_root"
-            case selected
-            case movable
-            case totalBytes = "total_bytes"
-            case members
-            case crossDeviceItems = "cross_device_items"
-            case crossDeviceBytes = "cross_device_bytes"
-            case targetFreeBytes = "target_free_bytes"
-            case targetRequiredBytes = "target_required_bytes"
-            case sourceReclaimableBytes = "source_reclaimable_bytes"
-            case hardlinkedItems = "hardlinked_items"
-            case hardlinkedBytes = "hardlinked_bytes"
-            case seedingInPlaceItems = "seeding_in_place_items"
-            case conflicts
-            case blocked
-        }
-    }
-
-    struct ContractView: Codable, Hashable, Sendable {
-        var name: String
-        var kind: String
-        var version: String
-        var stability: String
-        var doc: String
-        var provider: String?
-        var contributions: [API.ContributionView]?
-        var mode: String?
-        /// 事件能否被可靠订阅
-        var durable: Bool?
-        var listeners: [String]?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case kind
-            case version
-            case stability
-            case doc
-            case provider
-            case contributions
-            case mode
-            case durable
-            case listeners
-        }
-    }
-
-    struct ContractsView: Codable, Hashable, Sendable {
-        var services: [API.ContractView]
-        var registries: [API.ContractView]
-        var events: [API.ContractView]
-
-        enum CodingKeys: String, CodingKey {
-            case services
-            case registries
-            case events
-        }
-    }
-
-    struct ContributionView: Codable, Hashable, Sendable {
-        var id: String
-        var entry: String
-        var priority: Int
-        var shadows: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case entry
-            case priority
-            case shadows
-        }
-    }
-
-    /// 插件推送某站点 Cookie 的请求体。
-    /// 插件只需上报"当前浏览器域名 + 拼好的 Cookie 串"，站点识别交给后端按域名反查。
-    struct CookiePushRequest: Codable, Hashable, Sendable {
-        /// 浏览器域名，如 kp.m-team.cc
-        var domain: String
-        /// 拼好的 Cookie 请求头字符串：name=value; name2=value2
-        var cookie: String
-
-        enum CodingKeys: String, CodingKey {
-            case domain
-            case cookie
-        }
-    }
-
-    /// 推送结果：告诉插件命中了哪个站点、当前验证状态如何。
-    struct CookieSyncResult: Codable, Hashable, Sendable {
-        var siteId: String
-        var displayName: String
-        /// 命中该站点所用的浏览器域名
-        var domain: String
-        /// 凭据验证状态（推送后通常为 verifying）
-        var status: API.ConfigStatus
-        /// 是否可用 = 已启用且验证通过
-        var usable: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case displayName = "display_name"
-            case domain
-            case status
-            case usable
-        }
-    }
-
     struct CountryOption: Codable, Hashable, Sendable {
         /// ISO 3166-1 地区码（CN / US …）
         var code: String
@@ -1845,26 +844,6 @@ nonisolated extension API {
         enum CodingKeys: String, CodingKey {
             case code
             case name
-        }
-    }
-
-    struct DeadLetterView: Codable, Hashable, Sendable {
-        var id: Int
-        var consumerId: String
-        var event: String
-        var eventId: String
-        var error: String
-        var attempts: Int
-        var createdAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case consumerId = "consumer_id"
-            case event
-            case eventId = "event_id"
-            case error
-            case attempts
-            case createdAt = "created_at"
         }
     }
 
@@ -1890,119 +869,6 @@ nonisolated extension API {
         }
     }
 
-    /// 一个勾选的删除选项建出的后续任务（docs/design/library-boundary.md §3.4）。
-    struct DeleteFollowUpView: Codable, Hashable, Sendable {
-        /// 删除选项的键，如 downloads:remove-source
-        var option: String
-        var label: String
-        var jobId: String
-
-        enum CodingKeys: String, CodingKey {
-            case option
-            case label
-            case jobId = "job_id"
-        }
-    }
-
-    /// 删除弹窗里的一个附加选项（别的模块登记的删除参与方）；默认一律不勾。
-    struct DeleteOptionView: Codable, Hashable, Sendable {
-        /// 勾选时传给删除接口 options 的键
-        var key: String
-        var label: String
-        /// 后果说明
-        var help: String
-        /// 这次能不能勾
-        var available: Bool
-        /// 不能勾的原因
-        var reason: String?
-        /// 勾上会发生什么（按这次要删的文件算）
-        var lines: [API.DeletePreviewLineView]
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case label
-            case help
-            case available
-            case reason
-            case lines
-        }
-    }
-
-    struct DeletePreviewLineView: Codable, Hashable, Sendable {
-        var text: String
-        var tone: String
-
-        enum CodingKeys: String, CodingKey {
-            case text
-            case tone
-        }
-    }
-
-    /// 一条投递记录（内存环形缓冲，诊断用途）。
-    struct DeliveryView: Codable, Hashable, Sendable {
-        var eventId: String
-        var event: String
-        var ok: Bool
-        var statusCode: Int?
-        var durationMs: Int
-        var attempts: Int
-        var error: String
-        var at: String
-
-        enum CodingKeys: String, CodingKey {
-            case eventId = "event_id"
-            case event
-            case ok
-            case statusCode = "status_code"
-            case durationMs = "duration_ms"
-            case attempts
-            case error
-            case at
-        }
-    }
-
-    struct DependencyProgressView: Codable, Hashable, Sendable {
-        /// installing 正在安装依赖 / failed 安装失败（可重试）
-        var phase: String
-        /// 已下载好的包数
-        var done: Int
-        var total: Int
-        /// 失败原因
-        var error: String?
-
-        enum CodingKeys: String, CodingKey {
-            case phase
-            case done
-            case total
-            case error
-        }
-    }
-
-    struct DependencyView: Codable, Hashable, Sendable {
-        var name: String
-        var version: String
-        /// 这台服务器要下载的轮子大小（字节）；没有适用的轮子时为空
-        var size: Int?
-        /// 含本机代码（不是纯 Python）：更难审查，单独标出
-        var native: Bool
-        /// 有适用于这台服务器平台的轮子；没有则安装会失败
-        var available: Bool
-        /// 相比已安装版本：added 新增 / changed 换版本 / 空 不变
-        var change: String?
-        /// 已安装版本里的版本
-        var previousVersion: String?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case version
-            case size
-            case native
-            case available
-            case change
-            case previousVersion = "previous_version"
-        }
-    }
-
     /// 「这不是独立作品」：摘掉身份锚并忽略，不动磁盘。
     /// 花絮/预告/片段被高置信错挂到别的影片时用它——用户要表达的不是"改挂
     /// 到条目 Y"，而是"它根本不该是个条目"。可在「已忽略」里恢复。
@@ -2012,57 +878,6 @@ nonisolated extension API {
 
         enum CodingKeys: String, CodingKey {
             case fileIds = "file_ids"
-        }
-    }
-
-    struct DetailConsumerView: Codable, Hashable, Sendable {
-        /// <条目 id>:<监听器 id>
-        var consumerId: String
-        /// 订阅的事件（一个消费者可订阅多个，按产生顺序投递）
-        var events: [String]
-        /// 订阅它的插件当前是否在运行
-        var active: Bool
-        /// 尚未处理的事件数
-        var backlog: Int
-        /// 当前事件已失败的次数（0 = 正常）
-        var attempts: Int
-        var nextAttemptAt: String?
-        var lastError: String?
-        /// 事件的人话名字
-        var title: String
-
-        enum CodingKeys: String, CodingKey {
-            case consumerId = "consumer_id"
-            case events
-            case active
-            case backlog
-            case attempts
-            case nextAttemptAt = "next_attempt_at"
-            case lastError = "last_error"
-            case title
-        }
-    }
-
-    struct DetailDeadLetterView: Codable, Hashable, Sendable {
-        var id: Int
-        var consumerId: String
-        var event: String
-        var eventId: String
-        var error: String
-        var attempts: Int
-        var createdAt: String
-        /// 事件的人话名字
-        var title: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case consumerId = "consumer_id"
-            case event
-            case eventId = "event_id"
-            case error
-            case attempts
-            case createdAt = "created_at"
-            case title
         }
     }
 
@@ -2283,44 +1098,6 @@ nonisolated extension API {
         }
     }
 
-    struct DirUsageView: Codable, Hashable, Sendable {
-        /// 登记目录的稳定标识
-        var key: String
-        var title: String
-        /// 一句话用途（行内展示）
-        var summary: String
-        /// 完整说明与清理后果（悬停/确认时展示）
-        var description: String
-        /// 运行期实际路径
-        var path: String
-        /// cache=可清理派生物，data=只展示
-        var group: String
-        var rebuildCost: String
-        /// 是否允许「全部清空」
-        var clearable: Bool
-        /// 是否提供「清理孤儿条目」
-        var orphanAware: Bool
-        var exists: Bool
-        var bytes: Int
-        /// 直接子项数量
-        var entries: Int
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case title
-            case summary
-            case description
-            case path
-            case group
-            case rebuildCost = "rebuild_cost"
-            case clearable
-            case orphanAware = "orphan_aware"
-            case exists
-            case bytes
-            case entries
-        }
-    }
-
     /// 库内人物关系表中的一位导演。
     struct DirectorView: Codable, Hashable, Sendable {
         var name: String
@@ -2487,19 +1264,6 @@ nonisolated extension API {
         }
     }
 
-    /// 指定来源和媒体类型下，按产品编排顺序返回的全部片单。
-    struct DiscoveryCollectionListView: Codable, Hashable, Sendable {
-        var provider: API.MediaSource
-        var mediaType: API.MediaKind
-        var collections: [API.DiscoveryCollectionView]
-
-        enum CodingKeys: String, CodingKey {
-            case provider
-            case mediaType = "media_type"
-            case collections
-        }
-    }
-
     /// 一个片单及本次返回的影视条目。
     struct DiscoveryCollectionTitlesView: Codable, Hashable, Sendable {
         var collection: API.DiscoveryCollectionView
@@ -2638,915 +1402,6 @@ nonisolated extension API {
         }
     }
 
-    /// 投递路由预检（订阅弹窗选库时的即时提示）。
-    /// 与真实投递的三级兜底 + 映射守门同源判定，把"下载完成后能不能进库"
-    /// 这个问题在订阅那一刻就回答掉，而不是等投递失败/落点告警才暴露。
-    struct DispatchPreviewView: Codable, Hashable, Sendable {
-        /// 投递路由：监听导入目录 / 直接下载进库 / 下载器默认目录
-        var mode: String
-        /// movieclaw 视角的投递基底目录
-        var path: String?
-        /// 条目目录的完整路径预览（按生效的命名模板渲染）。前端展示「直接下载到 …」时必须用它，不要自己拼「标题 (年份)」——命名模板可全局/按库自定义，自己拼会与真实落点不一致
-        var entryDir: String?
-        /// 命中自定义目录规则时的整理落点：下载完成后整理到该目录（不直接入库），文件外部流转回库根后才入账
-        var stagingPath: String?
-        /// 解析出的目标库（前端预选用）
-        var libraryId: Int?
-        var libraryName: String?
-        var downloaderName: String?
-        /// 收藏范围路由结论：true=命中声明库 / false=默认库兜底；未走路由为 null
-        var routeMatched: Bool?
-        var routeReasonKey: String?
-        var routeReasonParams: [String: API.JSONValue]?
-        /// 路由理由（中文整句，弹窗徽标直接展示）
-        var routeReason: String?
-        /// 按规则组适用范围自动选出的规则组（与 route_* 同条件：走了路由才有）
-        var ruleSetId: Int?
-        var ruleSetName: String?
-        /// true=命中某组适用范围 / false=默认规则组兜底
-        var ruleSetMatched: Bool?
-        var ruleSetReasonKey: String?
-        var ruleSetReasonParams: [String: API.JSONValue]?
-        /// 选组理由（中文整句，弹窗与模拟一单直接展示）
-        var ruleSetReason: String?
-        /// 按当前配置投递能否顺利入库
-        var ok: Bool
-        var warningKey: String?
-        var warningParams: [String: API.JSONValue]?
-        /// 不 ok 时的中文指引
-        var warning: String?
-
-        enum CodingKeys: String, CodingKey {
-            case mode
-            case path
-            case entryDir = "entry_dir"
-            case stagingPath = "staging_path"
-            case libraryId = "library_id"
-            case libraryName = "library_name"
-            case downloaderName = "downloader_name"
-            case routeMatched = "route_matched"
-            case routeReasonKey = "route_reason_key"
-            case routeReasonParams = "route_reason_params"
-            case routeReason = "route_reason"
-            case ruleSetId = "rule_set_id"
-            case ruleSetName = "rule_set_name"
-            case ruleSetMatched = "rule_set_matched"
-            case ruleSetReasonKey = "rule_set_reason_key"
-            case ruleSetReasonParams = "rule_set_reason_params"
-            case ruleSetReason = "rule_set_reason"
-            case ok
-            case warningKey = "warning_key"
-            case warningParams = "warning_params"
-            case warning
-        }
-    }
-
-    /// 订阅弹层的豆瓣集数提示：豆瓣说本季比 TMDB 录的多。
-    struct DoubanEpisodesView: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        var doubanCount: Int
-        /// TMDB 已录到的最大集号
-        var tmdbCount: Int
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case doubanCount = "douban_count"
-            case tmdbCount = "tmdb_count"
-        }
-    }
-
-    /// 手动提交下载的请求体：搜索结果里的一条种子。
-    /// site_id + download_url 均来自搜索接口返回的 TorrentHit，后端凭它们
-    /// 带站点登录态取回 .torrent 字节再递交下载器。
-    struct DownloadSubmitPayload: Codable, Hashable, Sendable {
-        /// 种子所属站点 ID（TorrentHit.site_id）
-        var siteId: String
-        /// 种子下载入口（TorrentHit.download_url）
-        var downloadUrl: String
-        /// 站点内种子 ID（TorrentHit.torrent_id）
-        var torrentId: String?
-        /// 入库到哪个媒体库
-        var libraryId: Int?
-        /// 条目标题（推导条目子目录用）
-        var title: String?
-        /// 条目年份
-        var year: Int?
-        /// 种子副标题（识别线索用）
-        var subtitle: String?
-        /// 手选保存目录（覆盖库推导）
-        var savePath: String?
-        /// 指定下载器；缺省用默认下载器
-        var downloaderId: Int?
-        /// 按确认的 TMDB 身份自动匹配媒体库并投递
-        var autoRoute: Bool?
-        /// 智能入库的媒体类型
-        var mediaKind: String?
-        /// 智能入库已确认的 TMDB 条目 ID
-        var tmdbId: Int?
-        /// 种子分类；带上即表示记住本次保存位置，缺省不记
-        var category: String?
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case downloadUrl = "download_url"
-            case torrentId = "torrent_id"
-            case libraryId = "library_id"
-            case title
-            case year
-            case subtitle
-            case savePath = "save_path"
-            case downloaderId = "downloader_id"
-            case autoRoute = "auto_route"
-            case mediaKind = "media_kind"
-            case tmdbId = "tmdb_id"
-            case category
-        }
-    }
-
-    /// 手动提交下载的结果视图。
-    struct DownloadSubmitView: Codable, Hashable, Sendable {
-        /// 种子 infohash（极少数纯 v2 磁力无法解析时为空）
-        var infoHash: String?
-        /// 下载器中的任务名称（提交后未能立即回查到时为空）
-        var name: String
-        /// 种子提交前已存在于下载器（幂等，未重复添加）
-        var alreadyExists: Bool
-        /// 接收本次提交的下载器 ID
-        var downloaderId: Int
-        /// 接收本次提交的下载器名称
-        var downloaderName: String
-        /// 实际使用的保存目录（下载器视角，已过路径映射；空 = 下载器自身默认目录）
-        var savePath: String?
-
-        enum CodingKeys: String, CodingKey {
-            case infoHash = "info_hash"
-            case name
-            case alreadyExists = "already_exists"
-            case downloaderId = "downloader_id"
-            case downloaderName = "downloader_name"
-            case savePath = "save_path"
-        }
-    }
-
-    /// 一条保存位置记忆（确认条与「不再记住」的数据来源）。
-    /// ``downloader_name`` 由服务端解析后回显：确认条要在预检返回前就把「保存到
-    /// 哪台下载器」显示出来，让前端再去拉一次下载器列表来翻译 ID 没有必要。
-    /// 下载器已被删除时为 None，前端据此判定记忆失效、回落完整弹窗。
-    struct DownloadTargetPrefView: Codable, Hashable, Sendable {
-        /// 种子分类（TorrentCategory 值）
-        var category: String
-        /// smart=智能入库 / dir=固定目录 / default=下载器默认目录
-        var kind: String
-        /// 固定目录；仅 kind=dir 有值
-        var savePath: String?
-        /// 指定下载器；空=默认下载器
-        var downloaderId: Int?
-        /// 下载器名称；空=用默认下载器，或指定的下载器已被删除
-        var downloaderName: String?
-        /// 这条记忆最后一次被改变的时间
-        var updatedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case category
-            case kind
-            case savePath = "save_path"
-            case downloaderId = "downloader_id"
-            case downloaderName = "downloader_name"
-            case updatedAt = "updated_at"
-        }
-    }
-
-    /// 删除下载器任务的结果；``dry_run`` 时是演练出的计划（什么都没删）。
-    struct DownloadTaskDeleteView: Codable, Hashable, Sendable {
-        var downloaderId: Int
-        var infoHash: String
-        var deleteFiles: Bool
-        /// 是否只是演练
-        var dryRun: Bool
-        /// 演练：下载器里有没有这个任务；下载器不可达为空
-        var exists: Bool?
-        /// 演练：下载器里的任务名
-        var title: String?
-        /// 演练：会一并清理手动下载的身份锚
-        var manualIntent: Bool?
-        /// 演练：会退回「缺资源」、由订阅重新找资源的季集 [[季, 集]]
-        var requeuedUnits: [[Int]]?
-        /// 演练：会停止观察的订阅下载记录数（关联单元已不在订阅范围）
-        var cancelledAttempts: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case downloaderId = "downloader_id"
-            case infoHash = "info_hash"
-            case deleteFiles = "delete_files"
-            case dryRun = "dry_run"
-            case exists
-            case title
-            case manualIntent = "manual_intent"
-            case requeuedUnits = "requeued_units"
-            case cancelledAttempts = "cancelled_attempts"
-        }
-    }
-
-    struct DownloadTaskListView: Codable, Hashable, Sendable {
-        var items: [API.DownloadTaskView]
-        var sources: [API.DownloadTaskSourceView]
-
-        enum CodingKeys: String, CodingKey {
-            case items
-            case sources
-        }
-    }
-
-    /// 下载完成后**还没发生**的那段路：内容会被搬到哪、进不进库。
-    /// 口径来自 ``resolve_save_path``（投递、预检、体检共用的唯一实现），因此
-    /// 卡片上预告的落点与真正投递时的落点必然一致。任务中心据此把"等待入库 ·
-    /// 下一步"这种空话，换成"复制到「综艺」→ 扫描入账"的真实步骤链；推不出
-    /// 落点（外部任务、无业务身份）时整体为 null。
-    struct DownloadTaskPlanView: Codable, Hashable, Sendable {
-        /// watch=命中监听导入规则，下载完成后按策略搬进目标；inplace=直接下载在库内目录，扫描即入账，没有搬运动作；downloader_default=没有可用库/库无根路径，落下载器默认目录，不会自动入库
-        var mode: String
-        /// 监听导入的搬运策略；mode=watch 才有
-        var strategy: String?
-        /// 目标媒体库名；库未定（按收藏范围自动选库）或不进库时为 null
-        var libraryName: String?
-        /// 落点目录（库内条目目录或自定义目录）；推不出时为 null
-        var destPath: String?
-        /// 整理后是否进入媒体库。自定义目录规则为 false——文件落规则目录后不写库台账，需外部流转后由库根扫描收尾
-        var entersLibrary: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case mode
-            case strategy
-            case libraryName = "library_name"
-            case destPath = "dest_path"
-            case entersLibrary = "enters_library"
-        }
-    }
-
-    /// 用户立即换种请求的受理结果。
-    struct DownloadTaskReplaceView: Codable, Hashable, Sendable {
-        var downloaderId: Int
-        var infoHash: String
-        var attemptId: Int
-
-        enum CodingKeys: String, CodingKey {
-            case downloaderId = "downloader_id"
-            case infoHash = "info_hash"
-            case attemptId = "attempt_id"
-        }
-    }
-
-    /// 一台下载器在本次快照中的可观测状态；单台故障不拖垮整页。
-    struct DownloadTaskSourceView: Codable, Hashable, Sendable {
-        var id: Int
-        var name: String
-        var clientType: String
-        var status: String
-        var message: String?
-        var taskCount: Int
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case clientType = "client_type"
-            case status
-            case message
-            case taskCount = "task_count"
-        }
-    }
-
-    /// 下载器任务关联的订阅摘要，供任务中心回到业务上下文。
-    /// ``units`` 是**种子声明覆盖的全集**（含已入库的集），不是"还欠哪些集"。
-    /// 早期这里按在途工单过滤，导致列表随入库推进不断缩水、末集入库后变成空，
-    /// "覆盖剧集"标签下却少了已入库的集（真实教训）。
-    /// ``purpose`` 区分补缺下载与洗版：两者在任务中心同形，但"已入库"对洗版是
-    /// 前提而非成果，进度必须换成 ``units[].replaced`` 的替换口径来讲。
-    struct DownloadTaskSubscriptionView: Codable, Hashable, Sendable {
-        var id: Int
-        var mediaItemId: Int
-        var mediaTitle: String
-        var mediaKind: String
-        var posterUrl: String?
-        var purpose: String
-        /// 洗版成功后是否保留旧版本共存（规则组的收藏家模式）。默认 false=旧版本移入回收站，保留期满自动清理——这是洗版真正会对磁盘做的事，任务中心要在替换发生前就说清楚
-        var upgradeKeepOld: Bool
-        var units: [API.DownloadTaskUnitView]
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case mediaItemId = "media_item_id"
-            case mediaTitle = "media_title"
-            case mediaKind = "media_kind"
-            case posterUrl = "poster_url"
-            case purpose
-            case upgradeKeepOld = "upgrade_keep_old"
-            case units
-        }
-    }
-
-    /// 订阅下载覆盖的一个追踪单元；电影沿用 0/0 哨兵。
-    /// ``status`` 直接透传工单状态机（wanted/grabbed/downloaded/imported）。分批
-    /// 入库时同一个种子里各集进度不同，只有逐集状态才能让任务中心说清"覆盖 10
-    /// 集、已入库 2 集"——入库 Job 在两批之间并不存活，不能拿它当状态源。
-    struct DownloadTaskUnitView: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        var episodeNumber: Int
-        var status: String
-        /// 洗版任务专用：该集是否已被本种子替换完成。洗版单元在投递前就是 imported（库里有旧版本），status 无法表达洗版进度，只有工单改指本 种子才说明替换真的完成了；补缺下载恒为 false
-        var replaced: Bool
-        /// 内容核验证明种子里没有这一集（声明的覆盖范围与实际文件不符）。这一集已退回重新寻找资源，不会再等这个种子——任务中心必须显示为需关注，而不是继续挂「等待下载完成」
-        var contentMissing: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case status
-            case replaced
-            case contentMissing = "content_missing"
-        }
-    }
-
-    /// 任务中心使用的下载器实时快照。
-    /// 下载器仍是下载状态的事实源；这里只在请求时汇总快照，并通过 infohash
-    /// 关联订阅工单、换源心跳或手动下载意图，不把实时下载进度复制进本地数据库。
-    struct DownloadTaskView: Codable, Hashable, Sendable {
-        /// 稳定前端键：下载器 ID + infohash；缺失任务用 missing 前缀
-        var id: String
-        var infoHash: String
-        var name: String?
-        var downloaderId: Int?
-        var downloaderName: String?
-        var downloaderType: String?
-        var progress: Double?
-        var sizeBytes: Int?
-        var dlspeedBytes: Int?
-        var upspeedBytes: Int?
-        /// 累计上传量；刷流分组汇总用
-        var uploadedBytes: Int?
-        /// 已完成字节；刷流分组汇总用
-        var completedBytes: Int?
-        var etaSeconds: Int?
-        var state: String
-        var errorMessage: String?
-        var landingError: String?
-        var source: String
-        var siteId: String?
-        /// 来源站点显示名；未知站点回落 site_id
-        var siteName: String?
-        /// 站点种子详情页 URL；能定位到站内种子时提供
-        var pageUrl: String?
-        /// 投递时快照的分辨率，如 2160p
-        var resolution: String?
-        /// 投递时快照的片源，如 WEB-DL
-        var mediaSource: String?
-        /// 投递时快照是否为原盘 Remux
-        var remux: Bool
-        var mediaItemId: Int?
-        var mediaTitle: String?
-        var mediaKind: String?
-        var posterUrl: String?
-        var plan: API.DownloadTaskPlanView?
-        var subscriptions: [API.DownloadTaskSubscriptionView]
-        var rescueState: String?
-        var noProgressSeconds: Int?
-        var canReplace: Bool
-        var replacementDueAt: String?
-        var rescueMessage: String?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case infoHash = "info_hash"
-            case name
-            case downloaderId = "downloader_id"
-            case downloaderName = "downloader_name"
-            case downloaderType = "downloader_type"
-            case progress
-            case sizeBytes = "size_bytes"
-            case dlspeedBytes = "dlspeed_bytes"
-            case upspeedBytes = "upspeed_bytes"
-            case uploadedBytes = "uploaded_bytes"
-            case completedBytes = "completed_bytes"
-            case etaSeconds = "eta_seconds"
-            case state
-            case errorMessage = "error_message"
-            case landingError = "landing_error"
-            case source
-            case siteId = "site_id"
-            case siteName = "site_name"
-            case pageUrl = "page_url"
-            case resolution
-            case mediaSource = "media_source"
-            case remux
-            case mediaItemId = "media_item_id"
-            case mediaTitle = "media_title"
-            case mediaKind = "media_kind"
-            case posterUrl = "poster_url"
-            case plan
-            case subscriptions
-            case rescueState = "rescue_state"
-            case noProgressSeconds = "no_progress_seconds"
-            case canReplace = "can_replace"
-            case replacementDueAt = "replacement_due_at"
-            case rescueMessage = "rescue_message"
-        }
-    }
-
-    /// 追踪单元（电影为 0/0）——下载快照与手动选种结果共用。
-    struct DownloadUnitView: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        var episodeNumber: Int
-        /// 下载快照里这一集的进度 0.0~1.0（挂了多集的包按单文件完成字节算）；单集种子、认不出集号或手动选种结果为空——看整包进度
-        var progress: Double?
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case progress
-        }
-    }
-
-    /// 写入下载器全局限制的请求体（读-改-写：建议先 GET 再整体提交）。
-    /// - 限速 null = 取消限速，有值 = 限到该字节/秒；
-    /// - 其余字段 null = 保持下载器现状不修改；
-    /// - Transmission 不支持 ``max_active_torrents``，传了也会被忽略。
-    struct DownloaderLimitsUpdate: Codable, Hashable, Sendable {
-        var downloadLimitBytes: Int?
-        var uploadLimitBytes: Int?
-        var altSpeedEnabled: Bool?
-        var queueEnabled: Bool?
-        var maxActiveDownloads: Int?
-        var maxActiveUploads: Int?
-        var maxActiveTorrents: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case downloadLimitBytes = "download_limit_bytes"
-            case uploadLimitBytes = "upload_limit_bytes"
-            case altSpeedEnabled = "alt_speed_enabled"
-            case queueEnabled = "queue_enabled"
-            case maxActiveDownloads = "max_active_downloads"
-            case maxActiveUploads = "max_active_uploads"
-            case maxActiveTorrents = "max_active_torrents"
-        }
-    }
-
-    /// 下载器全局限制（实时读自下载器，不落库）。
-    /// - 限速单位**字节/秒**，null = 不限速；
-    /// - ``alt_speed_enabled``：备用限速档（qB Alternative Speed / Tr Turtle Mode）；
-    /// - 队列上限决定同时活动的任务数，超限任务进 queued 排队——刷流做种多时
-    /// 最容易撞上的墙；``max_active_torrents``（下载+做种总数上限）为
-    /// qBittorrent 独有，Transmission 恒为 null。
-    struct DownloaderLimitsView: Codable, Hashable, Sendable {
-        var downloadLimitBytes: Int?
-        var uploadLimitBytes: Int?
-        var altSpeedEnabled: Bool?
-        var queueEnabled: Bool?
-        var maxActiveDownloads: Int?
-        var maxActiveUploads: Int?
-        var maxActiveTorrents: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case downloadLimitBytes = "download_limit_bytes"
-            case uploadLimitBytes = "upload_limit_bytes"
-            case altSpeedEnabled = "alt_speed_enabled"
-            case queueEnabled = "queue_enabled"
-            case maxActiveDownloads = "max_active_downloads"
-            case maxActiveUploads = "max_active_uploads"
-            case maxActiveTorrents = "max_active_torrents"
-        }
-    }
-
-    /// 新增/更新下载器的请求体（更新时 id 走路径参数）。
-    /// 与站点配置同语义：更新是**全字段覆盖**，密码出于安全不回显，
-    /// 编辑时需要重新填写（未填则视为该下载器无需密码）。
-    struct DownloaderPayload: Codable, Hashable, Sendable {
-        /// 下载器名称（全局唯一）
-        var name: String
-        /// 下载器类型：qbittorrent / transmission / 插件登记的类型（见 dl.types.list）
-        var clientType: String
-        /// 下载器地址，如 http://192.168.1.10:8080
-        var url: String
-        /// 登录用户名（未开鉴权可留空）
-        var username: String?
-        /// 登录密码（未开鉴权可留空）
-        var password: String?
-        /// 默认保存目录（留空用下载器默认）
-        var savePath: String?
-        /// 路径映射（movieclaw 路径 → 下载器路径，视角一致时留空）
-        var pathMappings: [API.PathMapping]?
-        /// 是否启用（默认启用）
-        var enabled: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case clientType = "client_type"
-            case url
-            case username
-            case password
-            case savePath = "save_path"
-            case pathMappings = "path_mappings"
-            case enabled
-        }
-    }
-
-    /// 启用/停用请求体。
-    struct DownloaderStatusUpdate: Codable, Hashable, Sendable {
-        /// true=启用 / false=停用（停用后不接收新的下载提交）
-        var enabled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-        }
-    }
-
-    /// 一种可接入的下载器（由官方 / 第三方下载器插件登记，docs/design/downloader-adapters.md）。
-    struct DownloaderTypeView: Codable, Hashable, Sendable {
-        /// 配置下载器时填的类型值，如 qbittorrent
-        var type: String
-        /// 名字，如 qBittorrent
-        var title: String
-        /// 连接参数的界面描述（JSON Schema 子集，字段取自 url / username / password）
-        var connection: [String: API.JSONValue]
-        /// 地址一栏的叫法（由 connection 推出，供旧客户端）
-        var urlLabel: String
-        /// 地址示例（由 connection 推出，供旧客户端）
-        var urlPlaceholder: String
-        /// 是否有用户名一栏（由 connection 推出，供旧客户端）
-        var needsUsername: Bool
-        /// 补充说明
-        var help: String
-
-        enum CodingKeys: String, CodingKey {
-            case type
-            case title
-            case connection
-            case urlLabel = "url_label"
-            case urlPlaceholder = "url_placeholder"
-            case needsUsername = "needs_username"
-            case help
-        }
-    }
-
-    /// 下载器配置的对外视图（**脱敏**：绝不回传密码）。
-    struct DownloaderView: Codable, Hashable, Sendable {
-        var id: Int
-        var name: String
-        var clientType: String
-        var url: String
-        var username: String?
-        /// 提交下载时的默认保存目录
-        var savePath: String?
-        /// 路径映射 JSON 数组（movieclaw 路径 → 下载器路径），形如 [{"local":"/volume1/downloads","remote":"/downloads"}]
-        var pathMappings: [API.PathMapping]?
-        var enabled: Bool
-        /// 是否为默认下载器（一键下载不选目标时投给它）
-        var isDefault: Bool
-        var status: API.ConfigStatus
-        /// 是否可用 = 已启用且连接测试通过（status=active）
-        var usable: Bool
-        /// 最近一次连接成功获取的版本号
-        var version: String?
-        /// 最近测试失败原因（清晰中文）
-        var lastError: String?
-        /// 最近一次测试时间
-        var lastCheckedAt: String?
-        /// 路径映射体检结果；null = 尚未体检或未配置映射
-        var pathHealth: [API.PathProbeView]?
-        /// 路径映射是否全部可达（未体检/未配置映射视为健康，不误报）
-        var pathsHealthy: Bool
-        var createdAt: String
-        var updatedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case clientType = "client_type"
-            case url
-            case username
-            case savePath = "save_path"
-            case pathMappings = "path_mappings"
-            case enabled
-            case isDefault = "is_default"
-            case status
-            case usable
-            case version
-            case lastError = "last_error"
-            case lastCheckedAt = "last_checked_at"
-            case pathHealth = "path_health"
-            case pathsHealthy = "paths_healthy"
-            case createdAt = "created_at"
-            case updatedAt = "updated_at"
-        }
-    }
-
-    struct DriveAccountUpdatePayload: Codable, Hashable, Sendable {
-        var name: String?
-        var qps: Double?
-        var dailyBudget: Int?
-        var readSlots: Int?
-        /// 回到插件默认值的字段：qps / daily_budget / read_slots
-        var reset: [String]?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case qps
-            case dailyBudget = "daily_budget"
-            case readSlots = "read_slots"
-            case reset
-        }
-    }
-
-    struct DriveAccountView: Codable, Hashable, Sendable {
-        var id: Int
-        /// 网盘类型
-        var backend: String
-        /// 网盘名；插件不在时就是类型值
-        var backendTitle: String
-        /// 提供这种网盘的插件在运行
-        var backendAvailable: Bool
-        var accentColor: String
-        var name: String
-        /// scan / cookie / form
-        var loginMethod: String
-        /// 登录细节（如扫码选的登录端）
-        var loginDetail: String?
-        /// ok / auth_expired / rate_limited / api_broken / disabled
-        var status: String
-        var statusMessage: String?
-        /// 限流的恢复时间
-        var statusUntil: String?
-        /// 生效的请求速率（次 / 秒）
-        var qps: Double
-        /// 生效的每日调用预算
-        var dailyBudget: Int
-        /// 生效的同时播放数
-        var readSlots: Int
-        /// 请求速率是用户改过的
-        var qpsCustom: Bool
-        var dailyBudgetCustom: Bool
-        var readSlotsCustom: Bool
-        /// 今天已用的调用次数
-        var usedToday: Int
-        var vip: String?
-        var quotaTotal: Int?
-        var quotaUsed: Int?
-        var profileAt: String?
-        var createdAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case backend
-            case backendTitle = "backend_title"
-            case backendAvailable = "backend_available"
-            case accentColor = "accent_color"
-            case name
-            case loginMethod = "login_method"
-            case loginDetail = "login_detail"
-            case status
-            case statusMessage = "status_message"
-            case statusUntil = "status_until"
-            case qps
-            case dailyBudget = "daily_budget"
-            case readSlots = "read_slots"
-            case qpsCustom = "qps_custom"
-            case dailyBudgetCustom = "daily_budget_custom"
-            case readSlotsCustom = "read_slots_custom"
-            case usedToday = "used_today"
-            case vip
-            case quotaTotal = "quota_total"
-            case quotaUsed = "quota_used"
-            case profileAt = "profile_at"
-            case createdAt = "created_at"
-        }
-    }
-
-    /// 一种可用的网盘（有插件提供后端）。
-    struct DriveBackendView: Codable, Hashable, Sendable {
-        var type: String
-        var title: String
-        var description: String
-        /// 图标主题色；空 = 用默认色
-        var accentColor: String
-        var capabilities: API.DriveCapabilitiesView
-        var login: API.DriveLoginSpecView
-
-        enum CodingKeys: String, CodingKey {
-            case type
-            case title
-            case description
-            case accentColor = "accent_color"
-            case capabilities
-            case login
-        }
-    }
-
-    struct DriveCapabilitiesView: Codable, Hashable, Sendable {
-        /// 能写（上传、移动、删除）
-        var writable: Bool
-        /// 秒传用的指纹；空 = 不支持秒传
-        var rapidUploadHashes: [String]
-        var rangeChallenge: Bool
-        /// 列目录时带文件哈希
-        var listHashes: Bool
-        /// 有操作动态（增量感知网盘上的变化）
-        var changeFeed: Bool
-        /// 直链是原画
-        var originalLink: Bool
-        var linkNeedsUa: Bool
-        /// 删除进网盘回收站
-        var recycleBin: Bool
-        var defaultQps: Double
-        var defaultDailyBudget: Int
-        var defaultReadSlots: Int
-
-        enum CodingKeys: String, CodingKey {
-            case writable
-            case rapidUploadHashes = "rapid_upload_hashes"
-            case rangeChallenge = "range_challenge"
-            case listHashes = "list_hashes"
-            case changeFeed = "change_feed"
-            case originalLink = "original_link"
-            case linkNeedsUa = "link_needs_ua"
-            case recycleBin = "recycle_bin"
-            case defaultQps = "default_qps"
-            case defaultDailyBudget = "default_daily_budget"
-            case defaultReadSlots = "default_read_slots"
-        }
-    }
-
-    struct DriveCookiePayload: Codable, Hashable, Sendable {
-        var backend: String
-        /// 整页 Cookie（name=value; name2=value2）
-        var cookie: String
-        /// 从这个账号的卡片上重新登录：登进来的必须是同一个网盘用户
-        var relogin: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case backend
-            case cookie
-            case relogin
-        }
-    }
-
-    /// 目录选择器里的一个子目录。
-    struct DriveDirView: Codable, Hashable, Sendable {
-        /// 网盘目录 id
-        var id: String
-        var name: String
-        /// 网盘上的完整路径（展示用，如「影视/电影」）
-        var path: String
-        /// 底下还有没有子目录；不知道为 null
-        var hasChildren: Bool?
-        /// 视频文件数（网盘目录信息直接给的）；不知道为 null
-        var videoCount: Int?
-        /// 这个目录（或它的上层、下层）已经挂在哪个媒体库上
-        var libraryId: Int?
-        var libraryName: String?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case path
-            case hasChildren = "has_children"
-            case videoCount = "video_count"
-            case libraryId = "library_id"
-            case libraryName = "library_name"
-        }
-    }
-
-    struct DriveFormLoginPayload: Codable, Hashable, Sendable {
-        var backend: String
-        /// 按后端声明的 login.form 填的值
-        var values: [String: API.JSONValue]
-        /// 从这个账号的卡片上重新登录：登进来的必须是同一个网盘用户
-        var relogin: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case backend
-            case values
-            case relogin
-        }
-    }
-
-    struct DriveLoginChoiceView: Codable, Hashable, Sendable {
-        var value: String
-        var label: String
-        var help: String
-
-        enum CodingKeys: String, CodingKey {
-            case value
-            case label
-            case help
-        }
-    }
-
-    struct DriveLoginOptionView: Codable, Hashable, Sendable {
-        var key: String
-        var label: String
-        var `default`: String
-        var help: String
-        var choices: [API.DriveLoginChoiceView]
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case label
-            case `default`
-            case help
-            case choices
-        }
-    }
-
-    struct DriveLoginPayload: Codable, Hashable, Sendable {
-        var backend: String
-        /// 扫码前选的项
-        var options: [String: String]?
-        /// 从这个账号的卡片上重新登录：登进来的必须是同一个网盘用户
-        var relogin: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case backend
-            case options
-            case relogin
-        }
-    }
-
-    struct DriveLoginSpecView: Codable, Hashable, Sendable {
-        /// 支持扫码登录
-        var scan: Bool
-        /// 支持用浏览器扩展导入或粘贴 Cookie 登录
-        var cookie: Bool
-        var cookieDomains: [String]
-        /// 填表登录的字段（JSON Schema 子集，同插件设置）；null = 不支持填表登录
-        var form: [String: API.JSONValue]?
-        /// 扫码前要选的项（如登录端）
-        var options: [API.DriveLoginOptionView]
-        var hint: String
-
-        enum CodingKeys: String, CodingKey {
-            case scan
-            case cookie
-            case cookieDomains = "cookie_domains"
-            case form
-            case options
-            case hint
-        }
-    }
-
-    struct DriveLoginView: Codable, Hashable, Sendable {
-        var loginId: String
-        var backend: String
-        /// pending / scanned / confirmed / expired / failed
-        var status: String
-        var message: String
-        /// 二维码图片（data URL）；没有为空
-        var qrImage: String
-        /// confirmed 时的账号
-        var account: API.DriveAccountView?
-        /// confirmed 时：是新账号（否则是重新登录了已有账号）
-        var created: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case loginId = "login_id"
-            case backend
-            case status
-            case message
-            case qrImage = "qr_image"
-            case account
-            case created
-        }
-    }
-
-    struct DriveSettingsPayload: Codable, Hashable, Sendable {
-        /// 不传表示不改动
-        var removeDownloadTasks: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case removeDownloadTasks = "remove_download_tasks"
-        }
-    }
-
-    /// 网盘的全局选项。
-    struct DriveSettingsView: Codable, Hashable, Sendable {
-        /// 本地腾空后删除对应的下载任务（H&R、非 MovieClaw 投递的种子保留）
-        var removeDownloadTasks: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case removeDownloadTasks = "remove_download_tasks"
-        }
-    }
-
-    /// 网盘功能醒没醒着（cloud-storage.md §11.8）：各端据此决定网盘入口出不出现，一次请求问完。
-    struct DriveStatusView: Codable, Hashable, Sendable {
-        /// 有插件提供网盘后端；没有时网盘功能整体休眠
-        var active: Bool
-        /// 网盘账号数（插件卸载后账号还在，设置页要能看到并提示装插件）
-        var accounts: Int
-
-        enum CodingKeys: String, CodingKey {
-            case active
-            case accounts
-        }
-    }
-
     /// 一个多文件单元里的一个文件。
     struct DuplicateFileView: Codable, Hashable, Sendable {
         var id: Int
@@ -3555,8 +1410,6 @@ nonisolated extension API {
         var filePath: String
         /// Original quality label for comparisons
         var qualityKey: String?
-        /// Original origin label for comparisons
-        var originKey: String?
         /// Quality label in the reader language; compare quality_key
         var qualityLabel: String
         var sizeBytes: Int
@@ -3567,7 +1420,6 @@ nonisolated extension API {
         var videoCodec: String?
         /// 首条音轨「编码 声道」
         var audioLabel: String?
-        var origin: API.FileOriginView
         /// 版本签名：质量标签|来源 label（整季留这个版本时传回）
         var versionKey: String
         /// 系统建议保留的那个（只是建议）
@@ -3582,7 +1434,6 @@ nonisolated extension API {
             case fileName = "file_name"
             case filePath = "file_path"
             case qualityKey = "quality_key"
-            case originKey = "origin_key"
             case qualityLabel = "quality_label"
             case sizeBytes = "size_bytes"
             case bitRate = "bit_rate"
@@ -3591,7 +1442,6 @@ nonisolated extension API {
             case hdr
             case videoCodec = "video_codec"
             case audioLabel = "audio_label"
-            case origin
             case versionKey = "version_key"
             case suggested
             case suggestReason = "suggest_reason"
@@ -3774,10 +1624,7 @@ nonisolated extension API {
         var key: String
         /// Original quality label for comparisons
         var qualityKey: String?
-        /// Original origin label for comparisons
-        var originKey: String?
         var qualityLabel: String
-        var originLabel: String
         var episodes: [Int]
         var bytes: Int
         var suggested: Bool
@@ -3785,215 +1632,10 @@ nonisolated extension API {
         enum CodingKeys: String, CodingKey {
             case key
             case qualityKey = "quality_key"
-            case originKey = "origin_key"
             case qualityLabel = "quality_label"
-            case originLabel = "origin_label"
             case episodes
             case bytes
             case suggested
-        }
-    }
-
-    struct DurableConsumerView: Codable, Hashable, Sendable {
-        /// <条目 id>:<监听器 id>
-        var consumerId: String
-        /// 订阅的事件（一个消费者可订阅多个，按产生顺序投递）
-        var events: [String]
-        /// 订阅它的插件当前是否在运行
-        var active: Bool
-        /// 尚未处理的事件数
-        var backlog: Int
-        /// 当前事件已失败的次数（0 = 正常）
-        var attempts: Int
-        var nextAttemptAt: String?
-        var lastError: String?
-
-        enum CodingKeys: String, CodingKey {
-            case consumerId = "consumer_id"
-            case events
-            case active
-            case backlog
-            case attempts
-            case nextAttemptAt = "next_attempt_at"
-            case lastError = "last_error"
-        }
-    }
-
-    struct DurableView: Codable, Hashable, Sendable {
-        var consumers: [API.DurableConsumerView]
-        /// 未处理的死信（最近 50 条）
-        var deadLetters: [API.DeadLetterView]
-
-        enum CodingKeys: String, CodingKey {
-            case consumers
-            case deadLetters = "dead_letters"
-        }
-    }
-
-    /// 设置页「走代理」开关列表里的一项。
-    struct EgressServiceOption: Codable, Hashable, Sendable {
-        var id: String
-        var label: String
-        var description: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case label
-            case description
-        }
-    }
-
-    struct EndpointCreateRequest: Codable, Hashable, Sendable {
-        /// 展示名，如「家庭影音助理」
-        var name: String
-        /// 地址标识，URL 末段
-        var slug: String
-        /// 选中的服务域
-        var services: [String]
-        var description: String?
-        var expandTools: Bool?
-        var timeoutSeconds: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case slug
-            case services
-            case description
-            case expandTools = "expand_tools"
-            case timeoutSeconds = "timeout_seconds"
-        }
-    }
-
-    /// 创建/轮换的响应：唯一一次带令牌明文。
-    struct EndpointCreatedView: Codable, Hashable, Sendable {
-        var endpoint: API.EndpointView
-        /// 令牌明文，仅本次返回，服务端只存哈希
-        var token: String
-
-        enum CodingKeys: String, CodingKey {
-            case endpoint
-            case token
-        }
-    }
-
-    /// 只更新给出的字段；地址标识建成后不可改。
-    struct EndpointUpdateRequest: Codable, Hashable, Sendable {
-        var name: String?
-        var description: String?
-        var services: [String]?
-        var expandTools: Bool?
-        var enabled: Bool?
-        var timeoutSeconds: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case description
-            case services
-            case expandTools = "expand_tools"
-            case enabled
-            case timeoutSeconds = "timeout_seconds"
-        }
-    }
-
-    /// 端点的展示形态。永远不含令牌明文——它只在创建与轮换时返回一次。
-    struct EndpointView: Codable, Hashable, Sendable {
-        var id: String
-        var slug: String
-        var name: String
-        var description: String
-        var services: [String]
-        /// 配置里存在但当前版本已没有的服务域（已忽略）
-        var missingServices: [String]
-        var expandTools: Bool
-        var enabled: Bool
-        var tokenHint: String
-        var timeoutSeconds: Int
-        /// 当前配置下的实际工具数
-        var toolCount: Int
-        /// 供客户端填写的完整地址
-        var url: String
-        var createdAt: String
-        var lastUsedAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case slug
-            case name
-            case description
-            case services
-            case missingServices = "missing_services"
-            case expandTools = "expand_tools"
-            case enabled
-            case tokenHint = "token_hint"
-            case timeoutSeconds = "timeout_seconds"
-            case toolCount = "tool_count"
-            case url
-            case createdAt = "created_at"
-            case lastUsedAt = "last_used_at"
-        }
-    }
-
-    struct EpisodeHintDismissPayload: Codable, Hashable, Sendable {
-        /// 忽略哪一季的集数提示
-        var seasonNumber: Int
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-        }
-    }
-
-    /// 待确认的集数提示：站点或豆瓣显示本季比现在追的更多集。
-    struct EpisodeHintView: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        var tmdbCount: Int
-        var floor: Int?
-        /// 建议集数（站点与豆瓣证据取大）
-        var suggested: Int
-        /// 站点种子出现的最大集号
-        var siteEpisode: Int?
-        /// 给出该集号的种子标题
-        var siteTitle: String?
-        /// 豆瓣标注的集数
-        var doubanCount: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case tmdbCount = "tmdb_count"
-            case floor
-            case suggested
-            case siteEpisode = "site_episode"
-            case siteTitle = "site_title"
-            case doubanCount = "douban_count"
-        }
-    }
-
-    /// 「调整集数」编辑器的一行：订阅范围内的一季。
-    struct EpisodeSeasonView: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        /// TMDB 已录到的最大集号
-        var tmdbCount: Int
-        /// 已设的集数下限；null=以 TMDB 为准
-        var floor: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case tmdbCount = "tmdb_count"
-            case floor
-        }
-    }
-
-    /// 订阅对一集的入库预告（播出日历里的「预计 20:00 入库」「下载中」）。
-    struct EpisodeArrivalView: Codable, Hashable, Sendable {
-        var episodeNumber: Int
-        /// waiting=等资源发布 / downloading=下载中 / organizing=下完了在整理入库
-        var stage: String
-        /// 预计入库时刻（只给 waiting 且预测可信、还没过的）；给不出为 null
-        var expectedAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case episodeNumber = "episode_number"
-            case stage
-            case expectedAt = "expected_at"
         }
     }
 
@@ -4031,65 +1673,6 @@ nonisolated extension API {
         }
     }
 
-    struct EpisodeWindowView: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        /// 从第几集起（含）
-        var start: Int
-        /// 订阅到第几集（含）；null=不设上界，新集照常纳入
-        var end: Int?
-        /// 本季已录集数（TMDB 最大集号与集数下限取大）
-        var total: Int
-        /// 这一季是否在播（剧还在播且是最近开播的季）；end 为 null 时在播读作「最新 N 集」，完结读作「从第 N 集起」。旧服务端没有
-        var airing: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case start
-            case end
-            case total
-            case airing
-        }
-    }
-
-    struct EventCatalogEntry: Codable, Hashable, Sendable {
-        var event: String
-        var group: String
-        var label: String
-        var jellyfinSupported: Bool
-        var defaultOn: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case event
-            case group
-            case label
-            case jellyfinSupported = "jellyfin_supported"
-            case defaultOn = "default_on"
-        }
-    }
-
-    /// 供插件识别"当前站点是否被支持"的站点视图。
-    struct ExtensionSiteView: Codable, Hashable, Sendable {
-        var siteId: String
-        var displayName: String
-        /// 该站点的匹配域名（可注册域名），插件据此比对当前标签页
-        var domain: String
-        /// 用户是否已配置该站点
-        var configured: Bool
-        /// 已配置时的验证状态
-        var status: API.ConfigStatus?
-        /// 是否可用 = 已启用且验证通过
-        var usable: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case displayName = "display_name"
-            case domain
-            case configured
-            case status
-            case usable
-        }
-    }
-
     /// 筛选面板里的一个候选值（docs/design/library-filtering.md 3.3）。
     struct FacetValueView: Codable, Hashable, Sendable {
         /// 取值（类型是 TMDB genre id、地区是国家码、年代是档名）
@@ -4103,30 +1686,6 @@ nonisolated extension API {
             case value
             case label
             case count
-        }
-    }
-
-    struct FanartKeyPayload: Codable, Hashable, Sendable {
-        /// Fanart.tv API Key
-        var apiKey: String
-
-        enum CodingKeys: String, CodingKey {
-            case apiKey = "api_key"
-        }
-    }
-
-    struct FanartStatusView: Codable, Hashable, Sendable {
-        /// 是否已保存过 Fanart.tv API Key
-        var configured: Bool
-        /// 已保存的 Key 被 Fanart.tv 拒绝过（刮削时遇到 401），需要重新填写
-        var keyInvalid: Bool
-        /// Key 的末四位（展示「••••abcd」用）；没配置为空串
-        var keyHint: String
-
-        enum CodingKeys: String, CodingKey {
-            case configured
-            case keyInvalid = "key_invalid"
-            case keyHint = "key_hint"
         }
     }
 
@@ -4177,6 +1736,16 @@ nonisolated extension API {
         var inventorySummary: API.LibraryInventorySummaryView?
         /// 在位但尚未探出介质规格的文件数——扫描补探阶段前端据此把「还在处理」的条目排到海报墙前面并点亮标记
         var probePendingCount: Int
+        /// 在位文件里最好的动态范围：Dolby Vision / HDR10+ / HDR10 / HLG / HDR；SDR 或没请求 badges=hdr 时为 null
+        var dynamicRange: String?
+        /// 有在位文件带杜比全景声（Atmos）音轨；没请求 badges=atmos 时为 null（未知）
+        var hasAtmos: Bool?
+        /// 有中文字幕（内封轨或外挂文件；剧集任一集有即算）；没请求 badges=zh 时为 null（未知）
+        var hasChineseSubtitle: Bool?
+        /// 当前观看者最近一次看到一半的进度（1~99）；没在看、没请求 badges=progress 或不认人的调用为 null
+        var progressPercent: Int?
+        /// 剧集：本墙在位集里当前观看者还没看完的集数；电影、没请求 badges=unwatched 或不认人的调用为 null
+        var unplayedCount: Int?
         var favoriteSeasonNumber: Int?
         var favoriteEpisodeNumber: Int?
 
@@ -4208,6 +1777,11 @@ nonisolated extension API {
             case recentAddition = "recent_addition"
             case inventorySummary = "inventory_summary"
             case probePendingCount = "probe_pending_count"
+            case dynamicRange = "dynamic_range"
+            case hasAtmos = "has_atmos"
+            case hasChineseSubtitle = "has_chinese_subtitle"
+            case progressPercent = "progress_percent"
+            case unplayedCount = "unplayed_count"
             case favoriteSeasonNumber = "favorite_season_number"
             case favoriteEpisodeNumber = "favorite_episode_number"
         }
@@ -4222,60 +1796,6 @@ nonisolated extension API {
         enum CodingKeys: String, CodingKey {
             case items
             case total
-        }
-    }
-
-    struct FeatureSwitchPayload: Codable, Hashable, Sendable {
-        /// true 开启，false 停用
-        var enabled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-        }
-    }
-
-    struct FeatureView: Codable, Hashable, Sendable {
-        var key: String
-        var title: String
-        var description: String
-        /// 组成这个功能的内置插件条目 id
-        var entries: [String]
-        /// 去哪里设置它（站内路径）
-        var settingsHref: String?
-        /// 能不能在插件页停用
-        var switchable: Bool
-        /// 当前是否开启（被停用或被管理员硬覆盖关掉都算关）
-        var enabled: Bool
-        /// 被 data/plugins.yaml / 环境变量关掉时的原因：开关锁住，要在那里改回来
-        var lockedBy: String?
-        /// 停用时间（ISO 8601 UTC）；开启着为空
-        var changedAt: String?
-        /// 谁停用的；开启着为空
-        var changedBy: String?
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case title
-            case description
-            case entries
-            case settingsHref = "settings_href"
-            case switchable
-            case enabled
-            case lockedBy = "locked_by"
-            case changedAt = "changed_at"
-            case changedBy = "changed_by"
-        }
-    }
-
-    struct FeishuBindPayload: Codable, Hashable, Sendable {
-        /// 飞书自定义机器人 Webhook 地址
-        var webhookUrl: String
-        /// 签名校验密钥；未开启留空
-        var secret: String?
-
-        enum CodingKeys: String, CodingKey {
-            case webhookUrl = "webhook_url"
-            case secret
         }
     }
 
@@ -4303,82 +1823,6 @@ nonisolated extension API {
             case origin
             case state
             case error
-        }
-    }
-
-    /// 文件来源快照（docs/design/library-duplicate-files.md §2）：这个文件是怎么进库的。
-    struct FileOriginView: Codable, Hashable, Sendable {
-        /// subscription / manual_download / watch_import / scan
-        var kind: String
-        /// 一句话：订阅《九门》自动投递 / 手动下载 / 监听目录自动识别入库 / 存量扫描发现
-        var label: String
-        /// 第二行：站点 · 种子标题 · 下载器 · 搬运方式
-        var detail: String?
-
-        enum CodingKeys: String, CodingKey {
-            case kind
-            case label
-            case detail
-        }
-    }
-
-    /// 一组媒体库文件背后的一个下载器任务（docs/design/library-boundary.md §5）。
-    struct FileTorrentView: Codable, Hashable, Sendable {
-        var infoHash: String
-        /// 承载它的下载器；下载器配置已删除时为空
-        var downloaderId: Int?
-        var downloaderName: String?
-        /// 种子标题（订阅投递的才知道）
-        var title: String?
-        /// subscription（订阅投递）/ file（只有文件来源记录）
-        var source: String
-        /// 投递它的订阅
-        var subscriptionId: Int?
-        /// 是否 MovieClaw 投递的；不是或不知道时删种前要格外小心
-        var ownedByMovieclaw: Bool?
-        /// 是否有 H&R 考核风险
-        var hitAndRun: Bool?
-        /// 问到的文件里来自这个种子的
-        var fileIds: [Int]
-        /// 同一个种子还供着的、还在媒体库里的别的文件；非空时删种会连带毁掉它们
-        var otherFileIds: [Int]
-
-        enum CodingKeys: String, CodingKey {
-            case infoHash = "info_hash"
-            case downloaderId = "downloader_id"
-            case downloaderName = "downloader_name"
-            case title
-            case source
-            case subscriptionId = "subscription_id"
-            case ownedByMovieclaw = "owned_by_movieclaw"
-            case hitAndRun = "hit_and_run"
-            case fileIds = "file_ids"
-            case otherFileIds = "other_file_ids"
-        }
-    }
-
-    /// 修复卡里的一个可选修法。
-    struct FixOptionView: Codable, Hashable, Sendable {
-        /// 选项标题（如「补一条公共父目录映射」）
-        var title: String
-        /// 为什么这么做 / 适合谁（帮用户在多个选项间取舍）
-        var why: String
-        /// 具体做什么，含建议值
-        var steps: String
-        /// 修复去处：设置分区 id 或 libraries（前端映射到路由）
-        var fixSection: String
-        /// 跳转按钮文案
-        var fixLabel: String
-        /// 跳转预填参数（目标设置页读取后自动填表单）
-        var fixParams: [String: String]?
-
-        enum CodingKeys: String, CodingKey {
-            case title
-            case why
-            case steps
-            case fixSection = "fix_section"
-            case fixLabel = "fix_label"
-            case fixParams = "fix_params"
         }
     }
 
@@ -4487,6 +1931,8 @@ nonisolated extension API {
         var convertPgs: Bool?
         /// 图片字幕原始语言
         var pgsOcrLanguage: String?
+        /// 参考选的是音轨时不用上次的识别结果，重新识别（默认直接复用）
+        var retranscribe: Bool?
 
         enum CodingKeys: String, CodingKey {
             case targetLanguage = "target_language"
@@ -4494,143 +1940,7 @@ nonisolated extension API {
             case sourceCandidateKey = "source_candidate_key"
             case convertPgs = "convert_pgs"
             case pgsOcrLanguage = "pgs_ocr_language"
-        }
-    }
-
-    /// 保存 GitHub 访问令牌的请求体。空串 = 清除令牌。
-    struct GithubTokenPayload: Codable, Hashable, Sendable {
-        /// GitHub 访问令牌；空 = 清除
-        var token: String?
-
-        enum CodingKeys: String, CodingKey {
-            case token
-        }
-    }
-
-    /// GitHub 访问令牌的配置状态。令牌明文永不回传，只给打码后的尾号供用户辨认。
-    struct GithubTokenView: Codable, Hashable, Sendable {
-        var configured: Bool
-        var masked: String
-
-        enum CodingKeys: String, CodingKey {
-            case configured
-            case masked
-        }
-    }
-
-    /// 人工选择种子下载：把搜索结果里的一条种子直接投给本订阅。
-    /// 字段即搜索结果行（TorrentHit）原样回传——交互式搜索现算现返、不落
-    /// 种子索引，只能由前端带回。attrs 同样回传（它本就是搜索链路里服务端
-    /// enrich 的产物，用户按它筛选后选中了这条）；缺失时服务端重新推导兜底。
-    struct GrabPayload: Codable, Hashable, Sendable {
-        var siteId: String
-        var torrentId: String
-        var title: String
-        var subtitle: String?
-        /// 站点分类（movie/tv/…）
-        var category: String?
-        /// 搜索结果里的结构化属性（TorrentAttrs）；缺失时服务端重算
-        var attrs: [String: API.JSONValue]?
-        var downloadUrl: String?
-        var sizeBytes: Int?
-        var seeders: Int?
-        var isFree: Bool?
-        var hitAndRun: Bool?
-        var imdbId: String?
-        var doubanId: String?
-        var publishTime: String?
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case torrentId = "torrent_id"
-            case title
-            case subtitle
-            case category
-            case attrs
-            case downloadUrl = "download_url"
-            case sizeBytes = "size_bytes"
-            case seeders
-            case isFree = "is_free"
-            case hitAndRun = "hit_and_run"
-            case imdbId = "imdb_id"
-            case doubanId = "douban_id"
-            case publishTime = "publish_time"
-        }
-    }
-
-    /// 手动选种的投递结果。
-    struct GrabResultView: Codable, Hashable, Sendable {
-        /// 本次投递满足的追踪单元
-        var units: [API.DownloadUnitView]
-
-        enum CodingKeys: String, CodingKey {
-            case units
-        }
-    }
-
-    struct HandoffPromptView: Codable, Hashable, Sendable {
-        var title: String
-        var prompt: String
-
-        enum CodingKeys: String, CodingKey {
-            case title
-            case prompt
-        }
-    }
-
-    struct HandoffRequest: Codable, Hashable, Sendable {
-        var kind: String
-        var ref: String
-
-        enum CodingKeys: String, CodingKey {
-            case kind
-            case ref
-        }
-    }
-
-    /// 订阅链路体检里的一段检查结论。
-    struct HealthCheckView: Codable, Hashable, Sendable {
-        /// downloader / dispatch_dir / mapping / transfer_disk / watch_active
-        var key: String
-        /// 段落名（如「下载器」「路径映射」）
-        var label: String
-        /// ok=正常 / warn=能转但降级 / error=会失败，必须修
-        var status: String
-        /// 中文事实陈述，直接展示
-        var detail: String
-        /// 修复去处：设置分区 id（sites/downloaders/import-watch）或 libraries
-        var fixSection: String?
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case label
-            case status
-            case detail
-            case fixSection = "fix_section"
-        }
-    }
-
-    /// 按根因聚合的问题卡：一个根因 = 一张卡，不随受影响的库数膨胀。
-    struct HealthIssueView: Codable, Hashable, Sendable {
-        /// 与被聚合检查项的 HealthCheck.key 同词表
-        var key: String
-        var status: String
-        /// 一句话根因
-        var title: String
-        /// 根因的事实陈述与后果
-        var detail: String
-        /// 受影响的库名
-        var affectedLibraries: [String]
-        /// 结构化修复选项（多个时由用户取舍）
-        var options: [API.FixOptionView]
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case status
-            case title
-            case detail
-            case affectedLibraries = "affected_libraries"
-            case options
+            case retranscribe
         }
     }
 
@@ -4651,22 +1961,6 @@ nonisolated extension API {
             case version
             case instanceId = "instance_id"
             case proof
-        }
-    }
-
-    struct HealthView: Codable, Hashable, Sendable {
-        var key: String
-        var ok: Bool
-        var message: String
-        var actionHref: String?
-        var since: String
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case ok
-            case message
-            case actionHref = "action_href"
-            case since
         }
     }
 
@@ -4796,86 +2090,9 @@ nonisolated extension API {
         }
     }
 
-    /// 一个硬件加速后端的自检结论。``detail`` 是给用户看的中文原因与修法。
-    struct HwBackendStatusView: Codable, Hashable, Sendable {
-        var name: String
-        var label: String
-        var available: Bool
-        var detail: String
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case label
-            case available
-            case detail
-        }
-    }
-
-    /// 硬件加速自检结果。
-    /// `available` 为空即「只能软件转码」——用户据此决定是去挂设备，还是接受
-    /// 软件转码的代价。
-    struct HwProbeView: Codable, Hashable, Sendable {
-        var backends: [API.HwBackendStatusView]
-        var hardwareAvailable: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case backends
-            case hardwareAvailable = "hardware_available"
-        }
-    }
-
     /// 身份复核的明确决策，避免调用方猜测布尔值含义。
     typealias IdentityReviewDecision = String
     // 取值：'accept_suggestion', 'keep_current'
-
-    /// 已绑定的 Telegram / Discord / 飞书账号（旧接口）。
-    struct ImAccountView: Codable, Hashable, Sendable {
-        var channelId: String
-        var accountId: String
-        var boundUserId: String?
-        var status: String
-        var running: Bool
-        var lastError: String?
-        var boundAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case channelId = "channel_id"
-            case accountId = "account_id"
-            case boundUserId = "bound_user_id"
-            case status
-            case running
-            case lastError = "last_error"
-            case boundAt = "bound_at"
-        }
-    }
-
-    struct ImBindTokenPayload: Codable, Hashable, Sendable {
-        /// bot token
-        var token: String
-
-        enum CodingKeys: String, CodingKey {
-            case token
-        }
-    }
-
-    /// 配对绑定状态（旧接口）：pending / confirmed / expired / failed。
-    struct ImBindingView: Codable, Hashable, Sendable {
-        var challengeId: String
-        var status: String
-        var pairCode: String
-        var botName: String
-        var message: String
-        var account: API.ImAccountView?
-
-        enum CodingKeys: String, CodingKey {
-            case challengeId = "challenge_id"
-            case status
-            case pairCode = "pair_code"
-            case botName = "bot_name"
-            case message
-            case account
-        }
-    }
 
     /// 图片输入。三种形态（docs/design/agent-image-input.md）：
     /// - ``url``：http(s) 直链，原样发给供应商；
@@ -4937,169 +2154,6 @@ nonisolated extension API {
         }
     }
 
-    /// 创建/更新监听导入规则的请求体。
-    /// 目标三态：``library_id`` 指定库；``target_path`` 自定义目录（movie/tv
-    /// 识别改名、video 原样搬运后落该目录，不进任何媒体库——整理结果需外部
-    /// 流转再进库的场景，此时 ``kind`` 必填）；两者都为 null 即**自动路由**（识别出作品后按各库收藏
-    /// 范围选库，``kind`` 同样必填）。``library_id`` 与 ``target_path`` 互斥。
-    struct ImportWatchPayload: Codable, Hashable, Sendable {
-        /// 源目录（绝对路径，不得与任何库根路径重叠）
-        var sourcePath: String
-        /// 搬运策略：hardlink（零占用需与落点同盘）/ copy（可跨盘）
-        var strategy: String
-        /// 目标媒体库；null=自动路由或自定义目录
-        var libraryId: Int?
-        /// 自定义目录目标（绝对路径，不得与库根/监听源重叠）；与 library_id 互斥
-        var targetPath: String?
-        /// 自动路由/自定义目录的媒体类型；指定库时忽略（video：不识别不改名，自动路由落默认其他库、自定义目录原样落该目录）
-        var kind: String?
-        /// 是否整理源目录里已有的存量内容；false=跳过存量只处理新增（存量条目在首轮巡检被标记为已忽略，清单中可恢复）
-        var processExisting: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case sourcePath = "source_path"
-            case strategy
-            case libraryId = "library_id"
-            case targetPath = "target_path"
-            case kind
-            case processExisting = "process_existing"
-        }
-    }
-
-    /// 一条监听导入规则（带目标展示信息）。
-    struct ImportWatchView: Codable, Hashable, Sendable {
-        var id: Int
-        var sourcePath: String
-        var strategy: String
-        /// null=自动路由或自定义目录
-        var libraryId: Int?
-        var libraryName: String?
-        /// 自定义目录目标（其余目标为 null）
-        var targetPath: String?
-        /// 自动路由/自定义目录的媒体类型（指定库时为 null）
-        var kind: String?
-        /// 目标展示名：库名 /「自动路由（电影/剧集）」/「自定义目录 …」
-        var targetLabel: String
-        /// 是否整理存量（false=跳过存量只处理新增）
-        var processExisting: Bool
-        /// 台账状态计数（imported/pending/failed/skipped/ignored → 条目数）
-        var stats: [String: Int]
-        /// 已入库条目累计入库的文件数（剧集一条目是一个季包，条目数说不清入了几集）
-        var importedFiles: Int
-        /// 已入库的作品数（同一部剧的多季、多版本合并为一部）——「已入库」展示的就是这个数，stats.imported 是记账条目数
-        var importedWorks: Int
-        var createdAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case sourcePath = "source_path"
-            case strategy
-            case libraryId = "library_id"
-            case libraryName = "library_name"
-            case targetPath = "target_path"
-            case kind
-            case targetLabel = "target_label"
-            case processExisting = "process_existing"
-            case stats
-            case importedFiles = "imported_files"
-            case importedWorks = "imported_works"
-            case createdAt = "created_at"
-        }
-    }
-
-    /// 一条规则的台账清单 + 各状态计数。
-    struct IngestEntriesView: Codable, Hashable, Sendable {
-        var counts: [String: Int]
-        var entries: [API.IngestEntryView]
-
-        enum CodingKeys: String, CodingKey {
-            case counts
-            case entries
-        }
-    }
-
-    /// 监听目录一个条目的处理台账行（清单展示）。
-    struct IngestEntryView: Codable, Hashable, Sendable {
-        var id: Int
-        /// 条目名（源目录顶层的文件/目录名）
-        var name: String
-        var entryPath: String
-        var status: String
-        /// 处理结论（中文）
-        var message: String?
-        var importedCount: Int
-        var attemptedAt: String
-        /// 电影合集里识别不出、待逐个认领的视频（条目内相对路径）；普通条目为空
-        var unresolvedFiles: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case entryPath = "entry_path"
-            case status
-            case message
-            case importedCount = "imported_count"
-            case attemptedAt = "attempted_at"
-            case unresolvedFiles = "unresolved_files"
-        }
-    }
-
-    struct InstalledDependenciesView: Codable, Hashable, Sendable {
-        /// 批准安装的第三方包（名字 版本）
-        var packages: [String]
-        /// 依赖正在安装或安装失败时的进度；就绪时为空
-        var progress: API.DependencyProgressView?
-
-        enum CodingKeys: String, CodingKey {
-            case packages
-            case progress
-        }
-    }
-
-    struct InstalledPackageView: Codable, Hashable, Sendable {
-        var id: String
-        var title: String
-        var version: String
-        var runtime: String
-        var operations: [String]
-        var operationDetails: [API.OperationDetailView]
-        var paths: [[String: String]]
-        /// 开放的回调端点名
-        var callbacks: [String]
-        var previousVersion: String?
-        /// 激活失败过、已自动回滚的版本
-        var badVersions: [String]
-        var state: String
-        var error: String?
-        /// 是否还在安装后的宽限期观察中
-        var watching: Bool
-        /// 替换了随带的内置插件；卸载后随带版本回来
-        var replacesBuiltin: Bool
-        /// 批准安装的第三方依赖；没有则为空
-        var dependencies: API.InstalledDependenciesView?
-        /// 插件网页的同意；不带网页或没同意为空
-        var web: API.WebConsentView?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case title
-            case version
-            case runtime
-            case operations
-            case operationDetails = "operation_details"
-            case paths
-            case callbacks
-            case previousVersion = "previous_version"
-            case badVersions = "bad_versions"
-            case state
-            case error
-            case watching
-            case replacesBuiltin = "replaces_builtin"
-            case dependencies
-            case web
-        }
-    }
-
     struct InvalidateTipRequest: Codable, Hashable, Sendable {
         var reason: String?
 
@@ -5130,7 +2184,6 @@ nonisolated extension API {
         var plan: API.ItemDeleteResultView
         /// 要删的文件里与别处是同一份数据（硬链接）的字节数：只删库文件不会释放这部分空间
         var linkedBytes: Int
-        var options: [API.DeleteOptionView]
         /// 也会删掉网盘上的文件；只在本地的为 null
         var cloud: API.DeleteCloudView?
 
@@ -5138,7 +2191,6 @@ nonisolated extension API {
             case wholeItem = "whole_item"
             case plan
             case linkedBytes = "linked_bytes"
-            case options
             case cloud
         }
     }
@@ -5152,8 +2204,6 @@ nonisolated extension API {
         var errors: [String]
         /// 是否只是演练（什么都没删）
         var dryRun: Bool
-        /// 勾选的删除选项各建了一个后续任务，删除提交后执行；按 job_id 跟进结果
-        var followUps: [API.DeleteFollowUpView]?
 
         enum CodingKeys: String, CodingKey {
             case removedPaths = "removed_paths"
@@ -5161,22 +2211,6 @@ nonisolated extension API {
             case freedBytes = "freed_bytes"
             case errors
             case dryRun = "dry_run"
-            case followUps = "follow_ups"
-        }
-    }
-
-    /// 条目关联的订阅与下载器任务。
-    struct ItemRelationsView: Codable, Hashable, Sendable {
-        var mediaItemId: Int
-        var subscriptionId: Int?
-        var subscriptionStatus: String?
-        var torrents: [API.TorrentRelationView]
-
-        enum CodingKeys: String, CodingKey {
-            case mediaItemId = "media_item_id"
-            case subscriptionId = "subscription_id"
-            case subscriptionStatus = "subscription_status"
-            case torrents
         }
     }
 
@@ -5230,32 +2264,6 @@ nonisolated extension API {
             case dismissed
             case muted
             case job
-        }
-    }
-
-    struct JobEventListView: Codable, Hashable, Sendable {
-        var items: [API.JobEventView]
-
-        enum CodingKeys: String, CodingKey {
-            case items
-        }
-    }
-
-    struct JobEventView: Codable, Hashable, Sendable {
-        var id: Int
-        var jobId: String
-        var revision: Int
-        var eventType: String
-        var payload: [String: API.JSONValue]
-        var createdAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case jobId = "job_id"
-            case revision
-            case eventType = "event_type"
-            case payload
-            case createdAt = "created_at"
         }
     }
 
@@ -5412,32 +2420,6 @@ nonisolated extension API {
         }
     }
 
-    struct JobWaitView: Codable, Hashable, Sendable {
-        var changed: Bool
-        var job: API.JobView
-
-        enum CodingKeys: String, CodingKey {
-            case changed
-            case job
-        }
-    }
-
-    struct JobWorkerHealthView: Codable, Hashable, Sendable {
-        var running: Bool
-        var owner: String?
-        var activeWorkers: Int
-        var counts: [String: Int]
-        var oldestQueuedSeconds: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case running
-            case owner
-            case activeWorkers = "active_workers"
-            case counts
-            case oldestQueuedSeconds = "oldest_queued_seconds"
-        }
-    }
-
     struct LanguageOption: Codable, Hashable, Sendable {
         /// ISO 639-1 语言码（zh / en / ja …）
         var code: String
@@ -5449,23 +2431,6 @@ nonisolated extension API {
             case code
             case name
             case englishName = "english_name"
-        }
-    }
-
-    /// 上一次容器异常退出的记录（entrypoint 落盘 updates/state/last-exit.json）。
-    /// 容器被 Docker 自动拉起后，用户需要知道曾发生过什么——无人值守的自愈
-    /// 不能悄无声息。正常停机与设置页/更新触发的重启不会产生该记录。
-    struct LastAbnormalExitView: Codable, Hashable, Sendable {
-        var at: Int
-        var reason: String
-        var exitCode: Int
-        var detail: String
-
-        enum CodingKeys: String, CodingKey {
-            case at
-            case reason
-            case exitCode = "exit_code"
-            case detail
         }
     }
 
@@ -5549,8 +2514,6 @@ nonisolated extension API {
         var episodic: Bool
         /// 有规范命名（整理功能）
         var naming: Bool
-        /// 可作为订阅入库目标
-        var subscribable: Bool
         /// 向媒体目录写 NFO/图片镜像
         var writeNfo: Bool
         /// 卡片主图默认宽高比（无真实尺寸时）
@@ -5564,7 +2527,6 @@ nonisolated extension API {
             case scraped
             case episodic
             case naming
-            case subscribable
             case writeNfo = "write_nfo"
             case defaultAspect = "default_aspect"
             case jellyfinCollection = "jellyfin_collection"
@@ -5644,10 +2606,6 @@ nonisolated extension API {
         var state: String
         /// 待回收的预计自动清理时间；null = 不自动删（2026-08-17 之前的旧数据）
         var purgeAfter: String?
-        /// 待回收原因（中文整句，含触发方），文件区直接展示
-        var trashNote: String?
-        /// 来源快照：这个文件是怎么进库的
-        var origin: API.FileOriginView
         /// 用户在重复文件页点过「都留着」的时间；null=未标记
         var keptAt: String?
         /// 音轨列表；null=尚未探测（ffprobe 缺失或文件不可达）
@@ -5685,8 +2643,6 @@ nonisolated extension API {
             case missing
             case state
             case purgeAfter = "purge_after"
-            case trashNote = "trash_note"
-            case origin
             case keptAt = "kept_at"
             case audioStreams = "audio_streams"
             case subtitleStreams = "subtitle_streams"
@@ -5839,6 +2795,8 @@ nonisolated extension API {
         var seriesCollectionId: Int?
         /// 这部片所属的合集（不含系列与「我的收藏」）
         var collections: [API.ItemCollectionRef]
+        /// 剧集播出状态（同海报墙）：airing=在播 / ended=完结；电影或状态未知为 null
+        var airStatus: String?
 
         enum CodingKeys: String, CodingKey {
             case mediaItemId = "media_item_id"
@@ -5868,6 +2826,7 @@ nonisolated extension API {
             case seriesName = "series_name"
             case seriesCollectionId = "series_collection_id"
             case collections
+            case airStatus = "air_status"
         }
     }
 
@@ -5946,6 +2905,16 @@ nonisolated extension API {
         var inventorySummary: API.LibraryInventorySummaryView?
         /// 在位但尚未探出介质规格的文件数——扫描补探阶段前端据此把「还在处理」的条目排到海报墙前面并点亮标记
         var probePendingCount: Int
+        /// 在位文件里最好的动态范围：Dolby Vision / HDR10+ / HDR10 / HLG / HDR；SDR 或没请求 badges=hdr 时为 null
+        var dynamicRange: String?
+        /// 有在位文件带杜比全景声（Atmos）音轨；没请求 badges=atmos 时为 null（未知）
+        var hasAtmos: Bool?
+        /// 有中文字幕（内封轨或外挂文件；剧集任一集有即算）；没请求 badges=zh 时为 null（未知）
+        var hasChineseSubtitle: Bool?
+        /// 当前观看者最近一次看到一半的进度（1~99）；没在看、没请求 badges=progress 或不认人的调用为 null
+        var progressPercent: Int?
+        /// 剧集：本墙在位集里当前观看者还没看完的集数；电影、没请求 badges=unwatched 或不认人的调用为 null
+        var unplayedCount: Int?
 
         enum CodingKeys: String, CodingKey {
             case mediaItemId = "media_item_id"
@@ -5975,6 +2944,11 @@ nonisolated extension API {
             case recentAddition = "recent_addition"
             case inventorySummary = "inventory_summary"
             case probePendingCount = "probe_pending_count"
+            case dynamicRange = "dynamic_range"
+            case hasAtmos = "has_atmos"
+            case hasChineseSubtitle = "has_chinese_subtitle"
+            case progressPercent = "progress_percent"
+            case unplayedCount = "unplayed_count"
         }
     }
 
@@ -6047,8 +3021,10 @@ nonisolated extension API {
         var adminVisible: Bool?
         /// 显式授权的成员 id（整体覆盖式；与成员管理页的可见库白名单是同一份数据）；不传表示不改动
         var memberIds: [Int]?
-        /// 根路径列表（绝对路径），第一个为主根——新入库落在这里
-        var rootPaths: [String]
+        /// 根路径列表（绝对路径），第一个为主根——新入库落在这里。外部库源（内容在远程媒体服务器上）可以为空
+        var rootPaths: [String]?
+        /// 外部库源的连接配置（远程地址、远程库 id 等，按来源插件声明的表单提交）；内置来源（tmdb/local）不接受
+        var sourceConfig: [String: API.JSONValue]?
         /// 收藏范围条件（条件间 AND、条件内任一匹配）；genres 存 TMDB 类型 ID，origin_countries 存国家码；空=未声明
         var matchRules: [[String: API.JSONValue]]?
         /// 扫描后自动清理已确认丢失的库存记录（只删台账不动磁盘，不可恢复）；不传表示不改动，新建时默认关闭
@@ -6075,46 +3051,13 @@ nonisolated extension API {
             case adminVisible = "admin_visible"
             case memberIds = "member_ids"
             case rootPaths = "root_paths"
+            case sourceConfig = "source_config"
             case matchRules = "match_rules"
             case autoClearMissing = "auto_clear_missing"
             case scrapeOverrides = "scrape_overrides"
             case realtimeWatch = "realtime_watch"
             case keepLocal = "keep_local"
             case cloudFolders = "cloud_folders"
-        }
-    }
-
-    /// 一个库的完整入库链路结论。
-    struct LibraryPipelineView: Codable, Hashable, Sendable {
-        var libraryId: Int
-        var libraryName: String
-        var kind: String
-        var isDefault: Bool
-        var mode: String
-        /// 投递基底目录（movieclaw 视角）
-        var path: String?
-        /// 库主根（入库节点的落点）
-        var libraryRoot: String?
-        /// 命中自定义目录规则时的整理落点（非空时转移段不直接入库，外部流转后回库根入账）
-        var stagingPath: String?
-        /// 全链路最坏状态
-        var status: String
-        /// 「订阅命中本库会发生什么」的一句话叙事（正向可预期）
-        var narrative: String
-        var checks: [API.HealthCheckView]
-
-        enum CodingKeys: String, CodingKey {
-            case libraryId = "library_id"
-            case libraryName = "library_name"
-            case kind
-            case isDefault = "is_default"
-            case mode
-            case path
-            case libraryRoot = "library_root"
-            case stagingPath = "staging_path"
-            case status
-            case narrative
-            case checks
         }
     }
 
@@ -6296,8 +3239,16 @@ nonisolated extension API {
         var id: Int
         var name: String
         var kind: API.MediaKind
-        /// 身份来源：tmdb / local
+        /// 身份来源：tmdb / local / 外部库源
         var source: String
+        /// 外部库源的展示名（如「飞牛影视」）；内置来源为 null
+        var sourceTitle: String?
+        /// 外部库源的标识图标（前端图标库的 key）；内置来源为 null
+        var sourceIcon: String?
+        /// 外部库源是否已带连接配置（source_config 非空）；内置来源恒 false
+        var sourceConfigured: Bool?
+        /// 外部库源最近一次同步时间；内置来源或从未同步为 null
+        var lastSourceSyncAt: String?
         var capabilities: API.LibraryCapabilitiesView
         /// 缺图时是否抓帧生成缩略图（本地内容封面、TMDB 无剧照的分集）
         var generateThumbnails: Bool
@@ -6364,6 +3315,10 @@ nonisolated extension API {
             case name
             case kind
             case source
+            case sourceTitle = "source_title"
+            case sourceIcon = "source_icon"
+            case sourceConfigured = "source_configured"
+            case lastSourceSyncAt = "last_source_sync_at"
             case capabilities
             case generateThumbnails = "generate_thumbnails"
             case extractChapterImages = "extract_chapter_images"
@@ -6400,79 +3355,11 @@ nonisolated extension API {
         }
     }
 
-    /// 保存 AI 设定：各用途的默认模型引用（取自 llm.models 的 ref），传 null 清除。
-    struct LlmDefaultsPayload: Codable, Hashable, Sendable {
-        /// 智能体默认模型引用
-        var agentModel: String?
-        /// 字幕处理默认模型引用
-        var subtitleModel: String?
-
-        enum CodingKeys: String, CodingKey {
-            case agentModel = "agent_model"
-            case subtitleModel = "subtitle_model"
-        }
-    }
-
-    /// AI 设定（各用途默认模型）的对外视图。
-    /// ``*_model`` 是存下来的引用：首次接入供应商时自动设为其目录里第一个模型，
-    /// 之后由用户改；一个实例都没有时为 null。``effective_*`` 是运行时实际生效的
-    /// 引用，正常与前者一致，只在预设目录变动等漂移场景下按最早实例兜底。
-    struct LlmDefaultsView: Codable, Hashable, Sendable {
-        /// 智能体默认模型引用（null = 未设置）
-        var agentModel: String?
-        /// 字幕处理默认模型引用（null = 未设置）
-        var subtitleModel: String?
-        /// 智能体实际生效的引用
-        var effectiveAgentModel: String?
-        /// 字幕处理实际生效的引用
-        var effectiveSubtitleModel: String?
-
-        enum CodingKeys: String, CodingKey {
-            case agentModel = "agent_model"
-            case subtitleModel = "subtitle_model"
-            case effectiveAgentModel = "effective_agent_model"
-            case effectiveSubtitleModel = "effective_subtitle_model"
-        }
-    }
-
-    /// 查询草稿端点的模型 ID；不保存实例，不要求先填写模型参数。
-    struct LlmModelDiscoveryPayload: Codable, Hashable, Sendable {
-        var name: String?
-        /// 供应商类型：openai / bailian / openai_compat
-        var providerType: String
-        /// API 端点（留空用预设默认）
-        var baseUrl: String?
-        /// 自定义 User-Agent 请求头（留空使用 openai SDK 自带 UA）
-        var userAgent: String?
-        /// API 协议：openai_chat（Chat Completions）/ openai_responses（Responses API）；留空跟随预设默认，仅预设 selectable_protocols 非空时可选。编辑时不传沿用原值
-        var apiProtocol: String?
-        /// API Key；新增必填，编辑时留空沿用原 Key（改了供应商类型或端点须重填）
-        var apiKey: String?
-        /// 连接测试用的模型 id；留空取目录里第一个（预设目录或自定义目录）
-        var defaultModel: String?
-        /// 自定义模型目录 JSON 数组，元素形如 {"id":"模型id","context_window":131072,"max_output_tokens":8192}（openai_compat 端点至少一条）
-        var extraModels: [API.ModelInfoInput]?
-        /// 编辑时沿用密钥的实例 id
-        var providerId: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case providerType = "provider_type"
-            case baseUrl = "base_url"
-            case userAgent = "user_agent"
-            case apiProtocol = "api_protocol"
-            case apiKey = "api_key"
-            case defaultModel = "default_model"
-            case extraModels = "extra_models"
-            case providerId = "provider_id"
-        }
-    }
-
     /// 对话框模型选择器的一个选项（口径见 services.llm_config 模块说明）。
     struct LlmModelOptionView: Codable, Hashable, Sendable {
-        /// 提交给 session.start 的模型引用：裸模型 id，或同 id 在多个实例时的「实例名/模型id」
+        /// 提交给 session.start 的模型引用，一律「实例名/模型id」
         var ref: String
-        /// 展示文案：裸模型 id，冲突时为「模型id（实例名）」
+        /// 展示文案：模型 id；同 id 出现在多个实例的菜单里时为「模型id（实例名）」
         var label: String
         /// 模型 id
         var modelId: String
@@ -6484,6 +3371,18 @@ nonisolated extension API {
         var isDefault: Bool
         /// 该模型的思考档位菜单；空 = 隐藏档位选择器
         var thinkingLevels: [String]
+        /// 是否显示在模型菜单里（默认规则 + 用户在「管理模型」里的选择）
+        var shown: Bool?
+        /// 服务商已停用（照常可用）
+        var deprecated: Bool?
+        /// 发布日期 YYYY-MM-DD
+        var released: String?
+        /// 模型的展示名（公共目录）
+        var displayName: String?
+        /// 上下文窗口（token）
+        var contextWindow: Int?
+        /// 单价（每百万 token）
+        var cost: API.ModelCost?
 
         enum CodingKeys: String, CodingKey {
             case ref
@@ -6493,112 +3392,12 @@ nonisolated extension API {
             case providerName = "provider_name"
             case isDefault = "is_default"
             case thinkingLevels = "thinking_levels"
-        }
-    }
-
-    /// 供应商预设的对外视图：设置页用它渲染类型选项与模型目录。
-    struct LlmPresetView: Codable, Hashable, Sendable {
-        var id: String
-        var displayName: String
-        var baseUrl: String?
-        var requiresBaseUrl: Bool
-        var defaultUserAgent: String
-        /// 默认 API 协议：openai_chat / openai_responses
-        var `protocol`: String?
-        /// 实例可切换的协议（含默认）；空或 null = 不可切换，隐藏选择器
-        var selectableProtocols: [String]?
-        var models: [API.ModelInfo]
-
-        enum CodingKeys: String, CodingKey {
-            case id
+            case shown
+            case deprecated
+            case released
             case displayName = "display_name"
-            case baseUrl = "base_url"
-            case requiresBaseUrl = "requires_base_url"
-            case defaultUserAgent = "default_user_agent"
-            case `protocol`
-            case selectableProtocols = "selectable_protocols"
-            case models
-        }
-    }
-
-    /// 新增 / 编辑 LLM 供应商实例的请求体。
-    /// API Key 出于安全不回显：编辑时留空沿用原 Key；但改了供应商类型或端点
-    /// 必须重填，免得旧 Key 被发往新地址。
-    struct LlmProviderPayload: Codable, Hashable, Sendable {
-        /// 实例名（全局唯一，不含斜杠），如「官方 OpenAI」
-        var name: String
-        /// 供应商类型：openai / bailian / openai_compat
-        var providerType: String
-        /// API 端点（留空用预设默认）
-        var baseUrl: String?
-        /// 自定义 User-Agent 请求头（留空使用 openai SDK 自带 UA）
-        var userAgent: String?
-        /// API 协议：openai_chat（Chat Completions）/ openai_responses（Responses API）；留空跟随预设默认，仅预设 selectable_protocols 非空时可选。编辑时不传沿用原值
-        var apiProtocol: String?
-        /// API Key；新增必填，编辑时留空沿用原 Key（改了供应商类型或端点须重填）
-        var apiKey: String?
-        /// 连接测试用的模型 id；留空取目录里第一个（预设目录或自定义目录）
-        var defaultModel: String?
-        /// 自定义模型目录 JSON 数组，元素形如 {"id":"模型id","context_window":131072,"max_output_tokens":8192}（openai_compat 端点至少一条）
-        var extraModels: [API.ModelInfoInput]?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case providerType = "provider_type"
-            case baseUrl = "base_url"
-            case userAgent = "user_agent"
-            case apiProtocol = "api_protocol"
-            case apiKey = "api_key"
-            case defaultModel = "default_model"
-            case extraModels = "extra_models"
-        }
-    }
-
-    /// LLM 供应商实例的对外视图（**脱敏**：绝不回传 API Key）。
-    struct LlmProviderView: Codable, Hashable, Sendable {
-        var id: Int
-        /// 实例名（全局唯一，路由键）
-        var name: String
-        var providerType: String
-        /// ChatGPT 已连接账号的邮箱（不含令牌）
-        var chatgptAccount: String?
-        var baseUrl: String?
-        /// 自定义 User-Agent；null 表示用 SDK 默认 UA
-        var userAgent: String?
-        /// 选用的 API 协议；null 表示跟随预设默认（见预设 protocol）
-        var apiProtocol: String?
-        /// 连接测试用的模型 id（目录里第一个）
-        var defaultModel: String
-        var status: API.ConfigStatus
-        /// 是否可用 = 连接测试通过（status=active）
-        var usable: Bool
-        /// 最近测试失败原因（按当前请求语言显示）
-        var lastError: String?
-        var lastCheckedAt: String?
-        /// 最近验证成功时端点上报的可用模型列表
-        var availableModels: [String]?
-        /// 用户补录的自定义模型目录（含参数）
-        var extraModels: [API.ModelInfo]
-        var createdAt: String
-        var updatedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case providerType = "provider_type"
-            case chatgptAccount = "chatgpt_account"
-            case baseUrl = "base_url"
-            case userAgent = "user_agent"
-            case apiProtocol = "api_protocol"
-            case defaultModel = "default_model"
-            case status
-            case usable
-            case lastError = "last_error"
-            case lastCheckedAt = "last_checked_at"
-            case availableModels = "available_models"
-            case extraModels = "extra_models"
-            case createdAt = "created_at"
-            case updatedAt = "updated_at"
+            case contextWindow = "context_window"
+            case cost
         }
     }
 
@@ -6628,42 +3427,6 @@ nonisolated extension API {
             case actors
             case nfoName = "nfo_name"
             case source
-        }
-    }
-
-    /// 某天的日志内容（可能只是末尾片段，truncated 标记是否被截断）。
-    struct LogContent: Codable, Hashable, Sendable {
-        var day: String
-        var lines: [String]
-        var totalLines: Int
-        var truncated: Bool
-        var sizeBytes: Int
-
-        enum CodingKeys: String, CodingKey {
-            case day
-            case lines
-            case totalLines = "total_lines"
-            case truncated
-            case sizeBytes = "size_bytes"
-        }
-    }
-
-    /// 一个可查看的日志日期（对应磁盘上的一个日志文件）。
-    struct LogDay: Codable, Hashable, Sendable {
-        var day: String
-        var sizeBytes: Int
-
-        enum CodingKeys: String, CodingKey {
-            case day
-            case sizeBytes = "size_bytes"
-        }
-    }
-
-    struct LogDayList: Codable, Hashable, Sendable {
-        var days: [API.LogDay]
-
-        enum CodingKeys: String, CodingKey {
-            case days
         }
     }
 
@@ -6720,137 +3483,6 @@ nonisolated extension API {
             case ownerUsername = "owner_username"
             case ownerNickname = "owner_nickname"
             case push
-        }
-    }
-
-    struct LoginRequest: Codable, Hashable, Sendable {
-        var username: String
-        var password: String
-        /// 记住我：会话有效期 7 天 → 30 天
-        var remember: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case username
-            case password
-            case remember
-        }
-    }
-
-    /// 退出登录。默认只退当前账号并切到袋子里的下一个；all=True 清空全部。
-    struct LogoutRequest: Codable, Hashable, Sendable {
-        /// true=退出本浏览器里的全部账号
-        var all: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case all
-        }
-    }
-
-    /// 预检未收敛时留给用户确认的 TMDB 候选。
-    struct ManualDownloadCandidateView: Codable, Hashable, Sendable {
-        var tmdbId: Int
-        var kind: String
-        var title: String
-        var year: Int?
-        var episodeCount: Int?
-        var posterUrl: String?
-
-        enum CodingKeys: String, CodingKey {
-            case tmdbId = "tmdb_id"
-            case kind
-            case title
-            case year
-            case episodeCount = "episode_count"
-            case posterUrl = "poster_url"
-        }
-    }
-
-    /// 手动下载的识别预检输入：搜索结果已解析出的身份线索 + 用户的搜索词。
-    /// 种子身份（kind/title/year）三件套齐全时先按它自动收敛；收敛失败或种子
-    /// 根本没解析出身份时，改用 ``hint``（用户在搜索框里输入的关键词，或在弹窗
-    /// 里「换个词搜」的输入）检索 TMDB，把结果作为候选请用户点选确认——乱码/
-    /// 拼音命名的种子，用户自己输入的片名往往才是最可靠的线索。
-    struct ManualDownloadTargetPayload: Codable, Hashable, Sendable {
-        /// 搜索结果识别出的媒体类型；未解析出身份时缺省
-        var kind: String?
-        /// 搜索结果识别出的主标题；未解析出身份时缺省
-        var title: String?
-        /// 搜索结果识别出的发行/首播年份
-        var year: Int?
-        /// 种子副标题（中文别名等识别补强）
-        var subtitle: String?
-        /// 搜索关键词：自动识别失败时据此检索 TMDB 给出候选
-        var hint: String?
-        /// 预检指定下载器；缺省用默认下载器
-        var downloaderId: Int?
-        /// 用户从本次识别候选中确认的 TMDB 条目 ID
-        var selectedTmdbId: Int?
-        /// 确认候选的媒体类型；缺省同 kind
-        var selectedKind: String?
-
-        enum CodingKeys: String, CodingKey {
-            case kind
-            case title
-            case year
-            case subtitle
-            case hint
-            case downloaderId = "downloader_id"
-            case selectedTmdbId = "selected_tmdb_id"
-            case selectedKind = "selected_kind"
-        }
-    }
-
-    /// 手动下载的「识别 → 路由 → 投递目录」预检结论。
-    struct ManualDownloadTargetView: Codable, Hashable, Sendable {
-        var status: String
-        var tmdbId: Int?
-        var kind: String?
-        var title: String?
-        var year: Int?
-        var candidates: [API.ManualDownloadCandidateView]
-        var libraryId: Int?
-        var libraryName: String?
-        var mode: String?
-        /// movieclaw 视角的实际投递目录
-        var path: String?
-        /// 条目目录的完整路径预览（按生效的命名模板渲染）；前端展示投递落点时用它，不要自己拼「标题 (年份)」
-        var entryDir: String?
-        /// 自定义目录规则的整理落点
-        var stagingPath: String?
-        /// 是否命中媒体库收藏范围
-        var routeMatched: Bool?
-        var routeReasonKey: String?
-        var routeReasonParams: [String: API.JSONValue]?
-        /// 媒体库路由理由
-        var routeReason: String?
-        /// 当前选择的下载器和投递配置能否自动入库
-        var ok: Bool
-        var warningKey: String?
-        var warningParams: [String: API.JSONValue]?
-        /// 不可自动入库时的中文指引
-        var warning: String?
-
-        enum CodingKeys: String, CodingKey {
-            case status
-            case tmdbId = "tmdb_id"
-            case kind
-            case title
-            case year
-            case candidates
-            case libraryId = "library_id"
-            case libraryName = "library_name"
-            case mode
-            case path
-            case entryDir = "entry_dir"
-            case stagingPath = "staging_path"
-            case routeMatched = "route_matched"
-            case routeReasonKey = "route_reason_key"
-            case routeReasonParams = "route_reason_params"
-            case routeReason = "route_reason"
-            case ok
-            case warningKey = "warning_key"
-            case warningParams = "warning_params"
-            case warning
         }
     }
 
@@ -6913,41 +3545,6 @@ nonisolated extension API {
             case downloads
             case hiddenSessionCount = "hidden_session_count"
             case hiddenDownloadCount = "hidden_download_count"
-        }
-    }
-
-    /// 弹层与列表共用的条目摘要。
-    struct MediaBrief: Codable, Hashable, Sendable {
-        var mediaItemId: Int
-        var kind: API.MediaKind
-        var tmdbId: Int
-        var doubanId: String?
-        var title: String
-        var originalTitle: String
-        /// 国际英文名；「手动选种」与中文名、原名一起搜
-        var englishTitle: String?
-        var year: Int?
-        /// 完整海报 URL（按配置的图床基址拼好）
-        var posterUrl: String?
-        /// 宽幅剧照 URL（w1280，沉浸场景可换 original 档）
-        var backdropUrl: String?
-        /// 片名 Logo URL（透明底 PNG）；没有时前端显示文字片名
-        var logoUrl: String?
-        var status: String?
-
-        enum CodingKeys: String, CodingKey {
-            case mediaItemId = "media_item_id"
-            case kind
-            case tmdbId = "tmdb_id"
-            case doubanId = "douban_id"
-            case title
-            case originalTitle = "original_title"
-            case englishTitle = "english_title"
-            case year
-            case posterUrl = "poster_url"
-            case backdropUrl = "backdrop_url"
-            case logoUrl = "logo_url"
-            case status
         }
     }
 
@@ -7040,45 +3637,6 @@ nonisolated extension API {
     typealias MediaSource = String
     // 取值：'tmdb', 'douban'
 
-    /// 标注弹窗预览的一行：将被标注的文件（片源未知或此前人工标注）。
-    struct MediaSourceAnnotationCandidateView: Codable, Hashable, Sendable {
-        var fileId: Int
-        var fileName: String
-        var episodeNumber: Int
-        var sizeBytes: Int
-        /// 当前片源；null=未知
-        var mediaSource: String?
-        /// 当前值是否为此前的人工标注
-        var mediaSourceManual: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case fileId = "file_id"
-            case fileName = "file_name"
-            case episodeNumber = "episode_number"
-            case sizeBytes = "size_bytes"
-            case mediaSource = "media_source"
-            case mediaSourceManual = "media_source_manual"
-        }
-    }
-
-    /// 整季片源人工标注（docs/design/media-source-annotation.md §4）。
-    /// 值域与洗版片源档阶梯对齐；``user-lowest`` 是「不确定，按最低档处理」
-    /// 的显式哨兵（T0，会触发整季自动洗版重下）。
-    struct MediaSourceAnnotationPayload: Codable, Hashable, Sendable {
-        /// 媒体条目 id
-        var mediaItemId: Int
-        /// 季号；电影固定 0
-        var seasonNumber: Int
-        /// 标注的片源档
-        var mediaSource: String
-
-        enum CodingKeys: String, CodingKey {
-            case mediaItemId = "media_item_id"
-            case seasonNumber = "season_number"
-            case mediaSource = "media_source"
-        }
-    }
-
     /// 详情页的一段预告片/花絮。
     /// TMDB 只给出 YouTube 的视频 key，**不提供可直接播放的视频流**，因此播放这一步
     /// 依赖浏览器自身能连上 YouTube——服务端配的代理帮不上忙。封面图则不同：它是
@@ -7108,80 +3666,6 @@ nonisolated extension API {
         }
     }
 
-    /// 新建成员：用户名 + 初始密码（前端默认一键生成随机密码）。
-    struct MemberCreateRequest: Codable, Hashable, Sendable {
-        /// 登录名，创建后不可改
-        var username: String
-        /// 初始密码，至少 8 位
-        var password: String
-        /// 展示昵称，可留空
-        var nickname: String?
-
-        enum CodingKeys: String, CodingKey {
-            case username
-            case password
-            case nickname
-        }
-    }
-
-    /// 重置密码的返回体：新密码明文仅此一次，请立即复制发给成员。
-    struct MemberPasswordResetView: Codable, Hashable, Sendable {
-        var id: Int
-        var username: String
-        /// 新密码明文；服务端只存哈希，之后无法再次查看
-        var password: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case username
-            case password
-        }
-    }
-
-    /// 启用 / 停用成员。停用即时踢下线，数据全部保留。
-    struct MemberStatusRequest: Codable, Hashable, Sendable {
-        var enabled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-        }
-    }
-
-    /// 编辑成员：None 字段不改动；白名单为整体覆盖式保存。
-    struct MemberUpdateRequest: Codable, Hashable, Sendable {
-        var nickname: String?
-        var allowSubscribe: Bool?
-        var allowSearch: Bool?
-        var allowDirectDownload: Bool?
-        var allowVideoDownload: Bool?
-        /// True=全部库可见（含未来新建）；False=按 library_ids 白名单
-        var allLibraries: Bool?
-        /// 可见库白名单（整体覆盖）；仅 all_libraries=False 时生效
-        var libraryIds: [Int]?
-        /// True=全部站点可用；False=按 site_ids 白名单
-        var allSites: Bool?
-        /// 可用站点白名单（整体覆盖）；仅 all_sites=False 时生效
-        var siteIds: [String]?
-        /// 内容年龄上限（岁）。设了之后，超过这个年龄分级的作品在海报墙、搜索、合集、Jellyfin、条目详情与起播六处一律不可见。**传 -1 表示取消上限**（传 null 是「不改动」，两者不是一回事）
-        var contentAgeLimit: Int?
-        /// 设了年龄上限时，未分级的作品是否仍可见。默认关闭——大量中文影片在 TMDB 上没有分级信息，「我不确定的一律不给看」才是家长要的默认值
-        var allowUnrated: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case nickname
-            case allowSubscribe = "allow_subscribe"
-            case allowSearch = "allow_search"
-            case allowDirectDownload = "allow_direct_download"
-            case allowVideoDownload = "allow_video_download"
-            case allLibraries = "all_libraries"
-            case libraryIds = "library_ids"
-            case allSites = "all_sites"
-            case siteIds = "site_ids"
-            case contentAgeLimit = "content_age_limit"
-            case allowUnrated = "allow_unrated"
-        }
-    }
-
     /// 成员详情（管理页列表与详情共用）。
     struct MemberView: Codable, Hashable, Sendable {
         var id: Int
@@ -7191,9 +3675,6 @@ nonisolated extension API {
         var status: String
         /// 最近登录时间；None=从未登录
         var lastLoginAt: String?
-        var allowSubscribe: Bool
-        var allowSearch: Bool
-        var allowDirectDownload: Bool
         var allowVideoDownload: Bool?
         var allLibraries: Bool
         var libraryIds: [Int]
@@ -7214,9 +3695,6 @@ nonisolated extension API {
             case avatarUrl = "avatar_url"
             case status
             case lastLoginAt = "last_login_at"
-            case allowSubscribe = "allow_subscribe"
-            case allowSearch = "allow_search"
-            case allowDirectDownload = "allow_direct_download"
             case allowVideoDownload = "allow_video_download"
             case allLibraries = "all_libraries"
             case libraryIds = "library_ids"
@@ -7337,88 +3815,6 @@ nonisolated extension API {
         }
     }
 
-    /// 刮削管线的用户偏好。所有字段的默认值即当前写死的行为。
-    struct MetadataScrapeSettingInput: Codable, Hashable, Sendable {
-        /// 元数据语言优先级（1~3 项）；首位为主语言（请求语言），空 = 跟随环境变量 TMDB_LANGUAGE + en-US 兜底
-        var languagePriority: [String]?
-        /// 内容分级的地区优先级：按顺序取第一个有分级数据的地区
-        var certCountryPriority: [String]?
-        /// 海报选择：default=TMDB 默认（与发现页一致）；language=按语言优先级挑选
-        var posterMode: String?
-        /// 海报语言优先级（poster_mode=language 时生效）
-        var posterLanguagePriority: [String]?
-        /// 背景图语言优先级；「无文字」排首位即无文字优先（现状）
-        var backdropLanguagePriority: [String]?
-        /// 海报最低宽度门槛；0 = 不限制
-        var posterMinWidth: Int?
-        /// 背景图最低宽度门槛；0 = 不限制
-        var backdropMinWidth: Int?
-        /// 海报档位；空 = 跟随环境变量
-        var posterSize: String?
-        /// 背景档位；空 = 跟随环境变量
-        var backdropSize: String?
-        /// 分集剧照档位；空 = 跟随环境变量
-        var stillSize: String?
-        /// 演职员头像档位；空 = 跟随环境变量
-        var profileSize: String?
-        /// 本地图片画质：original=原图 / standard=标准 / compact=节省空间 / custom=自定义（逐项看四个档位）；空 = 没选过，逐项跟随档位与环境变量
-        var imageQuality: String?
-        /// 片名 Logo 语言优先级：逐档找第一张有图的语言，全部落空则不显示 Logo
-        var logoLanguagePriority: [String]?
-        /// 自动选图是否使用 Fanart.tv（需先配置 Fanart API Key）
-        var fanartEnabled: Bool?
-        /// 海报的来源顺序
-        var posterSourceOrder: [String]?
-        /// 背景图的来源顺序（TMDB 背景常有 4K，Fanart 固定 1920 宽）
-        var backdropSourceOrder: [String]?
-        /// 片名 Logo 的来源顺序（Fanart 的中文 Logo 更多）
-        var logoSourceOrder: [String]?
-        /// 季海报的来源顺序（只对剧集生效；语言跟随海报语言优先级）
-        var seasonPosterSourceOrder: [String]?
-        /// 条目目录模板；空 = 默认 {title} ({year})
-        var namingEntryDir: String?
-        /// 电影文件名模板；空 = 默认 {title} ({year})
-        var namingMovieFile: String?
-        /// 季目录模板；空 = 默认 Season {season:02d}
-        var namingSeasonDir: String?
-        /// 剧集文件名模板；空 = 默认 {title} ({year}) - S{season:02d}E{episode:02d}
-        var namingEpisodeFile: String?
-        /// 镜像条目图片到媒体目录（poster/fanart/clearlogo/季海报）
-        var mirrorImages: Bool?
-        /// 镜像 NFO 元数据到媒体目录
-        var mirrorNfo: Bool?
-        /// 镜像分集剧照（长剧集写入量最大，可单独关）
-        var mirrorEpisodeThumbs: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case languagePriority = "language_priority"
-            case certCountryPriority = "cert_country_priority"
-            case posterMode = "poster_mode"
-            case posterLanguagePriority = "poster_language_priority"
-            case backdropLanguagePriority = "backdrop_language_priority"
-            case posterMinWidth = "poster_min_width"
-            case backdropMinWidth = "backdrop_min_width"
-            case posterSize = "poster_size"
-            case backdropSize = "backdrop_size"
-            case stillSize = "still_size"
-            case profileSize = "profile_size"
-            case imageQuality = "image_quality"
-            case logoLanguagePriority = "logo_language_priority"
-            case fanartEnabled = "fanart_enabled"
-            case posterSourceOrder = "poster_source_order"
-            case backdropSourceOrder = "backdrop_source_order"
-            case logoSourceOrder = "logo_source_order"
-            case seasonPosterSourceOrder = "season_poster_source_order"
-            case namingEntryDir = "naming_entry_dir"
-            case namingMovieFile = "naming_movie_file"
-            case namingSeasonDir = "naming_season_dir"
-            case namingEpisodeFile = "naming_episode_file"
-            case mirrorImages = "mirror_images"
-            case mirrorNfo = "mirror_nfo"
-            case mirrorEpisodeThumbs = "mirror_episode_thumbs"
-        }
-    }
-
     /// 清理缺失记录（只删台账行，绝不动磁盘）。media_item_id 缺省 = 清整库。
     struct MissingClearPayload: Codable, Hashable, Sendable {
         /// 所属媒体库 id
@@ -7458,8 +3854,6 @@ nonisolated extension API {
         var title: String
         var year: Int?
         var posterUrl: String?
-        /// 该条目已有订阅时给出——清理记录前提示用户（订阅可能重新下回来）
-        var subscriptionId: Int?
         var files: [API.MissingFileView]
 
         enum CodingKeys: String, CodingKey {
@@ -7469,122 +3863,24 @@ nonisolated extension API {
             case title
             case year
             case posterUrl = "poster_url"
-            case subscriptionId = "subscription_id"
             case files
         }
     }
 
-    /// 模型目录条目：agent 做上下文预算 / 能力判断的依据。
-    /// token 规格的语义（None 一律表示官方未单独公布）：
-    /// - context_window     输入+输出共享的总上下文；
-    /// - max_input_tokens   单独的输入上限（百炼公布，OpenAI 不单独公布）；
-    /// - max_output_tokens  单次响应的输出上限，agent 设 max_tokens 的依据。
-    /// - default_output_tokens 默认输出长度，不冒充最大输出上限。
-    struct ModelInfo: Codable, Hashable, Sendable {
-        var id: String
-        var contextWindow: Int?
-        var maxInputTokens: Int?
-        var maxInputTokensThinking: Int?
-        var maxOutputTokens: Int?
-        var defaultOutputTokens: Int?
-        var supportsTools: Bool
-        var requiresResponsesForTools: Bool?
-        var chatToolsRequireNoReasoning: Bool?
-        var maxTokensParameter: String?
-        var samplingRequiresNoReasoning: Bool?
-        var fixedSampling: Bool?
-        var supportsParallelToolCalls: Bool
-        var supportsThinking: Bool
-        var maxThinkingTokens: Int?
-        var thinkingControl: API.ThinkingControl?
-        var modalities: [String]
-        /// 本模型的思考档位菜单（服务端推导，前端不必理解方言）。
-        /// 空列表 = 无菜单，UI 隐藏选择器。budget 制未声明预算上限时退化为
-        /// 仅开关（没有预算可分段）。
-        var thinkingLevels: [String] = []
+    /// 单价（每百万 token）。0 与 None 都表示未知；价格与币种取自同一来源层。
+    struct ModelCost: Codable, Hashable, Sendable {
+        var input: Double?
+        var output: Double?
+        var cacheRead: Double?
+        var cacheWrite: Double?
+        var currency: String
 
         enum CodingKeys: String, CodingKey {
-            case id
-            case contextWindow = "context_window"
-            case maxInputTokens = "max_input_tokens"
-            case maxInputTokensThinking = "max_input_tokens_thinking"
-            case maxOutputTokens = "max_output_tokens"
-            case defaultOutputTokens = "default_output_tokens"
-            case supportsTools = "supports_tools"
-            case requiresResponsesForTools = "requires_responses_for_tools"
-            case chatToolsRequireNoReasoning = "chat_tools_require_no_reasoning"
-            case maxTokensParameter = "max_tokens_parameter"
-            case samplingRequiresNoReasoning = "sampling_requires_no_reasoning"
-            case fixedSampling = "fixed_sampling"
-            case supportsParallelToolCalls = "supports_parallel_tool_calls"
-            case supportsThinking = "supports_thinking"
-            case maxThinkingTokens = "max_thinking_tokens"
-            case thinkingControl = "thinking_control"
-            case modalities
-            case thinkingLevels = "thinking_levels"
-        }
-    }
-
-    /// 模型目录条目：agent 做上下文预算 / 能力判断的依据。
-    /// token 规格的语义（None 一律表示官方未单独公布）：
-    /// - context_window     输入+输出共享的总上下文；
-    /// - max_input_tokens   单独的输入上限（百炼公布，OpenAI 不单独公布）；
-    /// - max_output_tokens  单次响应的输出上限，agent 设 max_tokens 的依据。
-    /// - default_output_tokens 默认输出长度，不冒充最大输出上限。
-    struct ModelInfoInput: Codable, Hashable, Sendable {
-        var id: String
-        var contextWindow: Int?
-        var maxInputTokens: Int?
-        var maxInputTokensThinking: Int?
-        var maxOutputTokens: Int?
-        var defaultOutputTokens: Int?
-        var supportsTools: Bool?
-        var requiresResponsesForTools: Bool?
-        var chatToolsRequireNoReasoning: Bool?
-        var maxTokensParameter: String?
-        var samplingRequiresNoReasoning: Bool?
-        var fixedSampling: Bool?
-        var supportsParallelToolCalls: Bool?
-        var supportsThinking: Bool?
-        var maxThinkingTokens: Int?
-        var thinkingControl: API.ThinkingControlInput?
-        var modalities: [String]?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case contextWindow = "context_window"
-            case maxInputTokens = "max_input_tokens"
-            case maxInputTokensThinking = "max_input_tokens_thinking"
-            case maxOutputTokens = "max_output_tokens"
-            case defaultOutputTokens = "default_output_tokens"
-            case supportsTools = "supports_tools"
-            case requiresResponsesForTools = "requires_responses_for_tools"
-            case chatToolsRequireNoReasoning = "chat_tools_require_no_reasoning"
-            case maxTokensParameter = "max_tokens_parameter"
-            case samplingRequiresNoReasoning = "sampling_requires_no_reasoning"
-            case fixedSampling = "fixed_sampling"
-            case supportsParallelToolCalls = "supports_parallel_tool_calls"
-            case supportsThinking = "supports_thinking"
-            case maxThinkingTokens = "max_thinking_tokens"
-            case thinkingControl = "thinking_control"
-            case modalities
-        }
-    }
-
-    /// 「检查模型更新」的结果（NER 模型独立于代码更新，见设计文档）。
-    struct ModelUpdateCheckView: Codable, Hashable, Sendable {
-        var currentTag: String?
-        var latestTag: String
-        var updateAvailable: Bool
-        var installable: Bool
-        var publishedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case currentTag = "current_tag"
-            case latestTag = "latest_tag"
-            case updateAvailable = "update_available"
-            case installable
-            case publishedAt = "published_at"
+            case input
+            case output
+            case cacheRead = "cache_read"
+            case cacheWrite = "cache_write"
+            case currency
         }
     }
 
@@ -7660,137 +3956,6 @@ nonisolated extension API {
         enum CodingKeys: String, CodingKey {
             case order
             case hidden
-        }
-    }
-
-    /// 保存请求体：与配置域字段一一对应。
-    /// 整体覆盖语义：保存会替换全部字段（未传字段按默认值处理），
-    /// 建议先读取当前配置、改动后整体写回。
-    struct NetworkConfigPayload: Codable, Hashable, Sendable {
-        /// 代理模式：off=全部直连；env=代理地址取自环境变量；manual=手动填写（需同时给 proxy_url）
-        var proxyMode: String?
-        /// manual 模式的代理地址，如 http://127.0.0.1:7890 或 socks5://…（可含账号密码）
-        var proxyUrl: String?
-        /// 走代理的服务 id 列表：tmdb / image / douban / llm / telegram / discord / webhook / github / site:<站点id>；不在列表内的服务直连
-        var proxyServices: [String]?
-        /// TMDB 接口镜像地址；留空用默认（见读取接口的 mirror_defaults）
-        var tmdbApiBaseUrl: String?
-        /// TMDB 图床镜像地址；留空用默认
-        var tmdbImageBaseUrl: String?
-        /// 豆瓣接口镜像地址；留空用默认
-        var doubanApiBaseUrl: String?
-        /// 插件依赖的包索引地址（如清华镜像 https://pypi.tuna.tsinghua.edu.cn/simple）；空串 = PyPI 官方；不传 = 保持不变
-        var pypiIndexUrl: String?
-
-        enum CodingKeys: String, CodingKey {
-            case proxyMode = "proxy_mode"
-            case proxyUrl = "proxy_url"
-            case proxyServices = "proxy_services"
-            case tmdbApiBaseUrl = "tmdb_api_base_url"
-            case tmdbImageBaseUrl = "tmdb_image_base_url"
-            case doubanApiBaseUrl = "douban_api_base_url"
-            case pypiIndexUrl = "pypi_index_url"
-        }
-    }
-
-    /// 读取响应：配置本体 + 前端渲染所需的目录与默认值。
-    struct NetworkConfigView: Codable, Hashable, Sendable {
-        /// 代理模式：off=全部直连；env=代理地址取自环境变量；manual=手动填写（需同时给 proxy_url）
-        var proxyMode: String
-        /// manual 模式的代理地址，如 http://127.0.0.1:7890 或 socks5://…（可含账号密码）
-        var proxyUrl: String
-        /// 走代理的服务 id 列表：tmdb / image / douban / llm / telegram / discord / webhook / github / site:<站点id>；不在列表内的服务直连
-        var proxyServices: [String]
-        /// TMDB 接口镜像地址；留空用默认（见读取接口的 mirror_defaults）
-        var tmdbApiBaseUrl: String
-        /// TMDB 图床镜像地址；留空用默认
-        var tmdbImageBaseUrl: String
-        /// 豆瓣接口镜像地址；留空用默认
-        var doubanApiBaseUrl: String
-        /// 插件依赖的包索引地址（如清华镜像 https://pypi.tuna.tsinghua.edu.cn/simple）；空串 = PyPI 官方；不传 = 保持不变
-        var pypiIndexUrl: String?
-        var services: [API.EgressServiceOption]
-        /// 镜像地址的生效默认值（设置为空时的回落）
-        var mirrorDefaults: [String: String]
-        /// 插件依赖包索引的常用地址：名称 → 地址
-        var pypiIndexPresets: [String: String]?
-        /// 环境变量中探测到的代理地址；env 模式下供用户确认
-        var envProxyDetected: String
-
-        enum CodingKeys: String, CodingKey {
-            case proxyMode = "proxy_mode"
-            case proxyUrl = "proxy_url"
-            case proxyServices = "proxy_services"
-            case tmdbApiBaseUrl = "tmdb_api_base_url"
-            case tmdbImageBaseUrl = "tmdb_image_base_url"
-            case doubanApiBaseUrl = "douban_api_base_url"
-            case pypiIndexUrl = "pypi_index_url"
-            case services
-            case mirrorDefaults = "mirror_defaults"
-            case pypiIndexPresets = "pypi_index_presets"
-            case envProxyDetected = "env_proxy_detected"
-        }
-    }
-
-    struct NetworkTestPayload: Codable, Hashable, Sendable {
-        /// 要测试连通性的服务 id：tmdb / image / douban / llm / telegram / discord / webhook / github / site:<站点id>
-        var service: String
-
-        enum CodingKeys: String, CodingKey {
-            case service
-        }
-    }
-
-    struct NetworkTestResult: Codable, Hashable, Sendable {
-        var ok: Bool
-        var latencyMs: Int?
-        var message: String
-        var messageKey: String?
-        var messageParams: [String: API.JSONValue]?
-
-        enum CodingKeys: String, CodingKey {
-            case ok
-            case latencyMs = "latency_ms"
-            case message
-            case messageKey = "message_key"
-            case messageParams = "message_params"
-        }
-    }
-
-    /// 一条待处理事项（面板列表行）。
-    struct NoticeView: Codable, Hashable, Sendable {
-        var id: Int
-        var severity: String
-        var source: String
-        var title: String
-        var message: String
-        var titleKey: String?
-        var messageKey: String?
-        var messageParams: [String: API.JSONValue]?
-        var payload: [String: API.JSONValue]
-        var createdAt: String
-        var updatedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case severity
-            case source
-            case title
-            case message
-            case titleKey = "title_key"
-            case messageKey = "message_key"
-            case messageParams = "message_params"
-            case payload
-            case createdAt = "created_at"
-            case updatedAt = "updated_at"
-        }
-    }
-
-    struct OfficialChannelRequest: Codable, Hashable, Sendable {
-        var enabled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
         }
     }
 
@@ -7975,20 +4140,6 @@ nonisolated extension API {
         }
     }
 
-    struct OperationDetailView: Codable, Hashable, Sendable {
-        var id: String
-        /// 这个操作做什么（中文）
-        var summary: String
-        /// 危险操作（删除、改配置等），批准页标红
-        var dangerous: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case summary
-            case dangerous
-        }
-    }
-
     /// 整理预览：完整的「将要发生什么」清单，用户确认后才执行。
     struct OrganizePreviewView: Codable, Hashable, Sendable {
         /// 台账在位文件总数（= 改名 + 已规范 + 跳过）
@@ -8075,282 +4226,6 @@ nonisolated extension API {
             case message
             case jobId = "job_id"
             case created
-        }
-    }
-
-    struct PackageApprove: Codable, Hashable, Sendable {
-        var version: String
-        /// 批准的宿主操作，须与插件申请的完全一致
-        var operations: [String]?
-        /// 插件申请在主进程里运行时，须显式确认（与主程序同权限）
-        var allowInline: Bool?
-        /// 批准的路径授权，须与插件申请的完全一致
-        var paths: [[String: String]]?
-        /// 插件会给普通成员发通知时，须显式确认
-        var allowMemberNotifications: Bool?
-        /// 同意安装的第三方依赖：填待批准包的 dependencies.lock_digest；锁文件与已安装版本相同时不用填
-        var dependencies: String?
-        /// 插件带网页时须显式确认：网页以正在使用它的人的身份运行（管理员打开时拥有管理员的全部权限）
-        var allowWeb: Bool?
-        /// 带网页时：加到侧边栏
-        var webNav: Bool?
-        /// 带网页时：成员也能看到
-        var webMembers: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case version
-            case operations
-            case allowInline = "allow_inline"
-            case paths
-            case allowMemberNotifications = "allow_member_notifications"
-            case dependencies
-            case allowWeb = "allow_web"
-            case webNav = "web_nav"
-            case webMembers = "web_members"
-        }
-    }
-
-    struct PackageDependenciesView: Codable, Hashable, Sendable {
-        /// 锁文件内容哈希：批准时原样交回表示同意这一份依赖
-        var lockDigest: String
-        var packages: [API.DependencyView]
-        /// 这台服务器上要下载的总字节数（已知的部分）
-        var totalSize: Int
-        /// 含本机代码的包
-        var native: [String]
-        /// 没有适用于这台服务器平台的轮子的包
-        var unavailable: [String]
-        /// 相比已安装版本移除的包
-        var removed: [String]
-        /// 下载用的包索引地址
-        var index: String
-        var indexLabel: String
-        /// 锁文件与已批准的不同（或首次安装）：批准时须带上哈希
-        var needsConsent: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case lockDigest = "lock_digest"
-            case packages
-            case totalSize = "total_size"
-            case native
-            case unavailable
-            case removed
-            case index
-            case indexLabel = "index_label"
-            case needsConsent = "needs_consent"
-        }
-    }
-
-    struct PackageRequestView: Codable, Hashable, Sendable {
-        var id: String
-        var title: String
-        var version: String
-        var description: String
-        /// process：独立进程；inline：主进程里运行（须单独确认）
-        var runtime: String
-        /// 插件申请的宿主操作
-        var operations: [String]
-        /// 相比当前已安装版本新增的申请
-        var newOperations: [String]
-        var operationDetails: [API.OperationDetailView]
-        /// 插件申请的路径授权（path、mode）
-        var paths: [[String: String]]
-        /// 相比当前已安装版本新增的路径申请
-        var newPaths: [[String: String]]
-        /// 要开放的回调端点名：外部平台能不登录直接调进来的地址，批准页单独列出
-        var callbacks: [String]
-        /// 相比当前已安装版本新增的
-        var newCallbacks: [String]
-        /// 插件会发出的事件（别的插件、Webhook 能订）
-        var events: [API.PluginEventView]
-        /// 插件会发的通知：发给谁、写什么
-        var notifications: [API.PluginNotificationView]
-        /// 要订阅的敏感事件（谁在什么时候看了什么）
-        var sensitiveEvents: [String]
-        /// 会给普通成员发通知：批准时须单独确认
-        var notifiesMembers: Bool
-        var requires: [String: String]
-        var installedVersion: String?
-        /// 与随带的内置插件同 id：安装即替换它，卸载后随带版本回来
-        var replacesBuiltin: Bool
-        /// 要下载安装的第三方包（清单 [dependencies]）；没有则为空
-        var dependencies: API.PackageDependenciesView?
-        /// 批准后正在安装依赖时的进度
-        var dependencyProgress: API.DependencyProgressView?
-        /// 带网页：侧边栏入口预览。批准时须 allow_web（网页以使用者的身份运行）
-        var web: API.PendingWebView?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case title
-            case version
-            case description
-            case runtime
-            case operations
-            case newOperations = "new_operations"
-            case operationDetails = "operation_details"
-            case paths
-            case newPaths = "new_paths"
-            case callbacks
-            case newCallbacks = "new_callbacks"
-            case events
-            case notifications
-            case sensitiveEvents = "sensitive_events"
-            case notifiesMembers = "notifies_members"
-            case requires
-            case installedVersion = "installed_version"
-            case replacesBuiltin = "replaces_builtin"
-            case dependencies
-            case dependencyProgress = "dependency_progress"
-            case web
-        }
-    }
-
-    struct PackageResultView: Codable, Hashable, Sendable {
-        /// active / rolled_back / failed 等
-        var status: String
-        var version: String?
-        var state: String
-        var error: String?
-
-        enum CodingKeys: String, CodingKey {
-            case status
-            case version
-            case state
-            case error
-        }
-    }
-
-    struct PackageUninstallView: Codable, Hashable, Sendable {
-        var purgedRows: Int
-
-        enum CodingKeys: String, CodingKey {
-            case purgedRows = "purged_rows"
-        }
-    }
-
-    struct PackagesView: Codable, Hashable, Sendable {
-        var installed: [API.InstalledPackageView]
-        /// 已上传、等待批准的包
-        var pending: [API.PackageRequestView]
-
-        enum CodingKeys: String, CodingKey {
-            case installed
-            case pending
-        }
-    }
-
-    /// 一条路径映射：movieclaw 视角的目录前缀 → 下载器视角的对应前缀。
-    /// 跨容器/跨主机部署时同一块盘两边挂载路径不同（movieclaw 看到
-    /// ``/data/downloads``，下载器容器里是 ``/downloads``），提交下载前
-    /// 按最长前缀把保存目录翻译成下载器视角。视角一致的部署无需配置。
-    struct PathMapping: Codable, Hashable, Sendable {
-        /// movieclaw 上的路径前缀
-        var local: String
-        /// 下载器上的对应路径前缀
-        var remote: String
-
-        enum CodingKeys: String, CodingKey {
-            case local
-            case remote
-        }
-    }
-
-    /// 一条路径映射的可达性体检结论（services.downloader_paths.PathProbe）。
-    struct PathProbeView: Codable, Hashable, Sendable {
-        /// movieclaw 视角路径
-        var local: String
-        /// 下载器视角路径
-        var remote: String
-        /// ok / empty / not_dir / missing / unmapped
-        var state: String
-        /// 结论与该做什么（中文）
-        var detail: String
-
-        enum CodingKeys: String, CodingKey {
-            case local
-            case remote
-            case state
-            case detail
-        }
-    }
-
-    /// 历史根路径迁移修复的范围：旧前缀与当前配置中的目标前缀。
-    struct PathReconcilePayload: Codable, Hashable, Sendable {
-        /// 已移除、需要收口的旧根路径（绝对路径）
-        var oldRoot: String
-        /// 当前媒体库配置中的目标根路径（绝对路径）
-        var newRoot: String
-
-        enum CodingKeys: String, CodingKey {
-            case oldRoot = "old_root"
-            case newRoot = "new_root"
-        }
-    }
-
-    /// 路径迁移修复预览：所有数字均只涉及数据库台账，磁盘文件永不删除。
-    struct PathReconcilePreviewView: Codable, Hashable, Sendable {
-        var libraryId: Int
-        var oldRoot: String
-        var newRoot: String
-        var samePathCandidates: Int
-        var safeMerges: Int
-        var markedMissing: Int
-        var conflicts: [String]
-        var unconfirmed: [String]
-        var oldRowsToDeleteFromLedger: Int
-        var diskFilesToDelete: Int
-
-        enum CodingKeys: String, CodingKey {
-            case libraryId = "library_id"
-            case oldRoot = "old_root"
-            case newRoot = "new_root"
-            case samePathCandidates = "same_path_candidates"
-            case safeMerges = "safe_merges"
-            case markedMissing = "marked_missing"
-            case conflicts
-            case unconfirmed
-            case oldRowsToDeleteFromLedger = "old_rows_to_delete_from_ledger"
-            case diskFilesToDelete = "disk_files_to_delete"
-        }
-    }
-
-    /// 待更新快照：最近一次检查（定时或手动）留下的结论，读它不触网。
-    /// 前端的更新提醒完全建立在这个视图上——侧栏常驻徽标据此点亮，「设置 →
-    /// 应用」进页即用它直接渲染出新版本卡片，用户不必再手点一次「检查更新」。
-    struct PendingUpdateView: Codable, Hashable, Sendable {
-        var appVersion: String?
-        var appCompatible: Bool
-        var appChangelog: String
-        var appPublishedAt: String
-        var modelTag: String?
-        var checkedAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case appVersion = "app_version"
-            case appCompatible = "app_compatible"
-            case appChangelog = "app_changelog"
-            case appPublishedAt = "app_published_at"
-            case modelTag = "model_tag"
-            case checkedAt = "checked_at"
-        }
-    }
-
-    /// 待批准的包带网页：批准页预览侧边栏入口，并须单独同意授信运行。
-    struct PendingWebView: Codable, Hashable, Sendable {
-        var id: String
-        var name: String
-        var source: String
-        /// iframe 加载的地址前缀
-        var base: String
-        var entries: [API.WebEntryView]
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case source
-            case base
-            case entries
         }
     }
 
@@ -8448,49 +4323,6 @@ nonisolated extension API {
         }
     }
 
-    /// 连接自检结果。
-    struct PingResult: Codable, Hashable, Sendable {
-        var ok: Bool
-        var appName: String
-
-        enum CodingKeys: String, CodingKey {
-            case ok
-            case appName = "app_name"
-        }
-    }
-
-    /// 订阅链路体检的整体结论（订阅设定页与订阅列表警示横幅共用）。
-    struct PipelineHealthView: Codable, Hashable, Sendable {
-        /// 整体状态：库链路 + 全局段（站点/下载器）的最坏值
-        var status: String
-        /// 链路有 error 的库数
-        var errorCount: Int
-        var warnCount: Int
-        /// 资源搜索段（全局，链路第一环）
-        var siteCheck: API.HealthCheckView
-        /// 是否有可用的默认下载器
-        var downloaderOk: Bool
-        /// 是否配置过站点（无论当前可用与否）——开局清单只看它，配置过但失效的老用户看到的是体检红项而非新手清单
-        var sitesConfigured: Bool
-        /// 是否配置过下载器（同上语义）
-        var downloadersConfigured: Bool
-        /// 按根因聚合的问题卡（error 在前）——前端置顶展示为「需要处理 N 件事」
-        var issues: [API.HealthIssueView]
-        var libraries: [API.LibraryPipelineView]
-
-        enum CodingKeys: String, CodingKey {
-            case status
-            case errorCount = "error_count"
-            case warnCount = "warn_count"
-            case siteCheck = "site_check"
-            case downloaderOk = "downloader_ok"
-            case sitesConfigured = "sites_configured"
-            case downloadersConfigured = "downloaders_configured"
-            case issues
-            case libraries
-        }
-    }
-
     /// 远程 Worker 最近一次产物上传的脱敏记录。
     struct PlaybackArtifactUploadView: Codable, Hashable, Sendable {
         var name: String
@@ -8507,105 +4339,6 @@ nonisolated extension API {
             case contentLength = "content_length"
             case transferEncoding = "transfer_encoding"
             case occurredAtMs = "occurred_at_ms"
-        }
-    }
-
-    /// 一次播放的完整记录与时间线（docs/design/playback-qoe.md §5.5）。
-    struct PlaybackAttemptView: Codable, Hashable, Sendable {
-        var attemptId: String
-        var status: String
-        var outcome: String
-        var client: String
-        var origin: String
-        var labScenario: String
-        var memberId: Int
-        var mediaItemId: Int?
-        var seasonNumber: Int?
-        var episodeNumber: Int?
-        var libraryFileId: Int?
-        var tier: Int
-        var degradedFrom: Int?
-        var engine: String
-        var route: String
-        var sourceClass: String
-        var networkClass: String
-        var interface: String
-        var appVersion: String
-        var firstFrameMs: Int?
-        var playingMs: Int?
-        var userWaitMs: Int
-        var seekInCount: Int
-        var seekInP90Ms: Int?
-        var seekInMaxMs: Int?
-        var seekOutCount: Int
-        var seekOutP90Ms: Int?
-        var seekOutMaxMs: Int?
-        var rebufferCount: Int
-        var rebufferMs: Int
-        var freezeCount: Int
-        var freezeMs: Int
-        var reconnectCount: Int
-        var reconnectMs: Int
-        var interruptCount: Int
-        var errorKind: String
-        var errorCategory: String
-        var errorStage: String
-        var avoidableLoss: Bool?
-        var misguessCount: Int
-        var undisturbed: Bool?
-        var watchedMs: Int
-        var createdAt: String
-        var endedAt: String?
-        var detail: [String: API.JSONValue]
-        var logTail: String
-
-        enum CodingKeys: String, CodingKey {
-            case attemptId = "attempt_id"
-            case status
-            case outcome
-            case client
-            case origin
-            case labScenario = "lab_scenario"
-            case memberId = "member_id"
-            case mediaItemId = "media_item_id"
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case libraryFileId = "library_file_id"
-            case tier
-            case degradedFrom = "degraded_from"
-            case engine
-            case route
-            case sourceClass = "source_class"
-            case networkClass = "network_class"
-            case interface
-            case appVersion = "app_version"
-            case firstFrameMs = "first_frame_ms"
-            case playingMs = "playing_ms"
-            case userWaitMs = "user_wait_ms"
-            case seekInCount = "seek_in_count"
-            case seekInP90Ms = "seek_in_p90_ms"
-            case seekInMaxMs = "seek_in_max_ms"
-            case seekOutCount = "seek_out_count"
-            case seekOutP90Ms = "seek_out_p90_ms"
-            case seekOutMaxMs = "seek_out_max_ms"
-            case rebufferCount = "rebuffer_count"
-            case rebufferMs = "rebuffer_ms"
-            case freezeCount = "freeze_count"
-            case freezeMs = "freeze_ms"
-            case reconnectCount = "reconnect_count"
-            case reconnectMs = "reconnect_ms"
-            case interruptCount = "interrupt_count"
-            case errorKind = "error_kind"
-            case errorCategory = "error_category"
-            case errorStage = "error_stage"
-            case avoidableLoss = "avoidable_loss"
-            case misguessCount = "misguess_count"
-            case undisturbed
-            case watchedMs = "watched_ms"
-            case createdAt = "created_at"
-            case endedAt = "ended_at"
-            case detail
-            case logTail = "log_tail"
         }
     }
 
@@ -8628,55 +4361,6 @@ nonisolated extension API {
         enum CodingKeys: String, CodingKey {
             case enabled
             case intro
-        }
-    }
-
-    /// 主播放列表的一段剪辑：取流地址、在剪辑里播哪一截、入口点表。
-    struct PlaybackBlurayClipView: Codable, Hashable, Sendable {
-        var url: String
-        var inTime: Int
-        var outTime: Int
-        var entryPts: [Int]
-        var entrySpn: [Int]
-
-        enum CodingKeys: String, CodingKey {
-            case url
-            case inTime = "in_time"
-            case outTime = "out_time"
-            case entryPts = "entry_pts"
-            case entrySpn = "entry_spn"
-        }
-    }
-
-    /// 蓝光主片里的一路音轨 / 字幕（disc-clip-play.md §3）。
-    struct PlaybackBlurayStreamView: Codable, Hashable, Sendable {
-        var ref: String
-        var pid: Int?
-        var codec: String?
-        var language: String?
-        var channels: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case ref
-            case pid
-            case codec
-            case language
-            case channels
-        }
-    }
-
-    /// 蓝光主片的剪辑清单（disc-clip-play.md）：服务端选主片、解析结构，播放器只解复用与拼接。
-    struct PlaybackBlurayView: Codable, Hashable, Sendable {
-        var playlist: String
-        var clips: [API.PlaybackBlurayClipView]
-        var audio: [API.PlaybackBlurayStreamView]
-        var subtitles: [API.PlaybackBlurayStreamView]
-
-        enum CodingKeys: String, CodingKey {
-            case playlist
-            case clips
-            case audio
-            case subtitles
         }
     }
 
@@ -8703,38 +4387,6 @@ nonisolated extension API {
         enum CodingKeys: String, CodingKey {
             case event
             case detail
-        }
-    }
-
-    /// 一次播放决策请求。``file_id`` 与播放单元二选一——给单元时服务端会在
-    /// 该单元的全部版本文件里择优（能直通的 1080p 胜过要转码的 2160p）。
-    struct PlaybackDecideRequest: Codable, Hashable, Sendable {
-        var fileId: Int?
-        var mediaItemId: Int?
-        var seasonNumber: Int?
-        var episodeNumber: Int?
-        var capability: API.ClientCapabilityIn
-        var failedTiers: [Int]?
-        var audioTrack: String?
-        var subtitleTrack: String?
-        var burnRequested: Bool?
-        var maxHeight: Int?
-        var deviceId: String?
-        var downlinkBps: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case fileId = "file_id"
-            case mediaItemId = "media_item_id"
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case capability
-            case failedTiers = "failed_tiers"
-            case audioTrack = "audio_track"
-            case subtitleTrack = "subtitle_track"
-            case burnRequested = "burn_requested"
-            case maxHeight = "max_height"
-            case deviceId = "device_id"
-            case downlinkBps = "downlink_bps"
         }
     }
 
@@ -9222,30 +4874,6 @@ nonisolated extension API {
         }
     }
 
-    /// 播放体验统计（docs/design/playback-qoe.md §5.5）：北极星、快 / 稳 / 对、打扰原因、
-    /// 最差的播放。
-    struct PlaybackQoeStatsView: Codable, Hashable, Sendable {
-        var days: Int
-        var since: String
-        var includeLab: Bool
-        var groupBy: String?
-        var overall: API.QoeGroupStatsView
-        var groups: [API.QoeGroupView]
-        var reasons: [API.QoeReasonView]
-        var worst: [API.QoeAttemptBriefView]
-
-        enum CodingKeys: String, CodingKey {
-            case days
-            case since
-            case includeLab = "include_lab"
-            case groupBy = "group_by"
-            case overall
-            case groups
-            case reasons
-            case worst
-        }
-    }
-
     /// 可跳过的一段（docs/design/skip-intro.md）：服务端整季比对认出来的，客户端只管用。
     /// - ``intro`` 片头：在区间里显示「跳过片头」，点了跳到 ``end_ms``；
     /// - ``outro`` 片尾：到 ``start_ms`` 就提前显示「即将播放下一集」；``to_end`` 为假时
@@ -9482,31 +5110,6 @@ nonisolated extension API {
         }
     }
 
-    /// 播放质量汇总。样本不足时各项为 null——不编数字。
-    /// `direct_ratio` 是**北极星指标**：档 0 + 档 1 占全部播放的比例。这一个数
-    /// 同时代表画质（没重编码）、速度（秒开）和服务器负担（不烧 GPU）。
-    struct PlaybackStatsView: Codable, Hashable, Sendable {
-        var sessions: Int
-        var directRatio: Double?
-        var degradedRatio: Double?
-        var ttffP50Ms: Int?
-        var ttffP95Ms: Int?
-        var rebufferRatio: Double?
-        var droppedRatio: Double?
-        var tierCounts: [String: Int]
-
-        enum CodingKeys: String, CodingKey {
-            case sessions
-            case directRatio = "direct_ratio"
-            case degradedRatio = "degraded_ratio"
-            case ttffP50Ms = "ttff_p50_ms"
-            case ttffP95Ms = "ttff_p95_ms"
-            case rebufferRatio = "rebuffer_ratio"
-            case droppedRatio = "dropped_ratio"
-            case tierCounts = "tier_counts"
-        }
-    }
-
     /// 一次本机播放（docs/design/offline-download.md §7），时间都是手机时钟。
     struct PlaybackViewingRecordIn: Codable, Hashable, Sendable {
         /// 客户端生成的 UUID
@@ -9619,474 +5222,93 @@ nonisolated extension API {
         }
     }
 
-    struct PluginDetailView: Codable, Hashable, Sendable {
-        var plugin: API.PluginView
-        /// official：随应用提供；package：第三方插件包；local：本地插件；system：系统模块
-        var kind: String
-        var description: String
-        var version: String?
-        /// 是否声明了联网（插件包才有）
-        var network: Bool?
-        var package: API.PluginPackageDetailView?
-        /// 装了它，系统多了什么
-        var adds: [API.AddedView]
-        /// 它订阅的可靠事件与积压
-        var consumers: [API.DetailConsumerView]
-        /// 它没处理成功、搁置下来的事件
-        var deadLetters: [API.DetailDeadLetterView]
-        /// 它开放的回调地址（密钥打码）
-        var callbacks: [API.CallbackKeyView]
-        var dataRows: Int
-        /// 插件私有目录占用（字节）
-        var diskBytes: Int
-        /// 插件私有目录（data/plugins/data/<id>）
-        var dataPath: String?
-        /// 它的子条目
-        var children: [String]
-        /// 源码在哪
-        var source: API.PluginSourceView?
+    /// 媒体库海报墙的角标（每个成员一份，超管走全局域）。
+    /// **默认全关**：上线前库存墙的海报上只有收藏的心（评分刻意不印，理由见前端
+    /// poster-wall.tsx 的 InventoryCell），老用户升级后墙面一格不变，想要哪个自己打开。
+    /// 数据都随海报墙接口批量返回（LibraryItemView 的 rating / resolutions /
+    /// dynamic_range / has_atmos / air_status / has_chinese_subtitle /
+    /// progress_percent / unplayed_count），打开开关不会多发请求。
+    struct PosterBadgePrefs: Codable, Hashable, Sendable {
+        /// 左上角评分
+        var rating: Bool
+        /// 左上角年份
+        var year: Bool
+        /// 右上角最高分辨率（4K / 1080P …）
+        var resolution: Bool
+        /// 右上角 HDR / 杜比视界 / Atmos
+        var format: Bool
+        /// 剧集「完结」标记（详情页标题旁同时标注播出状态）
+        var ended: Bool
+        /// 剧集「更新中」标记
+        var airing: Bool
+        /// 左下角「中」：有中文字幕
+        var chineseSubtitle: Bool
+        /// 底部观看进度条（看到一半的）
+        var progress: Bool
+        /// 右下角剧集未看集数
+        var unwatched: Bool
+        /// 顶部角标只在悬停 / 聚焦时显示；底部标记不受影响
+        var hoverOnly: Bool
+        /// 评分低于此值不显示评分角标；0 = 都显示
+        var minRating: Double
 
         enum CodingKeys: String, CodingKey {
-            case plugin
-            case kind
-            case description
-            case version
-            case network
-            case package
-            case adds
-            case consumers
-            case deadLetters = "dead_letters"
-            case callbacks
-            case dataRows = "data_rows"
-            case diskBytes = "disk_bytes"
-            case dataPath = "data_path"
-            case children
-            case source
+            case rating
+            case year
+            case resolution
+            case format
+            case ended
+            case airing
+            case chineseSubtitle = "chinese_subtitle"
+            case progress
+            case unwatched
+            case hoverOnly = "hover_only"
+            case minRating = "min_rating"
         }
     }
 
-    struct PluginEventView: Codable, Hashable, Sendable {
-        var name: String
-        var title: String
+    /// 媒体库海报墙的角标（每个成员一份，超管走全局域）。
+    /// **默认全关**：上线前库存墙的海报上只有收藏的心（评分刻意不印，理由见前端
+    /// poster-wall.tsx 的 InventoryCell），老用户升级后墙面一格不变，想要哪个自己打开。
+    /// 数据都随海报墙接口批量返回（LibraryItemView 的 rating / resolutions /
+    /// dynamic_range / has_atmos / air_status / has_chinese_subtitle /
+    /// progress_percent / unplayed_count），打开开关不会多发请求。
+    struct PosterBadgePrefsInput: Codable, Hashable, Sendable {
+        /// 左上角评分
+        var rating: Bool?
+        /// 左上角年份
+        var year: Bool?
+        /// 右上角最高分辨率（4K / 1080P …）
+        var resolution: Bool?
+        /// 右上角 HDR / 杜比视界 / Atmos
+        var format: Bool?
+        /// 剧集「完结」标记（详情页标题旁同时标注播出状态）
+        var ended: Bool?
+        /// 剧集「更新中」标记
+        var airing: Bool?
+        /// 左下角「中」：有中文字幕
+        var chineseSubtitle: Bool?
+        /// 底部观看进度条（看到一半的）
+        var progress: Bool?
+        /// 右下角剧集未看集数
+        var unwatched: Bool?
+        /// 顶部角标只在悬停 / 聚焦时显示；底部标记不受影响
+        var hoverOnly: Bool?
+        /// 评分低于此值不显示评分角标；0 = 都显示
+        var minRating: Double?
 
         enum CodingKeys: String, CodingKey {
-            case name
-            case title
-        }
-    }
-
-    struct PluginNotificationView: Codable, Hashable, Sendable {
-        var event: String
-        /// 标题模板（{字段} 替换成事件里的值）
-        var title: String
-        var body: String
-        /// admins / member:<字段> / media:<字段>
-        var audience: String
-        var audienceLabel: String
-        var reachesMembers: Bool
-        var `default`: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case event
-            case title
-            case body
-            case audience
-            case audienceLabel = "audience_label"
-            case reachesMembers = "reaches_members"
-            case `default`
-        }
-    }
-
-    struct PluginPackageDetailView: Codable, Hashable, Sendable {
-        var version: String
-        /// 安装时间（Unix 秒）
-        var installedAt: Double?
-        /// 能回到的上一版
-        var previousVersion: String?
-        /// 起不来、已自动回滚过的版本
-        var badVersions: [String]
-        /// 批准它调用的系统操作
-        var operations: [API.OperationDetailView]
-        /// 批准它读写的目录
-        var paths: [[String: String]]
-        /// 批准它开放的回调端点
-        var callbacks: [String]
-        var replacesBuiltin: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case version
-            case installedAt = "installed_at"
-            case previousVersion = "previous_version"
-            case badVersions = "bad_versions"
-            case operations
-            case paths
-            case callbacks
-            case replacesBuiltin = "replaces_builtin"
-        }
-    }
-
-    struct PluginSettingsPayload: Codable, Hashable, Sendable {
-        /// 要保存的值；敏感字段留空表示不改；没给的字段保持原值
-        var values: [String: API.JSONValue]
-
-        enum CodingKeys: String, CodingKey {
-            case values
-        }
-    }
-
-    /// 插件通用设置（docs/design/plugin-phase4.md §3）。
-    struct PluginSettingsView: Codable, Hashable, Sendable {
-        /// 能否在界面上修改
-        var editable: Bool
-        /// 不能修改的原因（例如配置里有界面不支持的类型）；没有配置为空
-        var reason: String?
-        /// 参数的界面描述（JSON Schema 子集）；敏感字段带 writeOnly
-        var schema: [String: API.JSONValue]?
-        /// 当前值（不含敏感字段）
-        var values: [String: API.JSONValue]
-        /// 已设置过的敏感字段
-        var secretsSet: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case editable
-            case reason
-            case schema
-            case values
-            case secretsSet = "secrets_set"
-        }
-    }
-
-    struct PluginSourceView: Codable, Hashable, Sendable {
-        /// 源码位置：应用源码按 src/… 显示（系统模块带行号），数据目录里的按 data/…
-        var path: String
-        /// 入口名称：系统模块是函数名（如 downloads()），官方 / 本地插件是入口模块名
-        var entry: String?
-
-        enum CodingKeys: String, CodingKey {
-            case path
-            case entry
-        }
-    }
-
-    struct PluginStats: Codable, Hashable, Sendable {
-        var events: Int
-        var failures: Int
-        var timeouts: Int
-        var dropped: Int
-        var handlerMaxMs: Double
-        var handlerAvgMs: Double
-        var lastError: String?
-        var tasks: Int
-        var listeners: Int
-        var breaker: String
-
-        enum CodingKeys: String, CodingKey {
-            case events
-            case failures
-            case timeouts
-            case dropped
-            case handlerMaxMs = "handler_max_ms"
-            case handlerAvgMs = "handler_avg_ms"
-            case lastError = "last_error"
-            case tasks
-            case listeners
-            case breaker
-        }
-    }
-
-    struct PluginSwitchPayload: Codable, Hashable, Sendable {
-        /// true 启用，false 停用
-        var enabled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-        }
-    }
-
-    struct PluginSwitchView: Codable, Hashable, Sendable {
-        var id: String
-        /// 切换后的状态
-        var state: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case state
-        }
-    }
-
-    struct PluginView: Codable, Hashable, Sendable {
-        var id: String
-        var plugin: String
-        var title: String
-        var state: String
-        var critical: Bool
-        var disableable: Bool
-        var reloadable: Bool
-        var source: String
-        var parent: String?
-        var provides: [String]
-        var inject: [String]
-        /// 插件声明需要的宿主操作
-        var permissions: [String]
-        var blockedBy: [API.BlockedBy]
-        var incompatible: String?
-        var disabledBy: String?
-        var error: String?
-        var applyMs: Double?
-        var disposeMs: Double?
-        var unsettled: Bool
-        var stats: API.PluginStats
-        /// 内置插件在插件页的分层：官方插件（可被插件包替换，替换它的插件包也算）/ 系统模块（默认不展示，异常时浮出）；其余第三方与本地插件为空（docs/design/plugin-page-tiers.md）
-        var tier: String?
-        /// 插件自己报告的运行状况（PLUGIN_HEALTH）
-        var health: [API.HealthView]
-        /// 插件数据行数（PLUGIN_DATA）
-        var dataRows: Int
-        /// 内置插件的功能分组（设置 → 插件 → 内置）；本地 / 第三方插件为空
-        var group: String?
-        /// inline：主进程里运行；process：独立进程（第三阶段）
-        var runtime: String
-        /// 能在插件页停用 / 启用（官方插件与已安装的插件包；docs/design/plugin-strm-prefetch.md §1）
-        var switchable: Bool
-        /// 是官方插件、能在插件页卸载（代码随应用携带，卸了能恢复）
-        var removable: Bool
-        /// 被 data/plugins.yaml / 环境变量关掉时的原因：停用开关锁住，要在那里改回来
-        var lockedBy: String?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case plugin
-            case title
-            case state
-            case critical
-            case disableable
-            case reloadable
-            case source
-            case parent
-            case provides
-            case inject
-            case permissions
-            case blockedBy = "blocked_by"
-            case incompatible
-            case disabledBy = "disabled_by"
-            case error
-            case applyMs = "apply_ms"
-            case disposeMs = "dispose_ms"
-            case unsettled
-            case stats
-            case tier
-            case health
-            case dataRows = "data_rows"
-            case group
-            case runtime
-            case switchable
-            case removable
-            case lockedBy = "locked_by"
-        }
-    }
-
-    struct PluginsView: Codable, Hashable, Sendable {
-        var plugins: [API.PluginView]
-        /// 内置插件分组的展示顺序
-        var groups: [String]
-        var contracts: API.ContractsView
-        /// 可靠事件的消费进度与死信；投递插件未运行时为空
-        var durable: API.DurableView?
-        /// 插件安全模式（docs/design/plugin-phase3.md §5）
-        var safeMode: API.SafeModeView
-        /// 在插件页卸载了的官方插件（可恢复）
-        var removed: [API.RemovedPluginView]
-
-        enum CodingKeys: String, CodingKey {
-            case plugins
-            case groups
-            case contracts
-            case durable
-            case safeMode = "safe_mode"
-            case removed
-        }
-    }
-
-    /// 预检里的一个成员：它会落到哪、多大、是否冲突。
-    struct PreflightMemberView: Codable, Hashable, Sendable {
-        var mediaItemId: Int
-        var title: String
-        var targetPaths: [String]
-        var sizeBytes: Int
-        /// true=需要完整复制（耗时且断开硬链接）
-        var crossDevice: Bool
-        /// same_anchor=目标已有这部作品的其他版本 / different_anchor=目录撞名但不是同一部片 / unknown=目标位置有内容但媒体库没有记录；null=不冲突
-        var conflict: String?
-        var conflictPath: String
-        /// 跨盘后会断开硬链接、且源盘不会释放的字节数
-        var hardlinkedBytes: Int
-        /// 下载器里有同名落盘根——搬走可能让做种任务失效
-        var seedingInPlace: Bool
-        /// 没有可搬内容时的中文说明
-        var reason: String
-
-        enum CodingKeys: String, CodingKey {
-            case mediaItemId = "media_item_id"
-            case title
-            case targetPaths = "target_paths"
-            case sizeBytes = "size_bytes"
-            case crossDevice = "cross_device"
-            case conflict
-            case conflictPath = "conflict_path"
-            case hardlinkedBytes = "hardlinked_bytes"
-            case seedingInPlace = "seeding_in_place"
-            case reason
-        }
-    }
-
-    /// 预检结果三态：ready 可直接渲染弹层；ambiguous 先让用户选候选；
-    /// not_found 提示该条目暂无法订阅。
-    struct PrepareView: Codable, Hashable, Sendable {
-        var status: String
-        var media: API.MediaBrief?
-        var seasons: [API.SeasonOverview]
-        /// 该条目已有订阅时给出，前端展示「已订阅」态
-        var existingSubscriptionId: Int?
-        /// 电影：媒体库里已有本片（弹层提示，不拦订阅）
-        var movieOwned: Bool
-        /// 建议预勾选的季号。豆瓣把剧集按季拆条目，用户点进「中餐厅 第十季」要订的就是那一季；这里给出收敛通路用首播日期定案的 TMDB 季号（与豆瓣季号未必相同）。为空表示无可信结论，前端按原默认规则勾选
-        var suggestedSeasons: [Int]
-        var candidates: [API.ResolveCandidateView]
-        /// 从豆瓣条目订阅、且豆瓣集数多于 TMDB 已录集数时给出（issue #640）；弹层据此提示「按豆瓣集数追」，确认后随创建请求带 episode_floors
-        var doubanEpisodes: API.DoubanEpisodesView?
-        /// 智能选择摘要（docs/design/smart-subscription-memory.md）
-        var smart: API.SmartPlanView?
-
-        enum CodingKeys: String, CodingKey {
-            case status
-            case media
-            case seasons
-            case existingSubscriptionId = "existing_subscription_id"
-            case movieOwned = "movie_owned"
-            case suggestedSeasons = "suggested_seasons"
-            case candidates
-            case doubanEpisodes = "douban_episodes"
-            case smart
-        }
-    }
-
-    /// 标签栏里的自定义分类标签：命名的「分类组合 × 站点组合」预设。
-    struct PresetTabItem: Codable, Hashable, Sendable {
-        var type: String
-        /// 预设标识（创建时生成）
-        var id: String
-        /// 展示名称（1~16 字）
-        var name: String
-        var visible: Bool
-        /// 勾选的一级分类；空 = 不限分类
-        var categories: [API.TorrentCategory]
-        /// 勾选的站点；空 = 全部可用站点
-        var siteIds: [String]
-        /// 图览模式：用该分类搜索时，结果页默认以图墙展示（结果页可临时切换）
-        var posterMode: Bool
-        /// 无痕搜索：用该分类搜索时不写入搜索历史（隐私敏感场景的开关）
-        var skipHistory: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case type
-            case id
-            case name
-            case visible
-            case categories
-            case siteIds = "site_ids"
-            case posterMode = "poster_mode"
-            case skipHistory = "skip_history"
-        }
-    }
-
-    /// 标签栏里的自定义分类标签：命名的「分类组合 × 站点组合」预设。
-    struct PresetTabItemInput: Codable, Hashable, Sendable {
-        var type: String?
-        /// 预设标识（创建时生成）
-        var id: String
-        /// 展示名称（1~16 字）
-        var name: String
-        var visible: Bool
-        /// 勾选的一级分类；空 = 不限分类
-        var categories: [API.TorrentCategory]?
-        /// 勾选的站点；空 = 全部可用站点
-        var siteIds: [String]?
-        /// 图览模式：用该分类搜索时，结果页默认以图墙展示（结果页可临时切换）
-        var posterMode: Bool?
-        /// 无痕搜索：用该分类搜索时不写入搜索历史（隐私敏感场景的开关）
-        var skipHistory: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case type
-            case id
-            case name
-            case visible
-            case categories
-            case siteIds = "site_ids"
-            case posterMode = "poster_mode"
-            case skipHistory = "skip_history"
-        }
-    }
-
-    /// 试算：给定服务集合与模式，返回将暴露的工具清单。
-    struct PreviewRequest: Codable, Hashable, Sendable {
-        var services: [String]?
-        var expandTools: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case services
-            case expandTools = "expand_tools"
-        }
-    }
-
-    struct PreviewView: Codable, Hashable, Sendable {
-        var toolCount: Int
-        var commandCount: Int
-        var approxBytes: Int
-        var tools: [API.ToolPreview]
-
-        enum CodingKeys: String, CodingKey {
-            case toolCount = "tool_count"
-            case commandCount = "command_count"
-            case approxBytes = "approx_bytes"
-            case tools
-        }
-    }
-
-    /// 列表页进度：total = 工单总数，wanted 子集是缺口，imported 是已入库终态。
-    struct ProgressView: Codable, Hashable, Sendable {
-        var total: Int
-        var wanted: Int
-        var grabbed: Int
-        var downloaded: Int
-        var imported: Int
-        var upgrading: Int
-
-        enum CodingKeys: String, CodingKey {
-            case total
-            case wanted
-            case grabbed
-            case downloaded
-            case imported
-            case upgrading
-        }
-    }
-
-    struct PushAckRequest: Codable, Hashable, Sendable {
-        /// 已显示的最后一条实时通知 id（含）
-        var upTo: Int
-
-        enum CodingKeys: String, CodingKey {
-            case upTo = "up_to"
-        }
-    }
-
-    struct PushAckView: Codable, Hashable, Sendable {
-        /// 这次标记为已送达的条数
-        var acked: Int
-
-        enum CodingKeys: String, CodingKey {
-            case acked
+            case rating
+            case year
+            case resolution
+            case format
+            case ended
+            case airing
+            case chineseSubtitle = "chinese_subtitle"
+            case progress
+            case unwatched
+            case hoverOnly = "hover_only"
+            case minRating = "min_rating"
         }
     }
 
@@ -10106,64 +5328,13 @@ nonisolated extension API {
         }
     }
 
-    struct PushChannelView: Codable, Hashable, Sendable {
-        var id: String
-        /// official / custom
-        var kind: String
-        var name: String
-        var enabled: Bool
-        /// inactive / ok / warning / error
-        var state: String
-        var statusText: String
-        var url: String?
-        /// issuer / static / none；没拉到过 /v1/info 为空
-        var authMode: String?
-        var tokenHint: String?
-        var software: String?
-        var topics: [String]
-        var quota: API.PushQuotaView?
-        var lastSuccessAt: String?
-        var lastError: String?
-        var deviceCount: Int
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case kind
-            case name
-            case enabled
-            case state
-            case statusText = "status_text"
-            case url
-            case authMode = "auth_mode"
-            case tokenHint = "token_hint"
-            case software
-            case topics
-            case quota
-            case lastSuccessAt = "last_success_at"
-            case lastError = "last_error"
-            case deviceCount = "device_count"
-        }
-    }
-
-    struct PushChannelsView: Codable, Hashable, Sendable {
-        /// disconnected / pairing / connected
-        var cloudState: String
-        var channels: [API.PushChannelView]
-        /// 没有可用通道的 App 版本；空 = 每台登记过的设备都有通道
-        var uncovered: [API.UncoveredAppView]
-
-        enum CodingKeys: String, CodingKey {
-            case cloudState = "cloud_state"
-            case channels
-            case uncovered
-        }
-    }
-
     struct PushEventView: Codable, Hashable, Sendable {
         var key: String
         var title: String
         var description: String
         var group: String
+        /// Stable source group identifier.
+        var groupId: String?
         var enabled: Bool
         var `default`: Bool
 
@@ -10172,6 +5343,7 @@ nonisolated extension API {
             case title
             case description
             case group
+            case groupId = "group_id"
             case enabled
             case `default`
         }
@@ -10216,24 +5388,11 @@ nonisolated extension API {
         }
     }
 
-    struct PushQuotaView: Codable, Hashable, Sendable {
-        var limit: Int?
-        var used: Int?
-        var remaining: Int?
-        var resetAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case limit
-            case used
-            case remaining
-            case resetAt = "reset_at"
-        }
-    }
-
     struct PushRegistrationRequest: Codable, Hashable, Sendable {
         var token: String?
         var topic: String?
         var environment: String?
+        /// 支持的推送类型；带 library 表示媒体库 App，只收媒体库相关的通知
         var types: [String]?
         var keyId: String?
         var key: String?
@@ -10261,24 +5420,18 @@ nonisolated extension API {
 
     struct PushRegistrationView: Codable, Hashable, Sendable {
         var registered: Bool
+        /// 按媒体库 App 登记上了。旧服务器没有这个字段：它会把订阅、下载的通知也发来，App 收到空值就撤销登记
+        var libraryApp: Bool?
         var status: String
         var statusText: String
         var channelName: String?
 
         enum CodingKeys: String, CodingKey {
             case registered
+            case libraryApp = "library_app"
             case status
             case statusText = "status_text"
             case channelName = "channel_name"
-        }
-    }
-
-    /// 测试推送文本（缺省用默认文案）。
-    struct PushTestPayload: Codable, Hashable, Sendable {
-        var text: String?
-
-        enum CodingKeys: String, CodingKey {
-            case text
         }
     }
 
@@ -10306,221 +5459,6 @@ nonisolated extension API {
         }
     }
 
-    /// 一次播放的摘要（统计里的「最差 N 条」与小样本明细）。
-    struct QoeAttemptBriefView: Codable, Hashable, Sendable {
-        var attemptId: String?
-        var createdAt: String?
-        var status: String?
-        var outcome: String?
-        var client: String?
-        var mediaItemId: Int?
-        var seasonNumber: Int?
-        var episodeNumber: Int?
-        var libraryFileId: Int?
-        var tier: Int?
-        var sourceClass: String?
-        var route: String?
-        var networkClass: String?
-        var firstFrameMs: Int?
-        var seekMaxMs: Int?
-        var interruptCount: Int?
-        var errorKind: String?
-        var avoidableLoss: Bool?
-        var misguessCount: Int?
-        var undisturbed: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case attemptId = "attempt_id"
-            case createdAt = "created_at"
-            case status
-            case outcome
-            case client
-            case mediaItemId = "media_item_id"
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case libraryFileId = "library_file_id"
-            case tier
-            case sourceClass = "source_class"
-            case route
-            case networkClass = "network_class"
-            case firstFrameMs = "first_frame_ms"
-            case seekMaxMs = "seek_max_ms"
-            case interruptCount = "interrupt_count"
-            case errorKind = "error_kind"
-            case avoidableLoss = "avoidable_loss"
-            case misguessCount = "misguess_count"
-            case undisturbed
-        }
-    }
-
-    /// 一组播放的体验统计。样本少于 30 条时各项为 null，改列 ``samples`` 明细——不编数字。
-    struct QoeGroupStatsView: Codable, Hashable, Sendable {
-        var attempts: Int
-        var reported: Int
-        var unreported: Int
-        var inProgress: Int
-        var smallSample: Bool
-        var undisturbedRate: Double?
-        var firstFrameMs: API.QoePercentilesView?
-        var seekInBufferMs: API.QoePercentilesView?
-        var seekOutBufferMs: API.QoePercentilesView?
-        var interruptsPerHour: Double?
-        var failureRate: Double?
-        var exitBeforeStartRate: Double?
-        var abnormalExitRate: Double?
-        var avoidableLossRate: Double?
-        var misguessRate: Double?
-        var samples: [API.QoeAttemptBriefView]?
-
-        enum CodingKeys: String, CodingKey {
-            case attempts
-            case reported
-            case unreported
-            case inProgress = "in_progress"
-            case smallSample = "small_sample"
-            case undisturbedRate = "undisturbed_rate"
-            case firstFrameMs = "first_frame_ms"
-            case seekInBufferMs = "seek_in_buffer_ms"
-            case seekOutBufferMs = "seek_out_buffer_ms"
-            case interruptsPerHour = "interrupts_per_hour"
-            case failureRate = "failure_rate"
-            case exitBeforeStartRate = "exit_before_start_rate"
-            case abnormalExitRate = "abnormal_exit_rate"
-            case avoidableLossRate = "avoidable_loss_rate"
-            case misguessRate = "misguess_rate"
-            case samples
-        }
-    }
-
-    struct QoeGroupView: Codable, Hashable, Sendable {
-        var attempts: Int
-        var reported: Int
-        var unreported: Int
-        var inProgress: Int
-        var smallSample: Bool
-        var undisturbedRate: Double?
-        var firstFrameMs: API.QoePercentilesView?
-        var seekInBufferMs: API.QoePercentilesView?
-        var seekOutBufferMs: API.QoePercentilesView?
-        var interruptsPerHour: Double?
-        var failureRate: Double?
-        var exitBeforeStartRate: Double?
-        var abnormalExitRate: Double?
-        var avoidableLossRate: Double?
-        var misguessRate: Double?
-        var samples: [API.QoeAttemptBriefView]?
-        var key: String
-        var label: String
-
-        enum CodingKeys: String, CodingKey {
-            case attempts
-            case reported
-            case unreported
-            case inProgress = "in_progress"
-            case smallSample = "small_sample"
-            case undisturbedRate = "undisturbed_rate"
-            case firstFrameMs = "first_frame_ms"
-            case seekInBufferMs = "seek_in_buffer_ms"
-            case seekOutBufferMs = "seek_out_buffer_ms"
-            case interruptsPerHour = "interrupts_per_hour"
-            case failureRate = "failure_rate"
-            case exitBeforeStartRate = "exit_before_start_rate"
-            case abnormalExitRate = "abnormal_exit_rate"
-            case avoidableLossRate = "avoidable_loss_rate"
-            case misguessRate = "misguess_rate"
-            case samples
-            case key
-            case label
-        }
-    }
-
-    /// 一组毫秒数的分位（最近秩法）。
-    struct QoePercentilesView: Codable, Hashable, Sendable {
-        var p50: Int?
-        var p90: Int?
-        var p99: Int?
-        var count: Int
-
-        enum CodingKeys: String, CodingKey {
-            case p50
-            case p90
-            case p99
-            case count
-        }
-    }
-
-    /// 打扰原因的帕累托：一种原因打扰了多少次播放。
-    struct QoeReasonView: Codable, Hashable, Sendable {
-        var reason: String
-        var label: String
-        var count: Int
-
-        enum CodingKeys: String, CodingKey {
-            case reason
-            case label
-            case count
-        }
-    }
-
-    /// 「刚刚入库」一批里的一个季集单元（电影是哨兵 0/0）。
-    struct RecentArrivalUnitView: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        var episodeNumber: Int
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-        }
-    }
-
-    /// 订阅首页「刚刚入库」的一张卡：一部作品最近入库、当前账号还没看完的那一批。
-    /// 同一部作品只出一张卡；整批看完即不再返回（规则见
-    /// ``services/subscription/recent_arrivals.py``）。播放入口是这一批里第一个
-    /// 没看完的单元，客户端直接按 ``media.media_item_id`` + 季集起播。
-    struct RecentArrivalView: Codable, Hashable, Sendable {
-        var subscriptionId: Int
-        var media: API.MediaBrief
-        /// 播放入口：这一批里第一个没看完的单元；电影=0
-        var seasonNumber: Int
-        /// 播放入口的集号；电影=0
-        var episodeNumber: Int
-        /// 播放入口那一集的集名；电影或缺档案为空
-        var episodeName: String?
-        /// 播放入口那一集的剧照；电影或缺剧照为空（客户端改用 media.backdrop_url）
-        var stillUrl: String?
-        /// 这一批里还没看完、文件在位的全部单元（季集正序，第一个即播放入口）
-        var units: [API.RecentArrivalUnitView]
-        /// 播放入口看了一半时的进度（1~99）；没看过为空
-        var progressPercent: Int?
-        /// 这一批最近一次整理入库的时间
-        var importedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case subscriptionId = "subscription_id"
-            case media
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case episodeName = "episode_name"
-            case stillUrl = "still_url"
-            case units
-            case progressPercent = "progress_percent"
-            case importedAt = "imported_at"
-        }
-    }
-
-    /// 重新下载：把某条目的缺失单元交回订阅管线。
-    struct RedownloadPayload: Codable, Hashable, Sendable {
-        /// 所属媒体库 id
-        var libraryId: Int
-        /// 要重新下载缺失内容的条目 id
-        var mediaItemId: Int
-
-        enum CodingKeys: String, CodingKey {
-            case libraryId = "library_id"
-            case mediaItemId = "media_item_id"
-        }
-    }
-
     struct ReelByteRangeView: Codable, Hashable, Sendable {
         /// 起始字节
         var offset: Int
@@ -10536,7 +5474,7 @@ nonisolated extension API {
         }
     }
 
-    /// 片段预切的进度（只在开关开着、App 会放 clip 时给）。
+    /// 片段预切的进度（只在管理员与当前主体两级开关均开启、且 App 会放 clip 时给）。
     struct ReelClipProgressView: Codable, Hashable, Sendable {
         /// 当前筛选下切好了几部（刷片只出这些）
         var ready: Int
@@ -10549,19 +5487,6 @@ nonisolated extension API {
             case ready
             case total
             case state
-        }
-    }
-
-    /// 已切片段的总量（关掉「片段预切」前问要不要删）。
-    struct ReelClipStatsView: Codable, Hashable, Sendable {
-        /// 切好的片段数
-        var count: Int
-        /// 占用的磁盘空间（字节）
-        var bytes: Int
-
-        enum CodingKeys: String, CodingKey {
-            case count
-            case bytes
         }
     }
 
@@ -10677,7 +5602,7 @@ nonisolated extension API {
         /// 后面还有没有
         var hasMore: Bool
         var items: [API.ReelItemView]
-        /// 片段预切进度；None = 没开预切（或 App 不会放 clip），刷的是原片
+        /// 片段预切进度；None = 管理员或当前主体未开启预切（或 App 不会放 clip），刷的是原片
         var clips: API.ReelClipProgressView?
 
         enum CodingKeys: String, CodingKey {
@@ -10861,6 +5786,32 @@ nonisolated extension API {
         }
     }
 
+    /// 刷片与首页大图预告的个人偏好（每个成员一份，超管走全局域）。
+    /// 仅表达「我愿不愿意使用服务端预切好的小片」：最终是否生效由管理员开关
+    /// ``PlaybackPolicySetting.reel_clips_enabled`` 与本开关共同决定（docs/design/reels.md §8）。
+    /// 默认关闭；成员改动它不会停止后台预切，也不会删除已切好的文件或影响他人。
+    struct ReelsUiPrefs: Codable, Hashable, Sendable {
+        /// 是否在刷片与首页大图预告中优先播放预切好的小片（需管理员先开启服务端片段预切）
+        var useClips: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case useClips = "use_clips"
+        }
+    }
+
+    /// 刷片与首页大图预告的个人偏好（每个成员一份，超管走全局域）。
+    /// 仅表达「我愿不愿意使用服务端预切好的小片」：最终是否生效由管理员开关
+    /// ``PlaybackPolicySetting.reel_clips_enabled`` 与本开关共同决定（docs/design/reels.md §8）。
+    /// 默认关闭；成员改动它不会停止后台预切，也不会删除已切好的文件或影响他人。
+    struct ReelsUiPrefsInput: Codable, Hashable, Sendable {
+        /// 是否在刷片与首页大图预告中优先播放预切好的小片（需管理员先开启服务端片段预切）
+        var useClips: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case useClips = "use_clips"
+        }
+    }
+
     /// 整库刷新中正在处理的一部片（并发若干路，故是列表）。
     struct RefreshActiveView: Codable, Hashable, Sendable {
         var mediaItemId: Int
@@ -10955,40 +5906,6 @@ nonisolated extension API {
         }
     }
 
-    /// 单条目重新识别的结论。
-    struct ReidentifyResultView: Codable, Hashable, Sendable {
-        /// 参与重识别的在位文件数
-        var total: Int
-        var identified: Int
-        var unidentified: Int
-        /// missing 文件数（无磁盘实体，保持原身份）
-        var skippedMissing: Int
-        /// TMDB 网络类失败、保留原身份的文件数（修复网络后可重试）
-        var keptOnError: Int
-        /// 识别结果与原身份是否不同
-        var changed: Bool
-        /// 全部文件收敛到的新条目；识别失败或分裂为多个条目时为 null
-        var newMediaItemId: Int?
-        var newTitle: String?
-        /// 身份由目录名 tmdbid 标记或 NFO 钉死——结果不满意需先改标记/NFO 或人工认领
-        var pinnedIdentity: Bool
-        /// 面向用户的结论文案
-        var message: String
-
-        enum CodingKeys: String, CodingKey {
-            case total
-            case identified
-            case unidentified
-            case skippedMissing = "skipped_missing"
-            case keptOnError = "kept_on_error"
-            case changed
-            case newMediaItemId = "new_media_item_id"
-            case newTitle = "new_title"
-            case pinnedIdentity = "pinned_identity"
-            case message
-        }
-    }
-
     /// 筛空时的一条放宽建议（docs/design/library-filtering.md 3.3）。
     struct RelaxSuggestionView: Codable, Hashable, Sendable {
         /// 维度：genres / countries / decades / watch
@@ -11011,178 +5928,12 @@ nonisolated extension API {
         }
     }
 
-    struct RelayCreateRequest: Codable, Hashable, Sendable {
-        var name: String?
-        var url: String
-        var token: String?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case url
-            case token
-        }
-    }
-
-    struct RelayProbeRequest: Codable, Hashable, Sendable {
-        var url: String
-
-        enum CodingKeys: String, CodingKey {
-            case url
-        }
-    }
-
-    struct RelayProbeView: Codable, Hashable, Sendable {
-        var url: String
-        var reachable: Bool
-        var error: String?
-        var software: String?
-        var `protocol`: Int?
-        var authMode: String?
-        var topics: [String]
-        var types: [String]
-        var matchedDevices: Int
-        var warnings: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case url
-            case reachable
-            case error
-            case software
-            case `protocol`
-            case authMode = "auth_mode"
-            case topics
-            case types
-            case matchedDevices = "matched_devices"
-            case warnings
-        }
-    }
-
-    struct RelayUpdateRequest: Codable, Hashable, Sendable {
-        var name: String?
-        var url: String?
-        /// 空串表示不改
-        var token: String?
-        var enabled: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case url
-            case token
-            case enabled
-        }
-    }
-
-    /// 网页保存的远程转码配置。
-    /// 没有令牌字段：Worker 的凭证在「设置 → 设备」里配对签发与吊销
-    /// （docs/design/device-auth.md §5.4）。
-    struct RemoteTranscodeConfigPayload: Codable, Hashable, Sendable {
-        /// 是否启用远程硬件转码
-        var enabled: Bool?
-        /// 取源/回传根地址的覆盖项；null=保持，空字符串=清除并回到自动推断
-        var baseUrl: String?
-        /// 单个 HLS 产物上传的最大字节数
-        var maxArtifactBytes: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case baseUrl = "base_url"
-            case maxArtifactBytes = "max_artifact_bytes"
-        }
-    }
-
-    /// 网页展示的远程转码配置。
-    struct RemoteTranscodeConfigView: Codable, Hashable, Sendable {
-        var enabled: Bool
-        /// 静态配置出的根地址；空表示自动使用 Worker 连上来的地址
-        var baseUrl: String
-        /// 网页配置的覆盖地址；空表示不覆盖
-        var baseUrlOverride: String
-        var baseUrlSource: String
-        var maxArtifactBytes: Int
-        /// 开关已开，且填过的覆盖地址（如果填了）合法
-        var ready: Bool
-        /// 覆盖地址的格式问题；地址留空不算问题，不包含任何令牌内容
-        var issues: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case baseUrl = "base_url"
-            case baseUrlOverride = "base_url_override"
-            case baseUrlSource = "base_url_source"
-            case maxArtifactBytes = "max_artifact_bytes"
-            case ready
-            case issues
-        }
-    }
-
-    struct RemovedPluginView: Codable, Hashable, Sendable {
-        var id: String
-        var title: String
-        var description: String
-        /// 卸载时间（ISO 8601 UTC）
-        var removedAt: String
-        var removedBy: String?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case title
-            case description
-            case removedAt = "removed_at"
-            case removedBy = "removed_by"
-        }
-    }
-
     struct RenameDeviceRequest: Codable, Hashable, Sendable {
         /// 新的设备名
         var name: String
 
         enum CodingKeys: String, CodingKey {
             case name
-        }
-    }
-
-    /// 豆瓣收敛歧义时的确认候选。
-    struct ResolveCandidateView: Codable, Hashable, Sendable {
-        var tmdbId: Int
-        /// 选定候选后用于订阅的稳定引用
-        var titleRef: String
-        var title: String
-        var originalTitle: String
-        var year: Int?
-        var posterUrl: String?
-
-        enum CodingKeys: String, CodingKey {
-            case tmdbId = "tmdb_id"
-            case titleRef = "title_ref"
-            case title
-            case originalTitle = "original_title"
-            case year
-            case posterUrl = "poster_url"
-        }
-    }
-
-    /// 一集最近一次成功投递所使用资源的发布→发现→提交时间链。
-    struct ResourceTimingView: Codable, Hashable, Sendable {
-        var siteId: String
-        var torrentId: String
-        var publishTime: String?
-        var firstSeenAt: String?
-        var submittedAt: String
-        var publishToSeenSeconds: Int?
-        var seenToSubmitSeconds: Int?
-        var publishToSubmitSeconds: Int?
-        var dryRun: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case torrentId = "torrent_id"
-            case publishTime = "publish_time"
-            case firstSeenAt = "first_seen_at"
-            case submittedAt = "submitted_at"
-            case publishToSeenSeconds = "publish_to_seen_seconds"
-            case seenToSubmitSeconds = "seen_to_submit_seconds"
-            case publishToSubmitSeconds = "publish_to_submit_seconds"
-            case dryRun = "dry_run"
         }
     }
 
@@ -11193,19 +5944,6 @@ nonisolated extension API {
 
         enum CodingKeys: String, CodingKey {
             case fileIds = "file_ids"
-        }
-    }
-
-    /// 按季清理时被有意保留的跨季种子（整季包覆盖到仍在追的季）。
-    struct RetainedTorrentView: Codable, Hashable, Sendable {
-        /// 下载任务名
-        var title: String
-        /// 该种子覆盖到的季号；空=无从按季定位的存量数据
-        var seasons: [Int]
-
-        enum CodingKeys: String, CodingKey {
-            case title
-            case seasons
         }
     }
 
@@ -11273,121 +6011,6 @@ nonisolated extension API {
         }
     }
 
-    /// 回退选择器的数据：候选版本列表 + 保留策略现状。
-    struct RollbackOptionsView: Codable, Hashable, Sendable {
-        var targets: [API.RollbackTargetView]
-        var versionsDirBytes: Int
-        var keepVersions: Int
-
-        enum CodingKeys: String, CodingKey {
-            case targets
-            case versionsDirBytes = "versions_dir_bytes"
-            case keepVersions = "keep_versions"
-        }
-    }
-
-    /// 执行回退的请求体。空 target 走旧语义（切回上一版本/基线）。
-    struct RollbackPayload: Codable, Hashable, Sendable {
-        var target: String?
-        var restoreBackup: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case target
-            case restoreBackup = "restore_backup"
-        }
-    }
-
-    /// 一个可回退（或切换）的目标版本。
-    struct RollbackTargetView: Codable, Hashable, Sendable {
-        var kind: String
-        var version: String?
-        var changelog: String?
-        var installedAt: String?
-        var sizeBytes: Int?
-        var schemaAction: String
-        var backupTakenAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case kind
-            case version
-            case changelog
-            case installedAt = "installed_at"
-            case sizeBytes = "size_bytes"
-            case schemaAction = "schema_action"
-            case backupTakenAt = "backup_taken_at"
-        }
-    }
-
-    struct RuleSetPayload: Codable, Hashable, Sendable {
-        /// 规则组名称（订阅列表与选择器里的展示名）
-        var name: String
-        /// 过滤规则 JSON（全部键可缺省=不限）：resolutions 分辨率偏好序（如 ["2160p","1080p"]，顺序即优先级）、media_sources 片源档白名单兼偏好序（值域 remux/blu-ray/web-dl/rip/tv，顺序即优先级；与 resolutions 一样参与候选选优，空=不限片源）、video_codecs 编码白名单（按编码族匹配：写 x265 即接受 H.265/HEVC）、platforms/platforms_block 流媒体平台白/黑名单（规范值如 netflix、disney_plus、iqiyi；词表外的值读取时丢弃不报错）、release_groups_allow/release_groups_block 制作组白/黑名单、sites 站点白名单兼优先级（站点 id，如 ["pter","mteam"]；设了就只从这些站下载，顺序即优先级：靠前站点有合格资源就先选它，免费等评分只在同一站点内比较）、sites_block 站点黑名单、hdr_levels/hdr_block HDR 白/黑名单（值域 DV/HDR10+/HDR10/HLG/SDR，SDR=资源未标注 HDR，资源只标注泛指 HDR 时按 HDR10 计；白名单任一命中即过、顺序即偏好，黑名单命中即排除；旧的 hdr/dv 三态字段仍可写入，读取时自动换算并反向回填）、free_only 只要免费种、min_seeders 做种数下限、size_min_mb/size_max_mb 体积区间（整季包按每集均摊）、exclude_hr 排除 H&R、hr_unknown_policy 决定 H&R 状态未知时宽松/严格处理、未填写的条件均不限制。
-        /// subtitle_languages_require：要求的字幕语言（BCP 47，任一命中即通过）。
-        /// audio_languages_require：要求的音轨语言（BCP 47，任一命中即通过）。
-        /// upgrade_source 洗版目标片源档（web-dl/blu-ray/remux，缺省=不洗版）、cutoff_resolution 洗版目标分辨率（缺省=resolutions 首选，必须在 resolutions 允许范围内；同理 upgrade_source 必须在 media_sources 允许范围内）、upgrade_ladder 参与洗版比较的维度及优先级（顺序即位次，值域 resolution/source/video_codec/platform，缺省 [resolution, source] 即只比分辨率与片源；偏好列表为空的维度自动跳过）。
-        /// 示例：{"resolutions":["2160p"],"free_only":true,"upgrade_source":"remux"}
-        var spec: [String: API.JSONValue]?
-        /// 适用范围（新订阅未指定规则组时据此自动选组）：条件列表，条件间为「且」，每条形如 {"field": ..., "op": "any_of", "values": [...]}。field 取值：kind（movie/tv）、genres（TMDB 类型 ID）、origin_countries（国家码如 JP、KR）。多个规则组同时命中时条件多者优先，都不命中用默认规则组。创建时缺省=不声明；更新时缺省=不改，传 [] 清空。示例：[{"field":"kind","op":"any_of","values":["tv"]},{"field":"origin_countries","op":"any_of","values":["JP","KR"]}]
-        var matchRules: [[String: API.JSONValue]]?
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case spec
-            case matchRules = "match_rules"
-        }
-    }
-
-    struct RuleSetView: Codable, Hashable, Sendable {
-        var id: Int
-        var name: String
-        var nameKey: String?
-        var isDefault: Bool
-        var spec: [String: API.JSONValue]
-        /// 适用范围条件；空=未声明（只能手选或作默认兜底）
-        var matchRules: [[String: API.JSONValue]]
-        /// 正在引用本规则组的订阅数；>0 时不可删除
-        var referenceCount: Int
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case nameKey = "name_key"
-            case isDefault = "is_default"
-            case spec
-            case matchRules = "match_rules"
-            case referenceCount = "reference_count"
-        }
-    }
-
-    struct SafeModeExitView: Codable, Hashable, Sendable {
-        /// 重新加载的插件 → 加载后的状态
-        var mounted: [String: String]
-
-        enum CodingKeys: String, CodingKey {
-            case mounted
-        }
-    }
-
-    struct SafeModeView: Codable, Hashable, Sendable {
-        /// 本次启动是否跳过了全部本地 / 第三方插件
-        var active: Bool
-        var reason: String
-        /// 进入安全模式的时间（Unix 秒）
-        var since: Double?
-        /// 被跳过的插件
-        var skipped: [String]
-        /// env / file：手动强制；空：自动进入或未进入
-        var forced: String?
-
-        enum CodingKeys: String, CodingKey {
-            case active
-            case reason
-            case since
-            case skipped
-            case forced
-        }
-    }
-
     /// 进行中扫描/整理的实时进度（前端在库封面上画进度环，两种任务共用）。
     /// ``phase`` 是必填的：一次"扫描"内部分好几段（盘点 → 逐文件入账 →
     /// 补齐图片资产），分子分母各段各算。前端**必须**按阶段选文案，否则
@@ -11428,47 +6051,12 @@ nonisolated extension API {
     struct ScanStartPayload: Codable, Hashable, Sendable {
         /// 只扫这些路径所在的条目目录（库根下第一级）；不传则整库扫描。适合外部工具或插件刚往库里放了内容、只想让这一处入账
         var paths: [String]?
+        /// 只列这些网盘子目录（网盘上的完整路径，须在本库挂着的网盘文件夹之下，如「影视基地/媒体库/国产剧/某剧」）：只看网盘、不遍历本地、不补探存量规格，判缺失也只在这些子目录里。适合插件把文件转存/上传进网盘后只让这一处入账；不能与 paths 同给
+        var cloudPaths: [String]?
 
         enum CodingKeys: String, CodingKey {
             case paths
-        }
-    }
-
-    struct ScheduledTaskUpdate: Codable, Hashable, Sendable {
-        var enabled: Bool
-        var triggerType: API.TriggerType
-        var intervalSeconds: Int?
-        var cronExpr: String?
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case triggerType = "trigger_type"
-            case intervalSeconds = "interval_seconds"
-            case cronExpr = "cron_expr"
-        }
-    }
-
-    struct ScheduledTaskView: Codable, Hashable, Sendable {
-        var key: String
-        var title: String
-        var description: String
-        var enabled: Bool
-        var triggerType: API.TriggerType
-        var intervalSeconds: Int?
-        var cronExpr: String?
-        var lastRunAt: String?
-        var nextRunAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case title
-            case description
-            case enabled
-            case triggerType = "trigger_type"
-            case intervalSeconds = "interval_seconds"
-            case cronExpr = "cron_expr"
-            case lastRunAt = "last_run_at"
-            case nextRunAt = "next_run_at"
+            case cloudPaths = "cloud_paths"
         }
     }
 
@@ -11551,110 +6139,6 @@ nonisolated extension API {
         }
     }
 
-    /// 搜索历史的单条记录，供前端渲染「最近搜索」快捷入口。
-    /// ``label`` / ``categories`` / ``site_ids`` 是搜索发生时的快照：点历史重搜时
-    /// 按快照原样再搜，预设后来改名/删除都不影响。
-    struct SearchHistoryItem: Codable, Hashable, Sendable {
-        var id: Int
-        var keyword: String
-        var alsoKeywords: [String]?
-        var vertical: String
-        var labelKey: String?
-        var label: String?
-        var categories: [String]
-        var siteIds: [String]
-        var posterMode: Bool
-        var searchCount: Int
-        var lastSearchedAt: String
-        var hasSnapshot: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case keyword
-            case alsoKeywords = "also_keywords"
-            case vertical
-            case labelKey = "label_key"
-            case label
-            case categories
-            case siteIds = "site_ids"
-            case posterMode = "poster_mode"
-            case searchCount = "search_count"
-            case lastSearchedAt = "last_searched_at"
-            case hasSnapshot = "has_snapshot"
-        }
-    }
-
-    /// 立即搜索缺失资源的结果。
-    struct SearchNowView: Codable, Hashable, Sendable {
-        /// 跳过冷却、重新排队的缺口工单数
-        var resetCount: Int
-
-        enum CodingKeys: String, CodingKey {
-            case resetCount = "reset_count"
-        }
-    }
-
-    /// 资源搜索预设：全量内置分类（含隐藏项）+ 全部自定义组合。
-    struct SearchPresetListView: Codable, Hashable, Sendable {
-        var presets: [API.JSONValue]
-
-        enum CodingKeys: String, CodingKey {
-            case presets
-        }
-    }
-
-    /// 整体保存资源搜索预设；缺失的内置分类由后端按默认补齐。
-    struct SearchPresetUpdate: Codable, Hashable, Sendable {
-        var presets: [API.JSONValue]
-
-        enum CodingKeys: String, CodingKey {
-            case presets
-        }
-    }
-
-    /// 跨站点聚合搜索的返回结构。
-    /// ``items`` 是所有站点结果的合并列表（每条自带 ``site_id`` / ``site_name``），
-    /// ``sites`` 给出逐站执行状态。前端既能直接铺一个大列表，也能按站点分组、或单独
-    /// 提示失败站点。``label`` / ``categories`` 是请求参数的回显，供结果页直接标注
-    /// 本次搜索的范围。
-    struct SearchResponse: Codable, Hashable, Sendable {
-        var keyword: String
-        var alsoKeywords: [String]?
-        var labelKey: String?
-        var label: String?
-        var categories: [String]
-        var total: Int
-        var items: [API.TorrentHit]
-        var sites: [API.SiteSearchStatus]
-
-        enum CodingKeys: String, CodingKey {
-            case keyword
-            case alsoKeywords = "also_keywords"
-            case labelKey = "label_key"
-            case label
-            case categories
-            case total
-            case items
-            case sites
-        }
-    }
-
-    /// 清理已移出订阅范围的那几季的内容（减季后的可选收尾）。
-    struct SeasonCleanupPayload: Codable, Hashable, Sendable {
-        /// 要清理的季号；必须都已移出订阅范围
-        var seasons: [Int]
-        /// 从下载器删除这几季的种子任务及其数据文件（不可恢复）
-        var deleteTorrents: Bool?
-        /// 把这几季在媒体库里的文件移入回收站（保留期内可恢复）
-        var deleteLibraryFiles: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case seasons
-            case deleteTorrents = "delete_torrents"
-            case deleteLibraryFiles = "delete_library_files"
-        }
-    }
-
     /// 一季的播出日历（issue #547）：排期本身在分集的 air_date 里，这里给对照信息。
     struct SeasonAirScheduleView: Codable, Hashable, Sendable {
         /// 站点日历的今天；客户端按它判今天/已播/待播，不用本机时钟
@@ -11665,21 +6149,12 @@ nonisolated extension API {
         var weekdays: [Int]
         /// 本季最后一集的播出日；有集没定日期时为 null（说不准哪天完结）
         var lastAirDate: String?
-        /// 这部剧的订阅；未订阅为 null
-        var subscriptionId: Int?
-        /// 订阅范围内已播出、库里还没有的集（缺集）
-        var missingEpisodes: [Int]
-        /// 订阅在追、还没入库的集的入库预告
-        var arrivals: [API.EpisodeArrivalView]
 
         enum CodingKeys: String, CodingKey {
             case today
             case region
             case weekdays
             case lastAirDate = "last_air_date"
-            case subscriptionId = "subscription_id"
-            case missingEpisodes = "missing_episodes"
-            case arrivals
         }
     }
 
@@ -11700,53 +6175,6 @@ nonisolated extension API {
         }
     }
 
-    /// 弹层季选择器的一行：季号 + 播出进度 + 库存进度。
-    struct SeasonOverview: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        var name: String
-        var airDate: String?
-        var episodeCount: Int?
-        /// 已播集数（air_date<=今天）
-        var airedCount: Int
-        /// 媒体库已有的集数（库存 H）
-        var ownedCount: Int
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case name
-            case airDate = "air_date"
-            case episodeCount = "episode_count"
-            case airedCount = "aired_count"
-            case ownedCount = "owned_count"
-        }
-    }
-
-    /// 自检结果：这个端点现在能不能用，断在哪一环。
-    struct SelfCheckView: Codable, Hashable, Sendable {
-        var ok: Bool
-        var message: String
-        var protocolVersion: String
-        var toolCount: Int
-        var elapsedMs: Int
-        /// 被试调的只读工具；空=没有可安全试调的工具
-        var probeTool: String
-        var probeOk: Bool
-        var probeMessage: String
-        var warnings: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case ok
-            case message
-            case protocolVersion = "protocol_version"
-            case toolCount = "tool_count"
-            case elapsedMs = "elapsed_ms"
-            case probeTool = "probe_tool"
-            case probeOk = "probe_ok"
-            case probeMessage = "probe_message"
-            case warnings
-        }
-    }
-
     /// 系列里的一部作品：库里有没有、在追没在追。
     struct SeriesPartView: Codable, Hashable, Sendable {
         var tmdbId: Int
@@ -11755,8 +6183,6 @@ nonisolated extension API {
         var posterUrl: String?
         /// 库里已有的那条；null=缺这一部
         var mediaItemId: Int?
-        /// 已经在追（有订阅工单）
-        var subscribed: Bool
 
         enum CodingKeys: String, CodingKey {
             case tmdbId = "tmdb_id"
@@ -11764,7 +6190,6 @@ nonisolated extension API {
             case releaseDate = "release_date"
             case posterUrl = "poster_url"
             case mediaItemId = "media_item_id"
-            case subscribed
         }
     }
 
@@ -11786,27 +6211,6 @@ nonisolated extension API {
         }
     }
 
-    struct ServerAddressPayload: Codable, Hashable, Sendable {
-        /// 要加的地址，http:// 或 https:// 开头
-        var url: String
-        /// 内网 / 外网；不填按地址自动判断
-        var kind: String?
-
-        enum CodingKeys: String, CodingKey {
-            case url
-            case kind
-        }
-    }
-
-    struct ServerAddressRemovePayload: Codable, Hashable, Sendable {
-        /// 要删的地址
-        var url: String
-
-        enum CodingKeys: String, CodingKey {
-            case url
-        }
-    }
-
     struct ServerAddressesView: Codable, Hashable, Sendable {
         /// 这台服务器的实例号（与 /health 的 instance_id 相同）
         var instanceId: String
@@ -11825,40 +6229,14 @@ nonisolated extension API {
         }
     }
 
-    /// 一个可勾选的服务：给管理页算「选了它会多几个工具」用。
-    struct ServiceView: Codable, Hashable, Sendable {
-        /// 服务域名，如 subscriptions
-        var domain: String
-        /// 这个服务能做什么（一行）
-        var description: String
-        /// 该服务的命令数 = 展开模式下的工具数
-        var commandCount: Int
-        /// 展开模式下这些工具定义的大致体积（字节）
-        var expandedBytes: Int
-        /// 折叠模式下这一个工具的描述体积（字节）
-        var collapsedBytes: Int
-
-        enum CodingKeys: String, CodingKey {
-            case domain
-            case description
-            case commandCount = "command_count"
-            case expandedBytes = "expanded_bytes"
-            case collapsedBytes = "collapsed_bytes"
-        }
-    }
-
     /// 当前主体的能力开关快照（前端据此裁剪入口；安全边界仍在后端 403）。
     struct SessionCapabilities: Codable, Hashable, Sendable {
-        var allowSubscribe: Bool
-        var allowSearch: Bool
-        var allowDirectDownload: Bool
         var allowVideoDownload: Bool?
+        var libraryAssistant: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case allowSubscribe = "allow_subscribe"
-            case allowSearch = "allow_search"
-            case allowDirectDownload = "allow_direct_download"
             case allowVideoDownload = "allow_video_download"
+            case libraryAssistant = "library_assistant"
         }
     }
 
@@ -11893,25 +6271,6 @@ nonisolated extension API {
         }
     }
 
-    /// 手动压缩的回执：摘要与前后 token 估算（bytes/4 启发式，非精确值）。
-    struct SessionContextCompactionView: Codable, Hashable, Sendable {
-        /// 模型生成的历史交接摘要
-        var summary: String
-        /// 压缩前的估算 token 数
-        var tokensBefore: Int
-        /// 压缩后的估算 token 数
-        var tokensAfter: Int
-        /// 写入完整轨迹的 compaction 记录编号
-        var compactionId: String
-
-        enum CodingKeys: String, CodingKey {
-            case summary
-            case tokensBefore = "tokens_before"
-            case tokensAfter = "tokens_after"
-            case compactionId = "compaction_id"
-        }
-    }
-
     /// 新会话的来源快照；replacement_history 是后续请求实际继承的上下文。
     struct SessionHandoffEntryView: Codable, Hashable, Sendable {
         /// 轨迹类型判别值
@@ -11928,6 +6287,7 @@ nonisolated extension API {
         var sourceLeafId: String?
         /// 快照时的源会话标题
         var sourceTitle: String?
+        var sourceTitleRef: [String: API.JSONValue]?
         /// 新会话后续模型请求继承的完整上下文（不含 system 消息）。仅在 session.fork 的创建响应中携带；session.get-transcript 固定返回空列表——快照已持久化在服务端，每次读取会话都重复下发整份历史太浪费
         var replacementHistory: [API.SessionMessageView]
 
@@ -11939,6 +6299,7 @@ nonisolated extension API {
             case sourceSessionId = "source_session_id"
             case sourceLeafId = "source_leaf_id"
             case sourceTitle = "source_title"
+            case sourceTitleRef = "source_title_ref"
             case replacementHistory = "replacement_history"
         }
     }
@@ -11968,6 +6329,7 @@ nonisolated extension API {
         var timestamp: String
         /// LLM 协议格式的完整消息
         var message: API.SessionMessageView
+        var generatedSkillInstruction: Bool?
         /// assistant 行：实际使用的模型 id；user 行：本轮请求的模型引用（null = 默认模型）
         var model: String?
         /// assistant 消息的 token 用量
@@ -11983,6 +6345,7 @@ nonisolated extension API {
             case parentId = "parent_id"
             case timestamp
             case message
+            case generatedSkillInstruction = "generated_skill_instruction"
             case model
             case usage
             case finishReason = "finish_reason"
@@ -12059,7 +6422,9 @@ nonisolated extension API {
         var attachments: [String]?
         /// 已有会话编号；留空时创建新会话
         var sessionId: String?
-        /// 模型引用：裸模型 id，或同 id 在多个实例时的「实例名/模型id」（见 llm.models）；传 default 显式用默认实例的默认模型；留空时沿用会话最近一条消息的模型（新会话即默认）
+        /// 新会话能做什么：full = 全部能力；library = 媒体库助手（只有媒体库与播放相关的能力，Apple 客户端用）。只在创建会话时有效，之后不变
+        var scope: String?
+        /// 模型引用：「实例名/模型id」（取 llm.models 的 ref；裸模型 id 也接受）；传 default 显式用默认实例的默认模型；留空时沿用会话最近一条消息的模型（新会话即默认）
         var model: String?
         /// 思维链强度档位（off/minimal/low/medium/high/xhigh/max），传 default 显式清回模型默认；不传时沿用会话最近一条消息的档位
         var thinkingLevel: String?
@@ -12068,6 +6433,7 @@ nonisolated extension API {
             case content
             case attachments
             case sessionId = "session_id"
+            case scope
             case model
             case thinkingLevel = "thinking_level"
         }
@@ -12079,6 +6445,8 @@ nonisolated extension API {
         var id: String
         /// 会话标题；未命名时为空
         var title: String?
+        var titleRef: [String: API.JSONValue]?
+        var lastPromptRef: [String: API.JSONValue]?
         /// 最近一条用户消息的短预览
         var lastPrompt: String?
         /// 完整轨迹的 entry 数量，包含 message 与 compaction
@@ -12089,12 +6457,14 @@ nonisolated extension API {
         var createdAt: String
         /// 会话最近活动时间（ISO 8601 UTC）
         var updatedAt: String
-        /// 会话归属：空 = 网页 / 管理员发起；plugin:<条目 id> = 插件发起的会话
+        /// 会话归属：空 = 网页 / 管理员发起；library = 媒体库助手；plugin:<条目 id> = 插件发起的会话
         var owner: String?
 
         enum CodingKeys: String, CodingKey {
             case id
             case title
+            case titleRef = "title_ref"
+            case lastPromptRef = "last_prompt_ref"
             case lastPrompt = "last_prompt"
             case entryCount = "entry_count"
             case running
@@ -12389,464 +6759,6 @@ nonisolated extension API {
         }
     }
 
-    /// 刷流暂停/恢复请求体。
-    struct SiteBoostPauseUpdate: Codable, Hashable, Sendable {
-        /// true=暂停（做种压到极低上传限速、停止汰换与拉新种，任务与数据保留）/ false=恢复（解除限速，回到正常刷流节奏）
-        var paused: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case paused
-        }
-    }
-
-    /// 单个站点的刷流运行统计（数据来源见 RatioBoostTask 台账）。
-    struct SiteBoostStatsView: Codable, Hashable, Sendable {
-        /// 在池刷流任务数
-        var activeCount: Int
-        /// 在池任务占用的预算（字节）
-        var usedBytes: Int
-        /// 当前预算（字节）
-        var budgetBytes: Int
-        /// 刷流累计上传量（含已汰换任务的历史贡献，字节）
-        var uploadedBytesTotal: Int
-        /// 累计汰换任务数
-        var evictedCount: Int
-        /// 近 24 小时上传量（字节）
-        var uploadedBytes24h: Int
-        /// 近 24 小时平均在池体积（字节）
-        var avgUsedBytes24h: Int
-        /// 近 7 天上传量（字节）
-        var uploadedBytes7d: Int
-        /// 近 7 天平均在池体积（字节）
-        var avgUsedBytes7d: Int
-
-        enum CodingKeys: String, CodingKey {
-            case activeCount = "active_count"
-            case usedBytes = "used_bytes"
-            case budgetBytes = "budget_bytes"
-            case uploadedBytesTotal = "uploaded_bytes_total"
-            case evictedCount = "evicted_count"
-            case uploadedBytes24h = "uploaded_bytes_24h"
-            case avgUsedBytes24h = "avg_used_bytes_24h"
-            case uploadedBytes7d = "uploaded_bytes_7d"
-            case avgUsedBytes7d = "avg_used_bytes_7d"
-        }
-    }
-
-    /// 配置/更新站点的请求体。
-    /// 按所选 auth_type 填写对应字段；未用到的字段留空即可（服务端会校验必填项）：
-    /// - cookie      → cookie 字符串
-    /// - apikey      → api_key
-    /// - credential  → username + password
-    struct SiteConfigCreate: Codable, Hashable, Sendable {
-        /// 要配置的站点标识，须来自站点目录（CLI：mclaw site catalog）
-        var siteId: String
-        /// 选用的授权类型，须在该站点 supported 列表内
-        var authType: API.AuthType
-        /// COOKIE 模式：浏览器 cookie 字符串
-        var cookie: String?
-        /// APIKEY 模式：API 密钥
-        var apiKey: String?
-        /// CREDENTIAL 模式：用户名
-        var username: String?
-        /// CREDENTIAL 模式：密码
-        var password: String?
-        /// 是否启用（默认启用）
-        var enabled: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case authType = "auth_type"
-            case cookie
-            case apiKey = "api_key"
-            case username
-            case password
-            case enabled
-        }
-    }
-
-    /// 更新站点授权信息的请求体（site_id 走路径参数，故此处不含）。
-    struct SiteConfigUpdate: Codable, Hashable, Sendable {
-        /// 选用的授权类型，须在该站点 supported 列表内
-        var authType: API.AuthType
-        /// COOKIE 模式：浏览器 cookie 字符串
-        var cookie: String?
-        /// APIKEY 模式：API 密钥
-        var apiKey: String?
-        /// CREDENTIAL 模式：用户名
-        var username: String?
-        /// CREDENTIAL 模式：密码
-        var password: String?
-        /// true=启用 / false=停用
-        var enabled: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case authType = "auth_type"
-            case cookie
-            case apiKey = "api_key"
-            case username
-            case password
-            case enabled
-        }
-    }
-
-    /// 站点保护开关请求体（语义见 docs/design/site-protection-ratio-boost.md）。
-    struct SiteProtectionUpdate: Codable, Hashable, Sendable {
-        /// true=保护（订阅链路绕开该站，手动搜索/下载不受影响）/ false=取消保护
-        var protected: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case protected
-        }
-    }
-
-    /// 自动刷分享率设置请求体。
-    struct SiteRatioBoostUpdate: Codable, Hashable, Sendable {
-        /// true=开启自动刷分享率 / false=关闭
-        var enabled: Bool
-        /// 刷流存储预算（字节，≥1 GiB）；None=不修改现有预算
-        var budgetBytes: Int?
-        /// 汰换最低保留天数（0～30；0=站点无 H&R、不设保护）；None=不修改
-        var holdDays: Int?
-        /// 刷流投递的下载器 id（开启刷流时为该站选定，可与订阅用的默认下载器分开）；None=不修改。改选后只影响新抢的种子，已在做种的任务留在原下载器直到汰换
-        var downloaderId: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case budgetBytes = "budget_bytes"
-            case holdDays = "hold_days"
-            case downloaderId = "downloader_id"
-        }
-    }
-
-    /// 单个站点在本次搜索中的执行情况。
-    struct SiteSearchStatus: Codable, Hashable, Sendable {
-        var siteId: String
-        var siteName: String
-        var count: Int
-        var error: String?
-        var errorKey: String?
-        var errorParams: [String: API.JSONValue]?
-        var elapsedMs: Int?
-        var hasMore: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case siteId = "site_id"
-            case siteName = "site_name"
-            case count
-            case error
-            case errorKey = "error_key"
-            case errorParams = "error_params"
-            case elapsedMs = "elapsed_ms"
-            case hasMore = "has_more"
-        }
-    }
-
-    /// 启用/停用请求体。
-    struct SiteStatusUpdate: Codable, Hashable, Sendable {
-        /// true=启用 / false=停用（停用后不再参与搜索与同步）
-        var enabled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-        }
-    }
-
-    /// 站点种子缓存与同步节奏的对外视图（数据来源见 SiteTorrent / SiteSyncCursor）。
-    /// 供站点配置页展示「本地缓存了多少、上次/下次什么时候同步」。可空语义：
-    /// - ``last_sync_at`` 为 None = 从未同步过；
-    /// - ``next_sync_at`` 为 None = 立即到期（新站等待首刷）；
-    /// - ``last_error`` 为 None = 上次同步成功。
-    struct SiteSyncStatsView: Codable, Hashable, Sendable {
-        /// 该站点已缓存的种子数
-        var torrentCount: Int
-        /// 开始跟踪时间(t0)
-        var trackingSince: String?
-        /// 上次同步完成时间
-        var lastSyncAt: String?
-        /// 上次同步成功时间；None=从未成功
-        var lastSuccessAt: String?
-        /// 下次同步到期时刻；None=立即到期
-        var nextSyncAt: String?
-        /// 当前自适应轮询间隔（秒）
-        var syncIntervalSeconds: Int?
-        /// 上次同步新增种子数
-        var lastNewCount: Int?
-        /// 上次同步失败原因；成功为 None
-        var lastError: String?
-        /// 连续同步失败次数；成功清零
-        var consecutiveFailures: Int
-
-        enum CodingKeys: String, CodingKey {
-            case torrentCount = "torrent_count"
-            case trackingSince = "tracking_since"
-            case lastSyncAt = "last_sync_at"
-            case lastSuccessAt = "last_success_at"
-            case nextSyncAt = "next_sync_at"
-            case syncIntervalSeconds = "sync_interval_seconds"
-            case lastNewCount = "last_new_count"
-            case lastError = "last_error"
-            case consecutiveFailures = "consecutive_failures"
-        }
-    }
-
-    /// 站点用户资料快照的对外视图（数据来源见 SiteUserProfile 模型）。
-    /// 上传/下载量只回传字节数，由前端统一格式化；``ratio`` 为 None 表示站点
-    /// 未提供（与 0.0 —— 真实无上传 —— 含义不同，前端应显示为"—"）。
-    struct SiteUserProfileView: Codable, Hashable, Sendable {
-        var username: String
-        var userClass: String
-        var uploadedBytes: Int
-        var downloadedBytes: Int
-        var ratio: Double?
-        var bonus: Double?
-        var seedingCount: Int
-        var leechingCount: Int
-        var fetchedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case username
-            case userClass = "user_class"
-            case uploadedBytes = "uploaded_bytes"
-            case downloadedBytes = "downloaded_bytes"
-            case ratio
-            case bonus
-            case seedingCount = "seeding_count"
-            case leechingCount = "leeching_count"
-            case fetchedAt = "fetched_at"
-        }
-    }
-
-    /// 一个可显式调用的 Agent 技能（composer 加号菜单的数据源）。
-    struct SkillView: Codable, Hashable, Sendable {
-        /// 技能名，也是 /skill:名字 占位符里的名字
-        var name: String
-        /// 技能用途描述（菜单项的提示文案）
-        var description: String
-        /// 来源层级：builtin=随产品内置，user=用户技能目录
-        var scope: String
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case description
-            case scope
-        }
-    }
-
-    struct SmartDefaultsPayload: Codable, Hashable, Sendable {
-        var movieRevision: Int
-        var tvRevision: Int
-        var resolution: String
-        var source: String
-        var allowUpgrade: Bool?
-        var strictResolution: Bool?
-        var movieWaitSeconds: Int
-        var tvWaitSeconds: Int
-
-        enum CodingKeys: String, CodingKey {
-            case movieRevision = "movie_revision"
-            case tvRevision = "tv_revision"
-            case resolution
-            case source
-            case allowUpgrade = "allow_upgrade"
-            case strictResolution = "strict_resolution"
-            case movieWaitSeconds = "movie_wait_seconds"
-            case tvWaitSeconds = "tv_wait_seconds"
-        }
-    }
-
-    /// 智能设置只有一套：画质、洗版、最低要求共用，等待时间电影和剧集各一个。
-    struct SmartDefaultsView: Codable, Hashable, Sendable {
-        var configured: Bool
-        var movieRevision: Int
-        var tvRevision: Int
-        var resolution: String
-        var source: String
-        var allowUpgrade: Bool
-        var strictResolution: Bool
-        var movieWaitSeconds: Int
-        var tvWaitSeconds: Int
-
-        enum CodingKeys: String, CodingKey {
-            case configured
-            case movieRevision = "movie_revision"
-            case tvRevision = "tv_revision"
-            case resolution
-            case source
-            case allowUpgrade = "allow_upgrade"
-            case strictResolution = "strict_resolution"
-            case movieWaitSeconds = "movie_wait_seconds"
-            case tvWaitSeconds = "tv_wait_seconds"
-        }
-    }
-
-    struct SmartHabitView: Codable, Hashable, Sendable {
-        var key: String
-        /// 如「韩国的剧」
-        var label: String
-        /// 只写改过的项，如「1080p」「1080p 蓝光」
-        var qualityLabel: String
-        var sourceTitle: String?
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case label
-            case qualityLabel = "quality_label"
-            case sourceTitle = "source_title"
-        }
-    }
-
-    struct SmartLanguageOptionView: Codable, Hashable, Sendable {
-        var key: String
-        var label: String
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case label
-        }
-    }
-
-    struct SmartLanguageView: Codable, Hashable, Sendable {
-        var key: String
-        var label: String
-        var sourceTitle: String?
-        var removable: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case key
-            case label
-            case sourceTitle = "source_title"
-            case removable
-        }
-    }
-
-    /// 改记忆：设一种语言看不看得懂，或删一条画质习惯。
-    struct SmartMemoryPatch: Codable, Hashable, Sendable {
-        var revision: Int
-        var language: String?
-        var understood: Bool?
-        var removeHabit: String?
-
-        enum CodingKeys: String, CodingKey {
-            case revision
-            case language
-            case understood
-            case removeHabit = "remove_habit"
-        }
-    }
-
-    /// 智能设置页的「看得懂的语言」与「它记住的」。
-    struct SmartMemoryView: Codable, Hashable, Sendable {
-        var revision: Int
-        /// 看得懂的语言，中文在最前且不可移除
-        var languages: [API.SmartLanguageView]
-        var addableLanguages: [API.SmartLanguageOptionView]
-        var habits: [API.SmartHabitView]
-
-        enum CodingKeys: String, CodingKey {
-            case revision
-            case languages
-            case addableLanguages = "addable_languages"
-            case habits
-        }
-    }
-
-    /// 订阅弹层的智能选择摘要：按当前设置、记忆和作品信息解析出的结果与整句文案。
-    struct SmartPlanView: Codable, Hashable, Sendable {
-        /// 智能设置是否已保存；未保存时其余字段为空
-        var configured: Bool
-        var profileRevision: Int
-        var memoryRevision: Int
-        var resolution: String?
-        var source: String?
-        /// 如「优先 4K WEB-DL」
-        var qualityLabel: String?
-        /// 如「按「韩国的剧」的习惯」
-        var qualityNote: String?
-        /// 被更具体的习惯盖住的那条，如「「韩国的剧」是 1080p」
-        var qualityShadow: String?
-        /// 如「最多等 1 天 · 达标后停止洗版」
-        var waitLabel: String?
-        var subtitleLanguage: String?
-        var subtitleLanguageLabel: String?
-        /// 作品语言是否看得懂；未知语言为空
-        var subtitleUnderstood: Bool?
-        /// 如「英语 · 只下带中文字幕的」；中文或未知语言为空
-        var subtitleLine: String?
-        /// 仅管理员、且这种语言还没回答过时给出
-        var question: API.SmartQuestionView?
-        var subtitleEditQuestion: API.SmartQuestionView?
-        var scopeOptions: [API.SmartScopeOptionView]
-        /// 管理员可改字幕、画质并写入记忆
-        var canEdit: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case configured
-            case profileRevision = "profile_revision"
-            case memoryRevision = "memory_revision"
-            case resolution
-            case source
-            case qualityLabel = "quality_label"
-            case qualityNote = "quality_note"
-            case qualityShadow = "quality_shadow"
-            case waitLabel = "wait_label"
-            case subtitleLanguage = "subtitle_language"
-            case subtitleLanguageLabel = "subtitle_language_label"
-            case subtitleUnderstood = "subtitle_understood"
-            case subtitleLine = "subtitle_line"
-            case question
-            case subtitleEditQuestion = "subtitle_edit_question"
-            case scopeOptions = "scope_options"
-            case canEdit = "can_edit"
-        }
-    }
-
-    /// 第一次碰到某种语言时问的那一句；文案由服务端生成，各端原样显示。
-    struct SmartQuestionView: Codable, Hashable, Sendable {
-        /// 语言键，如 en / ja / yue
-        var language: String
-        /// 如「这是英语片，要中文字幕吗？」
-        var prompt: String
-        /// 默认选项，如「要，只下带中文字幕的」
-        var subtitlesLabel: String
-        /// 如「不用，我看得懂英语」
-        var understoodLabel: String
-
-        enum CodingKeys: String, CodingKey {
-            case language
-            case prompt
-            case subtitlesLabel = "subtitles_label"
-            case understoodLabel = "understood_label"
-        }
-    }
-
-    struct SmartScopeOptionView: Codable, Hashable, Sendable {
-        /// 回传给创建接口的 smart_scope；only = 只这部
-        var value: String
-        /// 如「只这部」「所有剧集」「韩国的剧」「tvN 的剧」
-        var label: String
-
-        enum CodingKeys: String, CodingKey {
-            case value
-            case label
-        }
-    }
-
-    /// 订阅详情：这部作品的字幕要求，「这次先下原版」之后追问看不看得懂要用。
-    struct SmartSubtitleView: Codable, Hashable, Sendable {
-        var language: String
-        var languageLabel: String
-        var line: String
-        var understood: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case language
-            case languageLabel = "language_label"
-            case line
-            case understood
-        }
-    }
-
     struct SourceCandidateView: Codable, Hashable, Sendable {
         var kind: String
         var key: String
@@ -12868,418 +6780,6 @@ nonisolated extension API {
             case reasons
             case selectable
             case requiresOcr = "requires_ocr"
-        }
-    }
-
-    /// 分区首屏需要的一切：总开关、端点、可选服务目录。
-    struct StatusView: Codable, Hashable, Sendable {
-        /// MCP 总开关
-        var enabled: Bool
-        /// 端点地址的公共前缀
-        var baseUrl: String
-        /// 是否已配置外部访问地址；否则上面的地址只在局域网可用
-        var externalUrlConfigured: Bool
-        var endpoints: [API.EndpointView]
-        var services: [API.ServiceView]
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case baseUrl = "base_url"
-            case externalUrlConfigured = "external_url_configured"
-            case endpoints
-            case services
-        }
-    }
-
-    /// 面板读取占用时拿到的状态：统计很慢，所以接口给的是「上次结果 + 是否在算」。
-    struct StorageStateView: Codable, Hashable, Sendable {
-        /// 上一次统计的结果；进程内还没统计过时为空
-        var usage: API.StorageUsageView?
-        /// 后台是否正在统计，前端据此显示进行中并轮询
-        var computing: Bool
-        /// 上一次统计失败的原因，旧结果仍然可用
-        var error: String?
-
-        enum CodingKeys: String, CodingKey {
-            case usage
-            case computing
-            case error
-        }
-    }
-
-    struct StorageUsageView: Codable, Hashable, Sendable {
-        var dataRoot: String
-        var diskTotal: Int
-        var diskUsed: Int
-        var diskFree: Int
-        var cacheBytes: Int
-        var dataBytes: Int
-        var dirs: [API.DirUsageView]
-        var unregistered: [API.UnregisteredEntryView]
-        /// 统计时刻（Unix 秒）
-        var computedAt: Int
-
-        enum CodingKeys: String, CodingKey {
-            case dataRoot = "data_root"
-            case diskTotal = "disk_total"
-            case diskUsed = "disk_used"
-            case diskFree = "disk_free"
-            case cacheBytes = "cache_bytes"
-            case dataBytes = "data_bytes"
-            case dirs
-            case unregistered
-            case computedAt = "computed_at"
-        }
-    }
-
-    struct StrmPendingFile: Codable, Hashable, Sendable {
-        var fileId: Int
-        var libraryId: Int
-        var mediaItemId: Int?
-        var season: Int
-        var episode: Int
-        /// 直链看得出的容器（后缀）；看不出为空
-        var container: String?
-        /// 入账时间
-        var createdAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case fileId = "file_id"
-            case libraryId = "library_id"
-            case mediaItemId = "media_item_id"
-            case season
-            case episode
-            case container
-            case createdAt = "created_at"
-        }
-    }
-
-    struct StrmPendingView: Codable, Hashable, Sendable {
-        var items: [API.StrmPendingFile]
-        /// 符合条件的待探文件数（不计排除的容器）
-        var total: Int
-        /// 下一页的游标；没有了为空
-        var nextCursor: String?
-
-        enum CodingKeys: String, CodingKey {
-            case items
-            case total
-            case nextCursor = "next_cursor"
-        }
-    }
-
-    struct StrmProbeView: Codable, Hashable, Sendable {
-        var fileId: Int
-        /// probed：这次探出了规格；ready：本来就有；failed：没探成；backoff：还在失败退避期没探；not_strm：不是网盘条目
-        var status: String
-        /// 没探成的原因
-        var error: String?
-        /// 失败退避到什么时候
-        var nextRetryAt: String?
-        var container: String?
-        var videoCodec: String?
-        var resolution: String?
-
-        enum CodingKeys: String, CodingKey {
-            case fileId = "file_id"
-            case status
-            case error
-            case nextRetryAt = "next_retry_at"
-            case container
-            case videoCodec = "video_codec"
-            case resolution
-        }
-    }
-
-    /// 从 Discover 条目创建订阅的公开请求。
-    /// 调用方只传递上游返回的稳定引用；来源识别、豆瓣到 TMDB 的锚定、媒体
-    /// 建档和初始工单生成均由服务端完成。豆瓣发生歧义时，错误详情会返回可重试
-    /// 的 TMDB ``title_ref`` 候选。
-    struct SubscriptionCreatePayload: Codable, Hashable, Sendable {
-        /// Discover 搜索、片单或详情返回的影视条目稳定引用
-        var titleRef: String
-        /// 可选的原始来源引用；从豆瓣歧义候选改选 TMDB 条目时原样回传，用于保留豆瓣身份
-        var sourceTitleRef: String?
-        /// 剧集要订阅的季号数组，如 [1,2]；剧集至少要给一季，只想追以后播出的新集就留空并把 follow_future 设为 true；电影留空
-        var selectedSeasons: [Int]?
-        /// 自动续订：未来新集与新季自动纳入订阅
-        var followFuture: Bool?
-        /// 缺省按规则组适用范围自动选组，都不命中用默认规则组
-        var ruleSetId: Int?
-        /// 入库目标库；缺省用该类型默认库
-        var libraryId: Int?
-        var selectionMode: String?
-        var smartProfileRevision: Int?
-        /// 管理员对字幕问题的回答，写入「看得懂的语言」
-        var smartLanguageAnswer: String?
-        /// 管理员在弹层里改过的分辨率
-        var smartResolution: String?
-        /// 管理员在弹层里改过的片源
-        var smartSource: String?
-        /// 改过的画质记在哪：only=只这部，或 title-preview 给出的范围选项
-        var smartScope: String?
-        /// 弹层读到的记忆版本；不一致返回 409
-        var smartMemoryRevision: Int?
-        /// 每季集数下限 {季号: 集数}：TMDB 少录集数时按这个数追，超出部分先占位（如 {"1": 27}）；不超过 TMDB 已录集数的季忽略
-        var episodeFloors: [String: Int]?
-
-        enum CodingKeys: String, CodingKey {
-            case titleRef = "title_ref"
-            case sourceTitleRef = "source_title_ref"
-            case selectedSeasons = "selected_seasons"
-            case followFuture = "follow_future"
-            case ruleSetId = "rule_set_id"
-            case libraryId = "library_id"
-            case selectionMode = "selection_mode"
-            case smartProfileRevision = "smart_profile_revision"
-            case smartLanguageAnswer = "smart_language_answer"
-            case smartResolution = "smart_resolution"
-            case smartSource = "smart_source"
-            case smartScope = "smart_scope"
-            case smartMemoryRevision = "smart_memory_revision"
-            case episodeFloors = "episode_floors"
-        }
-    }
-
-    /// 完整创建工作流结果：订阅本身以及管理员可见的下载路由预检。
-    struct SubscriptionCreateView: Codable, Hashable, Sendable {
-        var subscription: API.SubscriptionDetailView
-        /// 管理员可见的下载与入库路由预检；成员调用时为空
-        var downloadRouting: API.DispatchPreviewView?
-
-        enum CodingKeys: String, CodingKey {
-            case subscription
-            case downloadRouting = "download_routing"
-        }
-    }
-
-    /// 删除订阅的结果；勾了联动清理时带上后台任务 id 供任务中心跟进。
-    struct SubscriptionDeleteView: Codable, Hashable, Sendable {
-        /// 联动清理任务 id；没有可清理内容或未勾选时为空
-        var cleanupJobId: String?
-
-        enum CodingKeys: String, CodingKey {
-            case cleanupJobId = "cleanup_job_id"
-        }
-    }
-
-    struct SubscriptionDetailView: Codable, Hashable, Sendable {
-        var id: Int
-        var media: API.MediaBrief
-        var status: String
-        var selectedSeasons: [Int]
-        var followFuture: Bool
-        /// 规则组 id；智能模式为 0（兼容旧客户端整数契约），以 selection_mode 为准
-        var ruleSetId: Int
-        var selectionMode: String?
-        var smartPolicy: [String: API.JSONValue]?
-        var smartStatus: String?
-        /// 入库目标库；null=该类型默认库
-        var libraryId: Int?
-        var progress: API.ProgressView
-        /// 剧集按季收录统计；电影或无需展示时为空
-        var seasonCollection: [API.SeasonOverview]
-        /// 被订阅上限截断的季（订阅到第几集 / 本季共几集）；有内容时订阅不会判「已收齐」，用户可以继续订阅；没有上限或电影为 null
-        var episodeWindows: [API.EpisodeWindowView]?
-        var createdAt: String
-        var updatedAt: String
-        var wanted: [API.WantedView]
-        /// 剧集订阅范围内各季的 TMDB 集数与集数下限；电影为 null
-        var episodeSeasons: [API.EpisodeSeasonView]?
-        /// 待确认的集数提示；有提示时订阅不会判「已收齐」；电影为 null
-        var episodeHints: [API.EpisodeHintView]?
-        /// 当前观看者能否调整这条订阅（改季、暂停、立即搜索、洗版、手动选种）：超管与发起人为 true；只关注不发起的成员为 false，只能取消关注
-        var canManage: Bool
-        /// 资源发布时间预测正在后台刷新（订阅创建/调整/恢复后的几秒内）；为 true 时 wanted[].release_forecast 可能还是旧值或空值，稍后重取即可
-        var forecastPending: Bool
-        /// 智能订阅的字幕要求；中文、语言未知或规则模式为 null
-        var smartSubtitle: API.SmartSubtitleView?
-        /// 智能订阅的画质按哪条习惯，如「按「韩国的剧」的习惯」
-        var smartQualityNote: String?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case media
-            case status
-            case selectedSeasons = "selected_seasons"
-            case followFuture = "follow_future"
-            case ruleSetId = "rule_set_id"
-            case selectionMode = "selection_mode"
-            case smartPolicy = "smart_policy"
-            case smartStatus = "smart_status"
-            case libraryId = "library_id"
-            case progress
-            case seasonCollection = "season_collection"
-            case episodeWindows = "episode_windows"
-            case createdAt = "created_at"
-            case updatedAt = "updated_at"
-            case wanted
-            case episodeSeasons = "episode_seasons"
-            case episodeHints = "episode_hints"
-            case canManage = "can_manage"
-            case forecastPending = "forecast_pending"
-            case smartSubtitle = "smart_subtitle"
-            case smartQualityNote = "smart_quality_note"
-        }
-    }
-
-    /// 订阅在途种子的实时下载快照（详情页轮询展示）。
-    /// state 词表与 TorrentStatus.state 一致，另加 missing——种子已不在任何
-    /// 可用下载器中（可能被手动删除，救援巡检稍后会退回工单重新找资源）。
-    struct SubscriptionDownloadView: Codable, Hashable, Sendable {
-        var infoHash: String
-        /// 下载器中的任务名；missing 时为空
-        var name: String?
-        /// 0.0~1.0；missing 时为空
-        var progress: Double?
-        var sizeBytes: Int?
-        var dlspeedBytes: Int?
-        var etaSeconds: Int?
-        /// downloading / stalled / paused / completed / error / missing / unknown
-        var state: String
-        /// state 为 error 时下载器给出的可读原因；其余为空
-        var errorMessage: String?
-        var downloaderName: String?
-        var units: [API.DownloadUnitView]
-
-        enum CodingKeys: String, CodingKey {
-            case infoHash = "info_hash"
-            case name
-            case progress
-            case sizeBytes = "size_bytes"
-            case dlspeedBytes = "dlspeed_bytes"
-            case etaSeconds = "eta_seconds"
-            case state
-            case errorMessage = "error_message"
-            case downloaderName = "downloader_name"
-            case units
-        }
-    }
-
-    /// 自动续订是详情页上的独立动作，不与选季等批量调整耦合。
-    struct SubscriptionFollowFuturePayload: Codable, Hashable, Sendable {
-        /// 是否持续追踪之后播出的新集与新一季
-        var enabled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-        }
-    }
-
-    /// 清理确认弹窗的预览：勾上开关会连带处理掉多少东西。
-    /// 体积只给媒体库那一侧——它来自台账、是准确值；种子体积要连下载器才知道，
-    /// 不值得让一个确认弹窗等网络往返，也不该拿估算值吓唬用户。
-    struct SubscriptionRemovalPreviewView: Codable, Hashable, Sendable {
-        /// 范围内、仍可定位的下载任务数
-        var torrentCount: Int
-        /// 下载任务名（最多前 5 条，供弹窗举例）
-        var torrentTitles: [String]
-        /// 其中处于 H&R 考核或考核状态未知的任务数；删除可能影响站点考核
-        var hitAndRunCount: Int
-        /// 范围内的媒体库文件数（含缺失记录）
-        var libraryFileCount: Int
-        /// 上述文件的台账体积合计（字节）
-        var libraryBytes: Int
-        /// 媒体库文件删除后在回收站的保留天数，期间可恢复
-        var recycleRetentionDays: Int
-        /// 按季清理时不会删除的跨季种子（仍被保留的季使用）；整条退订时为空
-        var retainedCrossSeason: [API.RetainedTorrentView]
-
-        enum CodingKeys: String, CodingKey {
-            case torrentCount = "torrent_count"
-            case torrentTitles = "torrent_titles"
-            case hitAndRunCount = "hit_and_run_count"
-            case libraryFileCount = "library_file_count"
-            case libraryBytes = "library_bytes"
-            case recycleRetentionDays = "recycle_retention_days"
-            case retainedCrossSeason = "retained_cross_season"
-        }
-    }
-
-    /// 订阅表单打开前的内部预览请求。
-    /// ``title_ref`` 必须直接来自 Discover；服务端负责识别来源、解析豆瓣候选并
-    /// 建立 TMDB 锚点，Web 不再拼装 ``source/kind/external_id`` 组合。
-    struct SubscriptionTargetPreviewPayload: Codable, Hashable, Sendable {
-        /// Discover 返回的影视条目稳定引用
-        var titleRef: String
-
-        enum CodingKeys: String, CodingKey {
-            case titleRef = "title_ref"
-        }
-    }
-
-    /// 用户可显式设置的追踪状态；完成态仍由工单自动派生。
-    typealias SubscriptionTrackingState = String
-    // 取值：'active', 'paused'
-
-    struct SubscriptionTrackingStatePayload: Codable, Hashable, Sendable {
-        /// 目标追踪状态：active 恢复追踪，paused 暂停搜索与投递
-        var state: API.SubscriptionTrackingState
-
-        enum CodingKeys: String, CodingKey {
-            case state
-        }
-    }
-
-    /// 部分更新语义：不传的字段一律保持不变。
-    struct SubscriptionUpdatePayload: Codable, Hashable, Sendable {
-        /// 新的季选择，如 [1,2]；不传=不变
-        var selectedSeasons: [Int]?
-        /// 是否自动续订（未来新集与新季自动纳入）；不传=不变
-        var followFuture: Bool?
-        /// 换绑规则组 id；不传=不变；智能模式回传 0 也保持不变
-        var ruleSetId: Int?
-        /// 换入库目标库；显式传 null=清除指定、改回按默认库路由；不传=不变
-        var libraryId: Int?
-        /// 整体替换每季集数下限 {季号: 集数}，如 {"1": 27}；传 {} 清除、改回以 TMDB 为准；不传=不变
-        var episodeFloors: [String: Int]?
-
-        enum CodingKeys: String, CodingKey {
-            case selectedSeasons = "selected_seasons"
-            case followFuture = "follow_future"
-            case ruleSetId = "rule_set_id"
-            case libraryId = "library_id"
-            case episodeFloors = "episode_floors"
-        }
-    }
-
-    struct SubscriptionView: Codable, Hashable, Sendable {
-        var id: Int
-        var media: API.MediaBrief
-        var status: String
-        var selectedSeasons: [Int]
-        var followFuture: Bool
-        /// 规则组 id；智能模式为 0（兼容旧客户端整数契约），以 selection_mode 为准
-        var ruleSetId: Int
-        var selectionMode: String?
-        var smartPolicy: [String: API.JSONValue]?
-        var smartStatus: String?
-        /// 入库目标库；null=该类型默认库
-        var libraryId: Int?
-        var progress: API.ProgressView
-        /// 剧集按季收录统计；电影或无需展示时为空
-        var seasonCollection: [API.SeasonOverview]
-        /// 被订阅上限截断的季（订阅到第几集 / 本季共几集）；有内容时订阅不会判「已收齐」，用户可以继续订阅；没有上限或电影为 null
-        var episodeWindows: [API.EpisodeWindowView]?
-        var createdAt: String
-        var updatedAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case media
-            case status
-            case selectedSeasons = "selected_seasons"
-            case followFuture = "follow_future"
-            case ruleSetId = "rule_set_id"
-            case selectionMode = "selection_mode"
-            case smartPolicy = "smart_policy"
-            case smartStatus = "smart_status"
-            case libraryId = "library_id"
-            case progress
-            case seasonCollection = "season_collection"
-            case episodeWindows = "episode_windows"
-            case createdAt = "created_at"
-            case updatedAt = "updated_at"
         }
     }
 
@@ -13359,6 +6859,8 @@ nonisolated extension API {
         var title: String?
         var forced: Bool
         var `default`: Bool
+        /// 容器头统计已证实为空壳占位字幕轨
+        var empty: Bool?
         /// 是否外挂字幕文件
         var external: Bool
         /// 外挂字幕的文件名
@@ -13370,33 +6872,9 @@ nonisolated extension API {
             case title
             case forced
             case `default`
+            case empty
             case external
             case fileName = "file_name"
-        }
-    }
-
-    /// 切换到浏览器已保存的某个账号（按用户名，用户名在超管与成员间全局唯一）。
-    struct SwitchAccountRequest: Codable, Hashable, Sendable {
-        var username: String
-
-        enum CodingKeys: String, CodingKey {
-            case username
-        }
-    }
-
-    /// 同步令牌的对外视图。
-    struct SyncTokenView: Codable, Hashable, Sendable {
-        /// 是否已启用同步（令牌是否存在）
-        var enabled: Bool
-        /// 当前令牌明文，供复制进插件；未启用为 None
-        var token: String?
-        /// 令牌生成时间
-        var createdAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case token
-            case createdAt = "created_at"
         }
     }
 
@@ -13407,54 +6885,6 @@ nonisolated extension API {
         enum CodingKeys: String, CodingKey {
             case type
             case text
-        }
-    }
-
-    /// 模型的思考控制方言声明（能力事实，不是功能承诺）。
-    /// 三种 kind 覆盖已知端点：
-    /// - ``effort``：档位原词直传（请求体 reasoning_effort），levels 声明该模型
-    /// 的原生档位子集 = 用户菜单；off 默认编码 reasoning_effort="none"，
-    /// 关闭开关走另一字段时由 off_body 声明；
-    /// - ``budget``：enable_thinking + thinking_budget，档位按模型
-    /// max_thinking_tokens 比例分段（低 25% / 中 50% / 高 100%）；未声明
-    /// 预算上限的模型退化为仅开关；
-    /// - ``toggle``：仅开/关（如 GLM 的 thinking.type），菜单只有「关」。
-    /// 未声明本字段的模型没有菜单、档位永不落请求（fail-closed）。
-    struct ThinkingControl: Codable, Hashable, Sendable {
-        var kind: String
-        var levels: [String]
-        var supportsOff: Bool
-        var offBody: [String: API.JSONValue]?
-
-        enum CodingKeys: String, CodingKey {
-            case kind
-            case levels
-            case supportsOff = "supports_off"
-            case offBody = "off_body"
-        }
-    }
-
-    /// 模型的思考控制方言声明（能力事实，不是功能承诺）。
-    /// 三种 kind 覆盖已知端点：
-    /// - ``effort``：档位原词直传（请求体 reasoning_effort），levels 声明该模型
-    /// 的原生档位子集 = 用户菜单；off 默认编码 reasoning_effort="none"，
-    /// 关闭开关走另一字段时由 off_body 声明；
-    /// - ``budget``：enable_thinking + thinking_budget，档位按模型
-    /// max_thinking_tokens 比例分段（低 25% / 中 50% / 高 100%）；未声明
-    /// 预算上限的模型退化为仅开关；
-    /// - ``toggle``：仅开/关（如 GLM 的 thinking.type），菜单只有「关」。
-    /// 未声明本字段的模型没有菜单、档位永不落请求（fail-closed）。
-    struct ThinkingControlInput: Codable, Hashable, Sendable {
-        var kind: String
-        var levels: [String]?
-        var supportsOff: Bool?
-        var offBody: [String: API.JSONValue]?
-
-        enum CodingKeys: String, CodingKey {
-            case kind
-            case levels
-            case supportsOff = "supports_off"
-            case offBody = "off_body"
         }
     }
 
@@ -13516,25 +6946,6 @@ nonisolated extension API {
         }
     }
 
-    /// 一次历史影视条目搜索保存的完整结果。
-    struct TitleSearchHistoryResultsView: Codable, Hashable, Sendable {
-        var vertical: String
-        var historyId: Int
-        var keyword: String
-        var snapshotAt: String
-        var total: Int
-        var items: [[String: API.JSONValue]]
-
-        enum CodingKeys: String, CodingKey {
-            case vertical
-            case historyId = "history_id"
-            case keyword
-            case snapshotAt = "snapshot_at"
-            case total
-            case items
-        }
-    }
-
     /// 执行一次影视条目搜索。
     struct TitleSearchPayload: Codable, Hashable, Sendable {
         /// 要搜索的影视片名
@@ -13582,60 +6993,6 @@ nonisolated extension API {
         }
     }
 
-    /// 订阅首页的单集待入库摘要；不携带海报和下载进度等重复信息。
-    struct TodayArrivalView: Codable, Hashable, Sendable {
-        var subscriptionId: Int
-        var wantedId: Int
-        var mediaTitle: String
-        var mediaKind: String
-        var seasonNumber: Int
-        var episodeNumber: Int
-        var status: String
-        var airDate: String?
-        /// 预计入库/播出的站点日历日，用于展示日期
-        var expectedDay: String
-        /// expected_day 距今天几天（0=今天）；站点日历口径，前端据此切换今日/预告文案
-        var daysAhead: Int
-        var releaseForecast: [String: API.JSONValue]?
-        /// 按站点游标与礼貌间隔换算后的下一次有效预测探测时间
-        var nextProbeAt: String?
-        var infoHash: String?
-        var grabbedAt: String?
-        var downloadedAt: String?
-        /// 预计出种后到入库的分钟数；优先使用本订阅历史中位数
-        var estimatedReleaseToImportMinutes: Int
-        /// 下载完成后到入库的分钟数；优先使用本订阅历史中位数
-        var estimatedDownloadToImportMinutes: Int
-
-        enum CodingKeys: String, CodingKey {
-            case subscriptionId = "subscription_id"
-            case wantedId = "wanted_id"
-            case mediaTitle = "media_title"
-            case mediaKind = "media_kind"
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case status
-            case airDate = "air_date"
-            case expectedDay = "expected_day"
-            case daysAhead = "days_ahead"
-            case releaseForecast = "release_forecast"
-            case nextProbeAt = "next_probe_at"
-            case infoHash = "info_hash"
-            case grabbedAt = "grabbed_at"
-            case downloadedAt = "downloaded_at"
-            case estimatedReleaseToImportMinutes = "estimated_release_to_import_minutes"
-            case estimatedDownloadToImportMinutes = "estimated_download_to_import_minutes"
-        }
-    }
-
-    struct ToggleRequest: Codable, Hashable, Sendable {
-        var enabled: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-        }
-    }
-
     struct TokenUsage: Codable, Hashable, Sendable {
         var promptTokens: Int
         var completionTokens: Int
@@ -13664,268 +7021,6 @@ nonisolated extension API {
             case arguments
             case rawArguments = "raw_arguments"
             case parseError = "parse_error"
-        }
-    }
-
-    /// 折叠模式下一个服务工具覆盖的一条命令。
-    /// 折叠模式把整个服务压成一个工具，命令清单本来只以自然语言写在 description
-    /// 里给模型看。管理页要是照搬那段文本，用户面对的就是一堵几百行的散文墙——
-    /// 所以这里把同一份元数据结构化再给一遍，页面按表格渲染。
-    struct ToolCommand: Codable, Hashable, Sendable {
-        /// 命令名，即 command 参数的取值
-        var name: String
-        var summary: String
-        /// params 里可填的字段名，必填的带 * 后缀
-        var params: [String]
-        /// confirm | destructive | 空
-        var dangerous: String
-        /// 提交后台任务，返回 job_id
-        var isJob: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case summary
-            case params
-            case dangerous
-            case isJob = "is_job"
-        }
-    }
-
-    /// 工具的一个参数。管理页要展示它，用户才能判断「这个工具好不好用」。
-    struct ToolParameter: Codable, Hashable, Sendable {
-        var name: String
-        /// JSON Schema 类型，如 integer / string[]
-        var type: String
-        var required: Bool
-        var description: String
-        /// 落点：path / query / body
-        var location: String
-        /// 枚举取值。折叠模式下 command 的取值就靠它列出该服务覆盖了哪些命令
-        var options: [String]
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case type
-            case required
-            case description
-            case location
-            case options
-        }
-    }
-
-    struct ToolPreview: Codable, Hashable, Sendable {
-        var name: String
-        var summary: String
-        var description: String
-        /// 所属服务域，详情页按它分组
-        var service: String
-        var readOnly: Bool
-        var destructive: Bool
-        var parameters: [API.ToolParameter]
-        /// 仅折叠模式：这个服务工具覆盖的命令清单
-        var commands: [API.ToolCommand]
-
-        enum CodingKeys: String, CodingKey {
-            case name
-            case summary
-            case description
-            case service
-            case readOnly = "read_only"
-            case destructive
-            case parameters
-            case commands
-        }
-    }
-
-    /// 从种子标题/副标题推导出的结构化属性。
-    /// 空值语义：
-    /// - 标量字段 ``None`` / 列表字段 ``[]`` = 未提取到；
-    /// - ``remux`` 例外地用 ``False`` 当默认：种子名里不写 REMUX 基本就是非 Remux，
-    /// 这是行业命名惯例里少数"缺席即否定"的标记；
-    /// - ``complete`` 三态：True=明确标注全集/合集，None=没有标注（≠不是全集）。
-    struct TorrentAttrs: Codable, Hashable, Sendable {
-        var mediaType: String?
-        var contentType: String?
-        var titlesZh: [String]
-        var titlesEn: [String]
-        var titleCandidates: [String]
-        var year: Int?
-        var seasons: [Int]
-        var episodes: [Int]
-        var episodesTotal: Int?
-        var complete: Bool?
-        var resolution: String?
-        var videoCodec: String?
-        var hdr: [String]
-        var mediaSource: String?
-        var remux: Bool
-        var audio: [String]
-        var subtitleLanguages: [String]
-        var subtitleCarriers: [String]
-        var audioLanguages: [String]
-        var platforms: [String]
-        var releaseGroup: String?
-
-        enum CodingKeys: String, CodingKey {
-            case mediaType = "media_type"
-            case contentType = "content_type"
-            case titlesZh = "titles_zh"
-            case titlesEn = "titles_en"
-            case titleCandidates = "title_candidates"
-            case year
-            case seasons
-            case episodes
-            case episodesTotal = "episodes_total"
-            case complete
-            case resolution
-            case videoCodec = "video_codec"
-            case hdr
-            case mediaSource = "media_source"
-            case remux
-            case audio
-            case subtitleLanguages = "subtitle_languages"
-            case subtitleCarriers = "subtitle_carriers"
-            case audioLanguages = "audio_languages"
-            case platforms
-            case releaseGroup = "release_group"
-        }
-    }
-
-    /// 应用级一级分类枚举。
-    typealias TorrentCategory = String
-    // 取值：'movie', 'tv', 'documentary', 'anime', 'music', 'game', 'av', 'other'
-
-    /// 搜索结果里的单条种子——在 ``TorrentListItem`` 基础上补上来源站点与扩充属性。
-    struct TorrentHit: Codable, Hashable, Sendable {
-        var torrentId: String
-        var title: String
-        var subtitle: String
-        var category: API.TorrentCategory?
-        var siteCategoryId: String?
-        var siteCategoryName: String?
-        var size: String?
-        var sizeBytes: Int
-        var seeders: Int
-        var leechers: Int
-        var snatched: Int
-        var uploadTime: String?
-        var uploader: String
-        var posterUrl: String?
-        var imageUrls: [String]
-        var free: Bool
-        var freeDeadline: String?
-        var downloadVolumeFactor: Double
-        var uploadVolumeFactor: Double
-        var hitAndRun: Bool?
-        var detailUrl: String?
-        var downloadUrl: String?
-        var siteId: String
-        var siteName: String
-        var attrs: API.TorrentAttrs?
-
-        enum CodingKeys: String, CodingKey {
-            case torrentId = "torrent_id"
-            case title
-            case subtitle
-            case category
-            case siteCategoryId = "site_category_id"
-            case siteCategoryName = "site_category_name"
-            case size
-            case sizeBytes = "size_bytes"
-            case seeders
-            case leechers
-            case snatched
-            case uploadTime = "upload_time"
-            case uploader
-            case posterUrl = "poster_url"
-            case imageUrls = "image_urls"
-            case free
-            case freeDeadline = "free_deadline"
-            case downloadVolumeFactor = "download_volume_factor"
-            case uploadVolumeFactor = "upload_volume_factor"
-            case hitAndRun = "hit_and_run"
-            case detailUrl = "detail_url"
-            case downloadUrl = "download_url"
-            case siteId = "site_id"
-            case siteName = "site_name"
-            case attrs
-        }
-    }
-
-    /// 条目背后的一个下载器任务（docs/design/plugin-phase2a.md §5.3）。
-    struct TorrentRelationView: Codable, Hashable, Sendable {
-        var infoHash: String
-        /// 承载它的下载器；下载器配置已删除时为空
-        var downloaderId: Int?
-        var downloaderName: String?
-        var title: String?
-        /// 从哪里知道的：subscription（订阅投递）/ manual（手动下载）/ file（文件来源）
-        var source: String
-        var siteId: String?
-        var torrentId: String?
-        /// 是否由 MovieClaw 投递
-        var ownedByMovieclaw: Bool?
-        /// 投递时观测到的 H&R 状态
-        var hitAndRun: Bool?
-        /// 订阅下载记录的状态
-        var status: String?
-        /// 覆盖的季集 [[季, 集]]
-        var units: [[Int]]
-        /// 库里记着来自这个种子的文件
-        var fileIds: [Int]
-        /// 同一个种子还供着的别的文件（其他条目 / 没识别的文件，跨库）；非空时删种会连带毁掉它们
-        var otherFileIds: [Int]
-
-        enum CodingKeys: String, CodingKey {
-            case infoHash = "info_hash"
-            case downloaderId = "downloader_id"
-            case downloaderName = "downloader_name"
-            case title
-            case source
-            case siteId = "site_id"
-            case torrentId = "torrent_id"
-            case ownedByMovieclaw = "owned_by_movieclaw"
-            case hitAndRun = "hit_and_run"
-            case status
-            case units
-            case fileIds = "file_ids"
-            case otherFileIds = "other_file_ids"
-        }
-    }
-
-    /// 一次历史 PT 资源搜索保存的完整结果。
-    /// 结构与 ``SearchResponse`` 同构（items/sites/total 直接复用前端结果页的渲染
-    /// 管线），外加历史行的范围回显与快照时间——前端据 ``snapshot_at`` 渲染
-    /// 「这是 X 分钟前的快照」提示条。
-    struct TorrentSearchHistoryResultsView: Codable, Hashable, Sendable {
-        var vertical: String
-        var historyId: Int
-        var keyword: String
-        var alsoKeywords: [String]?
-        var labelKey: String?
-        var label: String?
-        var categories: [String]
-        var siteIds: [String]
-        var snapshotAt: String
-        var total: Int
-        var elapsedMs: Int?
-        var items: [API.TorrentHit]
-        var sites: [API.SiteSearchStatus]
-
-        enum CodingKeys: String, CodingKey {
-            case vertical
-            case historyId = "history_id"
-            case keyword
-            case alsoKeywords = "also_keywords"
-            case labelKey = "label_key"
-            case label
-            case categories
-            case siteIds = "site_ids"
-            case snapshotAt = "snapshot_at"
-            case total
-            case elapsedMs = "elapsed_ms"
-            case items
-            case sites
         }
     }
 
@@ -14056,8 +7151,6 @@ nonisolated extension API {
         var filesRelocated: Int
         var bytesMoved: Int
         var removedDirs: Int
-        /// 该片的订阅是否一并改挂到目标库（后续剧集直接投新库）
-        var subscriptionMoved: Bool
         /// 成功搬运的条目数（批量/归并）
         var movedItems: Int
         /// 按策略跳过的条目数（如同名冲突）
@@ -14081,7 +7174,6 @@ nonisolated extension API {
             case filesRelocated = "files_relocated"
             case bytesMoved = "bytes_moved"
             case removedDirs = "removed_dirs"
-            case subscriptionMoved = "subscription_moved"
             case movedItems = "moved_items"
             case skippedItems = "skipped_items"
             case failedItems = "failed_items"
@@ -14149,8 +7241,6 @@ nonisolated extension API {
         var purgeAfter: String?
         /// 审计快照 reason：upgrade_replaced / upgrade_refuted / manual …
         var reason: String?
-        /// 审计快照 note（中文整句，如「洗版替换：1080p WEB-DL → 2160p Remux」）
-        var note: String?
         /// 上次批量清理失败的中文原因；成功或恢复后清掉
         var lastError: String?
 
@@ -14174,7 +7264,6 @@ nonisolated extension API {
             case trashedAt = "trashed_at"
             case purgeAfter = "purge_after"
             case reason
-            case note
             case lastError = "last_error"
         }
     }
@@ -14256,8 +7345,6 @@ nonisolated extension API {
         var reasons: [String: Int]
         /// 组内 note 一致时的整句；混合时为 null，前端按 reasons 拼计数
         var note: String?
-        /// 触发方快照文案，如「《九门》订阅洗版」
-        var triggerLabel: String?
         var latestTrashedAt: String?
         var quality: API.TrashedQualityView
         var files: [API.TrashedFileView]
@@ -14273,7 +7360,6 @@ nonisolated extension API {
             case latestPurgeAfter = "latest_purge_after"
             case reasons
             case note
-            case triggerLabel = "trigger_label"
             case latestTrashedAt = "latest_trashed_at"
             case quality
             case files
@@ -14318,6 +7404,7 @@ nonisolated extension API {
     /// 组内品质汇总：``tiers`` 按「分辨率 片源」计数，其余字段去重列表。
     struct TrashedQualityView: Codable, Hashable, Sendable {
         var tiers: [String: Int]
+        var tierLabels: [String: String]?
         var hdr: [String]
         var videoCodecs: [String]
         var audioLabels: [String]
@@ -14325,6 +7412,7 @@ nonisolated extension API {
 
         enum CodingKeys: String, CodingKey {
             case tiers
+            case tierLabels = "tier_labels"
             case hdr
             case videoCodecs = "video_codecs"
             case audioLabels = "audio_labels"
@@ -14376,13 +7464,6 @@ nonisolated extension API {
         }
     }
 
-    /// 定时任务的触发方式。
-    /// - ``INTERVAL``：固定间隔重复（如每 300 秒一次），配 ``interval_seconds``。
-    /// - ``CRON``：按 cron 表达式在具体时刻触发（如每天 03:00），配 ``cron_expr``。
-    /// 两种方式覆盖了绝大多数周期性任务场景，且都能被 APScheduler 原生表达。
-    typealias TriggerType = String
-    // 取值：'interval', 'cron'
-
     /// 全站界面样式偏好，按页面分组。新页面的设定加嵌套模型字段即可。
     struct UiPreferencesSetting: Codable, Hashable, Sendable {
         var language: String?
@@ -14400,6 +7481,10 @@ nonisolated extension API {
         var nav: API.NavUiPrefs
         /// 媒体库首页的行清单
         var home: API.HomeUiPrefs
+        /// 媒体库海报墙的角标（默认全关）
+        var posterBadges: API.PosterBadgePrefs?
+        /// 刷片与大图预告的个人使用偏好（默认不启用预切小片）
+        var reels: API.ReelsUiPrefs?
 
         enum CodingKeys: String, CodingKey {
             case language
@@ -14410,6 +7495,8 @@ nonisolated extension API {
             case scrim
             case nav
             case home
+            case posterBadges = "poster_badges"
+            case reels
         }
     }
 
@@ -14430,6 +7517,10 @@ nonisolated extension API {
         var nav: API.NavUiPrefsInput?
         /// 媒体库首页的行清单
         var home: API.HomeUiPrefsInput?
+        /// 媒体库海报墙的角标（默认全关）
+        var posterBadges: API.PosterBadgePrefsInput?
+        /// 刷片与大图预告的个人使用偏好（默认不启用预切小片）
+        var reels: API.ReelsUiPrefsInput?
 
         enum CodingKeys: String, CodingKey {
             case language
@@ -14440,17 +7531,8 @@ nonisolated extension API {
             case scrim
             case nav
             case home
-        }
-    }
-
-    /// 登记了推送、但没有任何可用通道能推的 App 版本（按 Bundle ID 汇总）。
-    struct UncoveredAppView: Codable, Hashable, Sendable {
-        var topic: String
-        var deviceCount: Int
-
-        enum CodingKeys: String, CodingKey {
-            case topic
-            case deviceCount = "device_count"
+            case posterBadges = "poster_badges"
+            case reels
         }
     }
 
@@ -14546,16 +7628,6 @@ nonisolated extension API {
         }
     }
 
-    struct UnregisteredEntryView: Codable, Hashable, Sendable {
-        var path: String
-        var bytes: Int
-
-        enum CodingKeys: String, CodingKey {
-            case path
-            case bytes
-        }
-    }
-
     /// 媒体库首页「接下来继续」的一张卡片。
     /// 卡片指向的**永远是还没看完的那个单元**——电影是它自己，剧集是从最近播放
     /// 那一集起往后第一个没看完的。看完的作品不出卡，所以这里没有"已看完"态。
@@ -14624,29 +7696,6 @@ nonisolated extension API {
         }
     }
 
-    /// 「检查更新」的结果。
-    struct UpdateCheckView: Codable, Hashable, Sendable {
-        var currentVersion: String
-        var latestVersion: String
-        var updateAvailable: Bool
-        var compatible: Bool
-        var requiresRuntime: Int
-        var changelog: String
-        var publishedAt: String
-        var latestKnownBad: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case currentVersion = "current_version"
-            case latestVersion = "latest_version"
-            case updateAvailable = "update_available"
-            case compatible
-            case requiresRuntime = "requires_runtime"
-            case changelog
-            case publishedAt = "published_at"
-            case latestKnownBad = "latest_known_bad"
-        }
-    }
-
     /// 修改个人信息（当前只有昵称；登录用户名不可改）。
     struct UpdateProfileRequest: Codable, Hashable, Sendable {
         /// 展示昵称
@@ -14654,113 +7703,6 @@ nonisolated extension API {
 
         enum CodingKeys: String, CodingKey {
             case nickname
-        }
-    }
-
-    /// 更新执行进度（前端轮询）。
-    struct UpdateProgressView: Codable, Hashable, Sendable {
-        var phase: String
-        var detail: String
-        var percent: Double?
-        var error: String?
-        var targetVersion: String?
-
-        enum CodingKeys: String, CodingKey {
-            case phase
-            case detail
-            case percent
-            case error
-            case targetVersion = "target_version"
-        }
-    }
-
-    /// 保存本地版本保留数的请求体。
-    struct UpdateRetentionPayload: Codable, Hashable, Sendable {
-        /// 本地保留的版本目录数（含当前版本）
-        var keepVersions: Int
-
-        enum CodingKeys: String, CodingKey {
-            case keepVersions = "keep_versions"
-        }
-    }
-
-    /// 「设置 → 关于与更新」的状态区。
-    struct UpdateStatusView: Codable, Hashable, Sendable {
-        var currentVersion: String
-        var codeSource: String
-        var overlayVersion: String?
-        var runtimeVersion: Int?
-        var canUpdate: Bool
-        var hasPrevious: Bool
-        var previousVersion: String?
-        var badVersions: [String]
-        var modelTag: String?
-        var inactiveOverlayVersion: String?
-        var inactiveOverlayReason: String?
-        var lastAbnormalExit: API.LastAbnormalExitView?
-
-        enum CodingKeys: String, CodingKey {
-            case currentVersion = "current_version"
-            case codeSource = "code_source"
-            case overlayVersion = "overlay_version"
-            case runtimeVersion = "runtime_version"
-            case canUpdate = "can_update"
-            case hasPrevious = "has_previous"
-            case previousVersion = "previous_version"
-            case badVersions = "bad_versions"
-            case modelTag = "model_tag"
-            case inactiveOverlayVersion = "inactive_overlay_version"
-            case inactiveOverlayReason = "inactive_overlay_reason"
-            case lastAbnormalExit = "last_abnormal_exit"
-        }
-    }
-
-    /// 「一轮洗版」请求（docs/design/quality-upgrade.md §13.2）。
-    struct UpgradeRunPayload: Codable, Hashable, Sendable {
-        /// 可选：先换用该规则组再触发（组必须已配置洗版目标）；缺省沿用当前设置；智能模式回传 0 也沿用当前设置
-        var ruleSetId: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case ruleSetId = "rule_set_id"
-        }
-    }
-
-    /// 一轮洗版的逐集体检结果。
-    struct UpgradeRunUnitView: Codable, Hashable, Sendable {
-        var seasonNumber: Int
-        var episodeNumber: Int
-        /// 可洗已排期 / 已达目标 / 洗版在途 / 无法识别当前版本 / 缺失走补缺
-        var state: String
-        /// 当前版本档位标签；未入库/无法识别为 null
-        var currentLabel: String?
-        /// 洗版目标档位标签
-        var targetLabel: String
-
-        enum CodingKeys: String, CodingKey {
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case state
-            case currentLabel = "current_label"
-            case targetLabel = "target_label"
-        }
-    }
-
-    /// 一轮洗版的体检报告（同步返回的一次性快照，不落库）。
-    struct UpgradeRunView: Codable, Hashable, Sendable {
-        var targetLabel: String
-        /// 本轮实际生效的规则组；智能模式为 0（兼容旧客户端整数契约）
-        var ruleSetId: Int
-        /// 中文摘要句，前端直接展示
-        var summary: String
-        var counts: [String: Int]
-        var units: [API.UpgradeRunUnitView]
-
-        enum CodingKeys: String, CodingKey {
-            case targetLabel = "target_label"
-            case ruleSetId = "rule_set_id"
-            case summary
-            case counts
-            case units
         }
     }
 
@@ -14794,399 +7736,6 @@ nonisolated extension API {
             case maxHeight = "max_height"
             case smooth
             case powerEfficient = "power_efficient"
-        }
-    }
-
-    /// 单元的洗版派生状态（docs/design/quality-upgrade.md §8.3/§9）。
-    /// 只在"已入库且规则组配置了洗版目标"的单元上出现；标签由后端用统一的
-    /// 档位阶梯生成，前端零拼接直接展示。
-    struct WantedUpgradeView: Codable, Hashable, Sendable {
-        /// 是否洗版中（可证明低于目标且未熔断）
-        var active: Bool
-        /// 当前版本档位标签（如「1080p WEB-DL」）
-        var currentLabel: String
-        /// 洗版目标档位标签（如「1080p Remux」）
-        var targetLabel: String
-        /// 已洗版搜索次数
-        var searchAttempts: Int
-        /// 无法确认档位：证明不了低于目标也证明不了已达标——不参与自动洗版，可手动选种替换（§13.8）
-        var indeterminate: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case active
-            case currentLabel = "current_label"
-            case targetLabel = "target_label"
-            case searchAttempts = "search_attempts"
-            case indeterminate
-        }
-    }
-
-    struct WantedView: Codable, Hashable, Sendable {
-        var id: Int
-        var seasonNumber: Int
-        var episodeNumber: Int
-        var status: String
-        var airDate: String?
-        var priority: Int
-        var infoHash: String?
-        var nextSearchAt: String?
-        var searchAttempts: Int
-        var lastSearchAt: String?
-        var releaseForecast: [String: API.JSONValue]?
-        var resourceTiming: API.ResourceTimingView?
-        var grabbedAt: String?
-        var downloadedAt: String?
-        var importedAt: String?
-        var lastRejectReason: String?
-        var grabTitle: String?
-        var upgrade: API.WantedUpgradeView?
-        var selectionState: [String: API.JSONValue]?
-        var selectionVersion: Int?
-        var provisional: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
-            case status
-            case airDate = "air_date"
-            case priority
-            case infoHash = "info_hash"
-            case nextSearchAt = "next_search_at"
-            case searchAttempts = "search_attempts"
-            case lastSearchAt = "last_search_at"
-            case releaseForecast = "release_forecast"
-            case resourceTiming = "resource_timing"
-            case grabbedAt = "grabbed_at"
-            case downloadedAt = "downloaded_at"
-            case importedAt = "imported_at"
-            case lastRejectReason = "last_reject_reason"
-            case grabTitle = "grab_title"
-            case upgrade
-            case selectionState = "selection_state"
-            case selectionVersion = "selection_version"
-            case provisional
-        }
-    }
-
-    struct WebConsentUpdate: Codable, Hashable, Sendable {
-        /// 加到侧边栏
-        var nav: Bool?
-        /// 成员也能看到
-        var members: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case nav
-            case members
-        }
-    }
-
-    struct WebConsentView: Codable, Hashable, Sendable {
-        /// 加到侧边栏
-        var nav: Bool
-        /// 成员也能看到（管理员总能看到）
-        var members: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case nav
-            case members
-        }
-    }
-
-    struct WebEntryView: Codable, Hashable, Sendable {
-        /// 侧边栏文字（manifest 的 short_name / name）
-        var label: String
-        /// 落点：相对插件网页根目录的子路径，主入口通常为空
-        var path: String
-        /// 图标地址；待批准的包是内嵌的 SVG data URL；没有则由前端用默认图标
-        var icon: String?
-        /// manifest 标了 purpose: monochrome：按遮罩用当前文字颜色着色
-        var monochrome: Bool
-
-        enum CodingKeys: String, CodingKey {
-            case label
-            case path
-            case icon
-            case monochrome
-        }
-    }
-
-    /// 一个带网页的插件（插件包或本地插件），不论是否已同意。
-    struct WebPageView: Codable, Hashable, Sendable {
-        var id: String
-        var name: String
-        /// package：插件包；local：本地插件
-        var source: String
-        /// 用户已同意授信运行；没同意的不托管、不进侧边栏
-        var approved: Bool
-        var nav: Bool
-        var members: Bool
-        var base: String
-        var entries: [API.WebEntryView]
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case source
-            case approved
-            case nav
-            case members
-            case base
-            case entries
-        }
-    }
-
-    /// 对外端口的保存请求体（PUT /app/port）。
-    struct WebPortPayload: Codable, Hashable, Sendable {
-        /// 要监听的对外端口（1~65535）；null 或 0 = 清除设置、恢复默认
-        var port: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case port
-        }
-    }
-
-    struct WebSearchConfigView: Codable, Hashable, Sendable {
-        /// 当前供应商 id；未配置为 null
-        var provider: String?
-        /// 是否已保存可用的供应商和密钥
-        var configured: Bool
-        /// 密钥末四位；未配置或过短时为空
-        var keyHint: String
-        var providers: [API.WebSearchProviderOption]
-
-        enum CodingKeys: String, CodingKey {
-            case provider
-            case configured
-            case keyHint = "key_hint"
-            case providers
-        }
-    }
-
-    struct WebSearchProviderOption: Codable, Hashable, Sendable {
-        var id: String
-        var label: String
-        var signupUrl: String
-        var note: String
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case label
-            case signupUrl = "signup_url"
-            case note
-        }
-    }
-
-    struct WebSearchSavePayload: Codable, Hashable, Sendable {
-        /// tavily / exa / brave
-        var provider: String
-        /// API Key。编辑时留空沿用原密钥；更换供应商时必须重填
-        var apiKey: String?
-
-        enum CodingKeys: String, CodingKey {
-            case provider
-            case apiKey = "api_key"
-        }
-    }
-
-    struct WebSearchTestPayload: Codable, Hashable, Sendable {
-        var provider: String?
-        /// 留空则测试已保存的密钥。本接口不保存
-        var apiKey: String?
-
-        enum CodingKeys: String, CodingKey {
-            case provider
-            case apiKey = "api_key"
-        }
-    }
-
-    struct WebSearchTestView: Codable, Hashable, Sendable {
-        var ok: Bool
-        var message: String
-        var sampleTitle: String?
-
-        enum CodingKeys: String, CodingKey {
-            case ok
-            case message
-            case sampleTitle = "sample_title"
-        }
-    }
-
-    struct WebhookConfigPayload: Codable, Hashable, Sendable {
-        var enabled: Bool?
-        var endpoints: [API.WebhookEndpointPayload]?
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case endpoints
-        }
-    }
-
-    struct WebhookConfigView: Codable, Hashable, Sendable {
-        var enabled: Bool
-        var endpoints: [API.WebhookEndpointView]
-        var catalog: [API.EventCatalogEntry]
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case endpoints
-            case catalog
-        }
-    }
-
-    /// 保存配置时的单个 endpoint。``id`` 为空 = 新建（服务端生成 id 与 secret）。
-    struct WebhookEndpointPayload: Codable, Hashable, Sendable {
-        var id: String?
-        var name: String?
-        var url: String?
-        var format: String?
-        var enabled: Bool?
-        var events: [String]?
-        var template: String?
-        var headers: [String: String]?
-        var egressScope: String?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case url
-            case format
-            case enabled
-            case events
-            case template
-            case headers
-            case egressScope = "egress_scope"
-        }
-    }
-
-    struct WebhookEndpointView: Codable, Hashable, Sendable {
-        var id: String
-        var name: String
-        var url: String
-        var format: String
-        var enabled: Bool
-        var events: [String]
-        var template: String
-        var headers: [String: String]
-        var egressScope: String
-        var secretMasked: String
-        /// secret 明文——仅在新建/轮换的响应里一次性返回，此后只给打码值
-        var secret: String?
-        var lastDelivery: API.DeliveryView?
-
-        enum CodingKeys: String, CodingKey {
-            case id
-            case name
-            case url
-            case format
-            case enabled
-            case events
-            case template
-            case headers
-            case egressScope = "egress_scope"
-            case secretMasked = "secret_masked"
-            case secret
-            case lastDelivery = "last_delivery"
-        }
-    }
-
-    /// 已绑定的微信账号（旧接口）。
-    struct WeixinAccountView: Codable, Hashable, Sendable {
-        var accountId: String
-        var boundUserId: String?
-        var status: String
-        var running: Bool
-        var lastError: String?
-        var boundAt: String
-
-        enum CodingKeys: String, CodingKey {
-            case accountId = "account_id"
-            case boundUserId = "bound_user_id"
-            case status
-            case running
-            case lastError = "last_error"
-            case boundAt = "bound_at"
-        }
-    }
-
-    /// 发起微信绑定的返回（旧接口）。
-    struct WeixinBindingStartView: Codable, Hashable, Sendable {
-        var challengeId: String
-        var qrcodeUrl: String
-        var qrcodeImage: String
-        var message: String
-
-        enum CodingKeys: String, CodingKey {
-            case challengeId = "challenge_id"
-            case qrcodeUrl = "qrcode_url"
-            case qrcodeImage = "qrcode_image"
-            case message
-        }
-    }
-
-    /// 微信绑定状态（旧接口）：pending / scanned / need_verify_code / confirmed / already_bound /
-    /// expired / failed。
-    struct WeixinBindingStatusView: Codable, Hashable, Sendable {
-        var challengeId: String
-        var status: String
-        var message: String
-        var qrcodeUrl: String
-        var qrcodeImage: String
-        var account: API.WeixinAccountView?
-
-        enum CodingKeys: String, CodingKey {
-            case challengeId = "challenge_id"
-            case status
-            case message
-            case qrcodeUrl = "qrcode_url"
-            case qrcodeImage = "qrcode_image"
-            case account
-        }
-    }
-
-    struct WeixinVerifyCodePayload: Codable, Hashable, Sendable {
-        /// 配对码
-        var code: String
-
-        enum CodingKeys: String, CodingKey {
-            case code
-        }
-    }
-
-    struct WorkerConfigPayload: Codable, Hashable, Sendable {
-        var maxJobs: Int
-
-        enum CodingKeys: String, CodingKey {
-            case maxJobs = "max_jobs"
-        }
-    }
-
-    /// 人工认领请求：把条目钉到指定 TMDB 条目并恢复后台入库作业。
-    struct MovieclawApiApiRoutesImportWatchClaimPayload: Codable, Hashable, Sendable {
-        /// TMDB 条目 id（类型按规则先验：库类型或规则声明）
-        var tmdbId: Int
-        /// 电影合集按文件认领：取 unresolved_files 里的一项；普通条目或只剩一个待认领文件时可省略
-        var entryFile: String?
-
-        enum CodingKeys: String, CodingKey {
-            case tmdbId = "tmdb_id"
-            case entryFile = "entry_file"
-        }
-    }
-
-    /// 人工指定文件身份：把文件关联到 Discover 返回的影视条目。
-    struct MovieclawApiSchemasLibraryClaimPayload: Codable, Hashable, Sendable {
-        /// Discover 返回的 TMDB 影视条目稳定引用，如 tmdb:tv:1396
-        var titleRef: String
-        /// 季号；电影固定 0
-        var seasonNumber: Int?
-        /// 集号；电影固定 0
-        var episodeNumber: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case titleRef = "title_ref"
-            case seasonNumber = "season_number"
-            case episodeNumber = "episode_number"
         }
     }
 

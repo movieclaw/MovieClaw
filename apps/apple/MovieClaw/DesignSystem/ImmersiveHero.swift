@@ -2,7 +2,7 @@ import Nuke
 import SwiftUI
 import UIKit
 
-// 沉浸式大图（Hero）的共用部件：订阅首页与发现页同一套轮播与图片处理机制，只有文字与按钮各自排。
+// 沉浸式大图（Hero）的轮播与图片处理部件。
 //
 // - `ImmersiveHeroBackdrop`：剧照层——慢速推近（Ken Burns）、上滑视差下沉、下半部压暗托字、
 //   底部渐隐进页面氛围色、顶部压暗托住状态栏与顶栏；

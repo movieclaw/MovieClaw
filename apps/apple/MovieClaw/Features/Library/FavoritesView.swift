@@ -7,7 +7,7 @@ import SwiftUI
 /// - 图床浏览：`GET /playback/favorites/gallery`，灯箱里的心可取消收藏（`POST /playback/marks`）。
 /// 排序记在本机（同 Web localStorage 键）；进来时若上次滑得够深，底部弹「回到上次浏览的位置」
 /// （两种形态共用一条记录，都按作品计 offset；图廊下点胶囊换图廊窗口）。
-/// 格子与单库墙同一个 `LibraryInventoryCell`（库存概况、补齐缺集 / 自动续订、缺失提示），同 Web InventoryCell。
+/// 格子与单库墙同一个 `LibraryInventoryCell`（库存概况、缺失提示），同 Web InventoryCell。
 /// 从详情页返回只整窗对账（`refresh`），不清空窗口、不动滚动位置；换排序才回墙首。
 struct FavoritesView: View {
     @Environment(\.cardMetrics) private var cards

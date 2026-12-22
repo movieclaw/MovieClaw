@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 登录后的主界面：iOS 26 原生液态玻璃标签栏。
 ///
-/// 页签只显示图标（参照 Instagram iOS 底栏，2026-09-26 用户要求）：媒体库（首页）/ 订阅（有订阅权限）/ 发现 /
+/// 页签只显示图标（参照 Instagram iOS 底栏，2026-09-26 用户要求）：媒体库（首页）/ 发现 /
 /// 活动（管理员）/ 头像。最右的头像页签是当前用户头像，点开「更多」页（账号、设置、会话）。
 /// 2026-09-30 起媒体库排最左作首页（与 Web 手机底栏 components/glass-tab-bar.tsx 的顺序不再一致）；下滑时标签栏自动收起。
 ///
@@ -85,7 +85,7 @@ struct MainTabView: View {
         let permissions = session.map(Permissions.init(session:)) ?? .none
         let api = model.api ?? EnvironmentValues().api
         // 快捷输入要连服务器发起 AI 会话：离线模式不显示（2026-10-19 用户要求）
-        let showsQuickInput = onMoreTab && permissions.isAdmin && !ServerReachability.shared.isOffline
+        let showsQuickInput = onMoreTab && permissions.canUseAssistant && !ServerReachability.shared.isOffline
 
         TabView(selection: Binding(get: { router.selection }, set: { item in
             router.select(item)
@@ -98,14 +98,6 @@ struct MainTabView: View {
             .accessibilityLabel(sidebarShell ? String(localized: .navNativeHome) : MainTab.library.title)
             if sidebarShell {
                 PadSidebarLibraryTabs()
-            }
-            if permissions.canSubscribe {
-                Tab(value: ShellTab.tab(.subscriptions)) {
-                    TabRoot(item: .tab(.subscriptions)) { OfflineGate { SubscriptionsView() } }
-                } label: {
-                    iconLabel(.subscriptions)
-                }
-                .accessibilityLabel(MainTab.subscriptions.title)
             }
             Tab(value: ShellTab.tab(.discover)) {
                 TabRoot(item: .tab(.discover)) { OfflineGate { DiscoverView(kind: "movie") } }
@@ -150,7 +142,6 @@ struct MainTabView: View {
             }
             .accessibilityLabel(MainTab.more.title)
             .accessibilityIdentifier("open-more")
-            .badge(sidebarShell && badges.updatePending ? Text(String(localized: .navBadgesUpdateAvailable)) : nil)
         }
         // 宽窗口：标签栏可展开成侧边栏（iPadOS 18 起的 sidebarAdaptable，同 Apple Music / TV 的 iPad 版）
         .modifier(PadSidebarTabStyle(sidebarShell: sidebarShell))
@@ -162,9 +153,9 @@ struct MainTabView: View {
         // 「我的」页使用自己的 AI 输入框，不切换全局附件中的内容。
         // 离线时也不显示：它来自服务器，可能指向一部没下载的片（离线首页自有「接着看」行）
         .modifier(ResumeAccessoryModifier(item: resume.visibleItem,
-                                          enabled: !onReels && !onAgentSession && !(onMoreTab && permissions.isAdmin) && !ServerReachability.shared.isOffline,
+                                          enabled: !onReels && !onAgentSession && !(onMoreTab && permissions.canUseAssistant) && !ServerReachability.shared.isOffline,
                                           onHide: { resume.hide() }))
-        .modifier(AgentQuickConsentModifier(quick: permissions.isAdmin ? quickDraft : nil))
+        .modifier(AgentQuickConsentModifier(quick: permissions.canUseAssistant ? quickDraft : nil))
         // 进主界面、关掉播放器（看过就变了）、回到前台、换账号时重新取最近播放的那一条
         .task(id: "\(router.player == nil)|\(scenePhase == .active)|\(session?.nickname ?? "")|\(api.server.origin)") {
             guard router.player == nil, scenePhase == .active else { return }
@@ -194,12 +185,12 @@ struct MainTabView: View {
             try? await Task.sleep(for: .seconds(6))
             withAnimation { showAccountTip = false }
         }
-        // 活动页签（红 > 绿 > 蓝，同网页）与头像页签（有待安装的更新）的状态点：
+        // 活动页签（红 > 绿 > 蓝，同网页）的状态点：
         // SwiftUI 的 .badge 只能红底文字，下到 UIKit 画小圆点
         // iPad 侧边栏多出库与合集，按顺序对位的 UIKit 桥对不上：只在手机上挂
         .background(TabBarDotBridge(
             tabs: sidebarShell ? [] : Self.visibleTabs(permissions),
-            dots: [MainTab.activity: badges.activityDot, .more: badges.moreDot].compactMapValues { $0 }
+            dots: [MainTab.activity: badges.activityDot].compactMapValues { $0 }
         ))
         // 头像位图：先出首字版（照片下载前不空着），照片到了再换；改昵称 / 换头像后重画
         .task(id: "\(session?.nickname ?? "")|\(session?.avatarUrl ?? "")|\(displayScale)") {
@@ -332,8 +323,7 @@ struct MainTabView: View {
                 OfflineDownloader.shared.reconcile(reason: "foreground")
                 if let key = OfflineStore.shared.key { OfflineViewingUploader.shared.flush(api: api, ownerKey: key) }
             }
-            // 回到前台：后台静默重新校验身份与权限（Web AuthGate 每次挂载重取 /auth/me），
-            // 管理员顺带刷新待更新快照（Web 窗口获得焦点即刷新）
+            // 回到前台：后台静默重新校验身份与权限（Web AuthGate 每次挂载重取 /auth/me）
             guard phase == .active else { return }
             guard wasActive else {
                 wasActive = true
@@ -343,7 +333,6 @@ struct MainTabView: View {
                 if let fresh = try? await api.authMe(), fresh.username == session?.username {
                     model.update(session: fresh)
                 }
-                if permissions.isAdmin { await badges.refreshUpdate(api: api) }
             }
         }
         .task(id: permissions.isAdmin) {
@@ -360,16 +349,14 @@ struct MainTabView: View {
             await badges.run(api: api)
         }
         .task(id: session?.username) {
-            // 空闲预热：落地页（媒体库）先显示完，空闲下来再处理还没打开的媒体库首页、订阅首页——
+            // 空闲预热：落地页（媒体库）先显示完，空闲下来再处理还没打开的媒体库首页、发现页——
             // 1. 页面预热：用本机快照在背后不可见地画一遍，消化「第一次上屏」的一次性开销（见 PageWarmup）；
             // 2. 静默刷新：页面第一帧用的是快照，这里让快照在切过去之前就换成最新的，切过去后不会再换一遍内容；
             // 3. 首屏图片解码进内存：第一次切过去不再先出占位底、再渐显（见 FirstScreenImages）。
             // 刷新走常驻数据的连接池，不和当前页面抢连接
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled, let username = session?.username else { return }
-            let pending = [MainTab.library, .subscriptions, .discover].filter { tab in
-                tab != router.selectedTab && (tab != .subscriptions || permissions.canSubscribe)
-            }
+            let pending = [MainTab.library, .discover].filter { $0 != router.selectedTab }
             // 一次只预热一个页签：每个在主线程上是一两百毫秒的一整块，分开做、中间留出空档，
             // 不在用户正滑着落地页时连着卡两下
             for tab in pending {
@@ -387,12 +374,6 @@ struct MainTabView: View {
             if pending.contains(.library) {
                 await LibraryHomeStore.shared.prefetch(api: quiet, owner: LibraryHomePrefs.ownerKey(api: api, username: username))
             }
-            if pending.contains(.subscriptions) {
-                SubscriptionsHomeFeed.shared.adopt(owner: SubscriptionsHomeFeed.ownerKey(api: api, username: username))
-                async let index: Void = SubscriptionIndex.shared.ensureLoaded(api: quiet, owner: username)
-                async let feed: Void = SubscriptionsHomeFeed.shared.refreshIfStale(api: quiet, isAdmin: permissions.isAdmin)
-                _ = await (index, feed)
-            }
             SessionPrewarm.warmImages(for: pending.filter { $0 != router.selectedTab }, api: api)
         }
         // 预热中切了页签：马上拆掉预热的那份，不和真正要显示的页面抢主线程
@@ -402,12 +383,7 @@ struct MainTabView: View {
         .environment(badges)
         .environment(\.api, api)
         .environment(\.permissions, permissions)
-        .environment(\.searchAccess, SearchAccess(
-            canMedia: permissions.canSubscribe,
-            canTorrent: permissions.canSearch,
-            canLibrary: permissions.isAdmin || memberHasLibrary == true,
-            ready: permissions.isAdmin || memberHasLibrary != nil
-        ))
+        .environment(\.canSearchLibrary, permissions.isAdmin || memberHasLibrary == true)
         .tint(Theme.accentStrong)
     }
 }
@@ -474,9 +450,7 @@ extension MainTabView {
     /// 当前账号能看到的页签，按标签栏上从左到右的顺序（与上面 TabView 的声明顺序一致，
     /// TabBarDotBridge 靠这个顺序找页签）
     static func visibleTabs(_ permissions: Permissions) -> [MainTab] {
-        var tabs: [MainTab] = [.library]
-        if permissions.canSubscribe { tabs.append(.subscriptions) }
-        tabs.append(.discover)
+        var tabs: [MainTab] = [.library, .discover]
         if permissions.isAdmin { tabs.append(.activity) }
         tabs.append(.more)
         return tabs
@@ -639,8 +613,7 @@ enum TabIcon {
 /// 返回一路退回来）。常见 App 的搜索都在右上角（2026-09-26 用户拍板）；原来左上角的头像
 /// 挪进了标签栏最右的页签。网页右上角的「+」新建 AI 会话在手机 App 里按用户决定去掉了。
 ///
-/// 在哪个页签搜就先搜那里的内容（同 iOS 音乐的资料库）：发现 / 订阅预选「影视」、媒体库预选「媒体库」、
-/// 活动预选「资源」；「我的」不预选，停在搜索页上次停留的模式（2026-09-27 用户拍板）。
+/// 搜的始终是媒体库。
 ///
 /// 页面自己的按钮用 `.toolbar` 追加（发现页的筛选、媒体库的 ⋯ 菜单）。按钮都带标题（`Label`）：iPhone Duo 上工具栏
 /// 竖排时只显示图标，挤进系统溢出菜单时才用得上文字（docs/design/iphone-duo.md §6.3）。
@@ -654,7 +627,7 @@ enum TabIcon {
 struct AppTopBar: ViewModifier {
     let tab: MainTab
     @Environment(Router.self) private var router
-    @Environment(\.searchAccess) private var searchAccess
+    @Environment(\.canSearchLibrary) private var canSearchLibrary
     @Environment(\.sidebarShell) private var sidebarShell
     @State private var reachability = ServerReachability.shared
 
@@ -686,11 +659,10 @@ struct AppTopBar: ViewModifier {
                     .accessibilityIdentifier("open-scanner")
                 }
             }
-            // 任一搜索分区可用就给入口（影视 / 资源 / 媒体库，见 SearchAccess.canOpenSearch）
             if tab != .more, canSearch {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        router.push(.searchHome(mode: preferredSearchMode))
+                        router.push(.search())
                     } label: {
                         Label(String(localized: .commonSearch), systemImage: "magnifyingglass")
                     }
@@ -704,17 +676,7 @@ struct AppTopBar: ViewModifier {
 
 extension AppTopBar {
     /// 搜索都要连服务器：离线模式不给入口
-    private var canSearch: Bool { searchAccess.canOpenSearch && !reachability.isOffline }
-
-    /// 各页签进搜索时预选的模式；nil = 沿用搜索页上次停留的模式
-    private var preferredSearchMode: SearchVertical? {
-        switch tab {
-        case .discover, .subscriptions: .media
-        case .library: .library
-        case .activity: .torrent
-        case .more: nil
-        }
-    }
+    private var canSearch: Bool { canSearchLibrary && !reachability.isOffline }
 }
 
 extension View {
@@ -780,24 +742,14 @@ extension Theme {
     static let accent2 = Color(red: 0x9F / 255, green: 0xB0 / 255, blue: 0xC9 / 255)
 }
 
-/// 外壳上的角标状态（管理员）：待处理更新（头像页签蓝点，10 分钟轮询）、
-/// 活动标签提示（需处理任务 > 有人在看 > 任务进行中，同 Web glass-tab-bar `pickActivityDot`）。
+/// 外壳上的角标状态（管理员）：活动标签提示（需处理任务 > 有人在看 > 任务进行中，同 Web glass-tab-bar `pickActivityDot`）。
 ///
 /// 任务与观看两份数据源（`tasks` / `media`）也挂在这里、由外壳常驻运行：活动页直接读同一个实例，
-/// 全 App 只有一条 `/jobs/stream` SSE、一路下载器轮询、一路播放活动轮询（Web 同样是全站 Provider）。
+/// 全 App 只有一条 `/jobs/stream` SSE、一路播放活动轮询（Web 同样是全站 Provider）。
 /// 活动标签的状态点与网页一样按状态换色（红 / 绿 / 蓝），画法见 TabBarDotBridge。
 @Observable
 final class ShellBadges {
-    /// 待更新快照（管理员）；nil 表示没有可用更新
-    var pendingUpdate: API.PendingUpdateView?
-    var updatePending: Bool { pendingUpdate != nil }
-    /// 「更多」里更新行的文案（Web app-update-entry）：应用与模型都有更新时只说应用版本
-    var updateLabel: String? {
-        guard let pendingUpdate else { return nil }
-        if let version = pendingUpdate.appVersion { return String(localized: .navBadgesAppVersion(version)) }
-        return pendingUpdate.modelTag.map { String(localized: .navBadgesModelVersion($0)) }
-    }
-    /// 任务活动（Job SSE + 下载器快照），活动页任务视角共用
+    /// 任务活动（Job SSE），活动页任务视角共用
     let tasks = TaskActivityStore()
     /// 媒体库实时活动（8 秒轮询），活动页观看视角共用
     let media = MediaActivityStore()
@@ -828,31 +780,12 @@ final class ShellBadges {
         return nil
     }
 
-    /// 头像页签的状态点：有待安装的新版本 / 识别模型时亮蓝点（原先画在左上角头像上，同 Web 头像圆点）
-    var moreDot: TabBarDotBridge.Dot? {
-        updatePending ? .init(color: UIColor(Theme.info), label: String(localized: .navBadgesUpdateReady)) : nil
-    }
-
     func run(api: APIClient) async {
         // 常驻的 SSE 与轮询走专用连接池，不和页面请求抢连接（见 APIClient.liveSession）
         let live = APIClient(server: api.server, token: api.token, session: APIClient.liveSession)
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.tasks.run(api: live) }
             group.addTask { await self.media.run(api: live) }
-            group.addTask {
-                while !Task.isCancelled {
-                    await self.refreshUpdate(api: api)
-                    try? await Task.sleep(for: .seconds(600))
-                }
-            }
-        }
-    }
-
-    /// 拉一次待更新快照；失败保留上次结果（离线/后端重启时下轮自愈，同 Web）
-    func refreshUpdate(api: APIClient) async {
-        guard let pending = try? await api.appUpdatePending() else { return }
-        await MainActor.run {
-            self.pendingUpdate = (pending.appVersion != nil || pending.modelTag != nil) ? pending : nil
         }
     }
 }
@@ -922,10 +855,10 @@ struct TabBarDotBridge: UIViewRepresentable {
     }
 }
 
-/// 页面预热：还没打开过的媒体库首页、订阅首页，在背后不可见地画一遍再拆掉。
+/// 页面预热：还没打开过的媒体库首页、发现页，在背后不可见地画一遍再拆掉。
 ///
 /// 为什么：一个页面在这次运行里第一次上屏特别重——SwiftUI 第一次实例化这批视图类型、做协议一致性查找、
-/// 排版文字，模拟器实测第一次切到订阅首页主线程要忙约 300ms（第二次只要约 60ms）。这笔一次性开销在
+/// 排版文字，模拟器实测主线程要忙约 300ms（第二次只要约 60ms）。这笔一次性开销在
 /// 落地页空闲时先消化掉，第一次切过去就接近第二次的速度。
 /// 预热的那份页面带着 `\.pageWarmup`：不发请求、不轮询、不记打点，只是画出来。
 private struct PageWarmup: View {
@@ -935,7 +868,6 @@ private struct PageWarmup: View {
         if !tabs.isEmpty {
             ZStack {
                 if tabs.contains(.library) { LibraryHomeView() }
-                if tabs.contains(.subscriptions) { SubscriptionsView() }
                 if tabs.contains(.discover) { DiscoverView(kind: "movie") }
             }
             .environment(\.pageWarmup, true)

@@ -4,8 +4,7 @@ import UserNotifications
 
 /// App 推送的 App 这一侧（docs/design/cloud-push.md §9）：通知权限、APNs 令牌、给本机每个登录登记推送、点开通知。
 ///
-/// - **权限**：新登录（账号密码登录、创建管理员、配对码登录、添加账号）后马上请求——推送不止订阅，
-///   还有账号安全、管理员告警，等第一次订阅再问就晚了。系统只会弹一次，之后每次启动只读取当前状态。
+/// - **权限**：新登录（账号密码登录、创建管理员、配对码登录、添加账号）后马上请求。系统只会弹一次，之后每次启动只读取当前状态。
 /// - **登记**：给本机保存的每一个登录（每台服务器 × 每个账号）各登记一次：每个登录一把自己的密钥
 ///   （`PushKeyStore`），用那个登录自己的设备令牌调 `PUT /push/me/registration`。每次启动、每次新登录、
 ///   APNs 令牌变化、回到前台都登记一遍：内容没变、今天已经登记过的不重复发，没登记成功的下次接着登——
@@ -181,7 +180,9 @@ final class PushCenter: NSObject {
             for job in jobs {
                 group.addTask {
                     do {
-                        _ = try await job.client.pushMeRegistrationSet(body: job.body)
+                        let result = try await job.client.pushMeRegistrationSet(body: job.body)
+                        // 旧服务器不认识 `library`，会把各种通知都发过来：撤掉登记，等它升级后再登记
+                        if result.libraryApp != true { _ = try await job.client.pushMeRegistrationDelete() }
                         return (job, .registered)
                     } catch let error as APIError where error.isUnauthorized {
                         return (job, .loginExpired)
@@ -224,9 +225,9 @@ final class PushCenter: NSObject {
         var fingerprint: Int
     }
 
-    /// 本机保存的、钥匙串里还有令牌的全部登录（不只当前账号）
+    /// 本机保存的、钥匙串里还有令牌的全部登录（不只当前账号）。演示站只读，不登记
     private static func savedLogins() -> [(server: ServerAddress, token: String, info: PushLoginInfo)] {
-        SavedServers.load().flatMap { saved in
+        SavedServers.load().filter { $0.address != DemoServer.address }.flatMap { saved in
             saved.accounts.compactMap { account in
                 TokenVault.token(server: saved.address, username: account.username).map { token in
                     (saved.address, token, PushLoginInfo(origin: saved.address.origin.absoluteString, username: account.username,
@@ -292,7 +293,7 @@ final class PushCenter: NSObject {
 // MARK: - 前台展示与点开
 
 extension PushCenter: UNUserNotificationCenterDelegate {
-    /// 在前台也照常横幅、进通知列表、响铃；被动的（进度更新、开始下载这类）只进通知列表，和锁屏时一样不打扰。
+    /// 在前台也照常横幅、进通知列表、响铃；被动的（入库这类）只进通知列表，和锁屏时一样不打扰。
     /// 例外：推送要打开的正是眼前这个 AI 会话（「AI 回复完成」）——回答已经在屏幕上，什么都不出（2026-10-12 用户要求）。
     /// 打开哪个页面照点开时的规矩在 App 里重新解密取（PushTapTarget），不信中继填的明文键
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

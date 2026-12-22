@@ -18,16 +18,7 @@ nonisolated extension API.FavoriteItemView: Identifiable {
     var id: Int { mediaItemId }
 }
 
-// 活动模块：删除确认弹层按种子任务弹出、列表按 Job id 区分
-nonisolated extension API.DownloadTaskView: Identifiable {}
-
 nonisolated extension API.JobView: Identifiable {}
 
-// 设置（成员）
+// 媒体库可见成员
 nonisolated extension API.MemberView: Identifiable {}
-
-// 设置（IM 推送：通道来自通道插件，按接口渲染）
-nonisolated extension API.ChannelView: Identifiable {}
-nonisolated extension API.ChannelAccountView: Identifiable {
-    var id: String { "\(channelId)\u{0}\(accountId)" }
-}

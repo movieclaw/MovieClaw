@@ -3,7 +3,6 @@ import SwiftUI
 /// 由分类页右上角进入，清理范围始终限制为打开时的设备分类和成员范围。
 struct DeviceCleanupPopover: View {
     let group: DeviceGroup
-    let all: Bool
     let onChanged: () -> Void
     let onDone: (String) -> Void
     @Environment(\.api) private var api
@@ -25,7 +24,7 @@ struct DeviceCleanupPopover: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(String(localized: .settingsCleanupTitle(group.title))).font(.headline)
-                    Text(all ? String(localized: .settingsCleanupScopeAll(group.title)) : String(localized: .settingsCleanupScopeMine(group.title)))
+                    Text(String(localized: .settingsCleanupScopeMine(group.title)))
                         .font(.subheadline).foregroundStyle(.secondary)
                     intervalPicker.disabled(busy)
                     switch preview {
@@ -47,7 +46,6 @@ struct DeviceCleanupPopover: View {
                                     ForEach(items, id: \.id) { item in
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(item.name)
-                                            if all { Text(item.ownerNickname).foregroundStyle(.secondary) }
                                         }
                                     }
                                 }
@@ -107,7 +105,7 @@ struct DeviceCleanupPopover: View {
         preview = .loading
         previewDays = nil
         do {
-            let result = try await api.authDevicesCleanup(body: .init(inactiveDays: requestedDays, all: all, dryRun: true))
+            let result = try await api.authDevicesCleanup(body: .init(inactiveDays: requestedDays, dryRun: true))
             guard !Task.isCancelled, requestedDays == days else { return }
             previewDays = requestedDays
             preview = .loaded(group.cleanupCandidates(result.devices))
@@ -127,7 +125,7 @@ struct DeviceCleanupPopover: View {
         do {
             // 兼容现有服务器：只使用全局清理接口的预览能力，绝不执行全局批量注销。
             // 确认后再检查一次，跳过刚恢复活跃的设备，也不扩大用户已确认的名单。
-            let fresh = try await api.authDevicesCleanup(body: .init(inactiveDays: days, all: all, dryRun: true))
+            let fresh = try await api.authDevicesCleanup(body: .init(inactiveDays: days, dryRun: true))
             for item in group.cleanupCandidates(fresh.devices) where confirmedIDs.contains(item.id) {
                 try await api.authDevicesRevoke(deviceId: item.id)
                 completed += 1

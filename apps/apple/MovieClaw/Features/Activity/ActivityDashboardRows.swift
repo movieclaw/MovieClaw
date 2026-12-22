@@ -42,67 +42,7 @@ struct ActivitySectionHeader: View {
 
 // MARK: - 进行中
 
-/// 进行中的下载（按作品合并的一组）：下载完成后改报入库进度——下载与入库是同一件事的两段
-struct ActivityActiveDownloadRow: View {
-    let group: TaskCenter.DownloadGroup
-    let ingestJobsByHash: [String: API.JobView]
-
-    var body: some View {
-        let task = group.tasks[0]
-        let ingest = task.state == "completed" ? ingestJobsByHash[task.infoHash.lowercased()] : nil
-        let meta = ingest.map { TaskCenter.ingestStateMeta($0.status) } ?? TaskCenter.downloadStateMeta(task.state)
-        let percent: Double? = if let ingest { ingest.progress.percent } else { task.progress.map { $0 * 100 } }
-        HStack(spacing: 12) {
-            Image(systemName: symbol(task.state, ingesting: ingest != nil))
-                .font(.body.weight(.medium)).foregroundStyle(meta.color).frame(width: 26)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(group.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                    if group.tasks.count > 1 {
-                        Text(String(localized: .activityTaskCenterResourceCount(group.tasks.count))).font(.caption).foregroundStyle(Theme.textFaint).fixedSize()
-                    }
-                    Spacer(minLength: 4)
-                    if let percent {
-                        Text("\(Int(percent.rounded(.down)))%").font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.textMuted)
-                    }
-                }
-                Text(statusLine(task, ingest: ingest, label: meta.label))
-                    .font(.footnote).monospacedDigit().foregroundStyle(Theme.textMuted).lineLimit(1)
-                if let percent {
-                    ProgressView(value: min(100, max(0, percent)), total: 100).tint(meta.color).padding(.top, 2)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func symbol(_ state: String, ingesting: Bool) -> String {
-        if ingesting { return "tray.and.arrow.down" }
-        switch state {
-        case "downloading": return "arrow.down"
-        case "paused", "stalled": return "pause"
-        case "checking": return "arrow.triangle.2.circlepath"
-        case "completed": return "tray.and.arrow.down"
-        default: return "clock"
-        }
-    }
-
-    /// 「下载中 · ↓ 12.4 MB/s · 剩 6 分钟」；入库时「正在入库 · 整理文件」
-    private func statusLine(_ task: API.DownloadTaskView, ingest: API.JobView?, label: String) -> String {
-        var parts = [label]
-        if let ingest {
-            if !ingest.progress.message.isEmpty { parts.append(ingest.progress.message) }
-        } else {
-            if let speed = task.dlspeedBytes, speed > 0 { parts.append("↓ \(ActivityFormat.rate(Double(speed)))") }
-            if let eta = task.etaSeconds, eta > 0, task.state == "downloading" {
-                parts.append(String(localized: .activityTaskCenterRemainingShort(String(ActivityFormat.duration(seconds: Double(eta))))))
-            }
-        }
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// 进行中的后台作业（扫描、生成字幕、整理入库……）
+/// 进行中的后台作业（扫描、生成字幕、整理……）
 struct ActivityActiveJobRow: View {
     let job: API.JobView
 
@@ -127,42 +67,6 @@ struct ActivityActiveJobRow: View {
             }
         }
         .padding(.vertical, 4)
-    }
-}
-
-/// 刷流做种一行：实时汇总 + 按站点开关状态说清楚（全关了显示「刷流已关闭 · N 个种子仍在做种」），
-/// 点进二级页看逐站点、逐种子明细
-struct ActivityBoostSummaryRow: View {
-    let tasks: [API.DownloadTaskView]
-    /// 刷流在池概况（站点开关 / 暂停、待清理）；nil = 还没取到
-    let pool: API.BoostPoolView?
-
-    var body: some View {
-        let totals = ActivityBoostTotals(tasks)
-        let sites = ActivityBoostSites(tasks: tasks, pool: pool)
-        let scheduled = sites.scheduledCount
-        let off = sites.count(.off), paused = sites.count(.paused)
-        let allOff = off == totals.count, allPaused = paused == totals.count
-        HStack(spacing: 12) {
-            Image(systemName: allPaused ? "pause.circle.fill" : "leaf.fill")
-                .foregroundStyle(allOff ? Theme.textFaint : allPaused ? Theme.warning : Theme.success)
-                .frame(width: 26)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(allOff ? String(localized: .activityBoostOff) : allPaused ? String(localized: .activityBoostPaused) : String(localized: .activityNavBoost))
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                Text(WatchFormat.metaLine([
-                    allOff ? String(localized: .activityOverviewBoostSeeding(totals.count)) : allPaused ? String(localized: .activityOverviewBoostLimited(totals.count)) : String(localized: .activityBoostTorrentCount(totals.count)),
-                    "↑ \(ActivityFormat.rate(Double(totals.upSpeed)))",
-                    !allOff && off > 0 ? String(localized: .activityOverviewBoostSiteOff(off)) : nil,
-                    !allPaused && paused > 0 ? String(localized: .activityOverviewBoostPaused(paused)) : nil,
-                    scheduled > 0 ? String(localized: .activityOverviewBoostScheduled(scheduled)) : nil,
-                    allOff || off > 0 || paused > 0 || scheduled > 0 ? nil : String(localized: .activityBoostUploadedSize(ActivityFormat.bytes(Double(totals.uploaded)))),
-                ]))
-                .font(.footnote).monospacedDigit().foregroundStyle(Theme.textMuted).lineLimit(2)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityIdentifier("boost-section")
     }
 }
 
@@ -309,7 +213,7 @@ struct ActivityFinishedJobRow: View {
                 .frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
                 Text(TaskCenter.historicalJobTitle(job)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(TaskCenter.ingestHistoryDetail(job)?.summary ?? TaskCenter.historicalJobSummary(job))
+                Text(TaskCenter.historicalJobSummary(job))
                     .font(.footnote).foregroundStyle(Theme.textMuted).lineLimit(1)
             }
             Spacer(minLength: 8)

@@ -2209,7 +2209,7 @@
   "notify.preferences.identitySkippedTitle": "已跳过同名资源",
   "notify.preferences.importedDescription": "你订阅或手动下载的电影、剧集整理进媒体库时",
   "notify.preferences.importedTitle": "入库完成",
-  "notify.preferences.libraryArrivedDescription": "你关心的媒体库来了新片或新剧集，不管是谁下载的",
+  "notify.preferences.libraryArrivedDescription": "你关心的媒体库来了新片或新剧集",
   "notify.preferences.libraryArrivedTitle": "媒体库有新片",
   "notify.preferences.moreEpisodesDescription": "站点或豆瓣显示这一季比 TMDB 录的集数多，要你确认后才继续追",
   "notify.preferences.moreEpisodesTitle": "可能还有更多集",

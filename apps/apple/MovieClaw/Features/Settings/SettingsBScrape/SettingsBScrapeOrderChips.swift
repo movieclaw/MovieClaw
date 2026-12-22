@@ -91,57 +91,6 @@ struct SettingsBScrapeOrderChips: View {
     }
 }
 
-/// 两个固定图片来源只允许重排；调用方持有草稿，保存仍由外层编辑器负责。
-struct SettingsBScrapeImageSourceOrder: View {
-    @Binding var value: [String]
-    var identifier = "scrape-image-source"
-
-    var body: some View {
-        ForEach(Array(value.enumerated()), id: \.element) { index, id in
-            HStack(spacing: 12) {
-                Text("\(index + 1)")
-                    .font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                    .frame(minWidth: 20)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(id == "fanart" ? "Fanart.tv" : "TMDB")
-                    Text(index == 0 ? String(localized: .settingsOrderChipsFirst) : String(localized: .settingsOrderChipsFallback))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Menu {
-                    Button(String(localized: .libraryCollectionsUp), systemImage: "arrow.up") { value.swapAt(index - 1, index) }
-                        .disabled(index == 0)
-                        .accessibilityIdentifier("\(identifier)-up-\(id)")
-                    Button(String(localized: .libraryCollectionsDown), systemImage: "arrow.down") { value.swapAt(index, index + 1) }
-                        .disabled(index == value.count - 1)
-                        .accessibilityIdentifier("\(identifier)-down-\(id)")
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 17))
-                        .frame(width: 44, height: 44).contentShape(.rect)
-                }
-                .accessibilityLabel(String(localized: .settingsOrderChipsAdjust(id == "fanart" ? "Fanart.tv" : "TMDB")))
-                .accessibilityIdentifier("\(identifier)-order-\(id)")
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 17))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 28, height: 44)
-                    .accessibilityLabel(String(localized: .settingsOrderChipsDrag(id == "fanart" ? "Fanart.tv" : "TMDB")))
-                    .accessibilityIdentifier("\(identifier)-drag-\(id)")
-            }
-            .contentShape(.rect)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("\(identifier)-row-\(id)")
-            .accessibilityHint(String(localized: .settingsOrderChipsDragHint))
-        }
-        .onMove { offsets, destination in
-            value.move(fromOffsets: offsets, toOffset: destination)
-        }
-        Text(String(localized: .settingsOrderChipsSourcesHint))
-            .font(.caption).foregroundStyle(.secondary)
-    }
-}
-
 private struct SettingsBScrapeMoreSheet: View {
     let moreLabel: String
     let candidates: [SettingsBScrapeChipOption]
@@ -155,7 +104,7 @@ private struct SettingsBScrapeMoreSheet: View {
     }
 
     var body: some View {
-        SubsSheetScaffold(title: String(localized: .settingsOrderChipsAdd(moreLabel)), closeTitle: String(localized: .commonCancel)) {
+        SheetScaffold(title: String(localized: .settingsOrderChipsAdd(moreLabel)), closeTitle: String(localized: .commonCancel)) {
             SettingsFormSection {
                 TextField(String(localized: .settingsOrderChipsSearch(moreLabel)), text: $query)
                     .textInputAutocapitalization(.never)

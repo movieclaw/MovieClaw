@@ -1,17 +1,16 @@
 import SwiftUI
 
-/// 底部标签页，从左到右：媒体库（首页）、订阅、发现、活动，最右是当前用户的头像（「我的」页，
+/// 底部标签页，从左到右：媒体库（首页）、发现、活动，最右是当前用户的头像（「我的」页，
 /// Instagram 式的个人页签）。2026-09-30 用户调整：自己的片库是 App 的首页，排最左、冷启动落在这里；
-/// 发现（找新片）退到第三。搜索不占标签，在各标签根页右上角（见 MainTabView 的 AppTopBar）。
+/// 搜索不占标签，在各标签根页右上角（见 MainTabView 的 AppTopBar）。
 /// 标签栏只显示图标，`title` 给读屏与 UI 测试用。
 enum MainTab: String, Hashable, CaseIterable {
-    case library, subscriptions, discover, activity, more
+    case library, discover, activity, more
 
     var title: String {
         switch self {
         case .discover: String(localized: .navMainDiscover)
         case .library: String(localized: .navMainLibrary)
-        case .subscriptions: String(localized: .navTabsSubscriptions)
         case .activity: String(localized: .navMainActivity)
         case .more: String(localized: .navTabsMy)
         }
@@ -24,7 +23,6 @@ enum MainTab: String, Hashable, CaseIterable {
         // 首页现在是媒体库）
         case .discover: "sparkles"
         case .library: "play.square.stack"
-        case .subscriptions: "bookmark"
         case .activity: "waveform.path.ecg"
         case .more: "person.crop.circle"
         }
@@ -33,7 +31,7 @@ enum MainTab: String, Hashable, CaseIterable {
 
 /// 标签栏 / 侧边栏上的一项，各有一个导航栈。
 ///
-/// iPhone 只有五个固定页签（`.tab`）。iPad 的侧边栏照 Mac 版（docs/design/ipad.md §3、macos-app.md §3）：
+/// iPhone 只有固定的几个页签（`.tab`）。iPad 的侧边栏照 Mac 版（docs/design/ipad.md §3、macos-app.md §3）：
 /// 首页、我的收藏，「媒体库」逐个列库，「合集」列显示在首页的合集——它们都归「媒体库」页签（`mainTab`），
 /// 路由归属、权限守卫、回首页都按它算；切走再切回来还停在原来那一层（同 Apple Music）
 enum ShellTab: Hashable {
@@ -54,8 +52,6 @@ enum ShellTab: Hashable {
 
 /// 全局弹层：多个模块都会唤起的对话框放这里，由根视图统一呈现，避免各页面重复挂载。
 enum AppSheet: Identifiable, Hashable {
-    /// 订阅对话框（发现海报、详情页、搜索结果、AI 卡片、媒体库「洗版」都会用）
-    case subscribe(SubscribeRequest)
     /// 账号切换
     case accountSwitcher
     /// 自定义首页（`/library/customize`）：编辑布局用弹出表单，不压栈，见 `Router.sheetRoute`
@@ -63,23 +59,10 @@ enum AppSheet: Identifiable, Hashable {
 
     var id: String {
         switch self {
-        case let .subscribe(request): "subscribe-\(request.hashValue)"
         case .accountSwitcher: "account-switcher"
         case .customizeHome: "customize-home"
         }
     }
-}
-
-/// 唤起订阅对话框所需的信息（对应 Web SubscribeDialog 的入参）
-struct SubscribeRequest: Hashable {
-    /// 作品引用：`tmdb:movie:123` / `tmdb:tv:456` / `douban:tv:789`
-    var titleRef: String
-    /// 展示用标题（预览接口返回前先显示）
-    var title: String?
-    /// 洗版模式：只列有洗版目标的规则组，建好后立刻跑一轮洗版
-    var upgrade: Bool = false
-    /// 洗版模式下的库内作品（用于回跳）
-    var libraryItemId: Int?
 }
 
 /// 全局导航状态。页面通过 `@Environment(Router.self)` 拿到它来跳转。
@@ -88,7 +71,7 @@ struct SubscribeRequest: Hashable {
 /// `push` 压到当前标签，`open(_:)` 按路由归属切到对应标签再压栈。
 @Observable
 final class Router {
-    /// 选中的那一项（iPhone 上就是五个页签之一）
+    /// 选中的那一项（iPhone 上就是底栏页签之一）
     var selection: ShellTab = .tab(.library) {
         // 打点：切页签的那一刻是页面打开的起点（见 PerfTrace）
         didSet { if selection != oldValue { PerfTrace.pageBegan(selectedTab.rawValue, trigger: "tab") } }
@@ -114,9 +97,6 @@ final class Router {
     /// 批准设备登录：全屏呈现（星空 + 底部玻璃卡，见 DeviceApprovalFlow），不压栈——
     /// 那是扫码后一气呵成的一件事，不该带着标签栏和迷你播放器
     var deviceApproval: DeviceApprovalLaunch?
-    /// 结果页点顶部搜索词胶囊回到搜索首页时要回填的内容；搜索首页出现时取走（见 `SearchHomeView`）
-    var searchDraft: SearchDraft?
-
     /// iPad 侧边栏里逐个列着的库（手机上为空）：深链打开这些库的海报墙时直接选中侧边栏那一项
     private(set) var sidebarLibraries: Set<Int> = []
 
@@ -149,8 +129,8 @@ final class Router {
     var permissions: Permissions?
 
     /// 路由守卫（同 Web `accessiblePathFor` 与设置页的越权回退）：
-    /// - 成员打开仅管理员可见的设置分区 → 改去「个人信息」（Web settings-view 的 replace 到 /settings/profile）；
-    /// - 其余越权页面（AI 会话、无能力的订阅、活动、媒体库管理）→ 落到媒体库首页。
+    /// - 成员打开仅管理员可见的设置分区 → 改去「个人信息」；
+    /// - 其余越权页面（AI 会话、活动、媒体库管理）→ 落到媒体库首页。
     /// 界面上本就不给这些入口，守卫兜的是通知、AI 卡片、深链等「从别处跳过来」的情况。
     func guarded(_ route: AppRoute) -> AppRoute {
         guard let permissions, !permissions.allows(route) else { return route }
@@ -195,15 +175,11 @@ final class Router {
         if case let .library(id, nil, false, nil) = route, sidebarLibraries.contains(id) {
             return select(.mediaLibrary(id))
         }
-        // 切到路由归属的标签（该标签对当前账号不可见时——例如成员没有订阅页——留在当前标签）；
+        // 切到路由归属的标签（该标签对当前账号不可见时留在当前标签）；
         // 已经在它下面（iPad 侧边栏选着某个库，打开的是库里的条目）就压在当前栈上，不跳回首页
         if let target = route.tab, availableTabs.contains(target), target != selectedTab { selectedTab = target }
-        // 设置分区的返回固定回设置列表（Web app-shell：/settings/[x] 的返回是 /settings）：
-        // 从通知「去处理」、更多页「新版本」等处直达分区时，栈顶不是设置列表就先垫一层。
-        // 「个人信息」不在设置列表里（入口是「我的」页头像卡），不垫
-        if case let .settingsSection(section, _) = route, section != .profile, currentPath.last != .settings {
-            paths[selection, default: []].append(.settings)
-        }
+        // 从通知等处直达「设备」「通知」时，返回落在「我的」的「设置」页签
+        if case .settingsSection = route { rememberRootParameter(of: .settings) }
         paths[selection, default: []].append(route)
     }
 
@@ -223,30 +199,13 @@ final class Router {
             }
             return true
         }
-        guard var route = AppRoute(webPath: webPath) else { return false }
-        // 「/」对成员同样收敛到媒体库（Web accessiblePathFor：成员的 / → /library）
-        if let permissions, !permissions.isAdmin, URLComponents(string: webPath)?.path.split(separator: "/").isEmpty ?? false {
-            route = .libraryHome
-        }
+        guard let route = AppRoute(webPath: webPath) else { return false }
         open(route)
         return true
     }
 
     func pop() {
         _ = paths[selection]?.popLast()
-    }
-
-    /// 从结果页回到搜索首页改词重搜：结果页正压在搜索首页上面就退回去，否则（订阅页手动选种、
-    /// 深链等别处直达的结果页）在上面新开一个搜索首页。回填内容经 `searchDraft` 交给搜索首页
-    func editSearch(_ draft: SearchDraft) {
-        searchDraft = draft
-        var path = currentPath
-        if path.count >= 2, case .searchHome = path[path.count - 2] {
-            path.removeLast()
-        } else {
-            path.append(.searchHome(mode: draft.mode))
-        }
-        currentPath = path
     }
 
     /// 用户点按底栏；程序路由仍通过 open / push 保留目标页面的参数。
@@ -310,7 +269,7 @@ final class Router {
         self.sheet = sheet
     }
 
-    /// 切到标签根时附带的参数（活动页的 view、发现页的电影/剧集），由对应根页面读取后清空
+    /// 切到标签根时附带的参数（活动页的 view、发现页的电影/剧集、「我的」的页签），由对应根页面读取后清空
     struct RootParameter: Equatable {
         var tab: MainTab
         var value: String
@@ -325,6 +284,7 @@ final class Router {
         // 活动页不带 view 也要下发（空串）：Web 缺省/非法 view 一律回到「观看 · 正在播放」
         case let .activity(view): rootParameter = RootParameter(tab: .activity, value: view ?? "")
         case let .discover(kind): rootParameter = RootParameter(tab: .discover, value: kind)
+        case .settings: rootParameter = RootParameter(tab: .more, value: MorePageSection.settings.rawValue)
         default: break
         }
     }
@@ -334,9 +294,8 @@ final class Router {
         switch route {
         case .discover: .discover
         case .libraryHome: .library
-        case .subscriptions: .subscriptions
         case .activity: .activity
-        case .my: .more
+        case .my, .settings: .more
         default: nil
         }
     }

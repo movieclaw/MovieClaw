@@ -10,173 +10,13 @@ import UIKit
 
 // MARK: - 提示条
 
-/// 行内提示条（对应 Web 各分区的红色错误条 / 琥珀色提醒 / 绿色完成提示）。
-struct SettingsNotice: View {
-    enum Tone { case error, warn, ok, info }
-    let text: String
-    var tone: Tone = .error
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon).font(.subheadline).padding(.top, 1)
-            Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(color.opacity(0.10), in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(color.opacity(0.28)))
-    }
-
-    private var icon: String {
-        switch tone {
-        case .error: "exclamationmark.triangle.fill"
-        case .warn: "exclamationmark.circle.fill"
-        case .ok: "checkmark.circle.fill"
-        case .info: "info.circle.fill"
-        }
-    }
-
-    var color: Color {
-        switch tone {
-        case .error: Theme.danger
-        case .warn: Theme.warning
-        case .ok: Theme.success
-        case .info: Theme.info
-        }
-    }
-}
-
 // MARK: - ⓘ 说明气泡
-
-/// 字段旁的 ⓘ：点按弹出说明（Web 的 Tooltip openOnClick）。
-/// iPhone 上 popover 默认会变成全屏 sheet，这里强制保持气泡形态，读完点空白即关。
-struct SettingsHelpTip: View {
-    let text: String
-    var label: String = String(localized: .settingsMcpControlsDescription)
-    @State private var shown = false
-
-    var body: some View {
-        Button { shown = true } label: {
-            Image(systemName: "info.circle")
-                .font(.footnote)
-                .foregroundStyle(Theme.textFaint)
-                .contentShape(Rectangle().inset(by: -14))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .popover(isPresented: $shown) {
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(Theme.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(14)
-                .frame(idealWidth: 300, maxWidth: 320)
-                .presentationCompactAdaptation(.popover)
-        }
-    }
-}
-
-/// 字段名 + ⓘ（Web LabelWithHelp）
-struct SettingsLabelWithHelp: View {
-    let label: String
-    let help: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(label)
-            SettingsHelpTip(text: help, label: String(localized: .libraryFormAboutSetting(label)))
-        }
-    }
-}
 
 // MARK: - 复制
 
-enum SettingsClipboard {
-    /// 复制文本并给出轻提示（同 Web copyText + toast）
-    @MainActor
-    static func copy(_ text: String, feedback: Feedback, message: String) {
-        UIPasteboard.general.string = text
-        feedback.success(message)
-    }
-}
-
-/// 复制按钮：点按复制并提示，1.8 秒内显示「已复制」（Web CopyButton / CopySurface）。
-struct SettingsCopyButton: View {
-    let text: String
-    let title: String
-    var successMessage: String = String(localized: .commonCopied)
-    @Environment(Feedback.self) private var feedback
-    @State private var copied = false
-
-    var body: some View {
-        Button {
-            SettingsClipboard.copy(text, feedback: feedback, message: successMessage)
-            copied = true
-            Task {
-                try? await Task.sleep(for: .seconds(1.8))
-                copied = false
-            }
-        } label: {
-            Label(copied ? String(localized: .commonCopied) : title, systemImage: copied ? "checkmark" : "doc.on.doc")
-        }
-    }
-}
-
 // MARK: - 状态点
 
-/// 小圆点（在线 / 正常 / 降级 / 有问题），可带外发光
-struct SettingsStatusDot: View {
-    let color: Color
-    var size: CGFloat = 8
-    var glow = false
-
-    var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: size, height: size)
-            .shadow(color: glow ? color.opacity(0.6) : .clear, radius: glow ? 4 : 0)
-    }
-}
-
 // MARK: - 胶囊页签
-
-/// 分区内的胶囊页签（Web 外观 / 更新与维护分区顶部那排 pill），可给某个页签点一颗提示蓝点。
-struct SettingsPillTabs<Tab: Hashable>: View {
-    let tabs: [(id: Tab, label: String)]
-    @Binding var selection: Tab
-    var dotted: Set<Tab> = []
-    var identifierPrefix = "settings-tab"
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(tabs, id: \.id) { tab in
-                let active = tab.id == selection
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) { selection = tab.id }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(tab.label)
-                        if dotted.contains(tab.id) {
-                            SettingsStatusDot(color: Theme.info, size: 6)
-                        }
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(active ? Theme.text : Theme.textMuted)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(active ? Color.white.opacity(0.14) : .clear, in: .capsule)
-                    .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
-                .accessibilityIdentifier("\(identifierPrefix)-\(tab.label)")
-            }
-            Spacer(minLength: 0)
-        }
-    }
-}
 
 // MARK: - 行
 
@@ -230,15 +70,6 @@ enum SettingsTime {
     static func isLive(_ raw: String?, now: Date = .now) -> Bool {
         guard let date = Formatters.date(raw) else { return false }
         return now.timeIntervalSince(date) < 5 * 60
-    }
-
-    /// Unix 秒 → 「2026-09-25 17:03」
-    static func unix(_ seconds: Int, language: String = AppLanguage.identifier) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(seconds))
-        if language == "de" {
-            return AppFormatting.dateTime(date, locale: Locale(identifier: language))
-        }
-        return date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute().locale(Locale(identifier: "zh_CN")))
     }
 }
 

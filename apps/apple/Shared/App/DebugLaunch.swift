@@ -11,7 +11,7 @@ import Foundation
 ///   用于和浏览器同一路由截图对照；`/play/{id}` 直接打开播放器。
 ///   `-mcRouteDelay <秒>` 让它等落地页的冷启动请求跑完再开（量起播耗时用）。
 /// - `-mcTab library`：冷启动落在这个页签（代替按身份定的默认落点）；
-/// - `-mcPerf YES`：记录页面打开打点（见 PerfTrace）；`-mcPerfScript "library@4,subscriptions@8"`
+/// - `-mcPerf YES`：记录页面打开打点（见 PerfTrace）；`-mcPerfScript "library@4,discover@8"`
 ///   按「页签或站内路径@距 main 的秒数」依次切换，量切页耗时用。
 ///
 /// 参数经 UserDefaults 的命令行域读取（`-key value` 形式）。

@@ -3,7 +3,7 @@ import SwiftUI
 // Agent 生成式 UI：行内媒体卡片（对应 Web `lib/agent-media-cards.ts` + `components/agent-media-cards.tsx`）。
 //
 // 机制（docs/design/agent-generative-ui.md）：模型调用 show_media_cards_v1 时只给编号，后端只回一句固定回执；
-// 客户端按编号调产品既有接口现取数据绘制卡片——卡片与发现页、媒体库页长得一样，订阅/入库/观看进度也永远是此刻的真实状态。
+// 客户端按编号调产品既有接口现取数据绘制卡片——卡片与发现页、媒体库页长得一样，入库/观看进度也永远是此刻的真实状态。
 // 流式与历史回放走同一条路径（轨迹里的 tool_calls 与实时 tool_call 事件都会经过这里）。
 // 加载与失败占同样尺寸的盒子：卡片组在时间线中间，尺寸抖动会把正在读的正文推来推去；
 // 编号查不到显示「未找到」而不是整组消失——用户要能看出模型引用了不存在的东西。
@@ -13,14 +13,12 @@ enum AgentMediaCardSpec: Identifiable, Equatable {
     case library(libraryId: Int)
     case title(titleRef: String)
     case libraryItem(mediaItemId: Int, season: Int?, episode: Int?, index: Int)
-    case subscription(subscriptionId: Int)
 
     var id: String {
         switch self {
         case let .library(id): "library:\(id)"
         case let .title(ref): ref
         case let .libraryItem(id, season, episode, index): "item:\(id)\(episode.map { ":s\(season ?? 0)e\($0)" } ?? ""):\(index)"
-        case let .subscription(id): "subscription:\(id)"
         }
     }
 }
@@ -38,12 +36,12 @@ enum AgentMediaCards {
 
     static func isMediaCardsTool(_ name: String) -> Bool { name == toolV1 }
 
-    private static let titleRefPattern = #"^(tmdb:(movie|tv):\d+|douban:[^:/\s]+)$"#
+    private static let titleRefPattern = #"^tmdb:(movie|tv):\d+$"#
 
     /// 工具参数 → 卡片组。参数由模型生成、任何字段都可能缺失或错型：单项不合法跳过，整组一张都画不了返回 nil
     static func parse(name: String, args: AgentJSONObject?) -> AgentMediaCardGroup? {
         guard name == toolV1, let args, case let .string(component)? = args["component"],
-              ["library", "title", "library_item", "subscription"].contains(component) else { return nil }
+              ["library", "title", "library_item"].contains(component) else { return nil }
         var cards: [AgentMediaCardSpec] = []
         var seen = Set<String>()
         for (index, raw) in (args["items"]?.arrayValue ?? []).enumerated() {
@@ -65,8 +63,6 @@ enum AgentMediaCards {
         switch component {
         case "library":
             return positiveInt(item["library_id"]).map { .library(libraryId: $0) }
-        case "subscription":
-            return positiveInt(item["subscription_id"]).map { .subscription(subscriptionId: $0) }
         case "title":
             // 首选 title_ref；只有 TMDB 编号时按 tmdb_id + media_type 拼成同一形态
             var ref = item["title_ref"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -88,14 +84,6 @@ enum AgentMediaCards {
             }
             return .libraryItem(mediaItemId: id, season: nil, episode: nil, index: index)
         }
-    }
-
-    /// 订阅卡斜标：收齐（电影「已入库」/ 剧集「已收齐」）优先；没收齐但库里已有文件（追更中到了几集）
-    /// 打全站同词的「已入库」，压过「自动续订」——追更状态仍由海报底栏的绿点讲
-    static func subscriptionRibbon(_ sub: API.SubscriptionView, inLibrary: Bool) -> DiscoverRibbon? {
-        let base = SubscriptionSummary.ribbon(sub)
-        if base?.tone == .owned || !inLibrary { return base }
-        return DiscoverRibbon(label: String(localized: .mediaCardsInLibrary), tone: .owned)
     }
 
     /// 处理过程块里所有 show_media_cards 调用的卡片组（参数未生成完或调用已失败的不画）
@@ -144,7 +132,6 @@ struct AgentMediaCard: View {
         case let .library(id): AgentLibraryCard(libraryId: id)
         case let .title(ref): AgentTitleCard(titleRef: ref)
         case let .libraryItem(id, season, episode, _): AgentLibraryItemCard(mediaItemId: id, season: season, episode: episode)
-        case let .subscription(id): AgentSubscriptionCard(subscriptionId: id)
         }
     }
 }
@@ -175,7 +162,7 @@ private enum AgentCardState<T> {
     case loading, failed, ready(T)
 }
 
-// MARK: 影片海报卡（与发现页同款：已入库/已订阅斜标，长按菜单里订阅；在库时直达媒体库条目）
+// MARK: 影片海报卡（与发现页同款：在库打「已入库」斜标、直达媒体库条目；不在库进影片资料页）
 
 private struct AgentTitleCard: View {
     let titleRef: String
@@ -189,13 +176,7 @@ private struct AgentTitleCard: View {
             case .loading: AgentCardPlaceholder(aspect: 2 / 3, failed: false)
             case .failed: AgentCardPlaceholder(aspect: 2 / 3, failed: true)
             case let .ready(data):
-                if let link = data.link {
-                    // 已在库：不再给订阅键（换成非交互的「在库」标识，单击直达），点进媒体库里的这部片
-                    DiscoverPosterCard(item: data.item, action: .owned, onOpen: { router.push(link.route) })
-                } else {
-                    // 同 Web TitlePosterCardBody：未入库但已订阅时打「已订阅」蓝斜标
-                    DiscoverPosterCard(item: data.item, action: .subscribe, showsSubscribedRibbon: true)
-                }
+                DiscoverPosterCard(item: data.item, onOpen: data.link.map { link in { router.push(link.route) } })
             }
         }
         .frame(width: 126)
@@ -490,78 +471,6 @@ private struct AgentPosterFill: View {
                 .foregroundStyle(.white.opacity(0.25))
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-}
-
-// MARK: 订阅卡（订阅墙同款：状态斜标 + 海报底部收录进度；已在库点进媒体库条目，否则点进订阅详情）
-
-private struct AgentSubscriptionCard: View {
-    let subscriptionId: Int
-    @Environment(\.api) private var api
-    @Environment(Router.self) private var router
-    @State private var state: AgentCardState<(sub: API.SubscriptionView, link: API.MediaLibraryLink?)> = .loading
-
-    var body: some View {
-        Group {
-            switch state {
-            case .loading: AgentCardPlaceholder(aspect: 2 / 3, failed: false)
-            case .failed: AgentCardPlaceholder(aspect: 2 / 3, failed: true, failedText: String(localized: .agentCardsSubscriptionMissing(String(subscriptionId))))
-            case let .ready(data): content(data.sub, link: data.link)
-            }
-        }
-        .frame(width: 126)
-        .task(id: subscriptionId) {
-            do {
-                let detail = try await api.subscriptionsGet(subscriptionId: subscriptionId)
-                // 详情是列表项的超集：按同名字段转成列表项，复用订阅墙的斜标与进度口径
-                let sub = try JSONDecoder().decode(API.SubscriptionView.self, from: JSONEncoder().encode(detail))
-                // 在库判据与影片卡、详情页库存条同源（在位文件 + 当前成员可见的库）；查不到按不在库处理，卡片照常画
-                let titleRef = "tmdb:\(sub.media.kind):\(sub.media.tmdbId)"
-                let link = try? await api.discoverGetTitleDetails(titleRef: titleRef).libraryLinks.first
-                state = .ready((sub, link))
-            } catch is CancellationError {
-            } catch {
-                state = .failed
-            }
-        }
-    }
-
-    private func content(_ sub: API.SubscriptionView, link: API.MediaLibraryLink?) -> some View {
-        let meta = SubscriptionSummary.collectionMeta(sub)
-        let item = DiscoverPosterItem(
-            externalId: String(sub.media.tmdbId),
-            mediaType: sub.media.kind,
-            title: sub.media.title,
-            year: sub.media.year,
-            posterUrl: sub.media.posterUrl,
-            ribbon: AgentMediaCards.subscriptionRibbon(sub, inLibrary: link != nil)
-        )
-        // 已是订阅，不再给订阅键。已在库（含追更中只到了几集）点进媒体库条目——能直接播，订阅明细从条目页再进；
-        // 还没入库的点进订阅详情（追踪明细 + 活动时间线）
-        return DiscoverPosterCard(item: item, action: .none, onOpen: {
-            router.push(link?.route ?? .subscription(id: sub.id))
-        })
-        .overlay(alignment: .top) {
-            if let meta {
-                // 海报内部底栏：「第 2 季 · ● 3 / 10」
-                GeometryReader { proxy in
-                    HStack(spacing: 4) {
-                        Text(meta.label)
-                        Spacer(minLength: 2)
-                        if meta.tracking { Circle().fill(Theme.success).frame(width: 5, height: 5) }
-                        Text(meta.value).monospacedDigit()
-                    }
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 7).padding(.vertical, 5)
-                    .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: proxy.size.width)
-                    .position(x: proxy.size.width / 2, y: proxy.size.width * 1.5 - 11)
-                }
-                .clipShape(.rect(cornerRadius: Theme.posterRadius))
-                .allowsHitTesting(false)
-            }
         }
     }
 }

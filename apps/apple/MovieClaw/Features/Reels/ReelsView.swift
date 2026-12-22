@@ -240,7 +240,7 @@ struct ReelsView: View {
     // MARK: - 空态
 
     /// 服务器版本比 App 旧、还没有片段功能（`/reels` 404）：说清楚是服务器要升级，不是出错。
-    /// 超管能直接去「更新与维护」升级；成员没有升级权限，请管理员升级
+    /// 升级在服务器网页上做；成员没有升级权限，请管理员升级
     private var serverOutdatedNotice: some View {
         VStack(spacing: 12) {
             Image(systemName: "arrow.up.circle")
@@ -254,12 +254,6 @@ struct ReelsView: View {
                  : String(localized: .reelsServerUnsupportedMember))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
-            if permissions.isAdmin {
-                Button(String(localized: .reelsGoUpdateServer)) { router.push(.settingsSection(.app)) }
-                    .buttonStyle(.glass)
-                    .padding(.top, 4)
-                    .accessibilityIdentifier("reels-server-update")
-            }
         }
         .accessibilityIdentifier("reels-server-outdated")
     }
@@ -628,7 +622,7 @@ private struct ReelPage: View {
             // 详情：刷到感兴趣的片，最常做的是去条目页看看详细信息（2026-09-30 用户要求，替换原来的「播放」）。
             // 图标用胶片：info.circle 在手机上像叹号，读成「提示」。胶片是横向宽矩形，同字号下比心形、
             // 对勾圈、箭头都显大，缩到 21pt 视觉上才一样重（2026-09-30 用户确认）
-            ReelActionButton(symbol: "film", title: String(localized: .searchTorrentDetails), symbolSize: 21, action: onOpenDetail)
+            ReelActionButton(symbol: "film", title: String(localized: .commonDetails), symbolSize: 21, action: onOpenDetail)
                 .accessibilityIdentifier("reels-detail")
             // 已看跟着真实观看进度画（2026-09-30 用户要求）：没看完时是暗圈，看了多少白色弧就描多少
             // （没看过 = 一圈暗的）；看完是绿色实心。没看过不用亮白整圈：那样和「快看完」分不开
@@ -637,7 +631,7 @@ private struct ReelPage: View {
                              progress: played ? nil : Double(progress ?? 0) / 100) {
                 Task { await store.togglePlayed(item) }
             }
-            .accessibilityValue(played ? String(localized: .reelsWatched) : progress.map { String(localized: .subscriptionFeedWatchedPercent($0)) } ?? String(localized: .reelsNotWatched))
+            .accessibilityValue(played ? String(localized: .reelsWatched) : progress.map { String(localized: .libraryItemWatchedPercent($0)) } ?? String(localized: .reelsNotWatched))
             .accessibilityIdentifier("reels-played")
             if canCreateShareLink {
                 ReelActionButton(symbol: "arrowshape.turn.up.right", title: String(localized: .libraryManageShares), action: onShare)
@@ -813,7 +807,7 @@ private struct ReelTitle: View {
         .buttonStyle(.plain)
         .disabled(item == nil)
         .accessibilityLabel([item?.title.name ?? String(localized: .libraryHomeReelsAria), item?.title.year.map(String.init)].compactMap { $0 }.joined(separator: "，"))
-        .accessibilityHint(item == nil ? "" : String(localized: .searchTorrentViewDetails))
+        .accessibilityHint(item == nil ? "" : String(localized: .commonViewDetails))
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("reels-title")
     }

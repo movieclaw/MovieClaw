@@ -20,7 +20,7 @@ nonisolated struct PushPlaintext: Decodable, Equatable, Sendable {
         var item: Int?
     }
 
-    /// 长按通知时的集数格子：一季每集一个字符（`s` 看过、`d` 已入库、`w` 下载中、`m` 没找到、`-` 其他），第 1 集起
+    /// 长按通知时的集数格子：一季每集一个字符（`s` 看过、`d` 已入库、`-` 其他），第 1 集起
     struct Grid: Decodable, Equatable, Sendable {
         var season: Int
         var cells: String
@@ -162,7 +162,7 @@ nonisolated struct PushAlertPresentation: Equatable, Sendable {
 /// 点开一条通知：来自本机哪个登录、要打开哪个站内路径
 nonisolated struct PushTapTarget: Equatable, Sendable {
     var login: PushLoginInfo
-    /// 站内路径（`/subscriptions/42`）；没有时只切到那个账号
+    /// 站内路径（`/library/1/item/42`）；没有时只切到那个账号
     var openPath: String?
 
     init(login: PushLoginInfo, openPath: String?) {

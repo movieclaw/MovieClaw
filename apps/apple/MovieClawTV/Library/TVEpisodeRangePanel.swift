@@ -198,7 +198,7 @@ struct TVEpisodeRangePanel: View {
 
     static func status(_ episode: API.EpisodeView) -> String {
         if !episode.owned { return String(localized: .libraryNoSourceYet) }
-        if episode.positionMs > 0, let percent = episode.progressPercent { return String(localized: .subscriptionFeedWatchedPercent(percent)) }
+        if episode.positionMs > 0, let percent = episode.progressPercent { return String(localized: .libraryItemWatchedPercent(percent)) }
         return episode.played ? String(localized: .libraryItemWatched) : String(localized: .libraryUnwatched)
     }
 }

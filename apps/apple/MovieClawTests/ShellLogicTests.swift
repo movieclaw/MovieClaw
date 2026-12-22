@@ -4,8 +4,7 @@ import Testing
 @testable import MovieClaw
 
 /// 外壳与通用口径的纯逻辑（对等修补 R-3 / R-4 / S-4 / SA-3 / SBB-11）：
-/// 相对时间与 dayjs `fromNow()` 逐档一致、整数插值不加千分位、路由守卫改道、
-/// 下载器映射建议的覆盖判定、设置分区深链的查询参数透传。
+/// 相对时间与 dayjs `fromNow()` 逐档一致、整数插值不加千分位、路由守卫改道。
 @MainActor
 struct ShellLogicTests {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
@@ -53,7 +52,6 @@ struct ShellLogicTests {
 
     @Test func legacyRelativeHelpersShareOneAlgorithm() {
         #expect(libraryFromNow(nil) == "从未")
-        #expect(SubsFormat.relative(nil) == "从未")
         #expect(Formatters.relative(nil) == "")
     }
 
@@ -74,25 +72,12 @@ struct ShellLogicTests {
     @Test func routerGuardRedirectsMembers() {
         let router = Router()
         // 权限未同步前不拦（启动深链抢在权限同步之前）
-        #expect(router.guarded(.settingsSection(.sites)) == .settingsSection(.sites))
+        #expect(router.guarded(.settingsSection(.cloud)) == .settingsSection(.cloud))
         router.permissions = Permissions.none
-        #expect(router.guarded(.settingsSection(.sites)) == .settingsSection(.profile))
+        #expect(router.guarded(.settingsSection(.cloud)) == .settingsSection(.profile))
         #expect(router.guarded(.settingsSection(.profile)) == .settingsSection(.profile))
         #expect(router.guarded(.session(id: "x")) == .libraryHome)
         #expect(router.guarded(.activity()) == .libraryHome)
         #expect(router.guarded(.discover()) == .discover())
-    }
-
-    /// 设置分区深链：查询参数原样透传（分区页经 routeQuery 读取），旧地址按 Web 重定向
-    @Test func settingsDeepLinksKeepQuery() {
-        #expect(AppRoute(webPath: "/settings/downloaders?limits=3") == .settingsSection(.downloaders, query: ["limits": "3"]))
-        #expect(AppRoute(webPath: "/settings/import-watch?suggest=auto&kinds=movie,tv")
-            == .settingsSection(.importWatch, query: ["suggest": "auto", "kinds": "movie,tv"]))
-        #expect(AppRoute(webPath: "/settings/app?tab=storage") == .settingsSection(.app, query: ["tab": "storage"]))
-        #expect(AppRoute(webPath: "/settings/app?tab=remote") == .settingsSection(.playback))
-        // 「使用建议」推送（开启片段预切）点开的地址
-        #expect(AppRoute(webPath: "/settings/playback") == .settingsSection(.playback))
-        // Web 把旧「搜索」分区重定向到 /settings/sites（不带页签）
-        #expect(AppRoute(webPath: "/settings/search") == .settingsSection(.sites))
     }
 }

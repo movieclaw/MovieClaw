@@ -74,20 +74,6 @@ struct AgentLogicTests {
         #expect(cancelled.stopped && cancelled.status == .done)
     }
 
-    @Test func skillTokensRoundTrip() {
-        let expanded = "<skill name=\"diagnose\" location=\"/x/SKILL.md\">\n正文\n</skill>\n\n帮我看看"
-        #expect(AgentSkillText.toTokenForm(expanded) == "/skill:diagnose 帮我看看")
-        let parsed = AgentSkillText.parseTokens("/skill:diagnose /skill:typo 帮我看看", allow: ["diagnose"])
-        #expect(parsed.names == ["diagnose"])
-        #expect(parsed.text == "/skill:typo 帮我看看")
-        #expect(AgentSkillText.slashQuery(in: "你好 /dia")?.query == "dia")
-        #expect(AgentSkillText.slashQuery(in: "a/b") == nil)
-        var draft = AgentDraft()
-        draft.load("/skill:diagnose 帮我看看")
-        #expect(draft.skills == ["diagnose"] && draft.text == "帮我看看")
-        #expect(draft.message == "/skill:diagnose 帮我看看")
-    }
-
     @Test func markdownBlocks() {
         let blocks = AgentMarkdownParser.parse("""
         ## 标题
@@ -155,30 +141,9 @@ struct AgentLogicTests {
         #expect(group.title == "你说的这部")
         #expect(group.cards == [.title(titleRef: "tmdb:tv:232766"), .title(titleRef: "tmdb:movie:5")])
         #expect(AgentMediaCards.parse(name: "show_media_cards_v2", args: args) == nil)
-    }
-
-    @Test func subscriptionCardRibbonMarksInLibrary() throws {
-        func sub(kind: String, status: String = "active", followFuture: Bool, imported: Int) throws -> API.SubscriptionView {
-            try decode(#"""
-            {"id":1,"media":{"media_item_id":9,"kind":"\#(kind)","tmdb_id":100,"douban_id":null,"title":"作品","original_title":"Work",
-             "year":2024,"poster_url":null,"status":null},
-             "status":"\#(status)","selected_seasons":[1],"follow_future":\#(followFuture),"rule_set_id":1,"library_id":null,
-             "progress":{"total":10,"wanted":\#(10 - imported),"grabbed":0,"downloaded":0,"imported":\#(imported),"upgrading":0},
-             "season_collection":[],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
-            """#)
-        }
-        let ribbon = AgentMediaCards.subscriptionRibbon
-        // 追更中只到了几集：在库时「已入库」压过「自动续订」，不在库仍是「自动续订」
-        let tracking = try sub(kind: "tv", followFuture: true, imported: 3)
-        #expect(ribbon(tracking, true) == DiscoverRibbon(label: "已入库", tone: .owned))
-        #expect(ribbon(tracking, false) == DiscoverRibbon(label: "自动续订", tone: .subscribed))
-        // 收齐的说法不被覆盖：剧集仍是「已收齐」
-        let completed = try sub(kind: "tv", status: "completed", followFuture: false, imported: 10)
-        #expect(ribbon(completed, true) == DiscoverRibbon(label: "已收齐", tone: .owned))
-        // 还没入库的电影：不在库没有斜标
-        let movie = try sub(kind: "movie", followFuture: false, imported: 0)
-        #expect(ribbon(movie, false) == nil)
-        #expect(ribbon(movie, true) == DiscoverRibbon(label: "已入库", tone: .owned))
+        // 只画媒体库与影片卡，别的卡片类型不认
+        let other: AgentJSONObject = try decode(#"{"component":"subscription","items":[{"id":1}]}"#)
+        #expect(AgentMediaCards.parse(name: "show_media_cards_v1", args: other) == nil)
     }
 
     // MARK: 消息列拆行（段落级懒加载，见 AgentTranscriptRows）

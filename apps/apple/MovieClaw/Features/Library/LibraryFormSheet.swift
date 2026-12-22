@@ -29,7 +29,7 @@ enum ManageKindCard {
     static func blurb(_ kind: String) -> String {
         switch kind {
         case "movie": String(localized: .libraryFormMovieBlurb)
-        case "tv": String(localized: .libraryFormTvBlurb)
+        case "tv": String(localized: .libraryFormTvBlurbApp)
         case "video": String(localized: .libraryFormVideoBlurb)
         default: String(localized: .libraryFormPhotoBlurb)
         }
@@ -37,7 +37,7 @@ enum ManageKindCard {
 
     static func traits(_ kind: String) -> String {
         switch kind {
-        case "movie", "tv": String(localized: .libraryFormMovieTraits)
+        case "movie", "tv": String(localized: .libraryFormMovieTraitsApp)
         case "video": String(localized: .libraryFormVideoTraits)
         default: String(localized: .libraryFormPhotoTraits)
         }
@@ -201,7 +201,7 @@ struct ManageCreateLibraryForm: View {
                 .accessibilityIdentifier("form-kind-\(k)")
             }
         } footer: {
-            Text(String(localized: .libraryFormTypeHint))
+            Text(String(localized: .libraryFormTypeHintApp))
         }
     }
 
@@ -482,7 +482,7 @@ private struct ManageEditLibraryBody: View {
                     Text(scope.declared ? scope.text : String(localized: .libraryFormUnsetScopeHint))
                         .foregroundStyle(scope.declared ? Theme.text : Theme.textFaint)
                 } content: {
-                    Text(String(localized: .libraryFormScopeEditHint))
+                    Text(String(localized: .libraryFormScopeEditHintApp))
                         .font(.caption).foregroundStyle(Theme.textFaint)
                     ManageScopeEditor(kind: library.kind, regions: $regions, genres: $genres, options: options)
                 }
@@ -582,13 +582,13 @@ private struct ManageEditLibraryBody: View {
         ManageSwitchRow(
             title: String(localized: .libraryFormWatchChanges),
             detail: library.networkMount
-                ? String(localized: .libraryFormNetworkWatchHint)
+                ? String(localized: .libraryFormNetworkWatchHintApp)
                 : String(localized: .libraryFormWatchHint),
             isOn: $realtimeWatch, identifier: "form-switch-watch"
         )
         ManageSwitchRow(
             title: String(localized: .libraryFormClearMissingAfterScan),
-            detail: String(localized: .libraryFormClearMissingHint),
+            detail: String(localized: .libraryFormClearMissingHintApp),
             isOn: $autoClearMissing, identifier: "form-switch-clear-missing"
         )
         ManageSwitchRow(

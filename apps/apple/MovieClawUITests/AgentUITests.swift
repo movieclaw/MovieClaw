@@ -2,7 +2,7 @@ import XCTest
 
 /// AI 会话模块的端到端验收。
 ///
-/// 服务器是用户正在使用的真实 MovieClaw，智能体有真实的写能力（订阅、下载、改配置），因此硬规则：
+/// 服务器是用户正在使用的真实 MovieClaw，智能体有真实的写能力（刷新、整理媒体库），因此硬规则：
 /// - 每次点击前都经 `safeTap`：断言目标存在、`isHittable`、且不与底部标签栏重叠，否则用例直接失败；
 /// - 用户已有的历史会话只读展示：不发消息、不改写、不重命名、不删除（历史会话里连「改写这条提问」都不点）；
 /// - 只有 `testLiveSessionStreamRetryAndStop` 会真实发消息（最多 2 条、都是明确写了「只查询」的只读问题），
@@ -12,39 +12,6 @@ import XCTest
 /// 环境变量（scripts/test.sh 以 TEST_RUNNER_ 前缀转交）：MC_TEST_SERVER / MC_TEST_USERNAME / MC_TEST_PASSWORD；
 /// 截图落盘目录 MC_SHOT_DIR（可选）。
 final class AgentUITests: XCTestCase {
-    @MainActor
-    func testServerManagedModelsHaveNoNativeSubscriptionSetup() throws {
-        guard env["MC_ISOLATED_CHATGPT_QA"] == "1", server == "http://127.0.0.1:3018" else {
-            throw XCTSkip("仅允许隔离的 ChatGPT QA 服务")
-        }
-        let credentials = #"{"client_id":"oaiapp_qa","subject":"qa","email":"qa@example.invalid","ext_agent_host_id":"urn:uuid:qa","access_token":"qa-access","refresh_token":"qa-refresh","scopes":["chatgpt.tokens.use.direct"],"expires_at":2100000000}"#
-        let provider = try XCTUnwrap(backend.request("POST", "/llm/providers", body: [
-            "name": "Server managed QA", "provider_type": "chatgpt", "api_key": credentials,
-            "default_model": "qa-model", "extra_models": [["id": "qa-model", "context_window": 8192, "max_output_tokens": 2048]],
-        ]) as? [String: Any])
-        let id = try XCTUnwrap(provider["id"] as? Int)
-        defer { backend.request("DELETE", "/llm/providers/\(id)") }
-        var app = launch(route: "/settings/llm")
-        XCTAssertTrue(app.buttons["llm-provider-\(id)"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["llm-connect-chatgpt"].exists)
-        safeTap(app, app.buttons["llm-provider-\(id)"], "ChatGPT QA 接入")
-        XCTAssertTrue(element(app, "llm-server-managed").waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["llm-provider-actions"].exists)
-        XCTAssertFalse(app.buttons["llm-reverify-\(id)"].exists)
-        XCTAssertFalse(app.buttons["chatgpt-sign-in"].exists)
-        XCTAssertFalse(app.links["管理 ChatGPT 用量"].exists)
-        snapshot("server-managed-model-details")
-        app.terminate()
-        app = launch(route: "/settings/llm")
-        safeTap(app, app.buttons["llm-create"], "接入 API 模型供应商")
-        safeTap(app, app.buttons["llm-form-provider"], "供应商列表")
-        XCTAssertTrue(app.buttons["OpenAI"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["ChatGPT 订阅（预览）"].exists)
-        XCTAssertFalse(app.buttons["chatgpt-sign-in"].exists)
-        snapshot("native-api-provider-options")
-        app.terminate()
-    }
-
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var server: String { env["MC_TEST_SERVER"] ?? "http://localhost:3000" }
     private var username: String { env["MC_TEST_USERNAME"] ?? "admin" }
@@ -284,14 +251,13 @@ final class AgentUITests: XCTestCase {
     func testOutsideTapDismissesKeyboardInMoreSettings() throws {
         try XCTSkipUnless(env["MC_TEST_COMPANION"] == "1", "使用隔离验收服务")
         let app = launch(route: "/my")
-        safeTap(app, element(app, "more-tab-server"), "服务器页签")
-        safeTap(app, element(app, "more-settings"), "服务器设置")
+        safeTap(app, element(app, "more-tab-settings"), "设置页签")
         let input = element(app, "agent-composer-input")
         safeTap(app, input, "设置页快捷输入框")
         let draft = "Keep my settings draft."
         input.typeText(draft)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        safeTap(app, element(app, "settings-description"), "设置页正文")
+        app.staticTexts["more-server-address"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(input.value as? String, draft)
         XCTAssertLessThan(input.frame.height, 30)
@@ -511,12 +477,12 @@ final class AgentUITests: XCTestCase {
     @MainActor
     func testQuickBarOnMoreSubpages() {
         let app = launch(route: "/my")
-        let serverTab = element(app, "more-tab-server")
+        let serverTab = element(app, "more-tab-settings")
         XCTAssertTrue(serverTab.waitForExistence(timeout: 20))
-        safeTap(app, serverTab, "服务器页签")
-        let settings = element(app, "more-settings")
+        safeTap(app, serverTab, "设置页签")
+        let settings = element(app, "settings-devices")
         XCTAssertTrue(settings.waitForExistence(timeout: 20))
-        safeTap(app, settings, "服务器设置")
+        safeTap(app, settings, "设备")
         sleep(1)
         let entry = element(app, "agent-composer-input")
         XCTAssertTrue(entry.waitForExistence(timeout: 10), "「我的」子页面标签栏上方应是 AI 一行输入框")

@@ -17,8 +17,8 @@ nonisolated struct ServerEvent: Sendable {
 ///
 /// **必须按字节切行**，不能用 `AsyncBytes.lines`：后者会把 Unicode 行分隔符
 /// （U+2028 / U+2029 / U+0085）也当行尾，而后端 JSON 以 ensure_ascii=False 输出，
-/// 种子标题、AI 回复里一旦出现这些字符，单条事件就会被切断、解码报「数据损坏」
-/// （NAS 联调「奥本海默」站点搜索实测复现）。SSE 规范只认 LF / CR / CRLF。
+/// AI 回复里一旦出现这些字符，单条事件就会被切断、解码报「数据损坏」
+/// （联调实测复现）。SSE 规范只认 LF / CR / CRLF。
 nonisolated struct SSELineParser {
     private var id: String?
     private var event = "message"
@@ -58,7 +58,7 @@ nonisolated struct SSELineParser {
 }
 
 nonisolated extension APIClient {
-    /// 订阅 SSE 流（任务中心 `/jobs/stream`、资源搜索 `/search/torrents/stream`、
+    /// 订阅 SSE 流（任务中心 `/jobs/stream`、
     /// AI 会话 `/sessions/{id}/events`）。携带设备令牌；调用方取消 Task 即断开。
     func events(_ path: String, query: [URLQueryItem] = [], lastEventId: String? = nil) -> AsyncThrowingStream<ServerEvent, Error> {
         var request = URLRequest(url: url(path, query: query))

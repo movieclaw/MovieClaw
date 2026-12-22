@@ -31,6 +31,7 @@ from movieclaw_api.services.agent_sessions import (
     message_preview,
     message_preview_reference,
 )
+from movieclaw_api.services.library_assistant import LIBRARY_OWNER
 from movieclaw_db.engine import get_database
 from movieclaw_db.models.agent_session import AgentSession
 from movieclaw_db.repositories.agent_session_repo import AgentSessionRepository
@@ -197,9 +198,7 @@ class AgentSessionRecorder:
                 self._heartbeat_task = None
             # 取消/出错的运行可能留下没有回执的 tool_call，补齐保证配对完整
             try:
-                sealed = self._store.seal_pending_tool_calls(
-                    self._session_id, reason=seal_reason
-                )
+                sealed = self._store.seal_pending_tool_calls(self._session_id, reason=seal_reason)
             except Exception:  # noqa: BLE001 - 收尾尽力而为，文件被删等异常不再连锁
                 logger.exception("会话中断收尾失败 session=%s", self._session_id)
                 sealed = 0
@@ -251,6 +250,7 @@ class AgentSessionRecorder:
             ),
             elapsed_ms=event.result.elapsed_ms if event.result else None,
             source=source,
+            library=owner == LIBRARY_OWNER,
         )
 
     async def _heartbeat_loop(self) -> None:

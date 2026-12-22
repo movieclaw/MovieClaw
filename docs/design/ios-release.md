@@ -1,7 +1,7 @@
 # iOS App 打包与上架
 
 > 2026-09-28 开发者账号开通后整理。首发路线：TestFlight 内部测试 → TestFlight 对外公开链接 → App Store。
-> 首版只上 iPhone，2026-10-15 起同一个包也支持 iPad（[ipad.md](ipad.md)）；只有一个发行版本，所有用户功能相同。资源站点 / 下载器 / 自动入库 / 订阅规则这类服务器配置在网页端管理（与 Android 版一致）。
+> 首版只上 iPhone，2026-10-15 起同一个包也支持 iPad（[ipad.md](ipad.md)）；只有一个发行版本，所有用户功能相同。App 只做媒体库、播放和媒体库助手，不含资源搜索、订阅、下载器与服务器设置。
 > **要亲手做的事按顺序列在 [ios-release-checklist.md](ios-release-checklist.md)（含新机器搭环境）。**
 > 相关：App 设计 [ios-app.md](ios-app.md)，Mac 转码器的签名公证见 `macos/MovieClawTranscoder/README.md`。
 
@@ -9,11 +9,11 @@
 
 同一个构建既进内部 / 对外 TestFlight，也用于提审和上架；开发调试版与发布版功能相同（只差 `#if DEBUG` 的调试开关）。
 
-App 里不提供「资源与下载」这组服务器配置（订阅规则、资源站点、下载器、自动入库，见
-`SettingsSection.availableInApp`）和设置「概览」（站点 / 下载器链路体检）：它们是部署时一次性的
-配置，表单大、要拖拽排序和多步联调，与 Android 版一样只在网页端管理。设置首页不列出；其他页面里
-去这几项的跳转与深链落到「请在网页端管理」页，给出直达网页对应分区的按钮。资源搜索、订阅、
-下载任务、刷流等日常功能 App 里都有。
+App 只围绕媒体库与播放：媒体库、播放、影片资料（发现）、活动、媒体库助手、我的设备与通知。资源搜索、订阅、
+下载任务、刷流、资源站点与其他服务器设置**代码里就没有**（入口、页面、接口、文案都已移除），不是隐藏或开关关掉；
+App 里也不放「请去网页管理」的占位页。以后加功能守住这条线：与找片源、下载片源有关的都不进 App；服务端返回的
+文案里带这类字样的（文件来源、替换原因等），App 不展示（`scripts/gen_api.py` 的 `OMITTED_RESPONSE_FIELDS`）。
+整个 App 的走查用例是 `MovieClawUITests/LibraryOnlyUITests.swift`，每一屏都核对没有这些字样。
 
 所有用户拿到的是同一个构建、同样的功能：没有远程开关，不区分审核员与普通用户。**不要**用远程开关
 让某些功能只在过审后出现——违反审核条款 2.3.1，处罚可到终止开发者账号。提审时如实介绍全部功能，
@@ -97,10 +97,9 @@ TestFlight 的用户：用 AltStore / SideStore / Sideloadly 以自己的 Apple 
 对外 TestFlight 首个构建要过一次 Beta 审核，上架要过正式审核，两者都要：
 
 - **演示服务器与账号**：App 离开服务器无法使用，审核员必须能登录**并把每个功能真的用一遍**。
-  用演示站 `https://demo.movieclaw.io`（`feat/demo` 分支，部署见该分支的 `demo/README.md`）：
-  演示服务器与真实服务器完全一样，几乎所有功能都可操作；下载源、下载器和导入规则预先配置，配置固定，只下载开放授权的影片。
-  媒体库只有开放授权的影片，另有一个只收开放授权影片的演示资源站和一个模拟下载器，搜索、下载、
-  订阅、刷流、自动入库都能端到端跑通，不产生任何真实的 P2P 流量。
+  用演示站 `https://demo.movieclaw.io`（`feat/demo` 分支，部署见该分支的 `demo/README.md`），媒体库只有开放授权的影片。
+  助手与通知要求服务器支持媒体库版 App（`/auth/me` 的 `library_assistant`），**提审前先把演示站升级到含这项的版本**，
+  否则审核员看到的是「助手需要新版服务器」。
   审核员使用「Beta 版 App 审核信息」中的**审核账号**（完整管理员权限）登录演示服务器 `demo.movieclaw.io`，用户名密码填在
   「Beta 版 App 审核信息 → 登录信息」和「App 审核信息 → 登录信息」，不写进备注。提审前用审核账号在 iPhone 和 iPad 上各按 `demo/README.md`
   「App Store 审核」的清单走一遍；审核期间停掉演示站的每日还原，AI 助手接好真实模型。
@@ -113,58 +112,41 @@ TestFlight 的用户：用 AltStore / SideStore / Sideloadly 以自己的 Apple 
   「测试内容」（What to Test）里，只写那一端真有的功能：
 
 ```text
-MovieClaw is the client for MovieClaw, a self-hosted media server that people install on their own hardware, such as a NAS. Source code: https://github.com/movieclaw/MovieClaw. One App Store record covers iPhone, iPad, Apple TV and Mac. The interface is in Simplified Chinese; English translations of labels are in parentheses.
+MovieClaw is a media library and video player for people who run the MovieClaw server on their own hardware, such as a NAS. Source code: https://github.com/movieclaw/MovieClaw. One App Store record covers iPhone, iPad, Apple TV and Mac. The interface is in Simplified Chinese, English, German and Spanish; labels below are given in Chinese with English in parentheses.
 
-PREVIOUS REVIEWS (5.6)
-We are sorry. Our Mac test notes mentioned an AI assistant and subscriptions that the Mac app does not have. This was our mistake, never an attempt to hide anything; nothing in the apps is hidden or remotely switched. Reviewers have full administrator access.
+CONTENT
+The app plays video files that already exist in the user's own library on the user's own server. We do not provide, host or sell any movies or TV shows. The app cannot search for, subscribe to or acquire content, and contains no peer-to-peer code. Discover shows film information and charts from TMDB only.
 
-CONTENT AND RESPONSIBILITY
-We do not provide, host or sell any movies, TV shows or torrent files. Like Prowlarr, the server software only includes integration rules for talking to sites, with no content, no accounts and no active source; users add sites they are members of with their own accounts and are responsible for what they download. The apps only talk to the user's own server: they stream video from it, transfer no media or torrent files to the device, and contain no peer-to-peer code.
+DEMO (iPhone and iPad)
+On the welcome screen choose "体验演示" (Try the demo). No server or account is needed: the app opens our read-only demo library of CC-licensed Blender films. Leave it from "我的 → 退出演示" (Me → Exit demo). To try every feature, including changes, sign in as below.
 
 SIGN IN (all platforms)
-Choose "连接服务器" (Connect to server), enter https://demo.movieclaw.io, choose "连接" (Connect), then sign in with the account in Beta App Review Information (full administrator access).
-
-DEMO SERVER
-The demo server is identical to a real server; almost all features work. The library and demo resource site hold only CC-licensed Blender films (Elephants Dream, Charge and Wing It! are not in the library yet). A demo download client simulates transfers; no peer-to-peer traffic happens. Seeding figures and household playback in Activity are simulated.
+Choose "连接服务器" (Connect to server), enter https://demo.movieclaw.io, choose "连接" (Connect), then sign in with the account in App Review Information (full administrator access). The demo library holds only CC-licensed Blender films.
 
 IPHONE AND IPAD (same app, same features)
-On iPad, tabs are in a sidebar (along the top in portrait): "媒体库" (Library) is "首页" (Home), libraries are listed under "媒体库", and "我的" (Me) shows the account name; switch accounts via the people icon at its top right.
+On iPad, tabs are in a sidebar (along the top in portrait): "媒体库" (Library) is "首页" (Home), and "我的" (Me) shows the account name.
 1. Play: "媒体库" (Library), open a film, tap play.
-2. Download: magnifier at top right, search "Elephants", "站点资源" (Site results), tap the result, "下载" (Download), "下载到「电影」" (Download to Movies). It shows in "活动" (Activity), then in Library about a minute later.
-3. Subscribe: search "Charge", open it under "影视" (Titles), "订阅追踪" (Subscribe), "确认订阅" (Confirm). Within minutes it is downloaded and shows as completed in "订阅" (Subscriptions).
-4. Seeding: "活动" (Activity) → "刷流做种" (Seeding).
-5. AI assistant: "我的" (Me) → "新会话" (New session). Before the first message the app explains that messages and looked-up library data go from the user's server to the AI provider its owner configured, and asks for consent.
-6. "我的 → 服务器设置" (Me → Server settings): members, devices, notifications, playback. One-time setup is in the web console: sign in at https://demo.movieclaw.io in Safari with the review account. Download sources, download clients and import rules are pre-configured and fixed to download only openly licensed films.
-7. Accounts: no public sign-up; the server owner creates and deletes accounts in Server settings → "成员" (Members). Optional MovieClaw Cloud (Server settings → MovieClaw Cloud) creates an account on our website; that page links to "管理或删除 MovieClaw 账号" (Manage or delete account).
+2. Offline viewing: open a film, "…" at top right, "下载" (Download) saves a copy of a film already in the library to this device. It appears under "我的 → 下载" (Me → Downloads).
+3. Search: magnifier at top right, searches the library only.
+4. Discover: film information and charts from TMDB.
+5. Activity: what is playing now, watch history and statistics, and library tasks such as scans (administrators only).
+6. AI assistant: "我的" (Me), type a message about the library, for example which films are in it. Before the first message the app explains that messages and looked-up library data go from the user's server to the AI provider its owner configured, and asks for consent. The assistant can only use library commands.
+7. Library management (administrators only): "媒体库" → "…" at top right. Create and scan libraries, correct identification, review duplicates and the recycle bin, and create share links for items the user chooses.
+8. "我的 → 设置" (Me → Settings): language, devices, notifications, about.
+9. Accounts: there is no sign-up in the app; the server owner creates and deletes accounts on the server. Optional MovieClaw Cloud (Settings → Notifications) creates an account on our website; that page links to "管理或删除 MovieClaw 账号" (Manage or delete account).
 
 APPLE TV AND MAC
-These apps are for watching: browse and search the library, play, mark watched, add favourites. They have no resource search, downloads, subscriptions, seeding, AI assistant or settings, and contain no screens for them; the server is managed from iPhone, iPad or the web console. Apple TV sidebar: "搜索" (Search), "首页" (Home). Mac sidebar: "搜索" (Search), "首页" (Home), "我的收藏" (Favorites) and each library.
+Browse and search the library, play, mark watched, add favourites. They have no AI assistant, Discover, Activity or server management. Apple TV sidebar: "搜索" (Search), "首页" (Home). Mac sidebar: "搜索" (Search), "首页" (Home), "我的收藏" (Favorites) and each library.
 
 TECHNICAL
 Arbitrary loads: home servers often use plain HTTP on the LAN. Background audio (iPhone, iPad): playback and Picture in Picture.
 ```
 
-- **回复审核（Resolution Center）**：被拒后重新提交时，在拒审消息下回复。上次是 5.6，用下面这段；
-  以后被别的条款拒，照这个结构写：先说明原因，再说改了什么、去哪里看。
-
-```text
-Hello, and thank you for reviewing MovieClaw.
-
-We are sorry for the confusion in the previous review. It was a mistake on our side, not an attempt to hide anything. Please sign in to https://demo.movieclaw.io with the account in Beta App Review Information (full administrator access). The demo server is identical to a real server; almost all features are usable.
-
-We never intended to conceal any functionality from App Review. The app has no hidden, dormant or remotely enabled features and does not detect reviewers; every user gets the same build and the same features.
-
-To correct our mistake, we now provide a dedicated review account with full administrator access (see Beta App Review Information) on a demo server where search, download, subscription, seeding and the AI assistant all work end to end, and the review notes walk through each feature step by step.
-
-We do not provide, host or sell any content. MovieClaw is software that users run on their own hardware. Like Prowlarr, it only includes integration rules for talking to sites, with no content, no accounts and no active source; a site is used only after users add one they are a member of with their own account. The demo server contains only Creative Commons Blender films, and its downloads are simulated without any peer-to-peer traffic. Download sources, download clients and import rules are pre-configured; the configuration is fixed to download only openly licensed films.
-
-If anything is unclear, we would be glad to explain on a call.
-```
+- **回复审核（Resolution Center）**：被拒后重新提交时，在拒审消息下回复：先说明原因，再说改了什么、去哪里看。
 
   写备注和回复的几条经验：
   - **字数**：「备注」栏上限 4000，超了粘不进去。中文按钮名在 UTF-8 里每个占 3 字节，为防按字节计，
-    字符数和 UTF-8 字节数都控制在 4000 以内。改完在仓库根目录量一下（第一个代码块是备注，
-    第二个是回复审核；回复没有这个限制，但也别太长）：
+    字符数和 UTF-8 字节数都控制在 4000 以内。改完在仓库根目录量一下：
 
     ```bash
     python3 - <<'EOF'
@@ -177,24 +159,20 @@ If anything is unclear, we would be glad to explain on a call.
     ```
 
   - **纯文本**：备注和回复都不渲染 Markdown，`**加粗**` 会原样显示成星号，小标题用大写英文。
-  - **每句话都要经得起对照源码**：备注里附了源码链接，审核员可能去翻。服务端自带各站点的接入规则
-    （`sites/configs/`，不含内容和账号），所以不笼统写「没有任何资源来源」，而是写清「只有接入规则、
-    不含内容与账号、默认不启用、用户用自己的账号添加」。App、演示站、文档里的说法要一致。
+  - **每句话都要经得起对照源码**：备注里附了源码链接，审核员可能去翻。服务端与网页版仍有订阅、下载等功能，
+    所以只说「App 里没有」，不说「MovieClaw 没有」。App、演示站、文档里的说法要一致。
   - **首屏**是「连接服务器」而不是账号密码框，**不写明先填服务器地址，审核员会卡住**。
   - **按钮名照抄界面**：备注里的每个中文按钮名都要和 App 当前文字一致，界面改了要同步改备注；
     提审前用审核账号按备注逐步点一遍。
-  - **「PREVIOUS REVIEWS (5.6)」一段只在回应这次拒审时保留**，过审后的提交删掉，省下的字数留给新功能。
-  - **演示用的片只能用一次**：Elephants Dream、Charge 被审核员下载 / 订阅后就进库了。重新提交前
-    用 `reset.sh restore` 还原演示站，还原后要重新用审核账号接入 AI 模型（模型配置不在快照里）。
   - **审核期间不改审核账号密码、不重启演示站换数据**，否则审核员登录会失效；审核可能持续几天。
   - 用「source code」而不是「open source」：本项目许可证带非商业条件，严格说是源码公开，
     中文描述同理写「源码完全公开」。
   - 「Content and responsibility」只讲事实，不和别的 App 比较对错，不写「别人也这样所以我们也行」。
 - **App 审核信息里的联系人**：电话、邮箱要能当天联系上；审核员有疑问会先打电话，接不到容易直接拒。
 - **描述、关键词与截图**：
-  - 描述里如实提到资源搜索、下载与订阅（管理用户自己服务器上的下载），功能与描述一致（2.3.1）；
+  - 描述只写 App 里有的功能（2.3.1）：媒体库、播放、离线观看、影片资料、活动与媒体库助手；
   - 描述、关键词、截图里不出现具体资源站点名、「免费看片」「种子下载」之类的字眼（2.3.7、5.2.3）；
-  - 截图用演示服务器的开放授权内容截，搜索、下载、订阅的画面也用演示资源站里的开放授权影片；
+  - 截图用演示服务器的开放授权内容截；
     「发现」页的商业影片海报不要出现在截图里（5.2.2）。
   - 6.9 英寸 iPhone（1320×2868 或 1290×2796）至少 3 张。
   - 13 英寸 iPad（2064×2752 竖屏或 2752×2064 横屏）至少 3 张：支持 iPad 后提审必填（TestFlight 不需要）。
@@ -226,9 +204,8 @@ If anything is unclear, we would be glad to explain on a call.
 - **调试开关只在调试版**：`-mc…` 启动参数（真机实验台、故障注入、强制通路）都在 `#if DEBUG` 里，
   发布构建不含；提审前不必额外清理。
 - **TMDB 署名**：关于页已注明「本产品使用 TMDB API，但未经 TMDB 认可或认证」。
-- **5.2.3（不得便利非法文件共享）**：App 有资源搜索、下载与订阅（遥控用户自己的服务器），这是这类
-  App 最常被追问的条款。应对：备注里讲清内容来源与责任归属（§4），演示站只放开放授权影片、下载与
-  做种都是模拟的。若仍被拒，在 Resolution Center 按审核意见逐条说明，必要时申请电话沟通。
+- **5.2.3（不得便利非法文件共享）**：App 不能搜索、订阅或获取片源，只播放用户自己服务器上已有的文件。被问到时
+  按备注「CONTENT」一段说明。
 - **最低系统 iOS 26**：只有 iOS / iPadOS 26 及以上的 iPhone、iPad 能在商店里看到它。
 - **CI 的 Xcode 比本机旧**：GitHub macos-26 runner 目前最高 Xcode 26.x，本机开发常用更新的版本。
   新 Xcode 能推断通过的写法在旧版上会编译失败甚至让编译器崩溃（v0.28.0 发版因此缺过 IPA）。

@@ -1,6 +1,6 @@
 import XCTest
 
-/// 两处详情页 → 系统外链。需指定 MC_TEST_EXTERNAL_LIBRARY_ROUTE（含豆瓣 ID 的库内条目）。
+/// 库内详情页 → 系统外链。需指定 MC_TEST_EXTERNAL_LIBRARY_ROUTE（含豆瓣 ID 的库内条目）。
 /// MC_TEST_EXTERNAL_APP_BUNDLE 可指向注册 douban scheme 的模拟器测试 App；未指定时验证 Safari 回退。
 final class ExternalMediaLinkUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
@@ -47,11 +47,6 @@ final class ExternalMediaLinkUITests: XCTestCase {
             XCTAssertTrue(subjectAddress.waitForExistence(timeout: 5), "应回退到相同影片的网页：\(target.textFields.debugDescription)")
         }
         target.terminate()
-    }
-
-    @MainActor
-    func testDiscoverDoubanLink() throws {
-        try verifyDoubanLink(route: env["MC_TEST_EXTERNAL_MEDIA_ROUTE"] ?? "/media/douban/1292052")
     }
 
     @MainActor

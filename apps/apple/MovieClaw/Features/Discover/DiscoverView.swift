@@ -3,16 +3,15 @@ import SwiftUI
 
 /// 发现页（发现标签根页，对应 Web `components/discover-view.tsx`）：Hero 轮播 + 分类横滚行。
 ///
-/// 数据流：先读后端的展示清单 `GET /ui/discovery/{type}?provider=`（声明有哪些分区、每个分区画成
+/// 数据流：先读后端的展示清单 `GET /ui/discovery/{type}`（声明有哪些分区、每个分区画成
 /// hero / ranked-row / poster-row），再把每个分区的 collectionRef 原样交给
 /// `GET /discover/collections/{ref}/titles` 并发拉取——先到先渲染，失败的行整行收起；
-/// 所有常规行都失败时整页进入错误态（上游不可达给「前往网络设置」）。
+/// 所有常规行都失败时整页进入错误态。
 ///
 /// 顶栏：中间「电影 / 剧集」分段（Web 放在底栏附属位；原生不改 MainTabView，放顶栏）、
-/// 右侧数据源（TMDB / 豆瓣）与「筛选」（仅 TMDB）。
-/// 各视角（类型 × 数据源）的清单与片单结果缓存在 `DiscoverFeedStore` 里，来回切换即时恢复。
+/// 右侧「筛选」。各视角（电影 / 剧集）的清单与片单结果缓存在 `DiscoverFeedStore` 里，来回切换即时恢复。
 ///
-/// 筛选状态随视角走（同 Web：切类型、切数据源都跳到不带筛选的新地址）：电影与剧集的 TMDB
+/// 筛选状态随视角走（同 Web：切类型跳到不带筛选的新地址）：电影与剧集的 TMDB
 /// 类型 ID 是两套（电影 28=动作，剧集 10759=动作冒险），带着旧筛选切过去只会查出错的结果。
 struct DiscoverView: View {
     let kind: String
@@ -22,24 +21,22 @@ struct DiscoverView: View {
     @Environment(\.pageWarmup) private var warmup
 
     @State private var mediaType: String?
-    @State private var source = "tmdb"
     @State private var filters = DiscoveryFilters.empty
     @State private var store = DiscoverFeedStore()
     /// 顶部安全区（状态栏 + 顶栏）高度：沉浸 Hero 用等量负边距顶到屏幕物理顶边
     @State private var topInset: CGFloat = 0
-    /// Hero 当前那张（页面据此给氛围底取色）；切换电影 / 剧集、数据源时回到第一张
+    /// Hero 当前那张（页面据此给氛围底取色）；切换电影 / 剧集时回到第一张
     @State private var heroIndex = 0
-    /// 当前那张剧照的主色（氛围底，与订阅首页同一套取色）
+    /// 当前那张剧照的主色（氛围底）
     @State private var tint: Color?
     /// 滚动距离：只给 Hero（视差、淡出）与氛围底读，滚动时不重算整页
     @State private var scroll = ImmersiveHeroScroll()
 
     private var currentType: String { mediaType ?? (kind == "tv" ? "tv" : "movie") }
-    private var feedKey: String { "\(currentType):\(source)" }
-    private var filtering: Bool { source == "tmdb" && filters.activeCount > 0 }
+    private var filtering: Bool { filters.activeCount > 0 }
 
     var body: some View {
-        let feed = store.feed(mediaType: currentType, provider: source)
+        let feed = store.feed(mediaType: currentType)
         Group {
             if filtering {
                 DiscoverFilteredGrid(mediaType: currentType, filters: $filters)
@@ -56,23 +53,22 @@ struct DiscoverView: View {
         .onChange(of: router.discoverHomeRequest) {
             filters = .empty
         }
-        // 站内链接 /discover/{movie|tv}[?source=&genres=…] 切到本标签时带来的视角（同 Web 地址即状态）
+        // 站内链接 /discover/{movie|tv}[?genres=…] 切到本标签时带来的视角（同 Web 地址即状态）
         .onChange(of: router.rootParameter, initial: true) { _, parameter in
             guard let parameter, parameter.tab == .discover else { return }
             let viewpoint = DiscoverViewpoint(parameter: parameter.value)
             mediaType = viewpoint.mediaType
-            source = viewpoint.source
             filters = viewpoint.filters
             router.rootParameter = nil
         }
-        // 左上角大字标题即当前看的类型（电影 / 剧集），后面小字是数据源；点标题弹出菜单切换两者
+        // 左上角大字标题即当前看的类型（电影 / 剧集），后面小字是数据来源；点标题弹出菜单切换
         // （iOS「切换当前页显示内容」的标题菜单交互，同「照片」「文件」）。系统的 toolbarTitleMenu
         // 不支持 inlineLarge 大标题（不显示箭头、点了不弹），所以用无玻璃底的前置菜单按钮画成大标题的样子。
-        // 顶部不再另占一行，沉浸 Hero 完整露出；右上角只留筛选（TMDB 才有）与外壳的搜索
+        // 顶部不再另占一行，沉浸 Hero 完整露出；右上角只留筛选与外壳的搜索
         .navigationTitle(currentType == "tv" ? String(localized: .mediaKindTv) : String(localized: .mediaKindMovie))
         .toolbarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
-        .task(id: feedKey) {
+        .task(id: currentType) {
             guard !warmup else { return }
             // 冷启动落在发现页时先把第一帧（快照或骨架）送上屏，再发请求（见 FirstFrameGate）
             await FirstFrameGate.wait()
@@ -86,7 +82,6 @@ struct DiscoverView: View {
         .onChange(of: feed.perfComplete && FirstFrameGate.state.opened) { _, complete in
             if complete, !warmup { PerfTrace.pageDataReady("discover") }
         }
-        .tracksSubscriptionIndex()
     }
 
     @ViewBuilder
@@ -96,7 +91,7 @@ struct DiscoverView: View {
         // 首帧不被整页内容拖晚，完整页面紧跟着就到（见 FirstFrameGate）
         let skeleton = feed.layout == nil || !FirstFrameGate.state.opened
         ScrollView {
-            // 大图不进懒加载容器（同订阅首页，用普通 VStack）：它向屏幕顶边之外伸出一截、带负的顶部留白，轮播指示器
+            // 大图不进懒加载容器（用普通 VStack）：它向屏幕顶边之外伸出一截、带负的顶部留白，轮播指示器
             // 又一直在刷新；放在 LazyVStack 里，懒加载反复估算校正行位置，真机上大图会跟着上下浮动一点
             VStack(alignment: .leading, spacing: 28) {
                 if skeleton {
@@ -117,7 +112,7 @@ struct DiscoverView: View {
                         ForEach(feed.rowSections, id: \.collectionRef) { section in
                             row(section, feed: feed)
                         }
-                        if currentType == "movie", source == "tmdb" {
+                        if currentType == "movie" {
                             DiscoverRegionFooter {
                                 // 院线地区改了：「正在热映 / 即将上映」随地区而变，清掉全部缓存重拉
                                 store.invalidateAll()
@@ -134,7 +129,7 @@ struct DiscoverView: View {
         // iOS 26 上自动让的内边距会跟着导航栏高度走，而导航栏会在「大标题展开 / 收起」之间无限来回
         // （约 1.8 秒一个来回，内边距在 122 与 174 之间变）：大图顶边随之在 0 与 52pt 之间跳，
         // 又被下拉拉伸放大，看起来忽高忽低一直闪。触发条件是负顶部留白 + 下面的行用 LazyVStack
-        // （订阅首页没用懒加载，不受影响；iOS 27 只在启动时切一次）。内边距改成手动给定后循环断开；
+        // （iOS 27 只在启动时切一次）。内边距改成手动给定后循环断开；
         // 不能只铺满不给内边距——那样下拉刷新的转圈会跑到状态栏正中、被灵动岛挡住
         .contentMargins(.top, topInset, for: .scrollContent)
         .ignoresSafeArea(.container, edges: .top)
@@ -144,13 +139,13 @@ struct DiscoverView: View {
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
             scroll.offset = offset
         }
-        // 页面底色跟着当前那张剧照的主色走，剧照底部渐隐进去（与订阅首页同一套氛围底）
+        // 页面底色跟着当前那张剧照的主色走，剧照底部渐隐进去
         .background { DiscoverAmbientHost(tint: immersive ? tint : nil, scroll: scroll) }
         .task(id: tintSource(feed)) {
             guard let url = tintSource(feed) else { return }
             if let color = await ImmersiveHeroAmbientColor.color(for: url), !Task.isCancelled { tint = color }
         }
-        .onChange(of: feedKey) {
+        .onChange(of: currentType) {
             heroIndex = 0
             // 切视角（电影 / 剧集）时这个视角的数据已经在（快照 / 缓存）：这一次打开当场就算数据就绪
             if feed.perfComplete, !warmup { PerfTrace.pageDataReady("discover") }
@@ -196,16 +191,6 @@ struct DiscoverView: View {
         }
         .pickerStyle(.inline)
         .accessibilityIdentifier("discover-type")
-        Picker(String(localized: .mediaDiscoverySource), selection: Binding(mcGet: { source }, set: { next in
-            guard next != source else { return }
-            source = next
-            filters = .empty
-        })) {
-            Text("TMDB").tag("tmdb")
-            Text(String(localized: .mediaSourceDouban)).tag("douban")
-        }
-        .pickerStyle(.inline)
-        .accessibilityIdentifier("discover-source")
     }
 
     @ToolbarContentBuilder
@@ -218,7 +203,7 @@ struct DiscoverView: View {
                         // 30pt：文字高度要落在工具栏按钮的高度（约 36pt）以内，34pt 会在菜单形变动画时被裁掉上半截
                         .font(.system(size: 30, weight: .bold))
                         .foregroundStyle(Theme.text)
-                    Text(source == "tmdb" ? "TMDB" : String(localized: .mediaSourceDouban))
+                    Text("TMDB")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Theme.textMuted)
                     Image(systemName: "chevron.down")
@@ -234,28 +219,24 @@ struct DiscoverView: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: .mediaDiscoveryBrowsingSource(currentType == "tv" ? String(localized: .mediaKindTv) : String(localized: .mediaKindMovie),
-                                                                         source == "tmdb" ? "TMDB" : String(localized: .mediaSourceDouban))))
+                                                                         "TMDB")))
             .accessibilityHint(String(localized: .mediaDiscoverySwitchHint))
             .accessibilityIdentifier("discover-title-menu")
         }
         .sharedBackgroundVisibility(.hidden)
-        // 右上角只剩组合发现筛选（豆瓣视角没有）；整条顶栏的最右是外壳注入的搜索圆钮（MainTabView 的 AppTopBar）
+        // 右上角只剩组合发现筛选；整条顶栏的最右是外壳注入的搜索圆钮（MainTabView 的 AppTopBar）
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if source == "tmdb" {
-                DiscoverFilterMenu(mediaType: currentType, filters: $filters)
-            }
+            DiscoverFilterMenu(mediaType: currentType, filters: $filters)
         }
     }
 }
 
 // MARK: - Hero
 
-/// 发现页的沉浸 Hero：编辑推荐轮播（今日精选剧照 + 片名 + 简介 + 订阅键，左对齐）。
+/// 发现页的沉浸 Hero：编辑推荐轮播（今日精选剧照 + 片名 + 简介，左对齐）。
 ///
-/// 轮播与图片处理和订阅首页是同一套（DesignSystem/ImmersiveHero.swift）：剧照慢速推近、上滑视差
-/// 下沉与文字淡出、下半部压暗后渐隐进页面氛围色、指示器当前格按 8 秒填满、预载下一张。
-/// 与订阅首页的区分在内容与版式：这里是编辑推荐（文字左对齐、指示器靠右下），订阅首页是
-/// 时间驱动（片名 Logo 居中、大号时刻、指示器居中）；高度也略高（520 对 500）。
+/// 轮播与图片处理见 DesignSystem/ImmersiveHero.swift：剧照慢速推近、上滑视差下沉与文字淡出、
+/// 下半部压暗后渐隐进页面氛围色、指示器当前格按 8 秒填满、预载下一张。
 struct DiscoverHero: View {
     /// Hero 高度（pt，从屏幕物理顶边算起）：固定 520，约占 iPhone 屏高六成（用户拍板，原先 440）
     static let height: CGFloat = 520
@@ -314,7 +295,7 @@ struct DiscoverHero: View {
             }
         } else {
             TabView(selection: $index) {
-                // 按条目认页（同订阅首页）：先画快照、再换成新数据时，同一下标换了一张图，
+                // 按条目认页：先画快照、再换成新数据时，同一下标换了一张图，
                 // 按下标认会把上一张没走完的推近状态带到新图上
                 ForEach(Array(items.enumerated()), id: \.element.id) { i, _ in
                     slide(i).tag(i)
@@ -360,12 +341,10 @@ struct DiscoverHeroSlide: View {
     /// 左右安全区（轮播铺满整屏宽，文字自己躲开）
     let sideInsets: EdgeInsets
     @Environment(\.api) private var api
-    @Environment(\.permissions) private var permissions
     @Environment(Router.self) private var router
     @Environment(\.cardMetrics) private var cards
 
     var body: some View {
-        let sub = SubscriptionIndex.shared.subscription(for: item)
         ZStack(alignment: .bottomLeading) {
             ImmersiveHeroBackdrop(url: Self.imageURL(item, api: api), active: active, scrollOffset: scrollOffset, height: DiscoverHero.height,
                                   isFirst: isFirst, isLast: isLast)
@@ -388,21 +367,6 @@ struct DiscoverHeroSlide: View {
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.75))
                         .lineLimit(2)
-                }
-                if permissions.canSubscribe {
-                    Button {
-                        // 已订阅也打开订阅弹层：弹层预检发现既有订阅后进入管理态（同 Web `openSubscribe`）
-                        router.present(.subscribe(SubscribeRequest(titleRef: item.resolvedTitleRef, title: item.title)))
-                    } label: {
-                        Label(sub == nil ? String(localized: .mediaDiscoverySubscribe) : String(localized: .mediaDiscoverySubscribed), systemImage: sub == nil ? "plus" : "checkmark")
-                            .heroActionLabel()
-                    }
-                    // 尺寸统一见 HeroActionButton.swift
-                    .buttonStyle(HeroButtonStyle(prominent: sub == nil))
-                    .controlSize(.regular)
-                    .padding(.top, 6)
-                    .accessibilityLabel(sub == nil ? String(localized: .mediaDiscoverySubscribeTitle(item.title)) : String(localized: .mediaDiscoveryManageSubscription(item.title)))
-                    .accessibilityIdentifier("hero-subscribe")
                 }
             }
             // 与下面各行同一条左边线（手机 16，iPad 宽窗口 32）
@@ -453,21 +417,6 @@ struct DiscoverHeroSlide: View {
     }
 }
 
-/// Hero 订阅键：未订阅用强调样式（同 Web btn-accent），已订阅用普通玻璃
-private struct HeroButtonStyle: PrimitiveButtonStyle {
-    let prominent: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        if prominent {
-            Button(role: configuration.role, action: configuration.trigger) { configuration.label }
-                .discoverProminentButton()
-        } else {
-            Button(role: configuration.role, action: configuration.trigger) { configuration.label }
-                .buttonStyle(.glass)
-        }
-    }
-}
-
 struct DiscoverHeroSkeleton: View {
     var body: some View {
         DiscoverSkeletonBlock(cornerRadius: 0)
@@ -480,16 +429,11 @@ struct DiscoverHeroSkeleton: View {
 // MARK: - 错误态
 
 /// 加载失败：后端中文原因 + 重试；上游不可达（UPSTREAM_UNREACHABLE）额外给地球图标、
-/// 后端的下一步提示和「前往网络设置」（同 Web `DiscoverError`：普通失败不带图标，重试键为主按钮）
+/// 普通失败不带图标
 struct DiscoverErrorView: View {
     let failure: DiscoverFeed.Failure
     let retry: () async -> Void
-    @Environment(Router.self) private var router
-    @Environment(\.permissions) private var permissions
     @State private var retrying = false
-
-    /// 网络设置是超管页面：成员不给跳转，重试键回到主按钮
-    private var showsNetworkSettings: Bool { failure.unreachable && permissions.isAdmin }
 
     var body: some View {
         ContentUnavailableView {
@@ -499,26 +443,9 @@ struct DiscoverErrorView: View {
                 Text(String(localized: .mediaDiscoveryPageFailed))
             }
         } description: {
-            VStack(spacing: 8) {
-                Text(failure.message)
-                if failure.unreachable, let hint = failure.hint {
-                    Text(hint)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.textFaint)
-                        .accessibilityIdentifier("discover-error-hint")
-                }
-            }
+            Text(failure.message)
         } actions: {
-            if showsNetworkSettings {
-                Button(String(localized: .mediaDiscoveryNetworkSettings)) { router.push(.settingsSection(.network)) }
-                    .discoverProminentButton()
-                    .accessibilityIdentifier("discover-network-settings")
-            }
-            if showsNetworkSettings {
-                retryButton.buttonStyle(.glass)
-            } else {
-                retryButton.discoverProminentButton()
-            }
+            retryButton.discoverProminentButton()
         }
         .accessibilityIdentifier("error-state")
     }

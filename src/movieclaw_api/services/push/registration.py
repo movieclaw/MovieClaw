@@ -39,11 +39,19 @@ PERMISSIONS = ("authorized", "provisional", "ephemeral", "denied", "not_determin
 ENVIRONMENTS = ("production", "development")
 #: 能开实时通知（保持连接）的设备类型：iOS 有 APNs，不需要
 STREAM_KINDS = ("android",)
-#: 实例会发的推送类型（中继还支持别的，但实例目前只用这两种）
-KNOWN_TYPES = ("alert", "background")
+#: 登记类型里的标记：这台设备上的是媒体库 App（Apple 客户端），只收媒体库相关的通知
+#: （rules.py 的 ``library_app``、library_app.py），订阅、下载、服务器告警都不发给它
+LIBRARY_TYPE = "library"
+#: 认识的登记类型（中继还支持别的，但实例只会发前两种）
+KNOWN_TYPES = ("alert", "background", LIBRARY_TYPE)
 
 _TOKEN_PATTERN = re.compile(r"^[0-9a-fA-F]{32,400}$")
 _TOPIC_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$")
+
+
+def is_library_app(device: LoginDevice) -> bool:
+    """这台设备登记的是媒体库 App。"""
+    return LIBRARY_TYPE in (device.push_types or [])
 
 
 @dataclass(frozen=True)

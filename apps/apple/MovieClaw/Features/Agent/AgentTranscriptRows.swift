@@ -202,16 +202,14 @@ final class AgentTranscriptRowCache {
 struct AgentTranscriptRowView: View, Equatable {
     let row: AgentTranscriptRow
     let sessionId: String
-    /// 已知技能名（小写）；nil = 名单未就绪。只有提问气泡用得到
-    let knownSkills: Set<String>?
     /// 改写重问（messageId, 原文）；nil = 运行中不给入口。只有提问气泡用得到
     let onEdit: ((String, String) -> Void)?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.row == rhs.row, lhs.sessionId == rhs.sessionId else { return false }
-        // 技能名单晚到、运行状态切换只影响提问气泡，其余行不跟着整列重绘
+        // 运行状态切换只影响提问气泡，其余行不跟着整列重绘
         guard lhs.row.isQuestion else { return true }
-        return lhs.knownSkills == rhs.knownSkills && (lhs.onEdit == nil) == (rhs.onEdit == nil)
+        return (lhs.onEdit == nil) == (rhs.onEdit == nil)
     }
 
     var body: some View {
@@ -230,7 +228,6 @@ struct AgentTranscriptRowView: View, Equatable {
                 text: question.input,
                 images: question.images,
                 sessionId: sessionId,
-                knownSkills: knownSkills,
                 onEdit: onEdit.flatMap { edit in question.messageId.map { id in { edit(id, question.input) } } }
             )
         case let .process(items, active):

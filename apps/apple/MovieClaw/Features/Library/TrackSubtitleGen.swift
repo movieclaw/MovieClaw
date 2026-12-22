@@ -12,7 +12,7 @@ import SwiftUI
 /// 因此 Web、CLI、Agent 发起的任务在这里呈现完全一致。
 ///
 /// 可见条件：仅管理员、且文件在盘（Web `!isAdmin || file.missing` 时不渲染）；
-/// 未接入任何 AI 模型时，按钮换成「去接入」引导（Web LlmCapabilityGate）。
+/// 服务器未接入任何 AI 模型时不显示。
 struct TrackSubtitleGenButton: View {
     let file: API.LibraryFileView
     /// 产物落盘后回调（详情页借此重拉字幕清单，新字幕立刻可见）
@@ -20,7 +20,6 @@ struct TrackSubtitleGenButton: View {
 
     @Environment(\.api) private var api
     @Environment(\.permissions) private var permissions
-    @Environment(Router.self) private var router
     @State private var model = TrackGenModel()
 
     var body: some View {
@@ -55,24 +54,10 @@ struct TrackSubtitleGenButton: View {
             badgeButton
         } else {
             switch model.llm {
-            case .checking:
-                // 检查中不短暂露出触发按钮（同 Web）。用零尺寸占位而不是 EmptyView：
+            case .checking, .missing:
+                // 检查中、没有模型都不露出触发按钮。用零尺寸占位而不是 EmptyView：
                 // EmptyView 不进视图树，挂在它上面的 .task（能力探测、任务跟踪）永远不会启动
                 Color.clear.frame(width: 0, height: 0)
-            case .missing:
-                Button {
-                    router.open(.settingsSection(.llm))
-                } label: {
-                    (Text(String(localized: .librarySubtitleGenerationUnlockWithModel)) + Text(String(localized: .settingsLlmConnectModel)).foregroundStyle(Theme.accent))
-                        .font(.caption)
-                        .foregroundStyle(Theme.warning)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Theme.warning.opacity(0.1), in: .rect(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.warning.opacity(0.3)))
-                        .expandedHitArea(vertical: 10)
-                }
-                .buttonStyle(.plain)
             case .configured, .unavailable:
                 // 探测失败按 fail-open 处理，交给后端预检兜底
                 badgeButton
@@ -198,7 +183,6 @@ private final class TrackGenModel {
     var mode: Mode?
     var starting = false
     var stopping = false
-    var agentStarting = false
 
     // 任务
     var job: API.JobView?
@@ -402,50 +386,6 @@ private final class TrackGenModel {
         }
     }
 
-    // MARK: 交给 Agent
-
-    /// 「交给 Agent 处理」必须把用户已经做出的选择一起带走（issue #433）：
-    /// 除了人话的「期望输出」，再给一行可直接执行的 CLI 参数，别让 Agent 按默认参数重跑。
-    /// 成功后返回新会话 id，由调用方跳转。
-    func handOffToAgent(api: APIClient, file: API.LibraryFileView, reason: String) async -> String? {
-        agentStarting = true
-        requestError = nil
-        defer { agentStarting = false }
-        let conversion = preview?.pgsConversion
-        let jobLanguage = mode == .status ? progress?.targetLanguage : nil
-        let target = jobLanguage ?? targetLanguage
-        let secondary = jobLanguage != nil ? progress?.secondaryLanguage : (bilingual ? secondaryLanguage : nil)
-        let sourceKey = jobLanguage != nil ? progress?.sourceCandidateKey : sourceCandidateKey
-        var params = "--target-language \(target)"
-        if let secondary { params += " --secondary-language \(secondary)" }
-        if let sourceKey { params += " --source-candidate-key \(sourceKey)" }
-        var lines: [String] = [
-            String(localized: .librarySubtitleGenerationAgentIntro),
-            String(localized: .librarySubtitleGenerationAgentFile(file.fileName)),
-            String(localized: .librarySubtitleGenerationAgentId(String(file.id))),
-            String(localized: .librarySubtitleGenerationAgentPath(file.filePath)),
-            String(localized: .librarySubtitleGenerationAgentOutput(TrackGenText.outputLabel(target, secondary))),
-            String(localized: .librarySubtitleGenerationCliParams(params)),
-            String(localized: .librarySubtitleGenerationAgentIssue(reason)),
-        ]
-        if let conversion {
-            lines.append(String(localized: .librarySubtitleGenerationAgentPreflight(conversion.platform, conversion.architecture)) + (conversion.engine.map { " · \($0)" } ?? String(localized: .librarySubtitleGenerationNoEngine)))
-            if !conversion.message.isEmpty { lines.append(String(localized: .librarySubtitleGenerationAgentDiagnostic(conversion.message))) }
-        }
-        lines += (preview?.blocker?.suggestions ?? []).map { String(localized: .librarySubtitleGenerationAgentSuggestion($0)) }
-        lines.append(String(localized: .librarySubtitleGenerationAgentInstructions))
-        do {
-            let accepted = try await api.sessionStart(body: API.SessionStartPayload(content: lines.joined(separator: "\n")))
-            mode = nil
-            return accepted.sessionId
-        } catch is CancellationError {
-            return nil
-        } catch {
-            requestError = String(localized: .librarySubtitleGenerationAgentFailed(error.localizedDescription))
-            return nil
-        }
-    }
-
     // MARK: 任务跟踪
 
     /// 合并一条任务快照；只在亲眼看到同一任务从活跃态变为成功时通知详情页重拉
@@ -498,13 +438,12 @@ private final class TrackGenModel {
     }
 
     func checkLlm(api: APIClient) async {
-        do {
-            llm = try await api.llmProvidersList().isEmpty ? .missing : .configured
-        } catch is CancellationError {
-        } catch {
+        guard let models = await AgentCatalog.modelOptions(api: api) else {
             // 探测接口异常不应误锁 AI 功能，保留服务端提交时的错误兜底
-            llm = .unavailable
+            if !Task.isCancelled { llm = .unavailable }
+            return
         }
+        llm = models.isEmpty ? .missing : .configured
     }
 }
 
@@ -719,24 +658,23 @@ private extension String {
 
 /// 预检 / 任务状态弹层（Web 的同一个 Modal 两种模式）。
 ///
-/// 与订阅类弹层同一套骨架（`SubsSheetScaffold`）：不自设背景、高度贴合内容，停在贴合高度时是系统悬浮的液态玻璃；
+/// 与其他弹层同一套骨架（`SheetScaffold`）：不自设背景、高度贴合内容，停在贴合高度时是系统悬浮的液态玻璃；
 /// 左上 ✕ 关闭，唯一的主动作（确认生成 / 开始识别并生成）放右上 ✓；
-/// 其余动作（重新检查、交给 Agent、停止生成）是列表末尾的一组行按钮，停止是红色——与「取消订阅」同一形态。
+/// 其余动作（重新检查、停止生成）是列表末尾的一组行按钮，停止是红色。
 private struct TrackGenSheet: View {
     @Bindable var model: TrackGenModel
     let file: API.LibraryFileView
 
     @Environment(\.api) private var api
-    @Environment(Router.self) private var router
 
     var body: some View {
-        SubsSheetScaffold(
+        SheetScaffold(
             title: title,
             subtitle: subtitle,
             closeTitle: closeTitle,
             onClose: { model.mode = nil },
             // 启动中关掉弹层会让用户以为没发出去，✕ 暂时收起（下拉关闭同理被禁用）
-            closable: !(model.starting || model.agentStarting),
+            closable: !model.starting,
             confirm: confirm,
             // 预检加载中停在半高，免得先缩成一条再随结果涨回来
             ready: model.mode == .status || !model.previewing
@@ -748,7 +686,7 @@ private struct TrackGenSheet: View {
             }
             actionRows
         }
-        .interactiveDismissDisabled(model.starting || model.agentStarting)
+        .interactiveDismissDisabled(model.starting)
     }
 
     private var title: String {
@@ -771,10 +709,10 @@ private struct TrackGenSheet: View {
     }
 
     /// 右上 ✓：只在预检通过（或图片字幕可以先识别）时出现，读屏名说清楚要生成哪种语言
-    private var confirm: SubsSheetConfirm? {
+    private var confirm: SheetConfirm? {
         guard model.mode != .status, !model.previewing else { return nil }
         if model.canPreparePgs {
-            return SubsSheetConfirm(
+            return SheetConfirm(
                 title: String(localized: .librarySubtitleGenerationStartOutput(model.currentOutputLabel)),
                 enabled: model.canConvertPgs,
                 busy: model.starting,
@@ -782,7 +720,7 @@ private struct TrackGenSheet: View {
             ) { Task { await model.start(api: api, fileId: file.id) } }
         }
         if let preview = model.preview, preview.blocker == nil, model.chosen != nil {
-            return SubsSheetConfirm(
+            return SheetConfirm(
                 title: String(localized: .librarySubtitleGenerationConfirmOutput(model.currentOutputLabel)),
                 busy: model.starting,
                 identifier: "track-gen-start"
@@ -816,7 +754,7 @@ private struct TrackGenSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: succeeded ? "checkmark.circle.fill" : "exclamationmark.octagon.fill")
-                        .foregroundStyle((succeeded ? SubsTone.ok : SubsTone.error).color)
+                        .foregroundStyle((succeeded ? SheetTone.ok : SheetTone.error).color)
                 }
             }
         }
@@ -939,7 +877,7 @@ private struct TrackGenSheet: View {
             }
             .disabled(model.starting || !anySelectable)
             if model.selectedCandidate?.requiresOcr == true {
-                SubsNoticeRow(text: String(localized: .librarySubtitleGenerationImageSelected), tone: .warn)
+                SheetNoticeRow(text: String(localized: .librarySubtitleGenerationImageSelected), tone: .warn)
             }
         } header: {
             Text(String(localized: .librarySubtitleGenerationReferenceLanguage))
@@ -951,7 +889,7 @@ private struct TrackGenSheet: View {
     @ViewBuilder
     private func pgsSections(_ conversion: API.PgsConversionView) -> some View {
         Section {
-            SubsNoticeRow(
+            SheetNoticeRow(
                 text: String(localized: .librarySubtitleGenerationImageHint(model.currentOutputLabel)),
                 tone: .warn
             )
@@ -987,7 +925,7 @@ private struct TrackGenSheet: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             } icon: {
-                Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(SubsTone.error.color)
+                Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(SheetTone.error.color)
             }
         }
         if !blocker.suggestions.isEmpty {
@@ -1033,12 +971,12 @@ private struct TrackGenSheet: View {
         // 内封字幕首次使用：说清楚任务第一步要通读整个视频、可能要几分钟、这一步不花钱
         if let notice = preview.referenceNotice {
             Section {
-                SubsNoticeRow(text: notice, tone: .info)
+                SheetNoticeRow(text: notice, tone: .info)
             }
         }
         if preview.alreadyGenerated {
             Section {
-                SubsNoticeRow(text: String(localized: .librarySubtitleGenerationOverwrite), tone: .warn)
+                SheetNoticeRow(text: String(localized: .librarySubtitleGenerationOverwrite), tone: .warn)
             }
         }
     }
@@ -1047,7 +985,7 @@ private struct TrackGenSheet: View {
     private var errorSection: some View {
         if let error = model.requestError {
             Section {
-                SubsNoticeRow(text: error, tone: .error)
+                SheetNoticeRow(text: error, tone: .error)
             }
         }
     }
@@ -1069,37 +1007,15 @@ private struct TrackGenSheet: View {
             } else if !model.jobSucceeded {
                 Section {
                     Button(String(localized: .librarySubtitleGenerationRetryPreview)) { model.loadPreview(api: api, fileId: file.id) }
-                    agentRow(reason: resultMessage)
                 }
             }
         } else if !model.previewing {
-            let blocked = model.blockedWithoutPgs
-            let recheck = blocked || (model.preview == nil && model.requestError != nil)
-            let agent = blocked || model.requestError != nil
-            if recheck || agent {
+            if model.blockedWithoutPgs || (model.preview == nil && model.requestError != nil) {
                 Section {
-                    if recheck {
-                        Button(String(localized: .librarySubtitleGenerationRecheck)) { model.loadPreview(api: api, fileId: file.id) }
-                    }
-                    if agent {
-                        agentRow(reason: model.requestError ?? model.preview?.blocker?.message ?? String(localized: .librarySubtitleGenerationPreflightFailed))
-                    }
+                    Button(String(localized: .librarySubtitleGenerationRecheck)) { model.loadPreview(api: api, fileId: file.id) }
                 }
             }
         }
-    }
-
-    private func agentRow(reason: String) -> some View {
-        Button {
-            Task {
-                if let sessionId = await model.handOffToAgent(api: api, file: file, reason: reason) {
-                    router.open(.session(id: sessionId))
-                }
-            }
-        } label: {
-            busyLabel(model.agentStarting ? String(localized: .librarySubtitleGenerationHandingOff) : String(localized: .librarySubtitleGenerationHandoff), busy: model.agentStarting)
-        }
-        .disabled(model.agentStarting)
     }
 
     private func busyLabel(_ text: String, busy: Bool) -> some View {

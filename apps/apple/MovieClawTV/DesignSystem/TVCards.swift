@@ -88,7 +88,7 @@ struct TVPosterCard: View {
     var width: CGFloat = TVMetrics.posterWidth
     /// 0～1 的观看进度（有才画进度条）
     var progress: Double?
-    /// 图上角标（「已入库」「已订阅」「在追」）
+    /// 图上角标（「已入库」）
     var badge: String?
     var caption: TVCardCaption = .focused
     /// 只在获得焦点时浮现在海报底部暗带里的一行（影人页的「饰 某某」）：不占排版位置，海报墙的网格不变
@@ -667,7 +667,7 @@ struct TVShelf<Content: View>: View {
 
 /// 页面级的空态 / 错误态（大字号、按钮可聚焦）。
 ///
-/// 没有按钮时整块本身可聚焦：页签根上的空态（「还没有订阅」「媒体库里还没有内容」）若一个可聚焦的东西都没有，
+/// 没有按钮时整块本身可聚焦：页签根上的空态（「媒体库里还没有内容」）若一个可聚焦的东西都没有，
 /// 焦点只能留在侧边栏，侧边栏一收起就无处可去——上下滑没反应、返回键也不起作用（2026-10-03 真机实测）
 struct TVStateView: View {
     let symbol: String

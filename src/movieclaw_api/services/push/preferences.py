@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -42,6 +42,15 @@ LEGACY_KEYS = {
 }
 
 
+#: 媒体库 App 会收到的通知；「媒体库有新片」是它的主要通知，没改过就当打开
+LIBRARY_APP_EVENTS = ("library.items.arrived", "account.device.signed_in", "agent.run.finished")
+_LIBRARY_APP_DEFAULTS = {"library.items.arrived": True}
+
+
+def _default(event: PushEvent, *, library_app: bool) -> bool:
+    return _LIBRARY_APP_DEFAULTS.get(event.key, event.default) if library_app else event.default
+
+
 def push_events() -> list[PushEvent]:
     """偏好开关（按通知规则表，登记顺序）。"""
     from movieclaw_api.services.push import rules
@@ -70,8 +79,13 @@ def spec(key: str) -> PushEvent | None:
     return next((e for e in push_events() if e.key == key), None)
 
 
-def events_for(*, is_admin: bool) -> list[PushEvent]:
-    return [e for e in push_events() if is_admin or not e.admin_only]
+def events_for(*, is_admin: bool, library_app: bool = False) -> list[PushEvent]:
+    """这个人能改的开关；``library_app`` 只给媒体库 App 会收到的那几个（默认值也按它的）。"""
+    return [
+        replace(e, default=_default(e, library_app=library_app))
+        for e in push_events()
+        if (is_admin or not e.admin_only) and (not library_app or e.key in LIBRARY_APP_EVENTS)
+    ]
 
 
 async def load_overrides(session: AsyncSession, member_id: int) -> dict[str, bool]:
@@ -83,13 +97,19 @@ async def load_overrides(session: AsyncSession, member_id: int) -> dict[str, boo
     return {str(k): bool(v) for k, v in row.events.items()}
 
 
-async def effective(session: AsyncSession, member_id: int) -> dict[str, bool]:
+async def effective(
+    session: AsyncSession, member_id: int, *, library_app: bool = False
+) -> dict[str, bool]:
     """这个人每个事件的开关（默认值 + 改过的）。"""
     overrides = await load_overrides(session, member_id)
-    return {e.key: overrides.get(e.key, e.default) for e in push_events()}
+    return {
+        e.key: overrides.get(e.key, _default(e, library_app=library_app)) for e in push_events()
+    }
 
 
-async def wants(session: AsyncSession, member_ids: set[int], event: str) -> set[int]:
+async def wants(
+    session: AsyncSession, member_ids: set[int], event: str, *, library_app: bool = False
+) -> set[int]:
     """这些人里打开了这个事件的。"""
     found = spec(event)
     if found is None or not member_ids:
@@ -103,7 +123,7 @@ async def wants(session: AsyncSession, member_ids: set[int], event: str) -> set[
     return {
         member_id
         for member_id in member_ids
-        if bool(overrides.get(member_id, {}).get(event, found.default))
+        if bool(overrides.get(member_id, {}).get(event, _default(found, library_app=library_app)))
     }
 
 

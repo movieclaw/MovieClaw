@@ -32,13 +32,13 @@ final class IPadFreshLoginUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["允许"]
         if allow.waitForExistence(timeout: 8) { allow.tap() }
 
-        // 主界面：点侧边栏 / 顶部标签栏里的「订阅」，页面要真的切过去
-        let subscriptions = app.buttons["订阅"].firstMatch
-        XCTAssertTrue(subscriptions.waitForExistence(timeout: 20), "没进主界面")
+        // 主界面：点侧边栏 / 顶部标签栏里的「发现」，页面要真的切过去
+        let discover = app.buttons["发现"].firstMatch
+        XCTAssertTrue(discover.waitForExistence(timeout: 20), "没进主界面")
         sleep(2)
-        subscriptions.tap()
-        XCTAssertTrue(app.navigationBars["订阅"].waitForExistence(timeout: 8)
-                      || app.staticTexts["订阅"].waitForExistence(timeout: 1), "点「订阅」没有反应")
+        discover.tap()
+        XCTAssertTrue(app.navigationBars["发现"].waitForExistence(timeout: 8)
+                      || app.staticTexts["发现"].waitForExistence(timeout: 1), "点「发现」没有反应")
         let home = app.buttons["首页"].firstMatch
         home.tap()
         XCTAssertTrue(app.staticTexts["接下来继续"].waitForExistence(timeout: 10), "点「首页」没有反应")

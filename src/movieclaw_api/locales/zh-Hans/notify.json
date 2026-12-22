@@ -56,7 +56,7 @@
     "moreEpisodesTitle": "可能还有更多集",
     "moreEpisodesDescription": "站点或豆瓣显示这一季比 TMDB 录的集数多，要你确认后才继续追",
     "libraryArrivedTitle": "媒体库有新片",
-    "libraryArrivedDescription": "你关心的媒体库来了新片或新剧集，不管是谁下载的",
+    "libraryArrivedDescription": "你关心的媒体库来了新片或新剧集",
     "deviceSignedInTitle": "新设备登录",
     "deviceSignedInDescription": "有新的 App、播放器、命令行或转码器登录了你的账号",
     "alertRaisedTitle": "需要处理的问题",

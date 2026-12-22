@@ -98,7 +98,6 @@ struct PlayerInfoErrorView: View {
 struct PlayerConsentView: View {
     let decision: API.PlaybackDecisionView
     let grant: () async throws -> Void
-    let openRemoteSettings: () -> Void
     let cancel: () -> Void
 
     @State private var saving = false
@@ -144,22 +143,6 @@ struct PlayerConsentView: View {
                     .background(Theme.danger.opacity(0.25), in: .rect(cornerRadius: 12))
             }
             if decision.canSelfEnable == true {
-                // 看到这个弹窗的一刻正是最需要远程硬件转码的时候——这里不说一句几乎没人会发现
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(String(localized: .playerConsentRemoteHint))
-                    Button(action: openRemoteSettings) {
-                        // 一行字只有 16pt 高：上下各扩 14pt 凑满 44pt 触控高度，外侧再收回去，不改变排版
-                        Text(String(localized: .playerConsentRemoteSettings))
-                            .padding(.vertical, 14)
-                            .contentShape(.rect)
-                    }
-                    .padding(.vertical, -14)
-                    .font(.footnote.weight(.semibold))
-                }
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.6))
-                .padding(12)
-                .background(.white.opacity(0.08), in: .rect(cornerRadius: 16))
                 Text(String(localized: .playerConsentPersistent))
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.45))

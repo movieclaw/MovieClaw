@@ -72,6 +72,13 @@ class SessionStartPayload(BaseModel):
         max_length=64,
         description="已有会话编号；留空时创建新会话",
     )
+    scope: Literal["full", "library"] = Field(
+        default="full",
+        description=(
+            "新会话能做什么：full = 全部能力；library = 媒体库助手（只有媒体库与播放相关的能力，"
+            "Apple 客户端用）。只在创建会话时有效，之后不变"
+        ),
+    )
     model: str = Field(
         default="",
         description=(
@@ -126,9 +133,7 @@ class SessionMessageAcceptedView(BaseModel):
     """用户消息已持久化并开始处理的回执。"""
 
     session_id: str = Field(description="会话稳定编号，后续 session 操作都使用它")
-    message_id: str = Field(
-        description="本次新建的 user message 稳定编号，可作为 retry 的定位锚点"
-    )
+    message_id: str = Field(description="本次新建的 user message 稳定编号，可作为 retry 的定位锚点")
 
 
 class SessionRetryPayload(BaseModel):
@@ -203,7 +208,8 @@ class SessionSummary(BaseModel):
     created_at: datetime = Field(description="会话创建时间（ISO 8601 UTC）")
     updated_at: datetime = Field(description="会话最近活动时间（ISO 8601 UTC）")
     owner: str | None = Field(
-        description="会话归属：空 = 网页 / 管理员发起；plugin:<条目 id> = 插件发起的会话"
+        description="会话归属：空 = 网页 / 管理员发起；library = 媒体库助手；"
+        "plugin:<条目 id> = 插件发起的会话"
     )
 
     @field_serializer("created_at", "updated_at")
@@ -249,9 +255,7 @@ class SessionMessageView(BaseModel):
     tool_calls: list[ToolCall] | None = Field(
         default=None, description="assistant 发起的工具调用；其他角色通常为空"
     )
-    tool_call_id: str | None = Field(
-        default=None, description="tool 消息所回应的工具调用编号"
-    )
+    tool_call_id: str | None = Field(default=None, description="tool 消息所回应的工具调用编号")
     name: str | None = Field(default=None, description="tool 消息对应的工具名称")
 
     @classmethod
@@ -286,9 +290,7 @@ class SessionMessageEntryView(BaseModel):
         ),
     )
     usage: TokenUsage | None = Field(default=None, description="assistant 消息的 token 用量")
-    finish_reason: str | None = Field(
-        default=None, description="assistant 消息的模型结束原因"
-    )
+    finish_reason: str | None = Field(default=None, description="assistant 消息的模型结束原因")
     thinking_level: str | None = Field(
         default=None, description="user 消息生效的思维链档位；null = 模型默认"
     )

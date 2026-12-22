@@ -1,12 +1,18 @@
 import SwiftUI
 
+extension Text {
+    /// 拼接多段带样式的文字（iOS 26 起 `Text + Text` 已弃用，改用插值）
+    static func activityJoin(_ parts: [Text]) -> Text {
+        parts.reduce(Text(verbatim: "")) { Text("\($0)\($1)") }
+    }
+}
+
 /// 需要处理区的后台作业卡（Web `JobCard`）。
 ///
-/// 结构：状态点 · 类型标签 · 标题 · ⋯ 菜单 / 摘要（需要处理时红框 +「需要处理：」前缀）/ 本次新增文件 /
+/// 结构：状态点 · 类型标签 · 标题 · ⋯ 菜单 / 摘要（需要处理时红框 +「需要处理：」前缀）/
 /// 阶段进度 / 领域明细标签 / 模型消耗（字幕任务）/ 发起方 · 时间 · 已忽略。
 ///
-/// 菜单顺序刻意是「先出路、后出口」：取消 → 错误里带的补救动作（重试 / 去设置 / 看日志 / 交给 AI）→
-/// 忽略这个任务（失败且未忽略时）→ 撤销忽略。忽略只开给失败任务：活跃任务（含 blocked）要终结得走取消——
+/// 菜单顺序刻意是「先出路、后出口」：取消 → 重试 → 忽略这个任务（失败且未忽略时）→ 撤销忽略。忽略只开给失败任务：活跃任务（含 blocked）要终结得走取消——
 /// 它们仍占着去重键与资源锁，光藏掉提醒会留下一个看不见却挡着同名任务再次创建的幽灵。
 struct JobCard: View {
     let job: API.JobView
@@ -14,13 +20,9 @@ struct JobCard: View {
     let onDismiss: () -> Void
 
     @Environment(\.api) private var api
-    @Environment(Router.self) private var router
     @State private var busyAction: String?
     @State private var actionError: String?
     @State private var usageExpanded = false
-    @State private var filesOpen = false
-
-    private var probe: LLMCapabilityProbe { .shared }
 
     var body: some View {
         let active = TaskCenter.activeFeedJobStatuses.contains(job.status)
@@ -69,9 +71,6 @@ struct JobCard: View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(attention ? Theme.danger.opacity(0.15) : .clear))
             .padding(.top, compact ? 4 : 10)
 
-            let imported = job.jobType == "library.ingest" ? TaskCenter.strings(job.progress.details, "imported_files") : []
-            if !imported.isEmpty { importedFiles(imported) }
-
             if !compact, !(job.jobType == "library.scan" && job.status == "succeeded"),
                job.progress.percent != nil || job.status == "running" || job.status == "cancelling" || job.status == "retry_wait" {
                 progressBlock
@@ -118,7 +117,6 @@ struct JobCard: View {
         .padding(compact ? 12 : 14)
         .background(Color(red: 14 / 255, green: 16 / 255, blue: 22 / 255).opacity(0.52), in: .rect(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(borderColor))
-        .task { await probe.ensure(api: api) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("job-card-\(job.id)")
     }
@@ -128,21 +126,17 @@ struct JobCard: View {
     private func actionsMenu(active: Bool, dismissed: Bool) -> some View {
         let cancellable = active && job.status != "cancelling"
         let dismissable = job.status == "failed" && !dismissed
-        var actions = TaskCenter.errorActions(job).filter {
-            TaskCenter.supportedErrorActions.contains($0.type) && ($0.type != "handoff_agent" || probe.allowsHandoff)
-        }
-        if job.status == "cancelled", !TaskCenter.isSystemCancelled(job), !actions.contains(where: { $0.type == "retry_job" }) {
-            actions.insert(TaskCenter.ErrorAction(type: "retry_job", label: String(localized: .activityJobsRetryAction)), at: 0)
-        }
-        let hasItems = cancellable || !actions.isEmpty || dismissable || dismissed
+        let retryLabel = TaskCenter.retryActionLabel(job)
+            ?? (job.status == "cancelled" && !TaskCenter.isSystemCancelled(job) ? String(localized: .activityJobsRetryAction) : nil)
+        let hasItems = cancellable || retryLabel != nil || dismissable || dismissed
         return Group {
             if hasItems {
                 Menu {
                     if cancellable {
                         Button(busyAction == "cancel" ? String(localized: .activityJobsCancellingAction) : String(localized: .activityJobsCancelAction), systemImage: "stop.circle") { cancel() }
                     }
-                    ForEach(actions, id: \.self) { action in
-                        Button(busyAction == action.type ? String(localized: .activityJobsProcessingAction) : action.label) { run(action) }
+                    if let retryLabel {
+                        Button(busyAction == "retry" ? String(localized: .activityJobsProcessingAction) : retryLabel, systemImage: "arrow.clockwise") { retry() }
                     }
                     if dismissable {
                         Button(String(localized: .activityJobsDismissAction), systemImage: "eye.slash") { onDismiss() }
@@ -199,40 +193,6 @@ struct JobCard: View {
             }
         }
         .padding(.top, 12)
-    }
-
-    /// 本次作业实际新增的文件：单个直接展示，多个保留首项并可展开核对
-    private func importedFiles(_ files: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                if files.count > 1 { withAnimation(.snappy(duration: 0.2)) { filesOpen.toggle() } }
-            } label: {
-                HStack(spacing: 6) {
-                    if files.count > 1 {
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(filesOpen ? 90 : 0))
-                    }
-                    Text(files.count == 1 ? String(localized: .activityJobsImportedFile) : String(localized: .activityJobsImportedFiles(files.count))).foregroundStyle(Theme.textFaint).fixedSize()
-                    Text(files[0]).fontWeight(.medium).foregroundStyle(Theme.textMuted).lineLimit(1)
-                }
-                .font(.caption)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            if filesOpen {
-                Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(files, id: \.self) { Text($0).textSelection(.enabled) }
-                }
-                .font(.caption).foregroundStyle(Theme.textMuted)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .background(Color.white.opacity(0.03), in: .rect(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.07)))
-        .padding(.top, 10)
     }
 
     /// 字幕任务的 LLM Token 用量
@@ -322,23 +282,9 @@ struct JobCard: View {
         }
     }
 
-    private func run(_ action: TaskCenter.ErrorAction) {
-        perform(action.type, fallback: String(localized: .activityJobsActionFailed)) {
-            switch action.type {
-            case "retry_job":
-                store.upsert(try await api.jobsRetry(jobId: job.id).job)
-            case "handoff_agent":
-                // 工单由后端组装（带事件时间线、现场自检、与界面一致的动作清单）
-                let sessionId = try await api.activityHandoff(kind: "job", ref: job.id)
-                router.open(.session(id: sessionId))
-            default:
-                let section: SettingsSection = switch action.type {
-                case "inspect_logs": .logs
-                case "update_runtime": .app
-                default: action.target.flatMap(SettingsSection.init(rawValue:)) ?? .app
-                }
-                router.open(.settingsSection(section))
-            }
+    private func retry() {
+        perform("retry", fallback: String(localized: .activityJobsActionFailed)) {
+            store.upsert(try await api.jobsRetry(jobId: job.id).job)
         }
     }
 }

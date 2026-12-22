@@ -23,6 +23,13 @@ def _cards(name: str, payload: Any) -> None:
     cards.on_event(name, payload)
 
 
+def _library_arrived(name: str, payload: Any) -> None:
+    from movieclaw_api.services.push import library_app
+
+    _cards(name, payload)
+    library_app.on_arrived(payload)
+
+
 def _alert(_name: str, payload: Any) -> None:
     from movieclaw_api.services.push import alerts
 
@@ -276,7 +283,7 @@ def register_all() -> None:
             group="notify.groups.library",
             default=False,
             events=("library.items.arrived",),
-            handle=_cards,
+            handle=_library_arrived,
         )
     )
     register(
@@ -292,6 +299,7 @@ def register_all() -> None:
             exclude_devices=lambda p: frozenset(
                 i for i in (p.device_id, p.approver_device_id) if i is not None
             ),
+            library_app=lambda _p: True,
         )
     )
     register(
@@ -357,5 +365,6 @@ def register_all() -> None:
             when=lambda p: p.source == "app",
             collapse=lambda p: ("agent-run", p.session_id),
             to_im=False,
+            library_app=lambda p: p.library,
         )
     )

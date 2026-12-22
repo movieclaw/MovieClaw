@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import MovieClaw
 
-/// 秒开用的本机快照：会话快照（冷启动直接进主界面）与页面快照（媒体库 / 订阅首页先画上次的数据）。
+/// 秒开用的本机快照：会话快照（冷启动直接进主界面）与页面快照（媒体库首页先画上次的数据）。
 /// 两者都按「服务器 + 账号」隔离，退出时删除——串到别的账号上就是数据泄露。
 @MainActor
 struct PageSnapshotTests {
@@ -12,7 +12,7 @@ struct PageSnapshotTests {
     private func session(_ username: String, role: String = "member") -> API.SessionView {
         API.SessionView(
             username: username, nickname: username.uppercased(), avatarUrl: nil, role: role,
-            capabilities: API.SessionCapabilities(allowSubscribe: true, allowSearch: true, allowDirectDownload: false),
+            capabilities: API.SessionCapabilities(allowVideoDownload: true),
             device: nil
         )
     }

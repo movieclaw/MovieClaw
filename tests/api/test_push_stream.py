@@ -189,6 +189,7 @@ def test_stream_registration_and_status(client: TestClient) -> None:
         "status": "ok",
         "status_text": "能收到",
         "channel_name": "实时连接",
+        "library_app": False,
     }
     # 服务器没连云、没有中继也算能收到通知
     mine = _data(client.get("/api/v1/push/me"))

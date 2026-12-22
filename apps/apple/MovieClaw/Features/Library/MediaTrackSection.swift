@@ -719,7 +719,7 @@ private struct TrackChipStyle: ViewModifier {
 
 // MARK: - 展开态：按语言分组的完整列表（底部弹层）
 
-/// 按语言分组的完整轨道列表。与订阅类弹层同一套 iOS 26 原生形态（见 `SubsSheetScaffold` 的说明）：
+/// 按语言分组的完整轨道列表。与其他弹层同一套 iOS 26 原生形态（见 `SheetScaffold` 的说明）：
 /// - 不自设弹层背景，停在贴合高度时是系统悬浮的液态玻璃；左上 ✕ 关闭；
 /// - 正文是原生分组列表，一种语言一个 Section，「共几条 · 内封/外挂各几条」放导航栏副标题；
 /// - 点字幕在**同一个弹层里推进**到预览页（左上角返回列表），而不是先收起列表再弹第二个弹层；
@@ -784,9 +784,9 @@ private struct TrackListSheet: View {
                         .id(group.language)
                     }
                 }
-                .subsFormStyle()
+                .sheetFormStyle()
                 // 量的是这张列表的内容高度，所以挂在 Form 上而不是外层
-                .modifier(SubsFittedDetents(fullHeight: !path.isEmpty))
+                .modifier(SheetFittedDetents(fullHeight: !path.isEmpty))
                 // 被点的语言组滚进视野（内容超过弹层高度时才有意义）。点的是第一组就不滚：
                 // 列表本来就从它开始，硬滚会把组标题顶进导航栏底下
                 .onAppear {

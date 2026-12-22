@@ -1,26 +1,22 @@
 import SwiftUI
 import UIKit
 
-/// 全 App 唯一的「任务活动」数据源（对应 Web `JobsProvider` + `DownloadTasksProvider` + `useTaskActivity`）。
+/// 全 App 唯一的后台任务数据源（对应 Web `JobsProvider`）。
 ///
 /// 设计要点：
-/// - **一份数据两处用**：外壳活动标签的角标与活动页任务视角读同一个实例（挂在 `ShellBadges.tasks` 上），
-///   避免两条 SSE、两路下载器轮询，也保证角标数与页面选项卡的数字永远一致；
-/// - **Job**：首次取快照，之后 `GET /jobs/stream` 的 `ready`/`job` 事件触发刷新（120ms 防抖合并连发事件），
+/// - **一份数据两处用**：外壳活动标签的角标与活动页读同一个实例（挂在 `ShellBadges.tasks` 上），
+///   避免两条 SSE，也保证角标数与页面上的数字永远一致；
+/// - **只看媒体库自己的任务**（扫描、元数据、字幕、章节、整理等，见 `TaskCenter.isLibraryJob`）；
+/// - 首次取快照，之后 `GET /jobs/stream` 的 `ready`/`job` 事件触发刷新（120ms 防抖合并连发事件），
 ///   反代不支持流式或断线时由 15 秒兜底轮询补齐；回到前台立即刷新；SSE 断开 3 秒后自动重连；
 /// - 刷新请求串行排空：进行中时再来的通知只记一次「待补」，避免重叠查询风暴；
 ///   活跃任务（最多 200）与最近 50 条并行取再合并，运行很久的旧任务不会被新完成的记录挤掉；
-/// - **下载任务**：10 秒轮询 `GET /downloaders/tasks`（下载器是外部服务，只读这一份快照）；
 /// - 归类与计数交给纯函数 `TaskCenter.buildActivity`，每次数据变化重算一次缓存在 `activity`。
 @Observable
 final class TaskActivityStore {
     private(set) var jobs: [API.JobView] = []
-    private(set) var downloads: [API.DownloadTaskView] = []
-    private(set) var sources: [API.DownloadTaskSourceView] = []
     /// 归类结果（角标、选项卡计数、各分区都读它）
     private(set) var activity = TaskCenter.Activity()
-    private(set) var downloadsLoading = true
-    private(set) var downloadsError: String?
     private(set) var jobsLoaded = false
     /// SSE 实时通道是否在线、收到的事件数（任务页右上角的「实时」指示与验收用）
     private(set) var streamConnected = false
@@ -31,30 +27,20 @@ final class TaskActivityStore {
     @ObservationIgnored private var jobsQueued = false
     @ObservationIgnored private var jobsGeneration = 0
     @ObservationIgnored private var debounce: Task<Void, Never>?
-    @ObservationIgnored private var downloadsInFlight = false
-    /// 请求在途时又被要求刷新：结束后再补拉一次（同 Web download-tasks 的 queued 循环），
-    /// 删种 / 换种后撞上轮询在途也不会让刚删的任务多挂一轮
-    @ObservationIgnored private var downloadsQueued = false
 
     static let fallbackPoll: Duration = .seconds(15)
-    static let downloadsPoll: Duration = .seconds(10)
 
     /// 由外壳在管理员登录期间常驻运行；取消即全部停止（含 SSE 连接）
     func run(api: APIClient) async {
         self.api = api
         jobs = []
-        downloads = []
-        sources = []
         activity = TaskCenter.Activity()
         jobsLoaded = false
-        downloadsLoading = true
         refreshJobs()
-        refreshDownloads()
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.streamLoop(api) }
             group.addTask { await self.repeatEvery(Self.fallbackPoll) { self.refreshJobs() } }
-            group.addTask { await self.repeatEvery(Self.downloadsPoll) { self.refreshDownloads() } }
-            group.addTask { await self.onForeground { self.refreshJobs(); self.refreshDownloads() } }
+            group.addTask { await self.onForeground { self.refreshJobs() } }
         }
         self.api = nil
         streamConnected = false
@@ -82,32 +68,8 @@ final class TaskActivityStore {
                     jobsLoaded = true
                 } catch {
                     // 瞬时断线保留最近快照；SSE 重连或下一轮兜底轮询会自动校准。
-                    // 首轮就失败也算「已加载」：任务视角不再无限转圈，按下载快照落到内容或空态（同 Web 只看下载 loading）
+                    // 首轮就失败也算「已加载」：任务页不再无限转圈
                     jobsLoaded = true
-                }
-            }
-        }
-    }
-
-    /// 立即重新读取下载器快照
-    func refreshDownloads() {
-        downloadsQueued = true
-        guard !downloadsInFlight, let api else { return }
-        downloadsInFlight = true
-        Task {
-            defer { downloadsInFlight = false; downloadsLoading = false }
-            while downloadsQueued {
-                downloadsQueued = false
-                do {
-                    let snapshot = try await api.dlTasks()
-                    downloads = snapshot.items
-                    sources = snapshot.sources
-                    downloadsError = nil
-                    rebuild()
-                } catch is CancellationError {
-                    break
-                } catch {
-                    downloadsError = error.localizedDescription.isEmpty ? String(localized: .activityTaskCenterDownloadsLoadFailed) : error.localizedDescription
                 }
             }
         }
@@ -121,6 +83,7 @@ final class TaskActivityStore {
     private func setJobs(_ list: [API.JobView]) {
         // 按更新时间倒序（先解析一次时间再排，避免比较时反复解析）
         jobs = list
+            .filter(TaskCenter.isLibraryJob)
             .map { ($0, Formatters.date($0.updatedAt) ?? .distantPast) }
             .sorted { $0.1 > $1.1 }
             .map(\.0)
@@ -128,7 +91,7 @@ final class TaskActivityStore {
     }
 
     private func rebuild() {
-        activity = TaskCenter.buildActivity(jobs: jobs, downloads: downloads)
+        activity = TaskCenter.buildActivity(jobs: jobs)
     }
 
     // MARK: 循环

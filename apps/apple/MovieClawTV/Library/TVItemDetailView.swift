@@ -177,13 +177,8 @@ struct TVItemDetailView: View {
                     seasonLabel: browseSeason == 0 ? String(localized: .mediaSeasonSpecials) : String(localized: .mediaSeasonTitle(browseSeason ?? 1)),
                     episodes: browseEpisodes,
                     schedule: browseSchedule,
-                    canSubscribe: permissions.canSubscribe,
-                    tmdbId: detail?.tmdbId,
-                    libraryId: permissions.canManageSubscriptions ? libraryId : nil,
                     ambientURL: api.image(detail?.backdropUrl ?? detail?.posterUrl, width: ImageWidth.points(TVMetrics.blurredBackdropWidth))
-                ) {
-                    await refreshBrowse()
-                }
+                )
             }
         }
         .fullScreenCover(item: $overviewPanel, onDismiss: {
@@ -772,7 +767,7 @@ struct TVItemDetailView: View {
             if let runtime, runtime > 0 { facts.append(Self.runtimeText(runtime)) }
         } else {
             let seasons = detail.seasons.filter { $0 > 0 }.count
-            if seasons >= 2 { facts.append(String(localized: .subscriptionCollectionSeasons(seasons))) }
+            if seasons >= 2 { facts.append(String(localized: .libraryScheduleSeasonCount(seasons))) }
         }
         return facts.joined(separator: " · ")
     }

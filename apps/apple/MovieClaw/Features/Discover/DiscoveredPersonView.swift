@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// TMDB 影人页（对应 Web `discovered-person-detail-view.tsx`）：`GET /discover/people/{id}`，
-/// 参演与幕后合并去重的完整 TMDB 影视履历。海报自带「已入库」绿斜标，未入库但已订阅的打「已订阅」蓝斜标；
+/// 参演与幕后合并去重的完整 TMDB 影视履历。海报自带「已入库」绿斜标；
 /// 点海报进发现详情。
 struct DiscoveredPersonView: View {
     @Environment(\.cardMetrics) private var cards
@@ -49,8 +49,7 @@ struct DiscoveredPersonView: View {
                                 }
                                 LazyVGrid(columns: DiscoverGrid.columns, spacing: 20) {
                                     ForEach(person.titles.map(DiscoverPosterItem.init)) { item in
-                                        // 同 Web：影人作品页显式给未入库但已订阅的作品打「已订阅」斜标
-                                        DiscoverPosterCard(item: item, action: .none, showsSubscribedRibbon: true)
+                                        DiscoverPosterCard(item: item)
                                     }
                                 }
                             }
@@ -72,7 +71,6 @@ struct DiscoveredPersonView: View {
         .appBackground()
         .navigationTitle(person?.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .tracksSubscriptionIndex()
         .task { if person == nil { await load() } }
     }
 

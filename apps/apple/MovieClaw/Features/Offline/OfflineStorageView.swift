@@ -104,7 +104,7 @@ struct OfflineStorageSections: View {
                 }
             } header: {
                 HStack(spacing: 8) {
-                    Text(String(localized: .subscriptionWantedDownloaded)).font(.headline).foregroundStyle(Theme.text)
+                    Text(String(localized: .offlineStatusDownloaded)).font(.headline).foregroundStyle(Theme.text)
                     if !items.isEmpty {
                         Text(String(localized: .libraryStatusTitleCount(items.count))).font(.subheadline).foregroundStyle(Theme.textMuted)
                     }

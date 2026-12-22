@@ -25,6 +25,8 @@ class RunFinished(Frozen):
     source: Literal["app", "plugin", "channel"]
     """从哪发起：``app`` = App / 网页 / 命令行，``plugin`` = 插件代发，
     ``channel`` = 微信等 IM 通道。"""
+    library: bool = False
+    """媒体库助手（Apple 客户端）的会话。"""
 
 
 AGENT_RUN_FINISHED = define(
@@ -34,5 +36,5 @@ AGENT_RUN_FINISHED = define(
     group="AI 助手",
     doc="AI 会话的一轮跑完（回答完或出错）",
     sensitive=True,
-    version="1.2",
+    version="1.3",
 )

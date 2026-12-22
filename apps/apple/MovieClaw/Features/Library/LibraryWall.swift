@@ -197,7 +197,7 @@ enum LibraryGridColumn {
     }
 }
 
-/// 库存条目 → 海报格（Web `InventoryCell`）：缺失提示、死条目置灰、后台处理中点亮、剧集长按看库存概况与订阅动作
+/// 库存条目 → 海报格（Web `InventoryCell`）：缺失提示、死条目置灰、后台处理中点亮、剧集长按看库存概况
 struct LibraryInventoryCell: View {
     let item: API.LibraryItemView
     let libraryId: Int
@@ -206,8 +206,6 @@ struct LibraryInventoryCell: View {
     var showRating = false
     var working: String?
     @Environment(\.api) private var api
-    @Environment(\.permissions) private var permissions
-    @Environment(Router.self) private var router
     /// 格子实际排出来的宽：各面墙的最小列宽不一样（140 / 160 / 200），取图按量出来的宽算
     @State private var cellWidth: CGFloat?
 
@@ -233,14 +231,6 @@ struct LibraryInventoryCell: View {
                 Text(formatInventorySummary(summary))
             }
             if let rating, !showRating { Text(rating) }
-            if permissions.canSubscribe, let tmdb = item.tmdbId,
-               let action = LibraryInventoryAction.of(kind: item.kind, summary: item.inventorySummary) {
-                Button {
-                    router.present(.subscribe(SubscribeRequest(titleRef: "tmdb:tv:\(tmdb)", title: item.title)))
-                } label: {
-                    Label(action.label, systemImage: action.systemImage)
-                }
-            }
             OfflineDeleteMenuButton(itemId: item.mediaItemId, title: item.title)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cellWidth = $0 }

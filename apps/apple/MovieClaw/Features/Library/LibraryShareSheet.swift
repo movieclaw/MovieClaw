@@ -58,11 +58,11 @@ struct LibraryShareSheet: View {
                             createSections
                         }
                     }
-                    .subsFormStyle()
+                    .sheetFormStyle()
                 }
             }
-            // 高度贴合内容、半透明的液态玻璃弹层（2026-09-30 用户要求：不必拉全屏，同订阅弹层）；上拉仍可到全高
-            .modifier(SubsFittedDetents(ready: resolved))
+            // 高度贴合内容、半透明的液态玻璃弹层（2026-09-30 用户要求：不必拉全屏）；上拉仍可到全高
+            .modifier(SheetFittedDetents(ready: resolved))
             .navigationTitle(share != nil ? String(localized: .libraryShareSharedTitle(title)) : String(localized: .libraryShareShareTitle(title)))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
@@ -182,7 +182,7 @@ struct LibraryShareSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(facts(share)).monospacedDigit()
                 if isRelativeShareURL(share.url) {
-                    Text(String(localized: .libraryShareServerOriginHint))
+                    Text(String(localized: .libraryShareServerOriginHintApp))
                 }
             }
         }

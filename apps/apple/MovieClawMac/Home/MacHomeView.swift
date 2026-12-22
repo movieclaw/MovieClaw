@@ -234,7 +234,7 @@ struct MacHomeView: View {
     private func heroActions(_ stage: API.UpNextItemView) -> some View {
         HStack(spacing: 12) {
             Button { resume(stage) } label: {
-                Label(stage.positionMs > 0 ? String(localized: .subscriptionFeedResume) : String(localized: .libraryHeroPlay), systemImage: "play.fill")
+                Label(stage.positionMs > 0 ? String(localized: .libraryItemContinuePlaying) : String(localized: .libraryHeroPlay), systemImage: "play.fill")
                     .padding(.horizontal, 6)
             }
             .buttonStyle(MacPrimaryButtonStyle())
@@ -242,7 +242,7 @@ struct MacHomeView: View {
             Button {
                 router.push(.item(libraryId: stage.libraryId, itemId: stage.mediaItemId))
             } label: {
-                Label(String(localized: .searchTorrentDetails), systemImage: "info.circle")
+                Label(String(localized: .commonDetails), systemImage: "info.circle")
                     .padding(.horizontal, 4)
             }
             .buttonStyle(.glass)
@@ -312,8 +312,8 @@ struct MacHomeView: View {
             detail: Self.upNextBand(item),
             play: { resume(item) },
             menu: [
-                MacCardAction(title: item.positionMs > 0 ? String(localized: .subscriptionFeedResume) : String(localized: .libraryHeroPlay), symbol: "play.fill") { resume(item) },
-                MacCardAction(title: String(localized: .searchTorrentViewDetails), symbol: "info.circle") {
+                MacCardAction(title: item.positionMs > 0 ? String(localized: .libraryItemContinuePlaying) : String(localized: .libraryHeroPlay), symbol: "play.fill") { resume(item) },
+                MacCardAction(title: String(localized: .commonViewDetails), symbol: "info.circle") {
                     router.push(.item(libraryId: item.libraryId, itemId: item.mediaItemId))
                 },
             ]

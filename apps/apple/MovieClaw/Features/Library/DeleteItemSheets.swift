@@ -24,7 +24,8 @@ struct DeleteItemSheet: View {
     @State private var busy = false
     @State private var result: API.ItemDeleteResultView?
     @State private var error: String?
-    @State private var options = DeleteOptionsState()
+    /// 与别处是同一份数据（硬链接）的字节数；取不到不挡删除
+    @State private var linkedBytes = 0
 
     var body: some View {
         NavigationStack {
@@ -59,7 +60,7 @@ struct DeleteItemSheet: View {
         .interactiveDismissDisabled(busy || result != nil)
         .task { await load() }
         .task {
-            options = await .load { try await api.libraryItemsDeletePreview(libraryId: libraryId, mediaItemId: mediaItemId) }
+            linkedBytes = (try? await api.libraryItemsDeletePreview(libraryId: libraryId, mediaItemId: mediaItemId))?.linkedBytes ?? 0
         }
     }
 
@@ -85,8 +86,7 @@ struct DeleteItemSheet: View {
         PathListBox(paths: detail.entryDirs.isEmpty ? detail.files.map(\.filePath) : detail.entryDirs, folderIcon: true)
             .padding(.top, 16)
 
-        DeleteOptionsSection(state: $options, disabled: busy)
-            .padding(.top, 12)
+        HardlinkNote(bytes: linkedBytes)
 
         AcknowledgeToggle(isOn: $confirmed, text: String(localized: .libraryItemDeleteAcknowledge))
             .padding(.top, 16)
@@ -123,7 +123,7 @@ struct DeleteItemSheet: View {
         error = nil
         defer { busy = false }
         do {
-            result = try await api.libraryItemsDelete(libraryId: libraryId, mediaItemId: mediaItemId, options: options.query)
+            result = try await api.libraryItemsDelete(libraryId: libraryId, mediaItemId: mediaItemId)
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription.isEmpty ? String(localized: .libraryItemDeleteFailedRetry) : error.localizedDescription
@@ -140,7 +140,7 @@ struct DeleteItemSheet: View {
 ///
 /// 与 DeleteItemSheet 同一套三段式：讲透后果 → 勾选确认 → 红色按钮 → 结果清单。两条必须讲清的规则：
 /// 1. 条目在本库只剩这一行台账时，后端会**升级为整条目删除**（不留只剩 NFO/海报的空目录）；
-/// 2. 该单元有订阅盯着时，删掉最后一份拷贝订阅会自动重新下载补齐。
+/// 2. 服务器设置了自动入库时，删掉的文件可能会再次出现。
 /// 判断「是不是最后一个文件」与剧集的季集标签都要条目详情，由弹层自己拉。
 struct DeleteFileSheet: View {
     @Environment(\.cardMetrics) private var cards
@@ -160,7 +160,8 @@ struct DeleteFileSheet: View {
     @State private var busy = false
     @State private var result: API.ItemDeleteResultView?
     @State private var error: String?
-    @State private var options = DeleteOptionsState()
+    /// 与别处是同一份数据（硬链接）的字节数；取不到不挡删除
+    @State private var linkedBytes = 0
 
     var body: some View {
         NavigationStack {
@@ -200,9 +201,7 @@ struct DeleteFileSheet: View {
         .task { await load() }
         .task {
             guard !file.missing else { return }
-            options = await .load {
-                try await api.libraryItemsDeletePreview(libraryId: libraryId, mediaItemId: mediaItemId, fileId: file.id)
-            }
+            linkedBytes = (try? await api.libraryItemsDeletePreview(libraryId: libraryId, mediaItemId: mediaItemId, fileId: file.id))?.linkedBytes ?? 0
         }
     }
 
@@ -255,15 +254,12 @@ struct DeleteFileSheet: View {
                 .padding(.top, 12)
         }
 
-        Text(String(localized: .libraryItemRedownloadHint))
+        Text(String(localized: .libraryItemRedownloadHintApp))
             .font(.caption)
             .foregroundStyle(Theme.textFaint)
             .padding(.top, 12)
 
-        if !file.missing {
-            DeleteOptionsSection(state: $options, disabled: busy)
-                .padding(.top, 12)
-        }
+        HardlinkNote(bytes: linkedBytes)
 
         AcknowledgeToggle(
             isOn: $confirmed,
@@ -311,7 +307,7 @@ struct DeleteFileSheet: View {
         defer { busy = false }
         do {
             result = try await api.libraryItemsDeleteFile(
-                libraryId: libraryId, mediaItemId: mediaItemId, fileId: file.id, options: options.query
+                libraryId: libraryId, mediaItemId: mediaItemId, fileId: file.id
             )
         } catch is CancellationError {
         } catch {
@@ -363,168 +359,22 @@ private struct DeleteResultView: View {
             Text(String(localized: .libraryItemDeleteResult(result.rowsDeleted, Formatters.bytes(result.freedBytes))))
                 .font(.subheadline)
                 .foregroundStyle(Theme.textMuted)
-            ForEach(result.followUps ?? [], id: \.jobId) { FollowUpRow(item: $0) }
         }
     }
 }
 
-// MARK: - 附加选项（Web `library-delete-options.tsx`，docs/design/library-boundary.md §3）
-
-/// 删除弹窗的附加选项：来自别的模块登记的删除参与方（如下载模块的「同时删除下载任务和源文件」），
-/// 媒体库不认识它们。打开弹层时取一次删除预览；默认一律不勾；预览取不到不挡删除，只是这次没有附加选项。
-struct DeleteOptionsState {
-    var preview: API.ItemDeletePreviewView?
-    var failed = false
-    var selected: Set<String> = []
-
-    /// 勾选的键，传给删除接口；没勾为 nil（旧服务端不认识这个参数也不受影响）
-    var query: String? { selected.isEmpty ? nil : selected.sorted().joined(separator: ",") }
-
-    static func load(_ fetch: () async throws -> API.ItemDeletePreviewView) async -> DeleteOptionsState {
-        var state = DeleteOptionsState()
-        do {
-            state.preview = try await fetch()
-        } catch {
-            state.failed = !(error is CancellationError)
-        }
-        return state
-    }
-}
-
-private struct DeleteOptionsSection: View {
-    @Binding var state: DeleteOptionsState
-    let disabled: Bool
+/// 硬链接提示：只删媒体库文件不会释放这部分空间
+private struct HardlinkNote: View {
+    let bytes: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if state.failed {
-                Text(String(localized: .libraryDeletionOptionsUnavailable))
-                    .font(.caption)
-                    .foregroundStyle(Theme.textFaint)
-            } else if let preview = state.preview {
-                if preview.linkedBytes > 0 {
-                    (Text(String(localized: .libraryDeletionHardlinkLead)) + Text(Formatters.bytes(preview.linkedBytes)).bold()
+        if bytes > 0 {
+            (Text(String(localized: .libraryDeletionHardlinkLead)) + Text(Formatters.bytes(bytes)).bold()
                 + Text(String(localized: .libraryDeletionHardlinkTail)))
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .monospacedDigit()
-                }
-                ForEach(preview.options, id: \.key) { option in
-                    DeleteOptionRow(
-                        option: option,
-                        isOn: state.selected.contains(option.key),
-                        disabled: disabled
-                    ) {
-                        if state.selected.contains(option.key) {
-                            state.selected.remove(option.key)
-                        } else {
-                            state.selected.insert(option.key)
-                        }
-                    }
-                }
-            } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(String(localized: .libraryDeletionChecking))
-                }
-                .font(.caption)
-                .foregroundStyle(Theme.textFaint)
-            }
-        }
-    }
-}
-
-private struct DeleteOptionRow: View {
-    let option: API.DeleteOptionView
-    let isOn: Bool
-    let disabled: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button(action: toggle) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: isOn && option.available ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(isOn && option.available ? Theme.danger : Theme.textMuted)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(option.label).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                        if !option.help.isEmpty {
-                            Text(option.help).font(.caption).foregroundStyle(Theme.textFaint)
-                        }
-                    }
-                    .multilineTextAlignment(.leading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .expandedHitArea(vertical: 6)
-            }
-            .buttonStyle(.plain)
-            .disabled(!option.available || disabled)
-            .opacity(option.available ? 1 : 0.5)
-
-            VStack(alignment: .leading, spacing: 2) {
-                if option.available {
-                    ForEach(option.lines, id: \.text) { line in
-                        Text(line.text).foregroundStyle(Self.color(line.tone))
-                    }
-                } else {
-                    Text(String(localized: .libraryDeletionDisabledReason(option.reason ?? String(localized: .libraryDeletionUnavailable)))).foregroundStyle(Theme.textMuted)
-                }
-            }
-            .font(.caption)
-            .padding(.leading, 28)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.03), in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.08)))
-    }
-
-    private static func color(_ tone: String) -> Color {
-        switch tone {
-        case "warn": Theme.warning
-        case "danger": Theme.danger
-        default: .white.opacity(0.7)
-        }
-    }
-}
-
-/// 结果页：勾选的选项在后台跑，当场跟进到结束（失败了去「活动 → 任务」重试）
-private struct FollowUpRow: View {
-    let item: API.DeleteFollowUpView
-
-    @Environment(\.api) private var api
-    @State private var job: API.JobView?
-
-    private static let terminal: Set<String> = ["succeeded", "failed", "cancelled"]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(item.label).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-            Text(message).font(.caption).foregroundStyle(job?.status == "failed" ? Theme.danger : Theme.textMuted)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.03), in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.08)))
-        .task { await poll() }
-    }
-
-    private var message: String {
-        switch job?.status {
-        case "succeeded": job?.result?["message"]?.stringValue ?? String(localized: .libraryDeletionCompleted)
-        case "failed": String(localized: .libraryDeletionFailedRetry(job?.error?["message"]?.stringValue ?? String(localized: .libraryDeletionUnknownReason)))
-        case "cancelled": String(localized: .libraryDeletionCancelled)
-        default: String(localized: .libraryDetailProcessing)
-        }
-    }
-
-    private func poll() async {
-        while !Task.isCancelled {
-            if let value = try? await api.jobsShow(jobId: item.jobId) {
-                job = value
-                if Self.terminal.contains(value.status) { return }
-            }
-            try? await Task.sleep(for: .seconds(1.5))
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.7))
+                .monospacedDigit()
+                .padding(.top, 12)
         }
     }
 }

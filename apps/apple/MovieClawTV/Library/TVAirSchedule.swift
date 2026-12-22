@@ -5,8 +5,7 @@ import SwiftUI
 // 口径同 iPhone（`Shared/Library/AirScheduleLogic.swift`），交互按遥控器重排：
 // - 入口是下半截选季下面的一条，一行写完，看一眼就知道下一集什么时候来；从分集横排往上就能落到它，按确认打开日程；
 // - 日程是盖满整屏的面板（同「全部分集」），打开时焦点落在今天 / 下一个更新日：上下一天一天走，
-//   往上一格是折叠的「已播出」（按确认展开）；往左是补缺集、订阅追更；返回键关面板、焦点回到入口。
-//   手机上行里的小按钮遥控器够不着，缺集那一行整行就是「补这一集」。
+//   往上一格是折叠的「已播出」（按确认展开）；返回键关面板、焦点回到入口。
 
 /// 下半截选季下面的入口条（按确认打开日程）
 struct TVAirScheduleStrip: View {
@@ -62,7 +61,7 @@ private struct TVAirStripLabel: View {
                         Text(caption).font(.system(size: 24)).foregroundStyle(muted)
                     }
                     Text(side.value)
-                        .font(.system(size: side.large ? 40 : 30, weight: .semibold))
+                        .font(.system(size: 30, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(focused ? .black : side.color)
                 }
@@ -102,35 +101,22 @@ private struct TVAirStripLabel: View {
     }
 }
 
-/// 整屏日程：左栏还剩几集、完结日、补集与订阅，右栏按天的时间线
+/// 整屏日程：左栏还剩几集、完结日，右栏按天的时间线
 struct TVAirSchedulePanel: View {
     let title: String
     let seasonLabel: String
     let episodes: [API.EpisodeView]
     let schedule: API.SeasonAirScheduleView
-    let canSubscribe: Bool
-    /// 这部剧在 TMDB 的 id：没有的（本地识别不出来的）不能订阅
-    let tmdbId: Int?
-    /// 管理员订阅时入哪个库（这部剧所在的库）；成员走服务端路由
-    let libraryId: Int?
     let ambientURL: URL?
-    /// 补了缺集、订阅成功后：页面重读这一季（日历跟着更新）
-    let changed: () async -> Void
 
-    @Environment(\.api) private var api
-    @Environment(\.dismiss) private var dismiss
     @State private var pastOpen = false
-    @State private var actions = AirScheduleActions()
     @FocusState private var focus: PanelFocus?
 
     private enum PanelFocus: Hashable {
         case past
         case day(String)
-        case find, subscribe, cancel
     }
 
-    private var canFind: Bool { AirSchedule.canFind(schedule, canSubscribe: canSubscribe) }
-    private var canOfferSubscribe: Bool { schedule.subscriptionId == nil && canSubscribe && (tmdbId ?? 0) > 0 }
     private var days: [AirDay] { AirSchedule.airDays(episodes, schedule) }
     /// 打开时落在今天 / 下一个更新日
     private var entry: PanelFocus? { days.first { !$0.past }.map { .day($0.date) } }
@@ -151,19 +137,6 @@ struct TVAirSchedulePanel: View {
             .padding(.bottom, 40)
         }
         .defaultFocus($focus, entry)
-        // 确认订阅时返回键先退回「订阅追更」，再按一下才关面板
-        .onExitCommand {
-            if case .confirming = actions.stage {
-                actions.cancelSubscribe()
-                focus = .subscribe
-            } else {
-                dismiss()
-            }
-        }
-        .onChange(of: schedule.subscriptionId) { _, id in
-            // 订阅成功，左栏的按钮没了：焦点回到时间线
-            if id != nil { focus = entry }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("air-schedule-sheet")
     }
@@ -182,12 +155,12 @@ struct TVAirSchedulePanel: View {
     // MARK: 左栏
 
     private var side: some View {
-        let counts = AirSchedule.counts(episodes, schedule)
+        let upcoming = AirSchedule.upcomingCount(episodes, schedule)
         let finale = AirSchedule.finale(schedule)
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                if counts.upcoming > 0 {
-                    Text(String(localized: .libraryItemAirRemaining(counts.upcoming)))
+                if upcoming > 0 {
+                    Text(String(localized: .libraryItemAirRemaining(upcoming)))
                         .font(.system(size: 76, weight: .bold))
                     if let finale { Text(finale).font(.system(size: 30)).foregroundStyle(.white.opacity(0.6)) }
                 } else if let finale {
@@ -197,18 +170,14 @@ struct TVAirSchedulePanel: View {
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            actionsBlock.padding(.top, 44)
             Spacer(minLength: 24)
             VStack(alignment: .leading, spacing: 10) {
                 if let region = schedule.region {
                     footnote(String(localized: .libraryItemAirRegionNote(AirSchedule.regionName(region))))
                 }
-                if schedule.subscriptionId != nil { footnote(String(localized: .libraryItemAirSource)) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // 右边走到哪一行，往左都进得来
-        .focusSection()
     }
 
     private func footnote(_ text: String) -> some View {
@@ -216,90 +185,6 @@ struct TVAirSchedulePanel: View {
             .font(.system(size: 22))
             .foregroundStyle(.white.opacity(0.5))
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var actionsBlock: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            if canFind {
-                Button(AirSchedule.findTitle(schedule)) { Task { await find() } }
-                    .focused($focus, equals: .find)
-                    .accessibilityIdentifier("air-schedule-find")
-            }
-            if canOfferSubscribe { subscribeBlock }
-            if let message = actions.message {
-                Text(message.text)
-                    .font(.system(size: 24))
-                    .foregroundStyle(message.isError ? Theme.warning : Theme.success)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("air-schedule-message")
-            }
-        }
-    }
-
-    /// 「订阅追更」：按下读预检 → 列出默认值（追踪范围、品质）→ 同一颗按钮变「确认订阅」→ 建好。
-    /// 按钮一直是同一颗，焦点不会因为换状态掉走。要改选项到手机或网页
-    private var subscribeBlock: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if let draft = subscribeDraft {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(String(localized: .subscriptionSubscribeTrackingScope)).font(.system(size: 22)).foregroundStyle(.white.opacity(0.6))
-                    Text(draft.scope).font(.system(size: 30, weight: .semibold))
-                    Text(draft.scopeNote).font(.system(size: 24)).foregroundStyle(.white.opacity(0.6))
-                    ForEach(draft.quality, id: \.self) { line in
-                        Text(line).font(.system(size: 24)).foregroundStyle(.white.opacity(0.6))
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("air-schedule-subscribe-draft")
-            }
-            Button(subscribeTitle) { Task { await subscribeTapped() } }
-                .focused($focus, equals: .subscribe)
-                .accessibilityIdentifier("air-schedule-subscribe")
-            if subscribeDraft != nil {
-                Button(String(localized: .commonCancel)) {
-                    actions.cancelSubscribe()
-                    focus = .subscribe
-                }
-                .focused($focus, equals: .cancel)
-                .accessibilityIdentifier("air-schedule-subscribe-cancel")
-            } else if actions.stage == .idle {
-                Text(String(localized: .libraryItemAirSubscribeHint))
-                    .font(.system(size: 24))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var subscribeDraft: QuickSubscribe? {
-        switch actions.stage {
-        case let .confirming(draft), let .submitting(draft): draft
-        case .idle, .preparing: nil
-        }
-    }
-
-    private var subscribeTitle: String {
-        switch actions.stage {
-        case .idle: String(localized: .libraryItemAirSubscribe)
-        case .preparing: String(localized: .subscriptionSubscribeLoading)
-        case .confirming, .submitting: String(localized: .subscriptionSubscribeConfirm)
-        }
-    }
-
-    private func subscribeTapped() async {
-        switch actions.stage {
-        case .idle:
-            await actions.beginSubscribe(api: api, tmdbId: tmdbId ?? 0)
-        case .confirming:
-            if await actions.confirmSubscribe(api: api, libraryId: libraryId) { await changed() }
-        case .preparing, .submitting:
-            break
-        }
-    }
-
-    private func find() async {
-        if await actions.findMissing(api: api, schedule: schedule) { await changed() }
     }
 
     // MARK: 右栏
@@ -313,7 +198,7 @@ struct TVAirSchedulePanel: View {
                     Button {
                         withAnimation(.easeInOut(duration: 0.25)) { pastOpen.toggle() }
                     } label: {
-                        TVAirPastLabel(summary: AirPastSummary(past, schedule), open: pastOpen, canFind: canFind)
+                        TVAirPastLabel(summary: AirPastSummary(past), open: pastOpen)
                     }
                     .buttonStyle(TVAirBareStyle())
                     .focused($focus, equals: .past)
@@ -355,11 +240,9 @@ struct TVAirSchedulePanel: View {
                 .padding(.horizontal, 26)
                 .padding(.vertical, 4)
             case let .day(day):
-                Button {
-                    // 缺集那一行整行就是「补这一集」；别的行只读（能落焦点才滚得动）
-                    if canFind, !AirSchedule.missing(day, schedule).isEmpty { Task { await find() } }
-                } label: {
-                    TVAirDayLabel(day: day, schedule: schedule, canFind: canFind)
+                // 只读；做成按钮才落得了焦点、滚得动
+                Button {} label: {
+                    TVAirDayLabel(day: day, schedule: schedule)
                 }
                 .buttonStyle(TVAirBareStyle())
                 .focused($focus, equals: .day(day.date))
@@ -373,34 +256,25 @@ struct TVAirSchedulePanel: View {
 private struct TVAirPastLabel: View {
     let summary: AirPastSummary
     let open: Bool
-    let canFind: Bool
     @Environment(\.isFocused) private var focused
 
     var body: some View {
-        let accent = summary.missing.isEmpty ? Theme.success : Theme.warning
+        let accent = summary.allOwned ? Theme.success : .white
         HStack(spacing: 20) {
-            ZStack {
-                Circle().fill(accent.opacity(focused ? 0.3 : 0.18))
-                if summary.missing.isEmpty {
-                    Image(systemName: "checkmark").font(.system(size: 22, weight: .bold)).foregroundStyle(focused ? .black : accent)
-                } else {
-                    Text(verbatim: "!").font(.system(size: 26, weight: .bold)).foregroundStyle(focused ? .black : accent)
-                }
-            }
-            .frame(width: 44, height: 44)
+            Image(systemName: "checkmark")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(focused ? .black : accent)
+                .frame(width: 44, height: 44)
+                .background(accent.opacity(focused ? 0.3 : 0.18), in: .circle)
             VStack(alignment: .leading, spacing: 2) {
                 Text(summary.range).font(.system(size: 30, weight: .semibold)).monospacedDigit()
                 Text(summary.aired).font(.system(size: 24)).monospacedDigit().foregroundStyle(focused ? .black.opacity(0.6) : .white.opacity(0.6)).lineLimit(1)
             }
             Spacer(minLength: 12)
-            if let text = AirSchedule.missingText(summary.missing) {
-                Text(text).font(.system(size: 26)).foregroundStyle(focused ? .black : Theme.warning)
-            } else {
-                Text(summary.allOwned ? String(localized: .libraryItemAirLegendOwned) : String(localized: .libraryItemAirStatOwned(summary.owned)))
-                    .font(.system(size: 26))
-                    .monospacedDigit()
-                    .foregroundStyle(focused ? .black : summary.allOwned ? Theme.success : .white.opacity(0.6))
-            }
+            Text(summary.allOwned ? String(localized: .libraryItemAirLegendOwned) : String(localized: .libraryItemAirStatOwned(summary.owned)))
+                .font(.system(size: 26))
+                .monospacedDigit()
+                .foregroundStyle(focused ? .black : summary.allOwned ? Theme.success : .white.opacity(0.6))
             Image(systemName: "chevron.forward")
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(focused ? .black.opacity(0.6) : .white.opacity(0.6))
@@ -415,17 +289,15 @@ private struct TVAirPastLabel: View {
     }
 }
 
-/// 日程一行：星期、日期、圆点、集号（大结局标签）、缺集、右边状态，同一条基线。今天的行垫蓝底；获得焦点白底黑字
+/// 日程一行：星期、日期、圆点、集号（大结局标签）、右边状态，同一条基线。今天的行垫蓝底；获得焦点白底黑字
 private struct TVAirDayLabel: View {
     let day: AirDay
     let schedule: API.SeasonAirScheduleView
-    let canFind: Bool
     @Environment(\.isFocused) private var focused
 
     private var muted: Color { focused ? .black.opacity(0.6) : .white.opacity(0.6) }
 
     var body: some View {
-        let dayMissing = AirSchedule.missing(day, schedule)
         HStack(alignment: .firstTextBaseline, spacing: 20) {
             Text(day.today ? String(localized: .libraryItemAirToday) : AirSchedule.weekday(day.date))
                 .font(.system(size: 24, weight: day.today ? .bold : .regular))
@@ -455,9 +327,6 @@ private struct TVAirDayLabel: View {
                     .padding(.vertical, 2)
                     .background(Theme.warning, in: .rect(cornerRadius: 8))
             }
-            if day.past, let text = AirSchedule.missingText(dayMissing) {
-                Text(text).font(.system(size: 24)).foregroundStyle(focused ? .black : Theme.warning).lineLimit(1)
-            }
             Spacer(minLength: 12)
             status
         }
@@ -481,12 +350,6 @@ private struct TVAirDayLabel: View {
             .fixedSize()
         case .absent:
             Text(String(localized: .libraryItemAirAbsent)).font(.system(size: 24)).foregroundStyle(muted).fixedSize()
-        case .missing:
-            if canFind {
-                Text(String(localized: .libraryItemAirFindEpisode)).font(.system(size: 24, weight: .semibold)).foregroundStyle(focused ? .black : Theme.warning).fixedSize()
-            }
-        case let .arrival(text, color):
-            Text(text).font(.system(size: 24, weight: .semibold)).foregroundStyle(focused ? .black : color).lineLimit(1).fixedSize()
         case let .relative(text):
             Text(text).font(.system(size: 24)).monospacedDigit().foregroundStyle(muted).fixedSize()
         case .none:
@@ -505,7 +368,6 @@ private struct TVAirDot: View {
             switch kind {
             case .today: Circle().fill(Theme.info)
             case .finale: Circle().strokeBorder(Theme.warning, lineWidth: 4)
-            case .missing: Circle().fill(Theme.warning)
             case .owned: Circle().fill(Theme.success)
             case .upcoming: Circle().strokeBorder(focused ? .black.opacity(0.5) : .white.opacity(0.5), lineWidth: 3)
             }

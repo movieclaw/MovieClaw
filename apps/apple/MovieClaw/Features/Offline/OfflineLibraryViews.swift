@@ -33,7 +33,7 @@ struct OfflineBanner: View {
     }
 }
 
-/// 离线时页签的占位：订阅、发现、活动、搜索这些都要连服务器
+/// 离线时页签的占位：发现、活动、搜索这些都要连服务器
 struct OfflinePlaceholder: View {
     var title = String(localized: .offlineOfflineTitle)
     @Environment(Router.self) private var router
@@ -468,10 +468,10 @@ struct OfflineDownloadStrip: View {
         case .queued:
             ahead == 1 ? String(localized: .offlineQueueNext)
                 : ahead > 1 ? String(localized: .offlineQueueAhead(ahead)) : String(localized: .offlineWaitingDownload)
-        case .downloading: String(localized: .subscriptionArrivalsStatusDownloading) + percent
-        case .paused: String(localized: .subscriptionSectionsPaused) + percent
+        case .downloading: String(localized: .offlineStatusDownloading) + percent
+        case .paused: String(localized: .commonPaused) + percent
         case .failed: unit.waitingForTranscode ? unit.transcodeWait ?? String(localized: .offlineWaitingTranscode) : unit.retryable ? String(localized: .offlineInterruptedRetry) : String(localized: .settingsPluginMarketDownloadFailed)
-        case .done: String(localized: .subscriptionWantedDownloaded)
+        case .done: String(localized: .offlineStatusDownloaded)
         }
     }
 }
@@ -488,12 +488,12 @@ enum OfflineUnitStatus {
             ahead == 1 ? String(localized: .offlineQueueNext)
                 : ahead > 1 ? String(localized: .offlineQueueWaitingAhead(ahead)) : String(localized: .offlineWaitingDownload)
         case .downloading:
-            unit.expectedBytes > 0 ? String(localized: .subscriptionArrivalsStatusDownloading) + " \(Int(unit.progressFraction * 100))%" : String(localized: .offlineDownloadingBytes(Formatters.bytes(Int(unit.receivedBytes))))
+            unit.expectedBytes > 0 ? String(localized: .offlineStatusDownloading) + " \(Int(unit.progressFraction * 100))%" : String(localized: .offlineDownloadingBytes(Formatters.bytes(Int(unit.receivedBytes))))
         case .paused: String(localized: .playerControlsPaused)
         case .failed:
             unit.waitingForTranscode ? unit.transcodeWait ?? String(localized: .offlineWaitingTranscode)
                 : unit.retryable ? String(localized: .offlineInterruptedAutoRetry) : (unit.error ?? String(localized: .settingsPluginMarketDownloadFailed))
-        case .done: unit.damaged ? String(localized: .offlineDamaged) : String(localized: .subscriptionWantedDownloaded)
+        case .done: unit.damaged ? String(localized: .offlineDamaged) : String(localized: .offlineStatusDownloaded)
         }
     }
 }

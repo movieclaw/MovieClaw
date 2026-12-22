@@ -26,9 +26,6 @@ struct ManageScrapeOverrides: View {
     /// 本地图片画质各档的磁盘估算（全站口径，拿不到不写）
     @State private var estimate: API.ImageStorageEstimateView?
 
-    /// 卡片级三态的五张卡
-    private static let followCards: [SettingsBScrapeCard] = [.metaLanguage, .certCountry, .poster, .backdrop, .quality]
-
     /// 卡片所在分节的标题（只在该节第一张卡前出现）
     private static func groupTitle(before card: SettingsBScrapeCard) -> String? {
         switch card {
@@ -85,7 +82,7 @@ struct ManageScrapeOverrides: View {
     @ViewBuilder
     private func content(merged: API.MetadataScrapeSetting, base: API.MetadataScrapeSetting) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(String(localized: .settingsScrapeLibraryIntro))
+            Text(String(localized: .settingsScrapeLibraryIntroApp))
                 .font(.footnote)
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -106,7 +103,7 @@ struct ManageScrapeOverrides: View {
         }
 
         // 四个分节同 Web ScrapeSection：元数据 / 图片 / 命名与整理 / 目录写入
-        ForEach(Self.followCards) { card in
+        ForEach(SettingsBScrapeCard.allCases) { card in
             if let group = Self.groupTitle(before: card) { ManageScrapeGroupTitle(text: group) }
             followCard(card, merged: merged, base: base)
         }
@@ -145,7 +142,7 @@ struct ManageScrapeOverrides: View {
                     }
                 )) {
                     Text(String(localized: .settingsScrapeFollowGlobal)).tag(false)
-                    Text(String(localized: .subscriptionSmartCustomWait)).tag(true)
+                    Text(String(localized: .commonCustom)).tag(true)
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
@@ -179,8 +176,6 @@ struct ManageScrapeOverrides: View {
                     )
                 case .quality:
                     SettingsBScrapeQualityRows(setting: binding(card), effective: config?.effective, estimate: estimate, inheritsGlobal: true)
-                default:
-                    EmptyView()
                 }
             }
             .disabled(!custom)
@@ -209,7 +204,7 @@ struct ManageScrapeOverrides: View {
         cardHeader(id: "naming", title: String(localized: .settingsScrapeNamingTemplates), customized: !hit.isEmpty,
                    status: hit.isEmpty ? String(localized: .settingsScrapeFollowGlobal) : String(localized: .settingsScrapeCustomStatus(AppFormatting.list(hit.map(\.label)))))
         if open == "naming" {
-            Text(String(localized: .settingsScrapeLibraryNamingHint))
+            Text(String(localized: .settingsScrapeLibraryNamingHintApp))
                 .font(.footnote).foregroundStyle(Theme.textMuted).fixedSize(horizontal: false, vertical: true)
             ForEach(Self.namingFields, id: \.key) { field in
                 let globalValue = baseDict[field.key]?.stringValue ?? ""

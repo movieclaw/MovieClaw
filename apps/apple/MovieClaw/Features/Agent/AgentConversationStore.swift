@@ -232,7 +232,7 @@ final class AgentConversation {
         flush()
         streamTask = nil
         Task {
-            guard let list = try? await api.sessionList(limit: 20),
+            guard let list = try? await api.sessionList(limit: 20, scope: AgentScope.library),
                   let summary = list.first(where: { $0.id == id }) else { return }
             title = Self.title(of: summary)
         }
@@ -274,6 +274,12 @@ final class AgentConversation {
     }
 }
 
+/// App 发起、列出的都是「媒体库助手」会话：服务端据此只给它查媒体库、管播放的工具，
+/// 网页上创建的会话不会出现在 App 里
+enum AgentScope {
+    static let library = "library"
+}
+
 /// 会话对象的进程内登记表：新任务页创建的会话与会话页共享同一个对象（乐观轮次不丢）。
 @MainActor
 enum AgentConversationRegistry {
@@ -293,13 +299,12 @@ enum AgentConversationRegistry {
             content: input,
             attachments: images.isEmpty ? nil : images.map(\.attachmentId),
             sessionId: nil,
+            scope: AgentScope.library,
             model: model,
             thinkingLevel: thinking
         ))
-        // 标题取首轮输入前 30 字（技能 token 折叠成 [技能]，纯图消息占位 [图片]），与服务端索引同口径
-        let parsed = AgentSkillText.parseTokens(input)
-        let optimistic = parsed.names.isEmpty ? input : String(localized: .agentSessionSkill(parsed.text)).trimmingCharacters(in: .whitespaces)
-        let title = String(optimistic.prefix(30))
+        // 标题取首轮输入前 30 字（纯图消息占位 [图片]），与服务端索引同口径
+        let title = String(input.prefix(30))
         let conversation = AgentConversation(id: accepted.sessionId, title: title.isEmpty ? (images.isEmpty ? "" : String(localized: .agentSessionImage)) : title)
         var turn = AgentTurn(id: UUID().uuidString, messageId: accepted.messageId, input: input, images: images, status: .running, startedAt: .now)
         if let thinking { turn.thinkingLevel = .some(thinking == "default" ? nil : thinking) }

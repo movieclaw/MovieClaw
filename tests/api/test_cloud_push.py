@@ -380,7 +380,12 @@ def _app_login(
 
 
 def _register(
-    client: TestClient, bearer: str, *, token: str, topic: str = _OFFICIAL_TOPIC
+    client: TestClient,
+    bearer: str,
+    *,
+    token: str,
+    topic: str = _OFFICIAL_TOPIC,
+    types: tuple[str, ...] = ("alert",),
 ) -> tuple[str, bytes]:
     key = secrets.token_bytes(32)
     key_id = crypto.b64url(secrets.token_bytes(8))
@@ -393,13 +398,14 @@ def _register(
             "token": token,
             "topic": topic,
             "environment": "production",
-            "types": ["alert"],
+            "types": list(types),
             "key_id": key_id,
             "key": crypto.b64url(key),
             "permission": "authorized",
         },
     )
     assert resp.status_code == 200, resp.text
+    assert _data(resp)["library_app"] is ("library" in types)
     return key_id, key
 
 
@@ -1407,6 +1413,146 @@ def test_library_new_arrivals(client: TestClient, world: World) -> None:
         return await arrivals.check_once(utcnow())
 
     assert client.portal.call(check_now) == 0
+
+
+def test_library_app_only_gets_library_notifications(client: TestClient, world: World) -> None:
+    """媒体库 App（登记类型带 library）和普通 App 登在同一个人名下：订阅、下载、服务器告警
+    只到普通 App；新片默认就推给媒体库 App，内容里没有下载进度，也不带去订阅页。"""
+    from datetime import timedelta
+
+    from movieclaw_db.engine import get_database
+    from movieclaw_db.models import FileSource, LibraryFile, utcnow
+    from movieclaw_db.repositories.library_repo import LibraryRepository
+    from movieclaw_sdk.events import (
+        AGENT_RUN_FINISHED,
+        LIBRARY_ITEMS_ARRIVED,
+        ArrivedItem,
+        ItemsArrived,
+        MediaRef,
+        RunFinished,
+        UnitRef,
+    )
+
+    _connect(client, world)
+    full = _app_login(client, _ADMIN, installation="full-app-1", name="旧版手机")
+    library = _app_login(client, _ADMIN, installation="library-app-1", name="媒体库手机")
+    _register(client, full, token="a1" * 32)
+    _, key = _register(client, library, token="b1" * 32, types=("alert", "library"))
+    relay = world.relays["push.test"]
+    relay.messages.clear()
+    assert client.portal is not None
+
+    # 开关：媒体库 App 只看到三个，「媒体库有新片」默认开；网页那边一个不少、默认值不变
+    mine = _data(_as_app(client, library, "GET", "/api/v1/push/me?library_app=true"))["events"]
+    assert {e["key"]: e["enabled"] for e in mine} == {
+        "library.items.arrived": True,
+        "account.device.signed_in": True,
+        "agent.run.finished": True,
+    }
+    everyone = {e["key"]: e for e in _data(client.get("/api/v1/push/me"))["events"]}
+    assert everyone["library.items.arrived"]["enabled"] is False
+    assert "subscription.fulfilled" in everyone and "system.alert.raised" in everyone
+
+    # ① 订阅入库、服务器告警：只到普通 App
+    _notify(client, {0}, "只给普通 App")
+    _raise_notice(client, "test:library-app", source="downloads", title="下载器连不上")
+    _wait(lambda: len(relay.messages) >= 1)
+    time.sleep(0.5)
+    assert {m["token"] for m in relay.messages} == {"a1" * 32}
+
+    # ② 自己订阅的剧来了新的一集：媒体库 App 按「库里多了什么」说
+    subscription_id, item_id = _seed_subscription(
+        client, kind="tv", title="长街", creator=None, followers=[]
+    )
+
+    async def seed() -> int:
+        async with get_database().session() as session:
+            shows = await LibraryRepository(session).create(
+                name="剧集", kind="tv", root_paths=["/t"]
+            )
+            shows.created_at = utcnow() - timedelta(days=3)
+            session.add(shows)
+            for episode in (1, 2):
+                session.add(
+                    LibraryFile(
+                        library_id=shows.id,
+                        media_item_id=item_id,
+                        season_number=1,
+                        episode_number=episode,
+                        file_path=f"/t/长街/{episode}.mkv",
+                        size_bytes=1,
+                        source=FileSource.IMPORTED,
+                    )
+                )
+            await session.commit()
+            return shows.id or 0
+
+    library_id = client.portal.call(seed)
+
+    def arrive() -> None:
+        relay.messages.clear()
+        _publish(
+            client,
+            LIBRARY_ITEMS_ARRIVED,
+            ItemsArrived(
+                library_id=library_id,
+                items=(
+                    ArrivedItem(
+                        media=MediaRef(id=item_id, kind="tv", title="长街"),
+                        units=(UnitRef(season=1, episode=2),),
+                    ),
+                ),
+            ),
+        )
+
+    arrive()
+    _wait(lambda: len(relay.messages) >= 1)
+    time.sleep(0.3)
+    assert [m["token"] for m in relay.messages] == ["b1" * 32]
+    plain = _open(relay.messages[-1], key)
+    assert "长街" in plain["title"]
+    assert plain["open"].startswith(f"/library/{library_id}/item/{item_id}")
+    assert set(plain["grid"]["cells"]) <= set("sd-")
+    assert {a["id"] for a in plain["actions"]} == {"play", "open", "mute"}
+    assert f"/subscriptions/{subscription_id}" not in json.dumps(plain)
+
+    # ③ AI 回复：只推媒体库助手的会话（普通会话它列不出来，点开也没有）
+    def finished(session_id: str, in_library: bool) -> RunFinished:
+        return RunFinished(
+            member_id=0,
+            session_id=session_id,
+            title="看什么",
+            status="done",
+            answer="看长街",
+            source="app",
+            library=in_library,
+        )
+
+    relay.messages.clear()
+    _publish(client, AGENT_RUN_FINISHED, finished("web1", False))
+    _wait(lambda: len(relay.messages) >= 1)
+    time.sleep(0.3)
+    assert [m["token"] for m in relay.messages] == ["a1" * 32]
+    relay.messages.clear()
+    _publish(client, AGENT_RUN_FINISHED, finished("lib1", True))
+    _wait(lambda: len(relay.messages) >= 2)
+    assert {m["token"] for m in relay.messages} == {"a1" * 32, "b1" * 32}
+
+    # ④ 在 App 里关掉「媒体库有新片」就不再推；返回的还是它自己的那几个开关
+    view = _data(
+        _as_app(
+            client,
+            library,
+            "PUT",
+            "/api/v1/push/me/preferences?library_app=true",
+            json={"events": {"library.items.arrived": False}},
+        )
+    )
+    assert {e["key"]: e["enabled"] for e in view["events"]}["library.items.arrived"] is False
+    assert len(view["events"]) == 3
+    arrive()
+    time.sleep(0.6)
+    assert relay.messages == []
 
 
 def test_new_version_pushed_once(client: TestClient, world: World) -> None:

@@ -1,16 +1,13 @@
 import SafariServices
 import SwiftUI
 
-/// 影片详情（对应 Web `components/media-detail-view.tsx`）：`/media/{type}/{id}` 与 `/media/douban/{id}`。
+/// 影片详情（对应 Web `components/media-detail-view.tsx`）：`/media/{type}/{id}`。
 ///
 /// 数据：`GET /discover/titles/{titleRef}` 一次给全（资料、演职员、预告片、剧照海报、系列、相似推荐、在库入口）。
-/// 版式自上而下：沉浸剧照 Hero → 标题与元信息 → 在库条 → 订阅 / 搜索资源 → 简介（4 行折叠）→
+/// 版式自上而下：沉浸剧照 Hero → 标题与元信息 → 在库条 → 简介（4 行折叠）→
 /// 演职员 → 预告片 → 剧照与海报（灯箱看图）→ 系列 → 相似推荐 → 相关链接。
 /// 网页剧照灯箱的「设为背景」App 不做（App 没有背景图设定，用户决定）。
 /// 页面底色取大图露出部分底边的颜色，大图底部渐变进去、整页铺满（同 Apple Music 专辑页，见 `HeroEdgeColor`）。
-///
-/// 按钮规则同 Web：已在库的电影收起「订阅」与「搜索资源」（已订阅时仍显示订阅状态键）；
-/// 订阅键未订阅时打开订阅弹层，已订阅时显示「已订阅 · 状态」、点它同样打开订阅弹层（由弹层管理态接手）。
 ///
 /// 首屏预存（同 Web `getMediaSeed`）：站内点卡片进来时先用列表字段（标题、海报、简介…）渲染，
 /// 详情接口返回后原位替换；有预存时接口失败也不打断页面，只有直达（无预存）才进失败页。
@@ -19,7 +16,6 @@ struct MediaDetailView: View {
     let titleRef: String
 
     @Environment(\.api) private var api
-    @Environment(\.permissions) private var permissions
     @Environment(Router.self) private var router
     @Environment(\.openURL) private var openURL
     @Environment(\.displayScale) private var displayScale
@@ -93,7 +89,6 @@ struct MediaDetailView: View {
                     .animation(.easeInOut(duration: 0.2), value: titleVisible)
             }
         }
-        .tracksSubscriptionIndex()
         .task { if state.value == nil { await load() } }
         .sheet(item: $trailer) { link in
             SafariView(url: link.url)
@@ -103,9 +98,9 @@ struct MediaDetailView: View {
             if let url = WebLink(video.watchUrl)?.url {
                 Button(String(localized: .mediaDetailOpenYoutube)) { openURL(url) }
             }
-            Button(String(localized: .subscriptionSubscribeOkay), role: .cancel) {}
+            Button(String(localized: .commonOkay), role: .cancel) {}
         } message: { _ in
-            Text(String(localized: .mediaDetailYoutubeHintDevice))
+            Text(String(localized: .mediaDetailYoutubeHintDeviceApp))
         }
     }
 
@@ -197,7 +192,7 @@ struct MediaDetailView: View {
         return "\(url.absoluteString)#\(Int((heroSize.width / heroSize.height * 100).rounded()))"
     }
 
-    /// 沉浸大图：剧照，没有剧照时用海报兜底（豆瓣条目没有横版剧照）。按公式取宽（docs/design/image-sizing.md §6）：
+    /// 沉浸大图：剧照，没有剧照时用海报兜底。按公式取宽（docs/design/image-sizing.md §6）：
     /// 页宽 × 大图高（屏高 62%，最高 460 点）的竖框铺满 16:9 剧照要按高算——393×460 点按宽只要 1179 像素，
     /// 按高要 818 点 × 3 ≈ 2454 像素 → 2560 档。要的比 1280 大时换后端给的 TMDB 原图当源（经代理按 `w` 缩），
     /// 发现接口给的 w1280 不够；高度用屏高估而不用量出来的值，免得排版前后地址变一次、重下一张大图
@@ -205,7 +200,7 @@ struct MediaDetailView: View {
         let screen = ImageWidth.screenSize
         let frame = CGSize(width: pageWidth > 0 ? pageWidth : screen.width, height: min(screen.height * 0.62, 460))
         let width = ImageWidth.pixels(ImageWidth.coverPoints(frame, aspect: ImageAspect.backdrop), scale: displayScale)
-        if width > 1280, detail.title.provider != "douban", let original = detail.backdropOriginalUrl {
+        if width > 1280, let original = detail.backdropOriginalUrl {
             return api.image(original, width: width)
         }
         let fallback = detail.title.backdropUrl ?? (detail.title.posterUrl.isEmpty ? nil : detail.title.posterUrl)
@@ -216,11 +211,6 @@ struct MediaDetailView: View {
         let item = detail.title
         let info = detail.metadata
         let isMovie = item.mediaType != "tv"
-        let parts = TitleRefParts(item.titleRef)
-        let sub = SubscriptionIndex.shared.subscription(source: item.provider, externalId: item.externalId, mediaType: item.mediaType ?? parts.mediaType)
-        let ownedMovie = isMovie && !detail.libraryLinks.isEmpty
-        let showSubscribe = permissions.canSubscribe && (sub != nil || !ownedMovie)
-        let showSearch = permissions.canSearch && !ownedMovie
 
         return VStack(alignment: .leading, spacing: 10) {
             Text(item.title)
@@ -268,60 +258,6 @@ struct MediaDetailView: View {
                     .padding(.top, 4)
             }
 
-            if showSubscribe || showSearch || sub != nil {
-                DiscoverFlowLayout(spacing: 8, lineSpacing: 8) {
-                    if showSubscribe {
-                        if let sub {
-                            Button {
-                                // 已订阅也打开订阅弹层，由弹层管理态接手（同 Web `openSubscribe`）
-                                router.present(.subscribe(SubscribeRequest(titleRef: item.titleRef, title: item.title)))
-                            } label: {
-                                Label {
-                                    Text(String(localized: .mediaDetailSubscribedStatus(SubscriptionStatusMeta.label(sub.status))))
-                                } icon: {
-                                    Image(systemName: "checkmark").foregroundStyle(SubscriptionStatusMeta.color(sub.status))
-                                }
-                                .heroActionLabel()
-                            }
-                            .buttonStyle(.glass)
-                            .accessibilityIdentifier("detail-subscribed")
-                        } else {
-                            Button {
-                                router.present(.subscribe(SubscribeRequest(titleRef: item.titleRef, title: item.title)))
-                            } label: {
-                                Label(String(localized: .mediaDetailSubscribe), systemImage: "bell").heroActionLabel()
-                            }
-                            .discoverProminentButton()
-                            .accessibilityIdentifier("detail-subscribe")
-                        }
-                    }
-                    if showSearch {
-                        Button {
-                            router.push(.search(.init(
-                                q: item.title,
-                                also: SearchScope.titleSearchAlso(info.englishTitle, item.originalTitle),
-                                scope: SearchScope.ofMediaKind(item.mediaType ?? parts.mediaType).encoded
-                            )))
-                        } label: {
-                            Label(String(localized: .mediaDetailSearch), systemImage: "magnifyingglass").heroActionLabel()
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityIdentifier("detail-search")
-                    }
-                    if let sub {
-                        HStack(spacing: 6) {
-                            Circle().fill(SubscriptionStatusMeta.color(sub.status)).frame(width: 6, height: 6)
-                            Text(SubscriptionStatusMeta.progressNote(sub))
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textMuted)
-                        .frame(minHeight: 36)
-                    }
-                }
-                // 尺寸统一见 HeroActionButton.swift
-                .controlSize(.regular)
-                .padding(.top, 6)
-            }
         }
     }
 
@@ -473,13 +409,11 @@ struct MediaDetailView: View {
     @ViewBuilder
     private func externalLinks(_ detail: API.DiscoveredTitleDetailsView) -> some View {
         let item = detail.title
-        let tmdbURL = item.provider == "tmdb" ? URL(string: "https://www.themoviedb.org/\(item.mediaType ?? "movie")/\(item.externalId)") : nil
-        let doubanURL = detail.metadata.sourceUrl.flatMap(URL.init(string:))
-        if tmdbURL != nil || doubanURL != nil {
+        let tmdbURL = URL(string: "https://www.themoviedb.org/\(item.mediaType ?? "movie")/\(item.externalId)")
+        if let tmdbURL {
             HStack(spacing: 16) {
                 Text(String(localized: .mediaDetailRelatedLinks)).foregroundStyle(Theme.textFaint)
-                if let tmdbURL { Button("TMDB ↗") { Task { await ExternalMediaLink.open(tmdbURL) } } }
-                if let doubanURL { Button(String(localized: .mediaDetailDoubanLink)) { Task { await ExternalMediaLink.open(doubanURL) } } }
+                Button("TMDB ↗") { Task { await ExternalMediaLink.open(tmdbURL) } }
             }
             .font(.subheadline)
             .foregroundStyle(Theme.textMuted)

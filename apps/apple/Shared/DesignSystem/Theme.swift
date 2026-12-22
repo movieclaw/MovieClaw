@@ -94,7 +94,7 @@ enum Formatters {
     private static let iso = ISO8601DateFormatter()
 
     /// 解析后端时间字符串（ISO8601，可能不带时区——后端库内是 UTC）。
-    /// 结果按原串缓存：订阅首页排版、Hero 挑选对同一批时间串反复解析（一次整页几百次），
+    /// 结果按原串缓存：列表排版对同一批时间串反复解析（一次整页几百次），
     /// ISO8601DateFormatter 每次几十微秒、不带时区的还要连试四种写法
     static func date(_ raw: String?) -> Date? {
         guard let raw, !raw.isEmpty else { return nil }

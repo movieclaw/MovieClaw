@@ -12,8 +12,24 @@ import SwiftUI
 /// 设备只在「设置 → 设备」一个地方管：这里不列设备，都好就什么也不说；有收不到的才提一句，带去「设备」页看是哪台。
 struct NotificationSettingsView: View {
     @Environment(\.api) private var api
+    @Environment(\.permissions) private var permissions
 
     var body: some View {
+        if permissions.serverSupportsLibraryApp {
+            content
+        } else {
+            // 旧服务器分不出媒体库版 App：不登记推送（见 PushCenter.registerAll），这里说明要先升级
+            Form {
+                SettingsFormSection {
+                    SettingsBNotice(text: String(localized: .settingsPhonePushServerUpgrade), tone: .info)
+                        .accessibilityIdentifier("notifications-server-upgrade")
+                }
+            }
+            .settingsBFormStyle()
+        }
+    }
+
+    private var content: some View {
         NotificationSettingsContent(model: NotificationSettingsModel(api: api), connection: CloudConnection(api: api))
     }
 }
@@ -30,7 +46,7 @@ final class NotificationSettingsModel {
 
     func load() async {
         do {
-            state = .loaded(try await api.pushMeShow())
+            state = .loaded(try await api.pushMeShow(libraryApp: true))
         } catch is CancellationError {
         } catch {
             if state.value == nil { state = .failed(error.localizedDescription) }
@@ -67,7 +83,7 @@ final class NotificationSettingsModel {
         next.events[index].enabled = enabled
         state = .loaded(next)
         let api = api
-        try await write { try await api.pushMePreferencesSet(body: .init(events: [key: enabled])) }
+        try await write { try await api.pushMePreferencesSet(libraryApp: true, body: .init(events: [key: enabled])) }
     }
 
     /// 「媒体库有新片」的事件键
@@ -91,7 +107,7 @@ final class NotificationSettingsModel {
         }
         state = .loaded(optimistic)
         let api = api
-        try await write { try await api.send("PUT", "/push/me/preferences", body: body) }
+        try await write { try await api.send("PUT", "/push/me/preferences", query: [URLQueryItem(name: "library_app", value: "true")], body: body) }
     }
 
     enum LibrarySelectionChange: Equatable {
@@ -133,7 +149,7 @@ final class NotificationSettingsModel {
         next.mutedItems?.removeAll { $0.id == id }
         state = .loaded(next)
         let api = api
-        try await write { try await api.pushMeMutedRemove(itemId: id) }
+        try await write { try await api.pushMeMutedRemove(itemId: id, libraryApp: true) }
     }
 
     /// 给自己的设备发一条测试通知（10 秒内只能发一次，后端拒绝时带可读的原因）

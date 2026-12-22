@@ -136,7 +136,7 @@ struct ManageRecycleBinTab: View {
         ]
         if facts.kept > 0 { bullets.append(String(localized: .libraryRecycleKeptWarning(facts.kept))) }
         let description = (facts.wholeFilter ? String(localized: .libraryRecyclePurgeAllDescription) : String(localized: .libraryRecyclePurgeDescription))
-            + String(localized: .libraryRecyclePurgeWarning)
+            + String(localized: .libraryRecyclePurgeWarningApp)
         let ok = await feedback.confirm(
             facts.title,
             message: manageBinMessage(description, bullets: bullets),
@@ -217,7 +217,7 @@ struct ManageRecycleBinTab: View {
                 EmptyState(
                     systemImage: "trash",
                     title: String(localized: .libraryRecycleEmpty),
-                    message: String(localized: .libraryRecycleEmptyDescription)
+                    message: String(localized: .libraryRecycleEmptyDescriptionApp)
                 )
                 .padding(.top, 40)
                 .accessibilityIdentifier("recycle-empty")
@@ -428,7 +428,7 @@ private struct ManageRecycleQueryKey: Equatable {
 
 // MARK: - 条目卡
 
-/// 手机端：一个条目一卡，读法与桌面同构（种子名 / 品质 / 原因 / 倒计时 + 按钮）。
+/// 手机端：一个条目一卡，读法与桌面同构（发布名 / 品质 / 原因 / 倒计时 + 按钮）。
 private struct ManageRecycleItemCard: View {
     let item: API.TrashedItemView
     let expanded: Bool
@@ -741,8 +741,8 @@ enum ManageRecycleText {
     /// 审计快照 reason 词表 → 胶囊 / 原因文案；未知值原样返回
     static func reasonLabel(_ reason: String) -> String {
         switch reason {
-        case "upgrade_replaced": String(localized: .libraryRecycleReasonUpgraded)
-        case "upgrade_refuted": String(localized: .libraryRecycleReasonRefuted)
+        case "upgrade_replaced": String(localized: .libraryRecycleReasonUpgradedApp)
+        case "upgrade_refuted": String(localized: .libraryRecycleReasonRefutedApp)
         case "manual": String(localized: .libraryRecycleReasonManual)
         case "duplicate_cleanup": String(localized: .libraryRecycleReasonDuplicate)
         case "unknown": String(localized: .libraryKindOther)
@@ -750,9 +750,9 @@ enum ManageRecycleText {
         }
     }
 
-    /// 条目的原因：组内 note 一致时写整句；混合时写计数 `洗版证伪 4 · 洗版替换 2`
+    /// 条目的原因：重复清理与手动删除有整句 note 时直接写；其余写原因，混合时写计数 `画质不符 4 · 版本替换 2`
     static func itemReasonText(_ item: API.TrashedItemView) -> String {
-        if let note = item.note, !note.isEmpty { return note }
+        if let note = item.note, !note.isEmpty, item.reasons.keys.allSatisfy({ ["manual", "duplicate_cleanup"].contains($0) }) { return note }
         let entries = item.reasons.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
         if entries.isEmpty { return "" }
         if entries.count == 1 { return reasonLabel(entries[0].key) }

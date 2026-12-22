@@ -31,8 +31,8 @@ nonisolated enum PushPermission: String, Sendable {
 }
 
 nonisolated extension API.PushRegistrationRequest {
-    /// 本期只发提醒类推送（tvOS 以后只报 background，见 docs/design/cloud-push.md §11）
-    static let supportedTypes = ["alert"]
+    /// `library`：只收媒体库相关的提醒（入库、新设备登录、AI 回复完成），别的事件服务器不会发到这台设备
+    static let supportedTypes = ["alert", "library"]
 
     /// 拼一个登录的推送登记（`PUT /push/me/registration`，docs/design/cloud-push.md §7.3）。`token`、`key_id`、`key`
     /// 三个要么都有，要么都没有：用户关掉了通知、或拿不到 APNs 令牌（模拟器、没有推送权限的侧载包）时只报权限，

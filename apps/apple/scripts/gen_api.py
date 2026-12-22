@@ -5,13 +5,16 @@
 所以直接在进程内读 FastAPI 路由表 + Pydantic json schema 来生成。
 
 产物（覆盖写入，勿手改）：
-  Shared/Core/API/Generated/Models.swift        全部请求/响应模型（命名空间 `API`）
-  Shared/Core/API/Generated/Endpoints.swift     每个业务接口一个 async 函数（APIClient 扩展）
+  Shared/Core/API/Generated/Models.swift        用到的请求/响应模型（命名空间 `API`）
+  Shared/Core/API/Generated/Endpoints.swift     用到的业务接口，每个一个 async 函数（APIClient 扩展）
+
+只生成 App 源码里真正调用的接口，以及它们牵涉到的模型：App 只做媒体库与播放，服务器的其余能力
+不进客户端代码。要用新接口时先写好调用（函数名 = operation_id 的驼峰形式），再跑一遍本脚本。
 
 用法（在仓库根目录，用后端的虚拟环境跑）：
   .venv/bin/python apps/apple/scripts/gen_api.py
   # 仅同步指定模型，保留其它模块的生成产物：
-  .venv/bin/python apps/apple/scripts/gen_api.py --models SubscriptionView,WantedView
+  .venv/bin/python apps/apple/scripts/gen_api.py --models LibraryView,PlaybackItemView
 
 生成规则要点：
 - 响应模型按「序列化」口径出 schema，且所有字段视为必有（后端 ApiResponse 不做
@@ -41,22 +44,14 @@ API_PREFIX = "/api/v1"
 # 新增响应字段在旧服务器中不存在。保持可选，也保留既有 Swift 本地构造调用。
 BACKWARD_COMPATIBLE_RESPONSE_FIELDS = {
     "CalibrateResultView": {"params"},
-    "DuplicateFileView": {"quality_key", "origin_key"},
-    "DuplicateVersionView": {"quality_key", "origin_key"},
-    "NoticeView": {"title_key", "message_key", "message_params"},
+    "DuplicateFileView": {"quality_key"},
+    "DuplicateVersionView": {"quality_key"},
     "ActivityView": {"message_key", "message_params"},
     "JobProgressView": {"message_key", "message_params"},
-    "UiPreferencesSetting": {"language", "poster_badges"},
-    "ModelInfo": {
-        "requires_responses_for_tools",
-        "chat_tools_require_no_reasoning",
-        "max_tokens_parameter",
-        "sampling_requires_no_reasoning",
-        "fixed_sampling",
-    },
-    "SubscriptionView": {"selection_mode"},
-    "SubscriptionDetailView": {"selection_mode"},
-    "WantedView": {"selection_version"},
+    "UiPreferencesSetting": {"language", "poster_badges", "reels"},
+    "LibraryView": {"source_configured"},
+    "SubtitleStreamView": {"empty"},
+    "TrashedQualityView": {"tier_labels"},
     "MetadataScrapeSetting": {
         "logo_language_priority",
         "fanart_enabled",
@@ -65,6 +60,25 @@ BACKWARD_COMPATIBLE_RESPONSE_FIELDS = {
         "logo_source_order",
         "season_poster_source_order",
     },
+}
+
+# 服务端会返回、但 App 没有对应功能的响应字段：不生成，解码时自然忽略。
+OMITTED_RESPONSE_FIELDS = {
+    "MemberView": {"allow_subscribe", "allow_search", "allow_direct_download"},
+    "SessionCapabilities": {"allow_subscribe", "allow_search", "allow_direct_download"},
+    "MissingItemView": {"subscription_id"},
+    "SeasonAirScheduleView": {"subscription_id", "missing_episodes", "arrivals"},
+    "ItemDeletePreviewView": {"options"},
+    "LibraryFileView": {"origin", "trash_note"},
+    "DuplicateFileView": {"origin", "origin_key"},
+    "DuplicateVersionView": {"origin_label", "origin_key"},
+    "LibraryCapabilitiesView": {"subscribable"},
+    "SeriesPartView": {"subscribed"},
+    "TransferStatusView": {"subscription_moved"},
+    "TrashedItemView": {"trigger_label"},
+    "TrashedFileView": {"note"},
+    "EpisodeView": {"site_season_note"},
+    "ItemDeleteResultView": {"follow_ups"},
 }
 
 SWIFT_KEYWORDS = {
@@ -373,6 +387,25 @@ def collect(dependant, attr: str) -> list:
     return out
 
 
+def app_source() -> str:
+    """App 各目标的手写源码（不含生成产物与测试），用来判断哪些接口、模型真的用到了。"""
+    return "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / "apps/apple").rglob("*.swift"))
+        if OUT_DIR not in path.parents and not any("Tests" in p or p == "build" for p in path.parts)
+    )
+
+
+def refs(node) -> set[str]:
+    """schema 里直接引用的定义名。"""
+    if isinstance(node, dict):
+        out = {node["$ref"].split("/")[-1]} if isinstance(node.get("$ref"), str) else set()
+        return out.union(*(refs(v) for v in node.values()))
+    if isinstance(node, list):
+        return set().union(*(refs(v) for v in node))
+    return set()
+
+
 def is_none_type(tp) -> bool:
     return tp is None or tp is type(None)
 
@@ -396,19 +429,11 @@ def main() -> int:
 
     inputs = []  # (key, mode, adapter)
     plans = []
-    skipped = []
     for route in routes:
         method = sorted(m for m in route.methods if m != "HEAD")[0]
-        # 订阅授权由 Web / 电脑助手管理，原生 App 只消费服务器已有的模型目录。
-        if route.path in {
-            f"{API_PREFIX}/llm/chatgpt/authorize",
-            f"{API_PREFIX}/llm/chatgpt/complete",
-        }:
-            continue
         rm = route.response_model
         if rm is None:
-            skipped.append(f"{method} {route.path}（无响应模型：文件流/SSE 等，需手写）")
-            continue
+            continue  # 无响应模型：文件流 / SSE 等，需手写
         inner, enveloped = unwrap_envelope(rm)
         resp_key = None
         if not is_none_type(inner):
@@ -419,8 +444,7 @@ def main() -> int:
         if route.body_field is not None:
             info = route.body_field.field_info
             if isinstance(info, (fastapi_params.Form, fastapi_params.File)):
-                skipped.append(f"{method} {route.path}（multipart 表单上传，需手写）")
-                continue
+                continue  # multipart 表单上传，需手写
             body = ("body", route.unique_id)
             inputs.append((body, "validation", TypeAdapter(info.annotation)))
 
@@ -487,6 +511,28 @@ def main() -> int:
     # json_schemas 返回的键是 (我们的 key, mode)，这里摊平成只按 key 查
     key_map = {k[0]: v for k, v in resp_map.items()}
     key_map.update({k[0]: rewrite(v) for k, v in req_map.items()})
+
+    for name, omitted in OMITTED_RESPONSE_FIELDS.items():
+        for key in omitted:
+            del defs[name]["properties"][key]
+
+    # 只留源码里调用到的接口；模型从这些接口与源码里直接写的 API.类型 出发，沿引用收齐
+    source = app_source()
+    # 带点号的引用，加上 APIClient 扩展里省略 self 的直接调用
+    called = set(re.findall(r"\.`?(\w+)", source)) | set(re.findall(r"\b(\w+)\(", source))
+    plans = [plan for plan in plans if op_func_name(plan[0]).strip("`") in called]
+    named = set(re.findall(r"\bAPI\.(\w+)", source))
+    pending = {name for name in defs if type_name(name) in named}
+    for _route, _method, _enveloped, resp_key, body, params in plans:
+        for key in (resp_key, body, *(key for _, _, key in params)):
+            if key is not None:
+                pending |= refs(key_map[key])
+    used: set[str] = set()
+    while pending:
+        name = pending.pop()
+        used.add(name)
+        pending |= refs(defs[name]) - used
+    defs = {name: schema for name, schema in defs.items() if name in used}
 
     # ---- Models.swift ----
     model_lines = [
@@ -585,9 +631,6 @@ def main() -> int:
         ep.append("    }")
         ep.append("")
     ep.append("}")
-    ep.append("")
-    ep.append("// 未生成的接口（需在对应模块手写）：")
-    ep += [f"// - {s}" for s in skipped]
 
     # ---- LiveDecodeTests.swift：对真实服务器逐个调用无必填参数的 GET，验证模型能解码 ----
     tests = [
@@ -623,7 +666,7 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUT_DIR / "Models.swift").write_text("\n".join(model_lines) + "\n", encoding="utf-8")
     (OUT_DIR / "Endpoints.swift").write_text("\n".join(ep) + "\n", encoding="utf-8")
-    print(f"模型 {len(defs)} 个，接口 {len(plans)} 个，跳过 {len(skipped)} 个 → {OUT_DIR}")
+    print(f"模型 {len(defs)} 个，接口 {len(plans)} 个 → {OUT_DIR}")
     return 0
 
 

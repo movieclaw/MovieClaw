@@ -154,22 +154,19 @@ struct AgentTypingBubble: View {
 // MARK: - 用户气泡
 
 /// 用户提问气泡：操作走 iPhone 原生长按菜单（复制 / 改写重问），不做点按浮现、也不在气泡下方常驻按钮（2026-10-12 用户要求）。
-/// `/skill:名字` 渲染成技能 chip，正文只留用户自己的话（复制与改写仍用完整 token 原文）。
 struct AgentUserBubble: View {
     let text: String
     let images: [AgentTurnImage]
     let sessionId: String
-    let knownSkills: Set<String>?
     let onEdit: (() -> Void)?
 
     @Environment(\.api) private var api
     @State private var lightbox: DiscoverLightboxContent?
 
     var body: some View {
-        let parsed = AgentSkillText.parseTokens(text, allow: knownSkills)
         HStack(spacing: 0) {
             Spacer(minLength: 40)
-            bubble(parsed)
+            bubble
                 .contentShape(.contextMenuPreview, AgentBubbleStyle.shape())
                 .contextMenu {
                     Button(String(localized: .commonCopy), systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
@@ -183,19 +180,8 @@ struct AgentUserBubble: View {
         }
     }
 
-    private func bubble(_ parsed: (names: [String], text: String)) -> some View {
+    private var bubble: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !parsed.names.isEmpty {
-                AgentFlowLayout(spacing: 6) {
-                    ForEach(parsed.names, id: \.self) { name in
-                        Text("⚡ \(name)")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.85))
-                            .padding(.horizontal, 8).padding(.vertical, 2)
-                            .background(Color.white.opacity(0.18), in: .rect(cornerRadius: 8))
-                    }
-                }
-            }
             if !images.isEmpty {
                 AgentFlowLayout(spacing: 8) {
                     ForEach(Array(images.enumerated()), id: \.element.attachmentId) { index, image in
@@ -213,8 +199,8 @@ struct AgentUserBubble: View {
                     }
                 }
             }
-            if !parsed.text.isEmpty {
-                Text(parsed.text)
+            if !text.isEmpty {
+                Text(text)
                     .font(.system(size: AgentTranscriptLayout.textSize))
                     .foregroundStyle(Theme.text)
                     .lineSpacing(5)

@@ -1,22 +1,16 @@
 import XCTest
 
-/// 发现与搜索模块的端到端验收：发现页切换类型/数据源、组合筛选、详情页、影人页、
-/// 搜索面板、影视/媒体库搜索、站点资源结果的排序/视图/筛选、资源操作面板与下载目标对话框。
+/// 发现与搜索模块的端到端验收：发现页切换类型、组合筛选、详情页、影人页，搜索只搜媒体库。
 ///
 /// 依赖一台真实运行的 MovieClaw，账号通过环境变量传入（xcodebuild 需加 TEST_RUNNER_ 前缀，
 /// scripts/test.sh 已转发）：MC_TEST_SERVER / MC_TEST_USERNAME / MC_TEST_PASSWORD。
 /// 未提供密码时整组跳过——仓库开源，不在代码里写任何真实密码。
 ///
-/// 安全约束：
-/// - 不发起新的站点资源实时搜索（会打真实 PT 站）：站点资源用例从「最近搜索」打开**已有快照**
-///   （MC_TEST_TORRENT_KEYWORD，默认「沙丘」，需先在网页或 App 里搜过一次）；
-/// - 下载目标对话框只验证到预览（resolve-target）为止，**不点「确认下载」**；
-/// - 不订阅、不改院线地区。
+/// 安全约束：不改院线地区。
 final class DiscoverUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var server: String { env["MC_TEST_SERVER"] ?? "http://localhost:3000" }
     private var username: String { env["MC_TEST_USERNAME"] ?? "admin" }
-    private var torrentKeyword: String { env["MC_TEST_TORRENT_KEYWORD"] ?? "沙丘" }
 
     @MainActor
     private func launch(route: String? = nil) throws -> XCUIApplication {
@@ -47,7 +41,7 @@ final class DiscoverUITests: XCTestCase {
     // MARK: 发现页
 
     @MainActor
-    func testDiscoverSwitchTypeSourceAndOpenDetail() throws {
+    func testDiscoverSwitchTypeAndOpenDetail() throws {
         let app = try launch()
         XCTAssertTrue(app.otherElements["discover-hero"].waitForExistence(timeout: 30), "TMDB 电影视角应有 Hero 轮播")
         let firstCard = app.buttons["poster-card"].firstMatch
@@ -59,25 +53,18 @@ final class DiscoverUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["今日精选 · 剧集"].waitForExistence(timeout: 30) || app.buttons["poster-card"].waitForExistence(timeout: 30))
         snapshot("发现-剧集-TMDB")
 
-        // TMDB → 豆瓣：筛选键仅 TMDB 显示
-        pickFromTitleMenu(app, "豆瓣")
-        XCTAssertTrue(app.buttons["poster-card"].waitForExistence(timeout: 30), "豆瓣视角应有海报行")
-        XCTAssertFalse(app.buttons["discover-filter"].exists, "豆瓣视角不支持筛选")
-        snapshot("发现-剧集-豆瓣")
-
-        // 点海报：有订阅权限时首点只展开信息层，再点才进详情（同 Web 触屏）
+        // 点海报直接进详情：只有影片资料，没有订阅和找片源的按钮
         let card = app.buttons["poster-card"].firstMatch
         XCTAssertTrue(card.isHittable)
         card.tap()
-        XCTAssertTrue(app.buttons["poster-card-subscribe"].waitForExistence(timeout: 5), "首点应展开信息层（含订阅键）")
-        snapshot("海报信息层")
-        XCTAssertFalse(app.scrollViews["media-detail"].exists, "首点不应直接进详情")
-        card.tap()
-        XCTAssertTrue(app.scrollViews["media-detail"].waitForExistence(timeout: 30), "再点海报应进入影片详情")
-        snapshot("详情-豆瓣")
+        XCTAssertTrue(app.scrollViews["media-detail"].waitForExistence(timeout: 30), "点海报应进入影片详情")
+        for gone in ["订阅", "订阅追踪", "搜索资源", "下载"] {
+            XCTAssertFalse(app.buttons[gone].exists, "影片详情不该有「\(gone)」")
+        }
+        snapshot("详情-剧集")
     }
 
-    /// 左上角标题菜单（类型 / 数据源）：点标题弹出，再点选项
+    /// 左上角标题菜单（类型）：点标题弹出，再点选项
     @MainActor
     private func pickFromTitleMenu(_ app: XCUIApplication, _ option: String) {
         let title = app.buttons["discover-title-menu"]
@@ -144,27 +131,6 @@ final class DiscoverUITests: XCTestCase {
         snapshot("切类型后")
     }
 
-    /// 已订阅的条目点「已订阅」：打开订阅弹层的管理态（同 Web openSubscribe），不跳订阅详情
-    @MainActor
-    func testSubscribedButtonOpensManageSheet() throws {
-        let titleRoute = env["MC_TEST_SUBSCRIBED_MEDIA"] ?? "/media/movie/1003596"
-        let app = try launch(route: titleRoute)
-        let subscribed = app.buttons["detail-subscribed"]
-        guard subscribed.waitForExistence(timeout: 30) else {
-            throw XCTSkip("\(titleRoute) 不是已订阅条目，跳过")
-        }
-        XCTAssertTrue(subscribed.isHittable)
-        subscribed.tap()
-        XCTAssertTrue(app.staticTexts["subscribe-existing"].waitForExistence(timeout: 20) || app.otherElements["subscribe-existing"].exists, "应进入订阅弹层管理态")
-        snapshot("订阅管理态")
-        // 只点左上 ✕ 关闭，绝不点「取消订阅」
-        let close = app.buttons["sheet-close"]
-        XCTAssertTrue(close.isHittable)
-        close.tap()
-        XCTAssertFalse(app.buttons["subscribe-unsubscribe"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.otherElements["subscription-detail"].exists, "不应跳到订阅详情")
-    }
-
     /// 组合筛选没有弹窗：右上角菜单里点「类型」二级菜单选一项即生效，结果页头部的条件胶囊可就地加条件
     @MainActor
     func testDiscoverCombinedFilter() throws {
@@ -217,7 +183,7 @@ final class DiscoverUITests: XCTestCase {
         // 离开后点回发现，同样回首页，而不是恢复先前的筛选结果。
         pickGenre(app, app.buttons["discover-filter"], "剧情")
         XCTAssertTrue(app.staticTexts["筛选结果"].waitForExistence(timeout: 15))
-        app.tabBars.buttons["订阅"].firstMatch.tap()
+        app.tabBars.buttons["媒体库"].firstMatch.tap()
         discoverTab.tap()
         XCTAssertTrue(app.staticTexts["筛选结果"].waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.buttons["筛选：全部"].waitForExistence(timeout: 10))
@@ -227,8 +193,6 @@ final class DiscoverUITests: XCTestCase {
         let card = app.buttons["poster-card"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 30))
         card.tap()
-        XCTAssertTrue(app.buttons["poster-card-subscribe"].waitForExistence(timeout: 5))
-        card.tap()
         XCTAssertTrue(app.scrollViews["media-detail"].waitForExistence(timeout: 30))
         discoverTab.tap()
         XCTAssertTrue(app.scrollViews["media-detail"].waitForNonExistence(timeout: 10))
@@ -236,11 +200,6 @@ final class DiscoverUITests: XCTestCase {
         XCTAssertTrue(app.buttons["筛选：全部"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["discover-title-menu"].label.contains("剧集"))
 
-        pickFromTitleMenu(app, "豆瓣")
-        discoverTab.tap()
-        XCTAssertTrue(app.buttons["discover-title-menu"].label.contains("豆瓣"))
-        XCTAssertTrue(app.buttons["discover-title-menu"].label.contains("剧集"))
-        snapshot("发现-返回保留数据源")
     }
 
     /// 右上角筛选菜单 →「类型」二级菜单 → 选一项（等类型清单加载）
@@ -295,156 +254,20 @@ final class DiscoverUITests: XCTestCase {
 
     // MARK: 搜索
 
-    /// 只在隔离测试实例运行：预先播种两类独有关键词与「共同关键词」，允许清空影视历史。
-    /// MC_TEST_HISTORY_FIXTURE=1 表示调用方已准备好临时实例，不能对日常使用的服务器运行。
+    /// 搜索只搜媒体库：没有分类切换，结果点开就是库内详情
     @MainActor
-    func testSearchHistoryFollowsMode() throws {
-        guard env["MC_TEST_HISTORY_FIXTURE"] == "1" else {
-            throw XCTSkip("需要隔离的搜索历史测试数据")
-        }
-        let app = try launch()
-        let search = app.navigationBars.buttons["open-search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
-        search.tap()
-        let media = app.segmentedControls.buttons["影视"]
-        let torrent = app.segmentedControls.buttons["资源"]
-        let library = app.segmentedControls.buttons["媒体库"]
-        XCTAssertTrue(media.waitForExistence(timeout: 10))
-
-        func history(_ keyword: String) -> XCUIElement {
-            app.buttons.matching(NSPredicate(format: "identifier == 'history-row' AND label CONTAINS %@", keyword)).firstMatch
-        }
-
-        media.tap()
-        XCTAssertTrue(history("影视独有记录").waitForExistence(timeout: 10))
-        XCTAssertFalse(history("资源独有记录").exists)
-        // 来回切换后，关键词相同的两类记录也不能串入当前分类。
-        for _ in 0 ..< 2 {
-            torrent.tap()
-            XCTAssertTrue(history("资源独有记录").waitForExistence(timeout: 10))
-            XCTAssertFalse(history("影视独有记录").exists)
-            media.tap()
-            XCTAssertTrue(history("影视独有记录").waitForExistence(timeout: 10))
-            XCTAssertFalse(history("资源独有记录").exists)
-        }
-        history("影视独有记录").tap()
-        XCTAssertTrue(app.scrollViews["media-results"].waitForExistence(timeout: 10))
-        let back = app.navigationBars.buttons["搜索"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
-        back.tap()
-        XCTAssertTrue(history("影视独有记录").waitForExistence(timeout: 10), "结果页返回应刷新当前分类")
-        app.searchFields.firstMatch.tap()
-        XCTAssertTrue(library.waitForExistence(timeout: 5))
-        library.tap()
-        XCTAssertEqual(app.buttons.matching(identifier: "history-row").count, 0)
-        XCTAssertFalse(app.buttons["history-clear"].exists)
-        media.tap()
-        XCTAssertTrue(history("影视独有记录").waitForExistence(timeout: 10))
-        app.buttons["history-clear"].tap()
-        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: history("影视独有记录"))
-        XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 10), .completed)
-        torrent.tap()
-        XCTAssertTrue(history("资源独有记录").waitForExistence(timeout: 10), "清空影视不能删除资源历史")
-        media.tap()
-        XCTAssertTrue(app.staticTexts["还没有搜索记录"].waitForExistence(timeout: 10))
-        XCTAssertFalse(history("影视独有记录").exists)
-        snapshot("搜索历史-按分类清空")
-    }
-
-    @MainActor
-    func testSearchHomeAndMediaLibraryVerticals() throws {
+    func testSearchFindsLibraryItems() throws {
         let app = try launch()
         let searchButton = app.navigationBars.buttons["open-search"]
         XCTAssertTrue(searchButton.waitForExistence(timeout: 20), "标签根页右上角应有搜索")
         searchButton.tap()
-        XCTAssertTrue(app.collectionViews["search-home"].waitForExistence(timeout: 10))
-        // 进页即聚焦输入框，模式是系统搜索范围栏（激活搜索时才出现）
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        let mode = app.segmentedControls.buttons["影视"]
-        XCTAssertTrue(mode.waitForExistence(timeout: 10), "搜索栏激活时应出现模式范围栏")
-        mode.tap()
-        snapshot("搜索面板")
-        field.typeText("流浪地球\n")
-        XCTAssertTrue(app.scrollViews["media-results"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.buttons["poster-card"].waitForExistence(timeout: 40), "影视搜索应有结果")
-        snapshot("影视搜索结果")
-        app.segmentedControls["search-vertical"].buttons["媒体库"].tap()
+        XCTAssertEqual(app.segmentedControls.count, 0, "搜索没有分类切换")
+        snapshot("搜索首页")
+        field.typeText("\(env["MC_TEST_LIBRARY_KEYWORD"] ?? "的")\n")
         let items = app.otherElements["library-items"].firstMatch
-        let empty = app.otherElements["library-empty"]
-        XCTAssertTrue(items.waitForExistence(timeout: 20) || empty.exists, "媒体库垂直应出相关度结果或空态")
-        snapshot("媒体库搜索结果")
-    }
-
-    @MainActor
-    func testTorrentSnapshotSortViewFilterAndDownloadDialog() throws {
-        let app = try launch()
-        let searchButton = app.navigationBars.buttons["open-search"]
-        XCTAssertTrue(searchButton.waitForExistence(timeout: 20), "标签根页右上角应有搜索")
-        searchButton.tap()
-        let mode = app.segmentedControls.buttons["资源"]
-        XCTAssertTrue(mode.waitForExistence(timeout: 10))
-        mode.tap()
-        let row = app.buttons.matching(NSPredicate(format: "identifier == 'history-row' AND label CONTAINS %@", torrentKeyword)).firstMatch
-        guard row.waitForExistence(timeout: 15) else {
-            throw XCTSkip("最近搜索里没有「\(torrentKeyword)」的站点资源快照，跳过（避免发起真实 PT 搜索）")
-        }
-        row.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '的快照'")).firstMatch.waitForExistence(timeout: 30), "应以快照回放，不打站点")
-        XCTAssertTrue(app.buttons["torrent-row"].firstMatch.waitForExistence(timeout: 20))
-        snapshot("站点资源-分组")
-
-        // 排序：体积
-        app.buttons["torrent-sort"].tap()
-        app.buttons["体积"].tap()
-        XCTAssertTrue(app.buttons["排序：体积降序"].waitForExistence(timeout: 5))
-
-        // 视图（顶栏右上角菜单）：列表 → 图览 → 分组
-        let viewMenu = app.navigationBars.buttons["torrent-view-menu"]
-        viewMenu.tap()
-        app.buttons["列表"].firstMatch.tap()
-        snapshot("站点资源-列表")
-        viewMenu.tap()
-        app.buttons["图览"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["torrent-poster"].firstMatch.waitForExistence(timeout: 10) || app.buttons["torrent-row"].firstMatch.exists)
-        snapshot("站点资源-图览")
-        viewMenu.tap()
-        app.buttons["分组"].firstMatch.tap()
-
-        // 条件胶囊：站点菜单里勾一个站点，胶囊写出站点名后清除
-        app.buttons["torrent-filter-site"].tap()
-        // 菜单里的取值行读作「站点名, N 条」
-        app.buttons.matching(NSPredicate(format: "label ENDSWITH ' 条'")).firstMatch.tap()
-        snapshot("站点条件")
-        XCTAssertTrue(app.buttons["torrent-filter-clear"].waitForExistence(timeout: 5), "有条件时应出现「清除」胶囊")
-        app.buttons["torrent-filter-clear"].tap()
-
-        // 站点状态
-        app.buttons["torrent-sites"].tap()
-        XCTAssertTrue(app.navigationBars["站点搜索详情"].waitForExistence(timeout: 5))
-        snapshot("站点状态")
-        app.buttons["完成"].tap()
-
-        // 资源操作面板 → 下载 → 保存位置对话框（只看预览，不确认）
-        app.buttons["torrent-row"].firstMatch.tap()
-        let download = app.buttons["torrent-action-download"]
-        XCTAssertTrue(download.waitForExistence(timeout: 10), "管理员应看到「下载」")
-        XCTAssertTrue(app.buttons["torrent-action-detail"].exists, "应有「查看详情」")
-        snapshot("资源操作面板")
-        download.tap()
-        let confirmRemembered = app.buttons["download-confirm-remembered"]
-        let confirm = app.buttons["download-confirm"]
-        if confirmRemembered.waitForExistence(timeout: 5) {
-            // 已有保存位置记忆：先看确认条，再点「更改」进完整对话框
-            snapshot("保存位置确认条")
-            app.buttons["更改"].tap()
-        }
-        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "应弹出「选择保存位置」")
-        let other = app.buttons["download-other-targets"]
-        if other.waitForExistence(timeout: 20) { other.tap() }
-        XCTAssertTrue(app.buttons["download-option-default"].waitForExistence(timeout: 20), "应列出下载器默认目录")
-        snapshot("选择保存位置")
-        app.buttons["取消"].tap()
-        XCTAssertFalse(confirm.waitForExistence(timeout: 2))
+        XCTAssertTrue(items.waitForExistence(timeout: 20) || app.otherElements["library-empty"].exists, "应出媒体库结果或空态")
+        snapshot("搜索结果")
     }
 }

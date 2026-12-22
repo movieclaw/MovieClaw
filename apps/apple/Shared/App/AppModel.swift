@@ -69,6 +69,9 @@ final class AppModel {
         return nil
     }
 
+    /// 正在体验演示（当前服务器是官方演示站，见 `DemoServer`）
+    var isDemo: Bool { server == DemoServer.address }
+
     /// 别的服务器上已登录的账号（当前服务器除外）：欢迎页「选择账号」与「切换到其他账号」入口用。
     /// 当前服务器上的不算——到了欢迎页，说明当前服务器上已经没有能直接切换的账号了
     var accountsOnOtherServers: [SavedAccount] {
@@ -222,6 +225,7 @@ final class AppModel {
             let username = savedServers.first { $0.address == server }?.activeAccount?.username
             if let username { TokenVault.delete(server: server, username: username) }
             forgetCurrentToken()
+            if isDemo { return leaveCurrentServer() }
             launchError = nil
             expiredUsername = username
             phase = .needsLogin
@@ -248,6 +252,14 @@ final class AppModel {
         guard try await Self.probe(api) else { return .needsSetup }
         try await deviceLogin(api, username: username, password: password)
         return .signedIn
+    }
+
+    /// 体验演示：用演示站公布的第一个账号（超管，功能最全）登录
+    func enterDemo() async throws {
+        let api = APIClient(server: DemoServer.address)
+        let bootstrap: DemoServer.Bootstrap = try await api.send("GET", "/auth/bootstrap", timeout: 15)
+        guard let account = bootstrap.demo?.accounts.first else { throw DemoServer.Unavailable() }
+        try await deviceLogin(api, username: account.username, password: account.password)
     }
 
     /// 全新服务器：用欢迎页填的账号创建超级管理员并直接进入（全生命周期仅一次）
@@ -476,9 +488,10 @@ final class AppModel {
         forgetCurrentToken()
         let emptied = savedServers.map { SavedServer(address: $0.address, accounts: [], lastUsed: $0.lastUsed) }
         savedServers = SavedServers.pruned(emptied, keeping: server)
+        if isDemo { forgetDemoServer() }
         persist()
         expiredUsername = nil
-        phase = .needsLogin
+        phase = server == nil ? .needsServer : .needsLogin
     }
 
     private enum NextAccount {
@@ -514,9 +527,17 @@ final class AppModel {
             SessionPrewarm.forget(server: server, username: account.username)
         }
         savedServers = SavedServers.replacingAccounts(savedServers, server, with: [])
-        persist()
         expiredUsername = nil
-        phase = accountsOnOtherServers.isEmpty ? .needsLogin : .chooseAccount
+        if isDemo { forgetDemoServer() }
+        persist()
+        phase = accountsOnOtherServers.isEmpty ? (self.server == nil ? .needsServer : .needsLogin) : .chooseAccount
+    }
+
+    /// 离开演示后不把演示站当成用户自己的服务器：欢迎页回到「连接服务器」，不预填它的地址
+    private func forgetDemoServer() {
+        savedServers.removeAll { $0.address == DemoServer.address }
+        server = nil
+        UserDefaults.standard.removeObject(forKey: Self.serverKey)
     }
 
     /// 在服务端注销这台设备上某个账号的登录（`DELETE /auth/devices/current`）。服务器连不上、令牌已失效都不影响
@@ -578,6 +599,8 @@ final class AppModel {
         if let rejected, rejected != token { return }
         if let server { TokenVault.delete(server: server, username: current.username) }
         forgetCurrentToken()
+        // 演示站每天还原，登录随之失效：用户没有它的密码，回欢迎页重新点「体验演示」
+        if isDemo { return leaveCurrentServer() }
         expiredPendingCapture = true
         expiredUsername = current.username
         phase = .needsLogin

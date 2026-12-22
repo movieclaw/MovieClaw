@@ -1,20 +1,17 @@
 import SwiftUI
 
-/// 设备管理：分类 → 完整列表 → 设备详情。批准、创建令牌和批量清理各自形成独立任务。
+/// 设备管理：分类 → 完整列表 → 设备详情。批准和批量清理各自形成独立任务。
 struct DevicesSettingsView: View {
     @Environment(\.api) private var api
-    @Environment(\.permissions) private var permissions
     @Environment(Router.self) private var router
     @Environment(Feedback.self) private var feedback
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var devices: Loadable<[API.LoginDeviceView]> = .loading
-    @State private var showAll = false
     @State private var busy: String?
     @State private var error: String?
     @State private var cleaning = false
-    @State private var creatingToken = false
     @State private var showDeviceList = false
     @State private var selectedGroup = "browser"
     @State private var selectedDevice: API.LoginDeviceView?
@@ -29,53 +26,28 @@ struct DevicesSettingsView: View {
                     Label(String(localized: .settingsDevicesUiApprove), systemImage: "qrcode.viewfinder")
                 }
                 .accessibilityIdentifier("devices-approve-entry")
-                if permissions.isAdmin {
-                    Button { creatingToken = true } label: {
-                        Label(String(localized: .settingsDevicesUiCreateToken), systemImage: "key")
-                    }
-                    .accessibilityIdentifier("token-create-open")
-                }
-            }
-            if permissions.isAdmin {
-                SettingsFormSection {
-                    Picker(String(localized: .settingsDevicesUiScope), selection: $showAll) {
-                        Text(String(localized: .settingsDevicesUiMine)).tag(false)
-                        Text(String(localized: .settingsDevicesUiAll)).tag(true)
-                    }
-                    .modifier(DeviceScopeStyle(accessibility: typeSize.isAccessibilitySize))
-                    .accessibilityIdentifier("devices-scope")
-                }
             }
             deviceSections
         }
         .listStyle(.insetGrouped)
         .appBackground()
-        .task(id: showAll) { await load() }
+        .task { await load() }
         .polling(every: 15) { await load() }
         .refreshable { await load() }
-        .onChange(of: showAll) { _, _ in
-            devices = .loading
-            error = nil
-            search = ""
-        }
         .navigationDestination(isPresented: $showDeviceList) { deviceList }
         .navigationDestination(item: $selectedCurrentDevice) { device in deviceDetail(device) }
-        .sheet(isPresented: $creatingToken) {
-            DeviceTokenSheet { Task { await load() } }.sheetFeedback()
-        }
     }
 
     private func load() async {
         requestID += 1
         let request = requestID
-        let all = showAll
         do {
-            let next = try await api.authDevicesList(all: all)
-            guard request == requestID, all == showAll, !Task.isCancelled else { return }
+            let next = try await api.authDevicesList()
+            guard request == requestID, !Task.isCancelled else { return }
             devices = .loaded(next)
             error = nil
         } catch {
-            guard request == requestID, all == showAll, !Task.isCancelled else { return }
+            guard request == requestID, !Task.isCancelled else { return }
             if devices.value == nil { devices = .failed(error.localizedDescription) }
             else { self.error = error.localizedDescription }
         }
@@ -129,7 +101,7 @@ struct DevicesSettingsView: View {
                     .accessibilityIdentifier("devices-all-\(group.id)")
                 }
             } header: {
-                Text(showAll ? String(localized: .settingsDevicesUiAllMembers) : String(localized: .settingsDevicesUiMine))
+                Text(String(localized: .settingsDevicesUiMine))
             } footer: {
                 Text(String(localized: .settingsDevicesUiListHint))
             }
@@ -179,7 +151,7 @@ struct DevicesSettingsView: View {
         .navigationTitle(group.title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: showAll ? String(localized: .settingsDevicesUiSearchAll) : String(localized: .settingsDevicesUiSearch))
+                    prompt: String(localized: .settingsDevicesUiSearch))
         .navigationDestination(item: $selectedDevice) { device in deviceDetail(device) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -203,7 +175,7 @@ struct DevicesSettingsView: View {
     }
 
     private func cleanupContent(_ group: DeviceGroup) -> some View {
-        DeviceCleanupPopover(group: group, all: showAll,
+        DeviceCleanupPopover(group: group,
                              onChanged: { Task { await load() } }) { message in
             cleaning = false
             feedback.success(message)
@@ -222,7 +194,7 @@ struct DevicesSettingsView: View {
                     .padding(.top, 3).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(device.name).font(.body).foregroundStyle(.primary)
-                    let identity = DeviceText.identityParts(device, showOwner: showAll).joined(separator: " · ")
+                    let identity = DeviceText.identityParts(device).joined(separator: " · ")
                     if !identity.isEmpty { Text(identity).font(.subheadline).foregroundStyle(.secondary) }
                     DeviceOnlineLabel(online: DeviceText.isLive(device),
                                       title: device.current ? String(localized: .settingsDevicesUiThisDevice) : DeviceText.isLive(device) ? String(localized: .settingsDevicesUiOnline) : DeviceText.activity(device))
@@ -248,7 +220,6 @@ struct DevicesSettingsView: View {
                     DeviceOnlineLabel(online: DeviceText.isLive(device),
                                       title: device.current ? String(localized: .settingsDevicesUiThisDevice) : DeviceText.isLive(device) ? String(localized: .settingsDevicesUiOnline) : String(localized: .settingsDevicesUiOffline))
                 }
-                if showAll { LabeledContent(String(localized: .settingsDevicesUiOwner), value: device.ownerNickname) }
                 if let platform = device.platform, !platform.isEmpty { LabeledContent(String(localized: .settingsGroupsSystem), value: platform) }
                 if let version = device.clientVersion { LabeledContent(String(localized: .settingsDevicesApprovalVersion), value: version) }
             }
@@ -344,14 +315,6 @@ private struct DeviceOnlineLabel: View {
     }
 }
 
-private struct DeviceScopeStyle: ViewModifier {
-    let accessibility: Bool
-    func body(content: Content) -> some View {
-        if accessibility { content.pickerStyle(.menu) }
-        else { content.pickerStyle(.segmented) }
-    }
-}
-
 struct DeviceGroup: Identifiable {
     let id: String
     let title: String
@@ -404,7 +367,7 @@ enum DeviceText {
     /// 「将获得」：令牌就是批准者本人的权限——超管批的是完全权限，成员批的是他自己的那份
     static func grant(_ type: String, isAdmin: Bool) -> Grant {
         if type == "worker" {
-            return Grant(title: String(localized: .settingsDevicesLabelsTranscodeTitle), body: String(localized: .settingsDevicesLabelsWorkerBody))
+            return Grant(title: String(localized: .settingsDevicesLabelsTranscodeTitle), body: String(localized: .settingsDevicesLabelsWorkerBodyApp))
         }
         if type == "androidtv" {
             // Android TV 扫码登录（docs/design/androidtv-app.md §2，文案同 Web devices-display.ts）
@@ -439,16 +402,6 @@ enum DeviceText {
         )
     }
 
-    static let manualGrant = Grant(
-        title: String(localized: .settingsDevicesLabelsAdminTitle),
-        body: String(localized: .settingsDevicesLabelsManualFullBody)
-    )
-
-    static let transcodeManualGrant = Grant(
-        title: String(localized: .settingsDevicesLabelsTranscodeTitle),
-        body: String(localized: .settingsDevicesUiTranscodeTokenBody)
-    )
-
     /// 行首图标：形态一眼可辨，说明行里就不再重复「iOS App」「浏览器」
     static func symbol(_ device: API.LoginDeviceView) -> String {
         if device.kind == "worker" || device.scope == "transcode" { return "cpu" }
@@ -463,11 +416,10 @@ enum DeviceText {
         }
     }
 
-    /// 第一行说明：系统、型号、版本（全部成员视图前面带上主人）。浏览器、带系统信息的 App 由图标说明形态，
+    /// 第一行说明：系统、型号、版本。浏览器、带系统信息的 App 由图标说明形态，
     /// 不再写类型名；命令行、令牌、播放器这类图标说不清的照写（同 Web devices-display.ts identityParts）
-    static func identityParts(_ device: API.LoginDeviceView, showOwner: Bool) -> [String] {
+    static func identityParts(_ device: API.LoginDeviceView) -> [String] {
         var parts: [String] = []
-        if showOwner { parts.append(device.ownerNickname) }
         let platform = (device.platform ?? "").components(separatedBy: " · ")
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let isApp = ["ios", "tvos", "macos", "android", "androidtv"].contains(device.kind)
