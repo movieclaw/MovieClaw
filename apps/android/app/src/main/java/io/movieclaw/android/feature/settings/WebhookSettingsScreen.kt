@@ -50,6 +50,7 @@ import io.movieclaw.android.core.model.WebhookEndpointView
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,12 +89,12 @@ class WebhookSettingsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(loading = true, error = null)
             val api = api()
             if (api == null) {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setbCommonNotConnected())
                 return@launch
             }
             runCatching { api.webhookShow().dataOrThrow() }
                 .onSuccess { c -> _ui.value = _ui.value.copy(loading = false, config = c) }
-                .onFailure { e -> _ui.value = _ui.value.copy(loading = false, error = e.message ?: "读取失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(loading = false, error = e.message ?: MobileStrings.setbCommonReadFailed()) }
         }
     }
 
@@ -104,7 +105,7 @@ class WebhookSettingsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(saving = true, error = null)
             runCatching { api.webhookSet(next.toPayload()).dataOrThrow() }
                 .onSuccess { c -> _ui.value = _ui.value.copy(saving = false, config = c) }
-                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: "保存失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: MobileStrings.setbCommonSaveFailed()) }
         }
     }
 
@@ -128,7 +129,7 @@ class WebhookSettingsViewModel @Inject constructor(
                         deliveries = _ui.value.deliveries + (endpointId to listOf(d) + _ui.value.deliveries[endpointId].orEmpty()),
                     )
                 }
-                .onFailure { e -> _ui.value = _ui.value.copy(testing = null, error = e.message ?: "测试失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(testing = null, error = e.message ?: MobileStrings.setbWebhookTestFailed()) }
         }
     }
 
@@ -138,7 +139,7 @@ class WebhookSettingsViewModel @Inject constructor(
             val api = api() ?: return@launch
             runCatching { api.webhookDeliveries(endpointId).dataOrThrow() }
                 .onSuccess { list -> _ui.value = _ui.value.copy(deliveries = _ui.value.deliveries + (endpointId to list)) }
-                .onFailure { e -> _ui.value = _ui.value.copy(error = e.message ?: "读取投递记录失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(error = e.message ?: MobileStrings.setbWebhookLoadDeliveriesFailed()) }
         }
     }
 }
@@ -163,16 +164,16 @@ fun WebhookSettingsScreen(onBack: () -> Unit, vm: WebhookSettingsViewModel = hil
                 GlassCard(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Webhook 总开关", style = McType.subheadlineSemibold)
+                            Text(MobileStrings.setbWebhookMasterSwitch(), style = McType.subheadlineSemibold)
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                if (ui.config.enabled) "已启用，事件会推送到下列端点" else "已停用，不会发出任何投递",
+                                if (ui.config.enabled) MobileStrings.setbWebhookEnabledHint() else MobileStrings.setbWebhookDisabledHint(),
                                 style = McType.caption,
                                 color = TextFaint,
                             )
                         }
                         Text(
-                            if (ui.config.enabled) "已启用" else "已停用",
+                            if (ui.config.enabled) MobileStrings.setbCommonEnabled() else MobileStrings.setbCommonDisabled(),
                             style = McType.caption,
                             color = if (ui.config.enabled) Accent else TextFaint,
                         )
@@ -187,7 +188,7 @@ fun WebhookSettingsScreen(onBack: () -> Unit, vm: WebhookSettingsViewModel = hil
                 }
 
                 if (ui.config.endpoints.isEmpty()) {
-                    Text("还没有配置 Webhook 端点", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setbWebhookEmptyEndpoints(), style = McType.caption, color = TextFaint)
                 } else {
                     ui.config.endpoints.forEach { ep ->
                         EndpointCard(
@@ -203,7 +204,7 @@ fun WebhookSettingsScreen(onBack: () -> Unit, vm: WebhookSettingsViewModel = hil
                 }
 
                 Text(
-                    "端点的新增、编辑、轮换 secret 仍然在网页端「设置 → Webhook」里完成。",
+                    MobileStrings.setbWebhookWebFootnote(),
                     style = McType.caption,
                     color = TextFaint,
                     lineHeight = 16.sp,
@@ -233,7 +234,7 @@ private fun EndpointCard(
                     Text(ep.url, style = McType.caption, color = TextMuted)
                 }
                 Text(
-                    if (ep.enabled) "已启用" else "未启用",
+                    if (ep.enabled) MobileStrings.setbCommonEnabled() else MobileStrings.setbCommonNotEnabled(),
                     style = McType.caption,
                     color = if (ep.enabled) Accent else TextFaint,
                 )
@@ -255,9 +256,9 @@ private fun EndpointCard(
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton(if (testing) "测试中…" else "测试发送", enabled = !testing, onClick = onTest)
+                PillButton(if (testing) MobileStrings.setbWebhookTesting() else MobileStrings.setbWebhookTestSend(), enabled = !testing, onClick = onTest)
                 PillButton(
-                    if (expanded) "收起投递记录" else "投递记录",
+                    if (expanded) MobileStrings.setbWebhookHideDeliveries() else MobileStrings.setbWebhookShowDeliveries(),
                     enabled = true,
                     onClick = { expanded = !expanded; if (expanded) onShowDeliveries() },
                 )
@@ -265,7 +266,7 @@ private fun EndpointCard(
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
                 if (deliveries.isEmpty()) {
-                    Text("还没有投递记录", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setbWebhookEmptyDeliveries(), style = McType.caption, color = TextFaint)
                 } else {
                     deliveries.take(8).forEach { d ->
                         Row(Modifier.padding(vertical = 3.dp)) {

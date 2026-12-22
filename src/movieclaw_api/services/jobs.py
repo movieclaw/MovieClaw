@@ -16,11 +16,11 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, update
+from sqlalchemy import delete, exists, func, or_, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -58,6 +58,11 @@ JOB_LEASE_SECONDS = 45
 JOB_HEARTBEAT_SECONDS = 15
 JOB_RECOVERY_SECONDS = 15
 DEFAULT_MAX_PARALLEL = 4
+# 同一文件、同一输出目标的字幕生成成功后，自动让较早的未忽略失败退出「需要处理」（#1331）。
+# 仅纳入“同 dedupe_key 严格等价覆盖同一产物”的任务类型，不对其他任务类型一刀切。
+_SUPERSEDED_FAILED_DISMISSED_BY: dict[str, str] = {
+    "subtitle.generate": "system:subtitle-succeeded",
+}
 ACTIVE_STATUS_VALUES = tuple(status.value for status in ACTIVE_JOB_STATUSES)
 _current_execution: contextvars.ContextVar[tuple[str, asyncio.Task[None]] | None] = (
     contextvars.ContextVar("movieclaw_job_execution", default=None)
@@ -186,20 +191,28 @@ def contribute_job_handlers(ctx: Context, *modules: ModuleType) -> None:
 
 
 def register_job_handler(
-    job_type: str, *, definition_versions: Sequence[int] = (1,)
+    job_type: str,
+    *,
+    definition_versions: Sequence[int] = (1,),
+    max_parallel: int | None = None,
 ) -> Callable[[JobHandler], JobHandler]:
     """注册稳定任务类型的处理器；重复注册立即失败，避免升级后路由不确定。"""
     supported = frozenset(definition_versions)
     if not supported or any(version < 1 for version in supported):
         # i18n-ignore: developer error
         raise ValueError(f"后台任务定义版本不合法：{job_type}")
+    if max_parallel is not None and max_parallel < 1:
+        # i18n-ignore: developer error
+        raise ValueError(f"后台任务同类并行上限不合法：{job_type}")
 
     def decorator(handler: JobHandler) -> JobHandler:
         existing = _handlers.get(job_type)
         if existing is not None and existing.handler is not handler:
             # i18n-ignore: developer error
             raise RuntimeError(f"后台任务处理器重复注册：{job_type}")
-        _handlers[job_type] = RegisteredJobHandler(handler, supported)
+        _handlers[job_type] = RegisteredJobHandler(
+            handler, supported, max_parallel=max_parallel
+        )
         # 标记在函数上：插件据此把「本模块声明的处理器」贡献进内核注册表
         handler.__job_types__ = (*getattr(handler, "__job_types__", ()), job_type)  # type: ignore[attr-defined]
         return handler
@@ -562,21 +575,168 @@ async def _record_transition(
     job: Job,
     event_type: str,
     payload: dict[str, Any],
+    *,
+    touch_updated_at: bool = True,
 ) -> None:
     # 取消请求、执行进度和心跳可能来自不同 session。revision 必须由数据库原子
     # 自增，不能依赖各 session 里可能过期的 ORM 值，否则会撞唯一事件序号。
-    now = utcnow()
+    # 忽略/撤销忽略（#1337）及后续成功自动收尾（#1331）只改待处理元数据
+    # （dismissed_at），不改执行时间线，不得推进 updated_at。
+    values: dict[str, Any] = {"revision": Job.revision + 1}
+    refresh_attrs = ["revision"]
+    if touch_updated_at:
+        values["updated_at"] = utcnow()
+        refresh_attrs.append("updated_at")
     await session.flush()
     await session.execute(
         update(Job)
         .where(Job.id == job.id)
-        .values(revision=Job.revision + 1, updated_at=now)
+        .values(**values)
         .execution_options(synchronize_session=False)
     )
-    await session.refresh(job, attribute_names=["revision", "updated_at"])
+    await session.refresh(job, attribute_names=refresh_attrs)
     session.add(
         JobEvent(job_id=job.id, revision=job.revision, event_type=event_type, payload=payload)
     )
+
+
+async def _dismiss_superseded_failed_jobs(
+    session: AsyncSession,
+    job: Job,
+    *,
+    now: datetime,
+    dismissed_by: str,
+    respect_manual_history: bool = False,
+) -> list[Job]:
+    """同任务类型、同 dedupe_key 后来成功时，让更早且尚未忽略的失败退出「需要处理」。
+
+    只改变待处理可见性：status 保持 failed，错误、进度与原有时间线完整保留；
+    使用 ``system:`` 前缀的 ``dismissed_by`` 与 ``superseded`` 事件（附带本次
+    成功任务 id），不冒充用户手动忽略，也不覆盖已被用户手动忽略的记录；同时
+    不刷新旧失败的 ``updated_at``，避免将其排到本次成功任务之后。
+
+    ``respect_manual_history=True`` 用于启动存量对账：若旧失败曾被用户手动
+    撤销忽略（存在 ``undismissed`` 事件）或已被系统收尾过，则不再重复收尾，
+    避免重启覆盖用户决定。
+    """
+    if not job.dedupe_key:
+        return []
+    finished_cutoff = job.finished_at or now
+    conditions = [
+        Job.id != job.id,
+        Job.job_type == job.job_type,
+        Job.dedupe_key == job.dedupe_key,
+        Job.status == JobStatus.FAILED.value,
+        Job.dismissed_at.is_(None),
+        Job.created_at <= job.created_at,
+        or_(Job.finished_at.is_(None), Job.finished_at <= finished_cutoff),
+    ]
+    if respect_manual_history:
+        conditions.append(
+            ~exists(
+                select(1).where(
+                    JobEvent.job_id == Job.id,
+                    JobEvent.event_type.in_(("undismissed", "superseded")),
+                )
+            )
+        )
+    rows = list((await session.execute(select(Job).where(*conditions))).scalars().unique())
+    for stale in rows:
+        stale.dismissed_at = now
+        stale.dismissed_by = dismissed_by
+        if stale.retention_until is None:
+            stale.retention_until = now + timedelta(days=90)
+        await _record_transition(
+            session,
+            stale,
+            "superseded",
+            {"dismissed_by": dismissed_by, "superseded_by_job_id": job.id},
+            touch_updated_at=False,
+        )
+    return rows
+
+
+async def reconcile_superseded_failed_jobs() -> int:
+    """升级后启动对账：按相同规则幂等收尾有明确后续成功证据的存量旧失败（#1331）。
+
+    只依据台账中仍在保留期内的同类型、同 ``dedupe_key`` 成功任务收尾更早且未忽略的
+    失败任务；不猜测已过期/已清理的成功，不覆盖用户手动忽略或手动撤销决定，完整保留
+    失败历史与原因。失败只记日志，不阻塞启动。
+    """
+    closed = 0
+    try:
+        db = get_database()
+        async with db.session() as session:
+            now = utcnow()
+            eligible_types = tuple(_SUPERSEDED_FAILED_DISMISSED_BY)
+            failed_keys = list(
+                (
+                    await session.execute(
+                        select(Job.job_type, Job.dedupe_key)
+                        .where(
+                            Job.job_type.in_(eligible_types),
+                            Job.status == JobStatus.FAILED.value,
+                            Job.dismissed_at.is_(None),
+                            Job.dedupe_key.is_not(None),
+                        )
+                        .distinct()
+                    )
+                ).all()
+            )
+            if not failed_keys:
+                return 0
+
+            keys_by_type: dict[str, list[str]] = {}
+            for job_type, dedupe_key in failed_keys:
+                if dedupe_key:
+                    keys_by_type.setdefault(job_type, []).append(dedupe_key)
+
+            latest_succeeded: dict[tuple[str, str], Job] = {}
+            for job_type, keys in keys_by_type.items():
+                for start in range(0, len(keys), 200):
+                    chunk = keys[start : start + 200]
+                    rows = (
+                        await session.execute(
+                            select(Job)
+                            .where(
+                                Job.job_type == job_type,
+                                Job.status == JobStatus.SUCCEEDED.value,
+                                Job.dedupe_key.in_(chunk),
+                                or_(Job.retention_until.is_(None), Job.retention_until >= now),
+                            )
+                            .order_by(
+                                Job.created_at.desc(),
+                                Job.finished_at.desc(),
+                                Job.id.desc(),
+                            )
+                        )
+                    ).scalars()
+                    for row in rows:
+                        if row.dedupe_key is None:
+                            continue
+                        pair = (row.job_type, row.dedupe_key)
+                        if pair not in latest_succeeded:
+                            latest_succeeded[pair] = row
+
+            for (job_type, _dedupe_key), succeeded_job in latest_succeeded.items():
+                dismissed = await _dismiss_superseded_failed_jobs(
+                    session,
+                    succeeded_job,
+                    now=now,
+                    dismissed_by=_SUPERSEDED_FAILED_DISMISSED_BY[job_type],
+                    respect_manual_history=True,
+                )
+                closed += len(dismissed)
+
+            if closed:
+                await session.commit()
+    except Exception:  # noqa: BLE001 -- 启动存量对账失败不能拖垮应用启动
+        logger.warning("存量旧失败字幕任务对账失败（不影响启动，下次将重试）", exc_info=True)
+        return 0
+    if closed:
+        await notify_job_change()
+        logger.info("启动对账已收口 %d 条已被后续成功取代的旧失败字幕任务", closed)
+    return closed
 
 
 async def _lock_job(session: AsyncSession, job_id: str) -> Job | None:
@@ -676,7 +836,13 @@ async def dismiss_job(
     job.dismissed_at = now
     job.dismissed_by = dismissed_by
     job.retention_until = now + timedelta(days=90)
-    await _record_transition(session, job, "dismissed", {"dismissed_by": dismissed_by})
+    await _record_transition(
+        session,
+        job,
+        "dismissed",
+        {"dismissed_by": dismissed_by},
+        touch_updated_at=False,
+    )
     await session.commit()
     await notify_job_change()
     return job, True
@@ -692,7 +858,13 @@ async def undismiss_job(session: AsyncSession, job_id: str) -> tuple[Job | None,
     job.dismissed_at = None
     job.dismissed_by = None
     job.retention_until = None
-    await _record_transition(session, job, "undismissed", {})
+    await _record_transition(
+        session,
+        job,
+        "undismissed",
+        {},
+        touch_updated_at=False,
+    )
     await session.commit()
     await notify_job_change()
     return job, True
@@ -724,7 +896,13 @@ async def dismiss_failed_jobs(
         job.dismissed_at = now
         job.dismissed_by = dismissed_by
         job.retention_until = now + timedelta(days=90)
-        await _record_transition(session, job, "dismissed", {"dismissed_by": dismissed_by})
+        await _record_transition(
+            session,
+            job,
+            "dismissed",
+            {"dismissed_by": dismissed_by},
+            touch_updated_at=False,
+        )
     await session.commit()
     await notify_job_change()
     return rows
@@ -799,8 +977,10 @@ class JobContext:
         *,
         lease_token: str,
         lease_lost: asyncio.Event,
+        attempt: int = 1,
     ) -> None:
         self.job_id = job_id
+        self.attempt = max(1, attempt)
         self._lease_token = lease_token
         self._lease_lost = lease_lost
         # progress_due 的节流时钟：初值取“过去”，任务的第一次写不被节流
@@ -1061,6 +1241,8 @@ class JobDispatcher:
         self._closing = False
         self._loop_task: asyncio.Task[None] | None = None
         self._running: dict[str, asyncio.Task[None]] = {}
+        self._running_types: dict[str, str] = {}
+        self._last_claimed_type: str | None = None
         self._waits: dict[tuple[str, asyncio.Task[None], str], int] = {}
         self._last_cleanup = 0.0
         self._last_recovery = 0.0
@@ -1076,6 +1258,7 @@ class JobDispatcher:
         except OperationalError:
             logger.warning("启动时回收过期任务失败（数据库忙），交给调度循环重试", exc_info=True)
             done = float("-inf")
+        await reconcile_superseded_failed_jobs()
         self._last_cleanup = done
         self._last_recovery = done
         self._loop_task = asyncio.create_task(self._run_loop(), name="job-dispatcher")
@@ -1094,6 +1277,7 @@ class JobDispatcher:
         if running:
             await asyncio.gather(*running, return_exceptions=True)
         self._running.clear()
+        self._running_types.clear()
         logger.info("持久化任务执行器已关闭，未完成任务已退回队列")
 
     def wake(self) -> None:
@@ -1127,6 +1311,9 @@ class JobDispatcher:
                     if claimed is None:
                         break
                     job_id, lease_token = claimed
+                    if self._last_claimed_type is not None:
+                        self._running_types[job_id] = self._last_claimed_type
+                        self._last_claimed_type = None
                     task = asyncio.create_task(
                         self._execute(job_id, lease_token), name=f"job-{job_id}"
                     )
@@ -1143,6 +1330,7 @@ class JobDispatcher:
 
     def _done(self, job_id: str) -> None:
         self._running.pop(job_id, None)
+        self._running_types.pop(job_id, None)
         self._wakeup.set()
 
     async def _recover_expired_jobs(self) -> None:
@@ -1226,6 +1414,21 @@ class JobDispatcher:
             ]
             if job_ids is not None:
                 conditions.append(Job.id.in_(job_ids))
+            elif self._running_types:
+                # 在 .limit(10) 前过滤已达同类上限的任务类型，防止大批慢任务造成队头阻塞、
+                # 把后面提交的扫描/入库等常规任务挡在候选窗口之外。
+                running_counts: dict[str, int] = {}
+                for running_type in self._running_types.values():
+                    running_counts[running_type] = running_counts.get(running_type, 0) + 1
+                saturated = [
+                    running_type
+                    for running_type, count in running_counts.items()
+                    if (reg := resolve_job_handler(running_type)) is not None
+                    and reg.max_parallel is not None
+                    and count >= reg.max_parallel
+                ]
+                if saturated:
+                    conditions.append(Job.job_type.not_in(saturated))
             if self._running:
                 # 回收租约后，先等本地旧协程退出再重领，否则会覆盖其 Task 引用，
                 # 旧协程的 done 回调还会误删新执行的引用。
@@ -1322,6 +1525,7 @@ class JobDispatcher:
                     await session.rollback()
                     continue
                 await notify_job_change()
+                self._last_claimed_type = candidate.job_type
                 return candidate.id, lease_token
         return None
 
@@ -1375,7 +1579,12 @@ class JobDispatcher:
                     },
                 )
             result = await registration.handler(
-                JobContext(job_id, lease_token=lease_token, lease_lost=lease_lost),
+                JobContext(
+                    job_id,
+                    lease_token=lease_token,
+                    lease_lost=lease_lost,
+                    attempt=job.attempt,
+                ),
                 input_data,
             )
             if lease_lost.is_set():
@@ -1483,6 +1692,10 @@ class JobDispatcher:
                     "percent": 100.0,
                 }
                 await _record_transition(session, job, "succeeded", result)
+                if dismissed_by := _SUPERSEDED_FAILED_DISMISSED_BY.get(job.job_type):
+                    await _dismiss_superseded_failed_jobs(
+                        session, job, now=now, dismissed_by=dismissed_by
+                    )
             job.lease_owner = None
             job.lease_expires_at = None
             await self._release_locks(session, job_id)

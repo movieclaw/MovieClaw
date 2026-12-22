@@ -185,6 +185,7 @@ class SmartPlanView(BaseModel):
     """订阅弹层的智能选择摘要：按当前设置、记忆和作品信息解析出的结果与整句文案。"""
 
     configured: bool = Field(description="智能设置是否已保存；未保存时其余字段为空")
+    allow_upgrade: bool = Field(default=True, description="当前智能偏好是否开启自动洗版")
     profile_revision: int = 0
     memory_revision: int = 0
     resolution: str | None = None
@@ -558,6 +559,10 @@ class GrabPayload(BaseModel):
     imdb_id: str | None = None
     douban_id: str | None = None
     publish_time: datetime | None = None
+    replace_file_id: int | None = Field(
+        default=None,
+        description="单文件手动换源时锁定的目标媒体库文件 ID；传值时仅下载并核验替换该单元",
+    )
 
 
 class GrabResultView(BaseModel):

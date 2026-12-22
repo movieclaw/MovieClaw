@@ -21,6 +21,10 @@ import { daysBetween, episodeTone, formatAirDay, formatWeekday } from "@/lib/air
 import { BrandLoader } from "@/components/brand-loader";
 import { CastRow } from "@/components/cast-row";
 import { ChapterStrip } from "@/components/chapter-strip";
+import {
+  ExternalPlayerEpisodeMenu,
+  ExternalPlayerSplitButton,
+} from "@/components/external-player-menu";
 import { LibraryRelatedRows } from "@/components/library-related-rows";
 import { MediaTrackRows } from "@/components/media-track-rows";
 import { PAGE_NAV_BUTTON_CLASS } from "@/components/page-nav";
@@ -39,6 +43,7 @@ import {
 } from "@/components/icons";
 import { useConfirm, useToast } from "@/components/feedback";
 import { Modal } from "@/components/modal";
+import { DetailAirStatusLabel } from "@/components/poster-badges";
 import { PosterImage } from "@/components/poster-image";
 import {
   markPlayIntent,
@@ -78,6 +83,7 @@ import {
   transferLibraryItem,
 } from "@/lib/api/libraries";
 import {
+  type PlaybackExternalLinkRequest,
   type PlaybackUnit,
   type PlaybackWatchState,
   fetchPlaybackMarks,
@@ -167,7 +173,7 @@ export function LibraryItemDetailView({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { canManageLibraries, canSearchTorrents, isAdmin } = usePermissions();
+  const { canGrabForSubscription, canManageLibraries, canSearchTorrents, isAdmin } = usePermissions();
   // 洗版入口（quality-upgrade.md §13.3/§13.5）：有订阅并入既有订阅，无订阅走
   // 订阅弹层的洗版变体（库存季预填、建完自动接一轮洗版）
   const { canSubscribe, subscriptionOf, open: openSubscribe } = useSubscribeEntry();
@@ -857,10 +863,13 @@ export function LibraryItemDetailView({
                 onError={() => setFailedLogo(detail.logo_url)}
                 className="max-h-full max-w-[420px] object-contain object-left-bottom drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)] max-md:max-w-[260px]"
               />
+              {/* 剧集播出状态（海报角标里打开了「完结 / 更新中」才标） */}
+              <DetailAirStatusLabel kind={detail.kind} airStatus={detail.air_status} />
             </h1>
           ) : (
             <h1 className="text-on-image break-words text-[42px] font-bold leading-[1.1] tracking-[-0.02em] text-white max-md:text-[28px]">
               {detail.title}
+              <DetailAirStatusLabel kind={detail.kind} airStatus={detail.air_status} />
             </h1>
           )}
           {!isMovie && selectedSeriesEpisode && (
@@ -967,6 +976,17 @@ export function LibraryItemDetailView({
               marking={marking}
               onToggleFavorite={toggleFavorite}
               onTogglePlayed={togglePlayed}
+              externalLink={
+                playUnit
+                  ? {
+                      ...playUnit,
+                      file_id: pickedVersionFileId(
+                        selectedTrackFileId,
+                        availableTrackFiles.map((file) => file.id),
+                      ),
+                    }
+                  : undefined
+              }
               onPlay={() => {
                 // 退出播放要回到用户离开的这一屏（含季集查询参数）。导航
                 // 状态不进播放页地址（§6.10 地址就是分享凭证），走
@@ -1041,6 +1061,7 @@ export function LibraryItemDetailView({
             initialEpisode={initialEpisode}
             onEpisodeChange={setSelectedSeriesEpisode}
             refreshKey={episodesVersion}
+            externalPlayer
             airCalendar={{
               title: detail.title,
               canSubscribe,
@@ -1101,6 +1122,8 @@ export function LibraryItemDetailView({
                 role: actor.role,
                 avatarUrl: actor.thumb_url ? imageUrl(actor.thumb_url) : null,
                 tmdbPersonId: actor.tmdb_person_id,
+                // 没有 TMDB 影人 id 的（NFO / 本地库）点进去看同库里他的其他作品
+                actorLibraryId: libraryId,
               })),
             ]}
           />
@@ -1119,12 +1142,52 @@ export function LibraryItemDetailView({
         {(() => {
           const files = isMovie ? detail.files : (selectedSeriesEpisode?.files ?? []);
           if (files.length === 0) return null;
+          const canReplace =
+            canGrabForSubscription &&
+            detail.source === "tmdb" &&
+            tmdbId > 0 &&
+            detail.kind !== "video" &&
+            detail.kind !== "photo";
+          const handleReplaceFile = canReplace
+            ? (targetFile: LibraryItemFile) => {
+                const sub = subscriptionOf({
+                  id: String(tmdbId),
+                  type: detail.kind === "tv" ? "tv" : "movie",
+                });
+                const base = buildSearchPath({
+                  keyword: detail.title,
+                  also: titleSearchAlso(
+                    detail.english_title,
+                    detail.original_title,
+                    detail.chinese_title,
+                  ),
+                  scope: scopeOfMediaKind(detail.kind),
+                });
+                const unitLabel =
+                  detail.kind === "tv"
+                    ? `S${String(targetFile.season_number).padStart(2, "0")}E${String(targetFile.episode_number).padStart(2, "0")}`
+                    : "";
+                const back =
+                  typeof window !== "undefined"
+                    ? window.location.pathname + window.location.search
+                    : `/libraries/${libraryId}/items/${mediaItemId}`;
+                const extra = new URLSearchParams({
+                  for_sub: String(sub?.id ?? 0),
+                  replace_file: String(targetFile.id),
+                  replace_title: detail.title,
+                  return_to: back,
+                });
+                if (unitLabel) extra.set("replace_unit", unitLabel);
+                router.push(`${base}&${extra.toString()}` as Route);
+              }
+            : undefined;
           return (
             <FileSection
               files={files}
               title={t("library.item.files")}
               duplicateHref={canManageLibraries ? duplicateHref : null}
               duplicateLabel={duplicateLabel}
+              onReplaceFile={handleReplaceFile}
               onDeleteFile={canManageLibraries ? setDeleteFileTarget : undefined}
               onRestoreFile={canManageLibraries ? restoreTrashedFile : undefined}
               onPurgeFile={canManageLibraries ? purgeTrashedFile : undefined}
@@ -1313,6 +1376,7 @@ export function PlayAction({
   marking = false,
   onToggleFavorite,
   onTogglePlayed,
+  externalLink,
 }: {
   watched: PlaybackWatchState | null;
   onPlay: () => void;
@@ -1324,6 +1388,8 @@ export function PlayAction({
   marking?: boolean;
   onToggleFavorite?: () => void;
   onTogglePlayed?: () => void;
+  /** 传了才渲染外部播放器入口；分享页不传 */
+  externalLink?: PlaybackExternalLinkRequest;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -1373,6 +1439,8 @@ export function PlayAction({
         <PlayIcon className="size-5" />
         {label}
       </button>
+
+      {externalLink && <ExternalPlayerSplitButton request={externalLink} />}
 
       {(onToggleFavorite || onTogglePlayed) && (
         <div className="flex items-center gap-2.5">
@@ -1768,6 +1836,7 @@ export function SeasonEpisodesSection<F extends { id: number; season_number: num
   fetchEpisodes,
   refreshKey = 0,
   airCalendar,
+  externalPlayer = false,
 }: {
   libraryId: number;
   detail: EpisodeSectionItem<F>;
@@ -1780,6 +1849,8 @@ export function SeasonEpisodesSection<F extends { id: number; season_number: num
   refreshKey?: number;
   /** 播出日历（issue #547）：只有库详情页传；分享页没有订阅与入库的语境 */
   airCalendar?: { title: string; canSubscribe: boolean; onSubscribe?: () => void };
+  /** 只有成员详情页传 true；分享页不传 */
+  externalPlayer?: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -1931,6 +2002,18 @@ export function SeasonEpisodesSection<F extends { id: number; season_number: num
       ? ((selected != null ? rangeContaining(ranges, selected) : undefined) ?? ranges[0])
       : null;
   const currentRangePos = currentRange ? ranges.indexOf(currentRange) : -1;
+  // 站点季号说明（issue #1155）：去重后整行列出，与分集横滚卡分开排
+  const siteSeasonNotes = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (data?.episodes ?? [])
+            .map((e) => e.site_season_note)
+            .filter((note): note is string => Boolean(note)),
+        ),
+      ),
+    [data],
+  );
   const rowEpisodes = useMemo(
     () =>
       data && currentRange
@@ -2039,6 +2122,16 @@ export function SeasonEpisodesSection<F extends { id: number; season_number: num
         <AirScheduleSummary episodes={data.episodes} schedule={airSchedule} onOpen={() => setAirOpen(true)} />
       )}
 
+      {/* 站点季号说明（issue #1155）：站点把 TMDB 的一季拆成两季发布时，这一季
+          里会有几段来自不同"站点季"。整行说明一次讲清，不打断下面的横滚卡节奏 */}
+      {data && siteSeasonNotes.length > 0 && (
+        <ul className="-mt-2 mb-3.5 flex flex-col gap-1 text-sub leading-5 text-[var(--text-faint)]">
+          {siteSeasonNotes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+
       {failed && (
         <p className="text-sub text-[var(--text-muted)]">{t("library.item.episodesFailed")}</p>
       )}
@@ -2067,6 +2160,15 @@ export function SeasonEpisodesSection<F extends { id: number; season_number: num
               selected={episode.episode_number === selected}
               resume={watched && episode.episode_number === anchor}
               schedule={airSchedule}
+              externalLink={
+                externalPlayer && episode.owned
+                  ? {
+                      media_item_id: detail.media_item_id,
+                      season_number: data.season_number,
+                      episode_number: episode.episode_number,
+                    }
+                  : undefined
+              }
               onSelect={() => setSelected(episode.episode_number)}
             />
           ))}
@@ -2345,6 +2447,7 @@ function EpisodeCard({
   selected,
   resume = false,
   schedule = null,
+  externalLink,
   onSelect,
 }: {
   episode: LibraryEpisode;
@@ -2353,6 +2456,8 @@ function EpisodeCard({
   resume?: boolean;
   /** 播出日历：有它才分得清「还没播」与「缺集」；没有时库里没有的集一律按缺集 */
   schedule?: SeasonAirSchedule | null;
+  /** 外部播放器拉起目标；传了才在剧照右下角渲染独立菜单，分享页与缺集不传 */
+  externalLink?: PlaybackExternalLinkRequest;
   onSelect: () => void;
 }) {
   const t = useTranslations();
@@ -2366,15 +2471,18 @@ function EpisodeCard({
   const resuming = episode.position_ms > 0;
   const progress = resuming ? episode.progress_percent : episode.played ? 100 : null;
   return (
-    <button
-      type="button"
+    <div
       data-episode-number={episode.episode_number}
-      onClick={onSelect}
-      aria-pressed={selected}
-      className={`w-[200px] shrink-0 rounded-xl text-left outline-none transition ${
-        episode.owned || unaired ? "" : "opacity-45 saturate-50"
-      }`}
+      className="group/episode relative w-[200px] shrink-0"
     >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={selected}
+        className={`w-full rounded-xl text-left outline-none transition ${
+          episode.owned || unaired ? "" : "opacity-45 saturate-50"
+        }`}
+      >
       <div
         className={`relative aspect-video overflow-hidden rounded-xl bg-[var(--poster-placeholder)] transition ${
           selected
@@ -2441,7 +2549,14 @@ function EpisodeCard({
       >
         {episode.episode_number}. {episode.name ?? t("library.item.episode", { episode: episode.episode_number })}
       </p>
-    </button>
+      </button>
+      {externalLink && (
+        <ExternalPlayerEpisodeMenu
+          request={externalLink}
+          episodeNumber={episode.episode_number}
+        />
+      )}
+    </div>
   );
 }
 
@@ -2517,6 +2632,7 @@ function FileSection({
   title,
   duplicateHref,
   duplicateLabel,
+  onReplaceFile,
   onDeleteFile,
   onRestoreFile,
   onPurgeFile,
@@ -2526,6 +2642,7 @@ function FileSection({
   /** 条目有多文件单元时的「处理重复」入口（管理页重复文件标签，按本条目筛选）；null 不显示 */
   duplicateHref?: Route | null;
   duplicateLabel?: string | null;
+  onReplaceFile?: (file: LibraryItemFile) => void;
   onDeleteFile?: (file: LibraryItemFile) => void;
   /** 待回收行的恢复/立即清理（library-file-recycle.md §7）；未传则只读展示 */
   onRestoreFile?: (file: LibraryItemFile) => void;
@@ -2555,6 +2672,7 @@ function FileSection({
           <FileRow
             key={file.id}
             file={file}
+            onReplace={onReplaceFile && file.state === "in_place" && !file.missing ? () => onReplaceFile(file) : undefined}
             onDelete={onDeleteFile ? () => onDeleteFile(file) : undefined}
             onRestore={onRestoreFile ? () => onRestoreFile(file) : undefined}
             onPurge={onPurgeFile ? () => onPurgeFile(file) : undefined}
@@ -2590,11 +2708,13 @@ function purgeCountdown(purgeAfter: string | null, locale: AppLocale): string {
 
 function FileRow({
   file,
+  onReplace,
   onDelete,
   onRestore,
   onPurge,
 }: {
   file: LibraryItemFile;
+  onReplace?: () => void;
   onDelete?: () => void;
   onRestore?: () => void;
   onPurge?: () => void;
@@ -2689,6 +2809,15 @@ function FileRow({
             className="touch-target shrink-0 rounded-md px-2 py-1 text-caption font-medium text-[var(--text-faint)] transition hover:bg-white/[0.06] hover:text-[#ff9f9f]"
           >
             {t("library.item.purgeNow")}
+          </button>
+        )}
+        {file.state === "in_place" && !file.missing && onReplace && (
+          <button
+            type="button"
+            onClick={onReplace}
+            className="touch-reveal touch-target shrink-0 rounded-md px-2 py-1 text-caption font-medium text-[var(--text-faint)] opacity-0 transition group-hover/filerow:opacity-100 hover:bg-white/[0.06] hover:text-white"
+          >
+            {t("library.item.replaceSource")}
           </button>
         )}
         {file.state !== "trashed" && onDelete && (
@@ -3235,6 +3364,12 @@ function DeleteDialog({
               </button>
             </div>
           </>
+        ) : deletePreview.preview?.cloud?.read_only ? (
+          <ReadOnlyDeleteNotice
+            heading={t("library.item.deleteHeading", { title: detail.title })}
+            backend={deletePreview.preview.cloud.backend_title}
+            onClose={onClose}
+          />
         ) : (
           <>
             <h3 className="flex items-center gap-2 text-title-sm font-semibold text-[var(--text)]">
@@ -3399,6 +3534,12 @@ function DeleteFileDialog({
               </button>
             </div>
           </>
+        ) : deletePreview.preview?.cloud?.read_only ? (
+          <ReadOnlyDeleteNotice
+            heading={t("library.item.deleteFile")}
+            backend={deletePreview.preview.cloud.backend_title}
+            onClose={onClose}
+          />
         ) : (
           <>
             <h3 className="flex items-center gap-2 text-title-sm font-semibold text-[var(--text)]">
@@ -3484,6 +3625,39 @@ function DeleteFileDialog({
         )}
       </div>
     </Modal>
+  );
+}
+
+/** 文件在只读的后端上（媒体服务器）：没有可确认的删除，只说清楚原因（media-server-plugins.md §4）。 */
+function ReadOnlyDeleteNotice({
+  heading,
+  backend,
+  onClose,
+}: {
+  heading: string;
+  backend: string;
+  onClose: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      <h3 className="flex items-center gap-2 text-title-sm font-semibold text-[var(--text)]">
+        <TrashIcon className="size-4.5 text-[#ff9f9f]" />
+        {heading}
+      </h3>
+      <p className="mt-3 text-ui leading-6 text-white/80">
+        {t("library.deletion.cloudReadOnly", { backend })}
+      </p>
+      <div className="mt-5 flex justify-end">
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-glass px-4 py-2 text-ui font-medium text-[var(--text)]"
+        >
+          {t("common.close")}
+        </button>
+      </div>
+    </>
   );
 }
 

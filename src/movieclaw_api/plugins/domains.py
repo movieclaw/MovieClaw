@@ -70,6 +70,8 @@ async def subscription(ctx: Context) -> None:
 
     contribute_tasks(ctx, smart_scheduler, wanted_search, upgrade)
     contribute_job_handlers(ctx, cleanup)  # 取消订阅联动清理
+    # 停机时先于站点客户端与数据库取消排队的即时缺口搜索任务
+    ctx.effect(wanted_search.close_kicks, label="close-wanted-search-kicks")
 
 
 @plugin("tracker.search-runs", title="站点搜索后台运行", inject=(SITE_ACCESS,), reloadable=True)

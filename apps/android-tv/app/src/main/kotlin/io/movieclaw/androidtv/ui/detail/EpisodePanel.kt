@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.androidtv.ui.components.McIcons
 import io.movieclaw.androidtv.ui.components.Text
@@ -75,8 +76,8 @@ internal fun EpisodePanel(
     startRange: Int,
     onPick: (Long) -> Unit,
     onClose: () -> Unit,
-    heading: String = "全部分集",
-    pickHint: String = "按确认回到详情页，焦点落在这一集",
+    heading: String = TvStrings.detailAllEpisodes(),
+    pickHint: String = TvStrings.detailEpisodePanelPickHint(),
 ) {
     var range by remember { mutableIntStateOf(startRange.coerceIn(0, ranges.lastIndex)) }
     var focused by remember { mutableStateOf<EpisodeView?>(null) }
@@ -109,7 +110,7 @@ internal fun EpisodePanel(
             Text(heading, style = McType.size(44, FontWeight.Bold))
             val owned = episodes.count { it.owned }
             Text(
-                listOfNotNull(title, "在库 $owned / ${episodes.size}").joinToString(" · "),
+                listOfNotNull(title, TvStrings.detailInLibraryRatio(owned, episodes.size)).joinToString(" · "),
                 style = McType.size(26),
                 color = McColors.TextMuted,
                 modifier = Modifier.padding(start = 20.pt, bottom = 6.pt),
@@ -185,23 +186,23 @@ internal fun EpisodePanel(
             val current = focused
             if (current != null) {
                 Text(
-                    listOfNotNull("第 ${current.episodeNumber} 集", episodeTitle(current.name)).joinToString(" · "),
+                    listOfNotNull(TvStrings.commonEpisodeNumber(current.episodeNumber), episodeTitle(current.name)).joinToString(" · "),
                     style = McType.size(28, FontWeight.SemiBold),
                     maxLines = 1,
                 )
                 Text("${cellStatus(current)} · $pickHint", style = McType.size(24), color = McColors.TextMuted)
             } else {
-                Text("上下换段，往右进宫格", style = McType.size(24), color = McColors.TextMuted)
+                Text(TvStrings.detailEpisodePanelNavHint(), style = McType.size(24), color = McColors.TextMuted)
             }
         }
     }
 }
 
 private fun cellStatus(episode: EpisodeView): String = when {
-    !episode.owned -> "缺集"
-    episode.played -> "已看"
-    episode.positionMs > 0 -> "看到 ${episode.progressPercent ?: 0}%"
-    else -> "未看"
+    !episode.owned -> TvStrings.commonMissingEpisode()
+    episode.played -> TvStrings.commonWatchedShort()
+    episode.positionMs > 0 -> TvStrings.detailWatchedAtPercent(episode.progressPercent ?: 0)
+    else -> TvStrings.commonUnwatchedShort()
 }
 
 /** 左栏一段：68 高、28 字；当前段垫白 10%，焦点白底黑字（不放大），锚点段右边橙点 */

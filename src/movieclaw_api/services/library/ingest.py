@@ -126,10 +126,14 @@ from movieclaw_api.services.library.acquisition import (
     TaskFiles,
 )
 from movieclaw_api.services.library.bluray import (
+    MainPlaylistReadResult,
+    disc_playlist_failure_record,
+    disc_playlist_fingerprint,
+    disc_playlist_pending_record,
     disc_playlist_record,
     enrich_spec_with_clpi,
     read_clpi_languages,
-    read_main_playlist,
+    read_main_playlist_result,
 )
 from movieclaw_api.services.library.config import (
     derive_entry_dir,
@@ -144,6 +148,7 @@ from movieclaw_api.services.library.layout import (
     VIDEO_EXTS,
     is_disc_dir,
 )
+from movieclaw_api.services.library.mounts import is_network_root
 from movieclaw_api.services.library.naming import (
     episode_file_name,
     file_attrs,
@@ -188,6 +193,7 @@ from movieclaw_db.repositories.library_repo import LibraryRepository
 from movieclaw_enrich import enrich
 from movieclaw_enrich.inference import model_release_tag
 from movieclaw_matcher import DISC_SOURCE, QualitySnapshot, RuleSetSpec, build_snapshot
+from movieclaw_matcher.seasons import mapping_from_json
 from movieclaw_media.models import MediaKind
 from movieclaw_playback.streaming import StrmError, parse_strm
 from movieclaw_scheduler.registry import register_task
@@ -203,6 +209,16 @@ FALLBACK_SWEEP_SECONDS = 3600
 # 距上次真正读到该目录顶层超过这个间隔就主动扫一次，最坏 6 小时后完成的
 # 下载一定会被接住，不再需要重启应用（issue #259）
 WATCHED_RESWEEP_SECONDS = 6 * 3600
+# 网络挂载（CIFS/NFS）上的监听目录的短周期轮询：写入方在另一台主机时本机
+# 收不到 inotify 事件，watch 注册得上也不算事件可靠。只对这类目录轮询，
+# 本地目录仍纯事件驱动、零常驻开销（issue #1275）
+NETWORK_POLL_SECONDS = 300
+# 监听目录巡检的触发原因（写进巡检日志，排查「为什么现在扫/为什么没扫」）
+SWEEP_REASON_WATCH_EVENT = "watch event"
+SWEEP_REASON_NETWORK_POLL = "network poll"
+SWEEP_REASON_DOWNLOADER_COMPLETED = "downloader-completed"
+SWEEP_REASON_WATCH_ARMED = "watch armed"
+SWEEP_REASON_RECHECK = "recheck"
 # 静默窗口：指纹连续稳定 5 分钟才认为下载落定（写入中 mtime 持续变化）
 QUIET_SECONDS = 300
 # 挂起条目（下载器报未完成）的状态轮询节奏：优先 API 核对，只有出现新的
@@ -224,7 +240,8 @@ _INGEST_COPY_CHUNK_BYTES = 64 * 1024 * 1024
 #     季号按批次仲裁、推断季号过 TMDB 台账守卫。存量因 issue #185 挂起的
 #     「解析不出季号/集号」记录升级后自动补偿重跑
 # v7：纯 E00 下载未实际入库时留在待处理，混合季包仍按占位跳过 E00
-_INGEST_HANDLER_REVISION = "library.ingest.v7"
+# v8：无季号证据且能按 info_hash 唯一对应订阅投递目标单元时按目标单元入库（issue #1374）
+_INGEST_HANDLER_REVISION = "library.ingest.v8"
 
 
 def _ingest_handler_revision() -> str:
@@ -826,7 +843,13 @@ async def ingest_tick() -> None:
     rules = await _load_rules()
     now = time.monotonic()
     for rule, library in rules:
-        if rule.source_path in watched and not _has_pending(rule.source_path):
+        if (
+            rule.source_path in watched
+            and not _has_pending(rule.source_path)
+            # 网络挂载（CIFS/NFS）上写入方在远端时 watch 建得起来但事件不投递，
+            # 不算事件可靠：每轮照扫，顺带续上中断的短周期轮询（issue #1275）
+            and not is_network_root(rule.source_path)
+        ):
             # watchdog 在实时盯着且没有等待中的条目：事件路径负责。但「注册
             # 成功」不等于「事件可靠」，所以这个跳过带保质期——事件路径若已
             # 悄悄死了，_last_swept 不再推进，到点必须主动扫一次（issue #259）。
@@ -880,7 +903,28 @@ async def _sweep_dir(
     决定（_ingest_entry 内），kind 先验取自规则本身。生产路径只负责创建
     ``library.ingest`` Job；``execute_inline`` 仅供领域单测与离线维护脚本复用
     同一套处理原语，Web、监听器和调度器都不得开启。
+
+    巡检收尾必挂自检（放在 finally）：仍有条目在等静默窗口/等下载器翻转/
+    等失败退避时，或源目录在网络挂载上（远端写入没有本机事件，靠固定节奏
+    轮询，issue #1275），保证有人回来看——无论这轮由事件、自检还是兜底
+    触发，也无论本轮是正常收尾、目录缺失/读取失败提前返回、「跳过存量」
+    基线提前返回还是中途抛异常，任何一条路径都不会让轮询链断掉。
     """
+    try:
+        await _sweep_dir_once(rule, library, execute_inline=execute_inline)
+    finally:
+        watcher = get_ingest_watcher()
+        if watcher is not None:
+            watcher._arm_recheck(rule.source_path)
+
+
+async def _sweep_dir_once(
+    rule: ImportWatch,
+    library: Library | None,
+    *,
+    execute_inline: bool,
+) -> None:
+    """_sweep_dir 的单轮巡检本体；自检续挂由 _sweep_dir 的 finally 统一负责。"""
     root = Path(rule.source_path)
     if not root.is_dir():
         return  # 目录未就绪（挂载中/配置超前）：不告警刷屏，下轮再看
@@ -932,12 +976,6 @@ async def _sweep_dir(
             # 取代：见到即全部熄灭，不管条目还在不在
             await resolve_notices(session, prefix=f"ingest:{prefix}")
             await refresh_source_notice(session, rule.source_path, present=seen)
-    # 巡检收尾必挂自检：仍有条目在等静默窗口/等下载器翻转时，保证有人
-    # 回来看——无论这轮巡检由事件、自检还是兜底触发（集中在此处挂，
-    # 任何一条触发路径都不会漏）
-    watcher = get_ingest_watcher()
-    if watcher is not None:
-        watcher._arm_recheck(rule.source_path)
 
 
 async def _baseline_existing(
@@ -1804,6 +1842,8 @@ async def _ingest_entry(
         return await conclude(verdict[0], verdict[1], imported)
 
     disc_root: Path | None = None
+    playlist_result: MainPlaylistReadResult | None = None
+    playlist = None
     if snap.has_disc:
         if kind is not MediaKind.MOVIE:
             return await conclude(IngestStatus.PENDING, reference("library.ingest.tvDisc"))
@@ -1815,7 +1855,17 @@ async def _ingest_entry(
                 reference("library.ingest.mixedDiscs", count=len(snap.disc_roots)),
             )
         disc_root = snap.disc_roots[0]
-        main = await asyncio.to_thread(disc_main_stream, disc_root)
+        if (disc_root / "BDMV").is_dir():
+            playlist_result = await asyncio.to_thread(read_main_playlist_result, disc_root)
+            if not playlist_result.retryable and not playlist_result.audit_failed:
+                playlist = playlist_result.playlist
+            main = (
+                None
+                if playlist_result.retryable
+                else await asyncio.to_thread(disc_main_stream, disc_root, playlist=playlist)
+            )
+        else:
+            main = await asyncio.to_thread(disc_main_stream, disc_root)
         if main is None:
             return await conclude(
                 IngestStatus.FAILED,
@@ -1836,6 +1886,10 @@ async def _ingest_entry(
             details={"entry_name": entry.name, "rule_id": rule.id},
         )
     spec = await asyncio.to_thread(_probe_for_ingest, main)
+    if playlist_result is not None and await asyncio.to_thread(
+        disc_playlist_fingerprint, disc_root
+    ) != playlist_result.fingerprint:
+        raise IngestSourceChanged("library.ingest.sourceChanging", name=disc_root.name)
     if strm_problem := await asyncio.to_thread(_strm_problem, main):
         return await conclude(
             IngestStatus.FAILED,
@@ -1848,17 +1902,15 @@ async def _ingest_entry(
             IngestStatus.FAILED, reference("library.ingest.probeFailed", name=main.name)
         )
     disc_playlist: dict | None = None
-    if spec is not None and disc_root is not None and (disc_root / "BDMV").is_dir():
+    if spec is not None and disc_root is not None and playlist_result is not None:
         languages = await asyncio.to_thread(read_clpi_languages, main)
         if languages is not None:
             spec = enrich_spec_with_clpi(spec, languages)
-        playlist = await asyncio.to_thread(read_main_playlist, disc_root)
         if playlist is not None and playlist.duration_seconds > 0:
             # 时长与章节以主播放列表为准（与扫描端同口径，见 scan._register_file）
             spec = replace(
                 spec, duration_seconds=playlist.duration_seconds, chapters=playlist.chapters()
             )
-            disc_playlist = disc_playlist_record(playlist)
 
     # 身份优先级：人工认领（forced_item，用户拍板最高权威）→ 订阅工单认领
     # （info_hash 命中在途投递 → 继承投递时锚定的精确身份，零猜测）→
@@ -1957,6 +2009,7 @@ async def _ingest_entry(
         item_title=item.title,
         strategy=strategy,
         file_writers=lambda: _entry_file_hashes(entry),
+        media_item_id=item.id,
     )
 
     def rel(file: Path | None) -> str | None:
@@ -1997,6 +2050,8 @@ async def _ingest_entry(
             probe_hdr_label=file_spec.hdr if file_spec else None,
             probe_video_codec=file_spec.video_codec if file_spec else None,
             probe_bit_rate=file_spec.bit_rate if file_spec else None,
+            probe_subtitle_streams=file_spec.subtitle_streams if file_spec else None,
+            probe_audio_streams=file_spec.audio_streams if file_spec else None,
         )
         return snapshot, delivery.rule_spec(rel(file), unit) or RuleSetSpec()
 
@@ -2112,7 +2167,14 @@ async def _ingest_entry(
         try:
             if job_context is None:
                 final, created = await asyncio.to_thread(
-                    _transfer_disc_tree, disc_root, Path(dest_dir), strategy, label
+                    _transfer_disc_tree,
+                    disc_root,
+                    Path(dest_dir),
+                    strategy,
+                    label,
+                    expected_fingerprint=(
+                        playlist_result.fingerprint if playlist_result is not None else None
+                    ),
                 )
             else:
 
@@ -2142,6 +2204,9 @@ async def _ingest_entry(
                     label,
                     job_context,
                     report_disc_copy,
+                    expected_fingerprint=(
+                        playlist_result.fingerprint if playlist_result is not None else None
+                    ),
                 )
         except (IngestConflictError, IngestError) as exc:
             return await conclude(IngestStatus.FAILED, exc.ref)
@@ -2158,6 +2223,46 @@ async def _ingest_entry(
             )
         assert dest_library is not None and dest_library.id is not None
         stat = final.stat()
+        source_stable = playlist_result is None or await asyncio.to_thread(
+            disc_playlist_fingerprint, disc_root
+        ) == playlist_result.fingerprint
+        if not source_stable:
+            spec = None
+        final_playlist_result = (
+            await asyncio.to_thread(read_main_playlist_result, final)
+            if playlist_result is not None and source_stable
+            else None
+        )
+        if (
+            final_playlist_result is not None
+            and final_playlist_result.fingerprint != playlist_result.fingerprint
+        ):
+            final_playlist_result = None
+            spec = None
+        if final_playlist_result is not None and not final_playlist_result.retryable:
+            if final_playlist_result.audit_failed:
+                disc_playlist = await asyncio.to_thread(
+                    disc_playlist_failure_record,
+                    None,
+                    final,
+                    fingerprint=final_playlist_result.fingerprint,
+                )
+            elif (
+                final_playlist_result.playlist is not None
+                and final_playlist_result.playlist.duration_seconds > 0
+            ):
+                disc_playlist = (
+                    disc_playlist_record(
+                        final_playlist_result.playlist,
+                        fingerprint=final_playlist_result.fingerprint,
+                    )
+                    if spec is not None
+                    else disc_playlist_pending_record(
+                        final_playlist_result.playlist,
+                        final,
+                        fingerprint=final_playlist_result.fingerprint,
+                    )
+                )
         disc_site, disc_torrent = provenance(None, None)
         disc_hash, disc_downloader = torrent_of(None, None)
         disc_row = await repo.upsert_by_path(
@@ -2258,10 +2363,22 @@ async def _ingest_entry(
                 )
             ).scalars()
         )
+        current_mapping = mapping_from_json(item.season_mapping)
         units = resolve_units(
             files,
             entry_name=entry.name if entry.is_dir() else entry.stem,
             known_seasons=known_seasons,
+            # 站点季号映射（issue #1155）：站点 S02 的文件照常归入 TMDB 第 1 季，
+            # 文件落 Season 01/、集号顺延成 E13 起——**不新建 Season 02/**
+            season_mapping=current_mapping,
+            season_mapping_for=lambda file: delivery.season_mapping(
+                rel(file), item.season_mapping
+            ),
+            delivery_hint_for=lambda file: delivery.delivery_unit_hint(
+                rel(file),
+                batch_video_count=len(files),
+                partial_batch=snap.fingerprint.startswith("ready:"),
+            ),
         )
     # 季名/集名：命名模板 {season_name}/{episode_title} 的取值（与整理同一来源）
     season_names, episode_names = (
@@ -2400,9 +2517,11 @@ async def _ingest_entry(
         # 阶梯严格更优）预检放行，交洗版验证实测裁决；订阅之外的路径
         # （手工监听/自定义目录）不受影响
         incoming, dedup_spec = dedup_context(file, (season, episode), file_spec)
+        is_targeted_upgrade = delivery.targets_upgrade_unit(rel(file), (season, episode))
         if (
             staging is None
             and identity_source == "subscription"
+            and not is_targeted_upgrade
             and await _covered_by_library(
                 session, item.id, season, episode, incoming=incoming, spec=dedup_spec
             )
@@ -2411,6 +2530,13 @@ async def _ingest_entry(
             completed_bytes += file.stat().st_size
             continue
         label = (file_spec.resolution if file_spec else None) or release_attrs.media_source or "V2"
+        if (
+            is_targeted_upgrade
+            and target.exists()
+            and target.with_name(f"{target.stem} - {label}{target.suffix}").exists()
+        ):
+            suffix = sanitize_folder_name(release_attrs.release_group or "") or "2"
+            label = f"{label}-{suffix}"
         try:
             if job_context is None:
                 final = await asyncio.to_thread(_transfer, file, target, strategy, label)
@@ -2455,8 +2581,12 @@ async def _ingest_entry(
         except IngestConflictError as exc:
             # 冲突先做同档去重裁决：库里已有同档或更高版本时跳过即是完成，
             # 不阻塞任务；判不了或来件更优才留给人工
-            if staging is None and await _covered_by_library(
-                session, item.id, season, episode, incoming=incoming, spec=dedup_spec
+            if (
+                staging is None
+                and not is_targeted_upgrade
+                and await _covered_by_library(
+                    session, item.id, season, episode, incoming=incoming, spec=dedup_spec
+                )
             ):
                 dup_skipped += 1
                 completed_bytes += file.stat().st_size
@@ -2471,6 +2601,25 @@ async def _ingest_entry(
         completed_bytes += file.stat().st_size
         if final is None:
             continue  # 同一内容已在目标（重复处理/增量重扫），静默幂等
+        if kind is not MediaKind.MOVIE:
+            unit = units[file]
+            if unit.delivery_fallback_episode is not None:
+                parsed_label = f"E{unit.delivery_fallback_episode:02d}"
+                target_label = f"S{season:02d}E{episode:02d}"
+                notes.append(
+                    reference(
+                        "library.ingest.deliveryTargetUsed",
+                        name=file.name,
+                        parsed=parsed_label,
+                        target=target_label,
+                    )
+                )
+                logger.info(
+                    "监听导入按投递目标确定季集：「%s」文件名集号 %s → 入库为 %s",
+                    file.name,
+                    parsed_label,
+                    target_label,
+                )
         relative_name = _relative_entry_file(entry, file)
         imported_files.append(file.name if relative_name in {None, "."} else relative_name)
         if staging is not None:
@@ -3511,7 +3660,12 @@ def _disc_destination(source: Path, base: Path, version_label: str) -> tuple[Pat
 
 
 def _transfer_disc_tree(
-    source: Path, base: Path, strategy: str, version_label: str
+    source: Path,
+    base: Path,
+    strategy: str,
+    version_label: str,
+    *,
+    expected_fingerprint: dict | None = None,
 ) -> tuple[Path, bool]:
     """完整保留 BDMV/VIDEO_TS 树并一次发布；不 remux、不拼接、不修改保种源。"""
     final, already_present = _disc_destination(source, base, version_label)
@@ -3550,6 +3704,11 @@ def _transfer_disc_tree(
             copied += 1
         if copied == 0:
             raise IngestError("library.ingest.discEmpty")
+        if (
+            expected_fingerprint is not None
+            and disc_playlist_fingerprint(source) != expected_fingerprint
+        ):
+            raise IngestSourceChanged("library.ingest.sourceChanging", name=source.name)
         rename_no_replace(stage, final)
         return final, True
     except FileExistsError as exc:
@@ -3630,6 +3789,8 @@ async def _transfer_disc_tree_for_job(
     version_label: str,
     context: jobs.JobContext,
     on_progress: Callable[[int, int], Awaitable[None]],
+    *,
+    expected_fingerprint: dict | None = None,
 ) -> tuple[Path, bool]:
     """Job 专用完整原盘搬运：复制可续传，整树完成后才原子发布。"""
     final, already_present = await asyncio.to_thread(_disc_destination, source, base, version_label)
@@ -3709,6 +3870,10 @@ async def _transfer_disc_tree_for_job(
             completed += size
 
         await context.raise_if_cancelled()
+        if expected_fingerprint is not None and await asyncio.to_thread(
+            disc_playlist_fingerprint, source
+        ) != expected_fingerprint:
+            raise IngestSourceChanged("library.ingest.sourceChanging", name=source.name)
         try:
             await asyncio.to_thread(rename_no_replace, stage, final)
         except FileExistsError as exc:
@@ -4854,11 +5019,32 @@ async def claim_entry(
     return record
 
 
-def request_sweep(source_path: str) -> None:
+def request_sweep(source_path: str, *, reason: str = "manual request") -> None:
     """请求尽快巡检一个源目录：监听器在时走事件通道（秒级），否则等兜底巡检。"""
     watcher = get_ingest_watcher()
     if watcher is not None:
-        watcher.poke(source_path)
+        watcher.poke(source_path, reason=reason)
+
+
+async def request_sweep_for_download(local_dir: str) -> list[str]:
+    """下载器报告任务完成：请求巡检覆盖其保存目录的监听源目录（issue #1275）。
+
+    ``local_dir`` 是已按下载器路径映射翻译回 MovieClaw 视角的保存目录；
+    保存目录等于某条规则的源目录或位于其下时，种子内容就是该源目录里的
+    一个条目。远端下载器写在网络挂载上时本机收不到文件事件，下载器的完成
+    状态是唯一及时的信号。返回被请求巡检的源目录（日志/测试用）。
+    """
+    target = PurePosixPath(os.path.normpath(local_dir))
+    hits = []
+    for rule, _library in await _load_rules():
+        source = PurePosixPath(os.path.normpath(rule.source_path))
+        if target == source or source in target.parents:
+            hits.append(rule.source_path)
+    for source_path in hits:
+        request_sweep(source_path, reason=SWEEP_REASON_DOWNLOADER_COMPLETED)
+    if not hits:
+        logger.debug("下载完成的保存目录不在任何监听目录下，不触发巡检：%s", local_dir)
+    return hits
 
 
 # ---------------------------------------------------------------------------
@@ -4895,6 +5081,8 @@ class IngestWatcher:
 
     事件驱动是本功能的既定形态（不做常驻轮询）：下载写入持续产生 fs
     事件，事件停止即静默的开端；没有下载活动时零开销，NAS 磁盘可以休眠。
+    唯一例外是网络挂载上的源目录：远端写入不产生本机事件，每轮巡检收尾
+    按 NETWORK_POLL_SECONDS 挂下一次轮询（issue #1275）。
     静默窗口的"到点检查"没有事件会叫醒——每轮巡检后若仍有条目在等静默
     或在挂起表里等下载器完成，挂一个一次性自检任务（前者按最近到期时间，
     后者按固定轮询节奏且醒来先通过 API 核对文件进度），全部落定后归零。
@@ -4919,6 +5107,11 @@ class IngestWatcher:
         self._recent_keys: dict[str, float] = {}
         # 静默到点自检任务：每个源目录至多挂一个
         self._rechecks: dict[str, asyncio.Task] = {}
+        # 已入队、尚未巡检的源目录 → 触发原因（巡检时写进日志后清掉）
+        self._reasons: dict[str, set[str]] = {}
+        # 曾确认挂在网络挂载上的源目录：挂载暂时掉成 local/unknown 时轮询仍
+        # 保留（恢复检查），直到规则删除或源目录改配（issue #1275）
+        self._network_keys: set[str] = set()
         # 串行化重建：并发的规则编辑各自触发 refresh，并发重建会互踩 _observer
         self._refresh_lock = asyncio.Lock()
 
@@ -4989,13 +5182,15 @@ class IngestWatcher:
 
         rules = await _load_rules()
         source_paths = [rule.source_path for rule, _library in rules]
+        # 规则删除或源目录改配：不再为旧目录保留网络恢复检查
+        self._network_keys.intersection_update(source_paths)
         async with self._refresh_lock:
             newly_watched = await asyncio.to_thread(self._apply_watches, source_paths)
         # 初次纳入监听的目录补扫一次：监听建立之前完成的下载（停机期间/
         # 目录刚就绪/刚加进配置）不会再产生事件，只有这一次主动扫能接住；
         # 之后全靠事件驱动，不再主动扫它。队列操作回到事件循环线程再做
         for key in sorted(newly_watched):
-            self._queue.put_nowait(key)
+            self._put(key, SWEEP_REASON_WATCH_ARMED)
 
     def _apply_watches(self, source_paths: list[str]) -> set[str]:
         """（工作线程）差量调整监听；返回**初次**纳入监听的目录。
@@ -5076,9 +5271,15 @@ class IngestWatcher:
 
     # -- 事件通道 ----------------------------------------------------------
 
-    def poke(self, source_path: str) -> None:
-        """外部请求巡检某源目录（人工恢复处理后的立即重看）。事件循环线程调用。"""
-        self._queue.put_nowait(source_path)
+    def poke(self, source_path: str, *, reason: str = "manual request") -> None:
+        """外部请求巡检某源目录（人工恢复处理后的立即重看、下载器报告完成）。
+        事件循环线程调用。"""
+        self._put(source_path, reason)
+
+    def _put(self, key: str, reason: str) -> None:
+        """（事件循环线程）入队并记下触发原因；同一目录多次入队原因合并。"""
+        self._reasons.setdefault(key, set()).add(reason)
+        self._queue.put_nowait(key)
 
     def _should_enqueue(self, key: str) -> bool:
         """（观察者 dispatch 线程）同目录合并：短窗口内不重复跨线程投递。
@@ -5100,7 +5301,7 @@ class IngestWatcher:
         loop = self._loop
         if loop is None or loop.is_closed():
             return
-        loop.call_soon_threadsafe(self._queue.put_nowait, key)
+        loop.call_soon_threadsafe(self._put, key, SWEEP_REASON_WATCH_EVENT)
 
     async def _consume(self) -> None:
         """去抖消费：首事件后等安静窗口，汇总本批涉及的监听目录逐个巡检。"""
@@ -5118,6 +5319,14 @@ class IngestWatcher:
                 if asyncio.get_running_loop().time() >= deadline:
                     break  # 兜底：持续有事件也要巡检
             for source_path in sorted(pending):
+                reasons = self._reasons.pop(source_path, set())
+                # 下载器完成触发是低频、关键的信号，记 info；事件/轮询是常态，记 debug
+                logger.log(
+                    logging.INFO if SWEEP_REASON_DOWNLOADER_COMPLETED in reasons else logging.DEBUG,
+                    "巡检监听目录 %s（触发原因：%s）",
+                    source_path,
+                    ", ".join(sorted(reasons)) or "unknown",
+                )
                 try:
                     await self._sweep(source_path)
                 except Exception:  # noqa: BLE001 -- 监听消费绝不崩
@@ -5125,15 +5334,22 @@ class IngestWatcher:
 
     async def _sweep(self, source_path: str) -> None:
         db = get_database()
-        async with db.session() as session:
-            result = await session.execute(
-                select(ImportWatch, Library)
-                .outerjoin(Library, ImportWatch.library_id == Library.id)  # type: ignore[arg-type]
-                .where(ImportWatch.source_path == source_path)
-            )
-            pair = result.first()
+        try:
+            async with db.session() as session:
+                result = await session.execute(
+                    select(ImportWatch, Library)
+                    .outerjoin(Library, ImportWatch.library_id == Library.id)  # type: ignore[arg-type]
+                    .where(ImportWatch.source_path == source_path)
+                )
+                pair = result.first()
+        except Exception:
+            # 查不到规则（数据库暂时故障）≠ 规则已删除：照常续挂，下一轮再确认
+            self._arm_recheck(source_path)
+            raise
         if pair is None:
-            return  # 规则已删除（refresh_watches 稍后会拆掉监听）
+            # 规则已删除（refresh_watches 稍后会拆掉监听）：不续挂，轮询链到此为止
+            self._network_keys.discard(source_path)
+            return
         rule, library = pair
         await _sweep_dir(rule, library)  # 收尾会重挂自检（_sweep_dir 统一负责）
 
@@ -5146,14 +5362,23 @@ class IngestWatcher:
         **失败条目按退避到期时间挂**——失败结论落账时静默表/挂起表都已弹出
         该条目、fs 事件也不会再来（下载早已结束），没有这第三个源就没人
         回来重试。取三者中最近的到期时间挂一次即可（自检收尾会重挂）。
+        网络挂载上的源目录另加固定轮询节奏，没有等待中的条目也挂（issue #1275）；
+        曾确认是网络挂载的目录在挂载掉成 local/unknown 时照挂——没有其他等待项
+        时自检只核对挂载、不扫目录（见 _recheck_later），重新挂上后的第一次醒来
+        就恢复巡检；否则重挂后没有文件事件，只能等小时级兜底。
         """
         prefix = source_path.rstrip("/") + "/"
         now = time.monotonic()
         quiet = [since for path, (_fp, since) in _stability.items() if path.startswith(prefix)]
         failed = [since for path, since in _failed_retry.items() if path.startswith(prefix)]
         has_deferred = any(path.startswith(prefix) for path in _deferred)
-        if not quiet and not has_deferred and not failed:
+        if is_network_root(source_path):
+            self._network_keys.add(source_path)
+        network = source_path in self._network_keys
+        if not quiet and not has_deferred and not failed and not network:
             return
+        if self._closed:
+            return  # 已关停（巡检被取消时 finally 也会走到这里）：不再挂新任务
         existing = self._rechecks.get(source_path)
         if existing is not None and not existing.done():
             return
@@ -5165,6 +5390,8 @@ class IngestWatcher:
             candidates.append(DEFERRED_POLL_SECONDS)
         if failed:
             candidates.append(max(5.0, min(failed) + FAILED_RETRY_SECONDS - now + 1.0))
+        if network:
+            candidates.append(NETWORK_POLL_SECONDS)
         self._rechecks[source_path] = asyncio.create_task(
             self._recheck_later(source_path, min(candidates))
         )
@@ -5180,7 +5407,15 @@ class IngestWatcher:
             for path, since in _failed_retry.items()
             if path.startswith(prefix)
         )
-        if not failed_due and not any(path.startswith(prefix) for path in _stability):
+        # 网络挂载：远端新完成的下载只有列目录才看得见，到点直接巡检。挂载
+        # 此刻掉成 local/unknown 时不扫底下的空挂载点，按下面的非网络分支
+        # 只核对挂起条目后重挂——_arm_recheck 对曾确认的网络目录照挂轮询
+        network = is_network_root(key)
+        if (
+            not failed_due
+            and not any(path.startswith(prefix) for path in _stability)
+            and not network
+        ):
             # 只剩挂起条目：先通过 API 核对。没有新的单文件完成证据就只
             # 重挂下一轮；有候选时也只 stat 候选，不扫描整棵目录
             try:
@@ -5192,7 +5427,8 @@ class IngestWatcher:
                 self._rechecks.pop(key, None)
                 self._arm_recheck(key)
                 return
-        self._queue.put_nowait(key)
+        # 网络挂载：远端写入不产生本机文件事件，到点轮询是该目录的常规触发
+        self._put(key, SWEEP_REASON_NETWORK_POLL if network else SWEEP_REASON_RECHECK)
 
 
 _watcher: IngestWatcher | None = None

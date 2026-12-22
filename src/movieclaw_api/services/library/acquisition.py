@@ -18,8 +18,10 @@ from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from movieclaw_api.services.library.units import DeliveryUnitHint
 from movieclaw_db.models import LibraryFile, MediaItem
 from movieclaw_matcher import QualitySnapshot, RuleSetSpec
+from movieclaw_matcher.seasons import SeasonMapping, mapping_from_json
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,22 @@ class EntryDelivery(Protocol):
         """去重比较用的档位阶梯；None = 中性阶梯。"""
         ...
 
+    def season_mapping(
+        self, path: str | None, current: list | dict | None
+    ) -> SeasonMapping:
+        """该文件投递时冻结的季集映射；无投递快照时返回当前映射。"""
+        ...
+
+    def delivery_unit_hint(
+        self,
+        path: str | None,
+        *,
+        batch_video_count: int,
+        partial_batch: bool = False,
+    ) -> DeliveryUnitHint | None:
+        """该文件唯一对应的订阅投递目标单元线索；无订阅上下文或无法唯一对应时为 None。"""
+        ...
+
     async def file_recorded(
         self,
         session: AsyncSession,
@@ -121,6 +139,20 @@ class NoDelivery:
         return None
 
     def rule_spec(self, path: str | None, unit: tuple[int, int] | None) -> RuleSetSpec | None:
+        return None
+
+    def season_mapping(
+        self, path: str | None, current: list | dict | None
+    ) -> SeasonMapping:
+        return mapping_from_json(current)
+
+    def delivery_unit_hint(
+        self,
+        path: str | None,
+        *,
+        batch_video_count: int,
+        partial_batch: bool = False,
+    ) -> DeliveryUnitHint | None:
         return None
 
     async def file_recorded(
@@ -216,11 +248,18 @@ class AcquisitionBridge(Protocol):
         """目录 → 一段描述文字（如种子副标题），按写入先后：扫描识别落在该目录下的文件时参考。"""
         ...
 
-    async def download_roots(self, session: AsyncSession) -> dict[str, object]:
+    async def download_roots(
+        self, session: AsyncSession, *, paths: Collection[Path] | None = None
+    ) -> dict[str, object]:
         """外部软件直接下进库里的内容根（``保存目录/内容名``）→ 不透明的来源标记。
 
         扫描按路径匹配到某个内容根时，入账后把标记交回 ``file_recorded``；媒体库不解读标记。
+        ``paths`` 为本次待入账的本地文件路径；传入时只对命中的同名多候选内容根向下载器补查文件清单。
         """
+        ...
+
+    def season_mapping(self, token: object | None, current: list | dict | None) -> SeasonMapping:
+        """原地下载文件的投递映射快照；无来源或旧任务无快照时使用当前映射。"""
         ...
 
     async def file_recorded(self, session: AsyncSession, file_id: int, token: object) -> None:
@@ -266,6 +305,7 @@ class AcquisitionBridge(Protocol):
         item_title: str,
         strategy: str,
         file_writers: Callable[[], Awaitable[dict[str, frozenset[str]]]],
+        media_item_id: int | None = None,
     ) -> EntryDelivery:
         """条目的来历。``file_writers`` 按需取「条目内相对路径 → 写入它的任务标识」作逐文件证据。"""
         ...
@@ -345,8 +385,13 @@ class NullBridge:
     async def title_hints(self, session: AsyncSession) -> list[tuple[str, str]]:
         return []
 
-    async def download_roots(self, session: AsyncSession) -> dict[str, object]:
+    async def download_roots(
+        self, session: AsyncSession, *, paths: Collection[Path] | None = None
+    ) -> dict[str, object]:
         return {}
+
+    def season_mapping(self, token: object | None, current: list | dict | None) -> SeasonMapping:
+        return mapping_from_json(current)
 
     async def file_recorded(self, session: AsyncSession, file_id: int, token: object) -> None:
         return None
@@ -379,6 +424,7 @@ class NullBridge:
         item_title: str,
         strategy: str,
         file_writers: Callable[[], Awaitable[dict[str, frozenset[str]]]],
+        media_item_id: int | None = None,
     ) -> EntryDelivery:
         return NoDelivery()
 

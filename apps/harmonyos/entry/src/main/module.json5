@@ -15,30 +15,30 @@
     "installationFree": false,
     "pages": "$profile:main_pages",
     "routerMap": "$profile:router_map",
+    "metadata": [
+      {
+        "name": "ohos.arkui.UIMaterial.state",
+        "value": "enable"
+      }
+    ],
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET"
       },
       {
-        /* 后台播放要它：配 AVSession 一起用，缺一个退后台就会被系统停掉 */
         "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
       },
       {
         "name": "ohos.permission.GET_NETWORK_INFO"
       },
       {
-        /* 批准 / 拒绝设备登录时震一下（同 iOS UINotificationFeedbackGenerator）；normal 级，声明即可 */
         "name": "ohos.permission.VIBRATE"
       }
     ],
     "abilities": [
       {
         "name": "EntryAbility",
-        /*
-          长时任务必须在这里声明模式，否则 `startBackgroundRunning` 会报
-          `9800005 Continuous Task verification failed. The bgMode is invalid.`
-          ——错误只说「模式无效」，不告诉你「得先在清单里声明」，这一步是必需的。
-        */
+        "continuable": true,
         "backgroundModes": ["audioPlayback", "dataTransfer"],
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "description": "$string:EntryAbility_desc",
@@ -55,6 +55,19 @@
             "actions": [
               "ohos.want.action.home"
             ]
+          },
+          {
+            "entities": [
+              "entity.system.browsable"
+            ],
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "scheme": "movieclaw"
+              }
+            ]
           }
         ]
       }
@@ -62,10 +75,23 @@
     "extensionAbilities": [
       {
         "name": "WorkNotifyExtensionAbility",
-        /* 系统通知的延迟任务回调：退后台后由系统按活跃度拉起（最快 2 小时一次），跑在独立扩展进程 */
         "srcEntry": "./ets/notify/WorkNotifyExtensionAbility.ets",
         "type": "workScheduler",
         "exported": false
+      },
+      {
+        "name": "EntryFormAbility",
+        "srcEntry": "./ets/entryformability/EntryFormAbility.ets",
+        "label": "$string:EntryFormAbility_label",
+        "description": "$string:EntryFormAbility_desc",
+        "type": "form",
+        "exported": false,
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:form_config"
+          }
+        ]
       },
       {
         "name": "EntryBackupAbility",
@@ -77,7 +103,7 @@
             "name": "ohos.extension.backup",
             "resource": "$profile:backup_config"
           }
-        ],
+        ]
       }
     ]
   }

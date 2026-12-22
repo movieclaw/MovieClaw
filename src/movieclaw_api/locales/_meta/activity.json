@@ -335,6 +335,12 @@
   "subscription.upgradeGrabbed": {
     "sourceHash": "e44e831f93eb1212e618b833565519e266ca598f7e753530e64ed05357017f41"
   },
+  "subscription.manualVersionGrabbed": {
+    "sourceHash": "437415c7b95d0c7e2501942647e719257c97c329523381d968110a5abeaba6f6"
+  },
+  "subscription.manualPartialUpgradeGrabbed": {
+    "sourceHash": "06ff60286b8c927ec5e56e475449e50b89e1ce94e5291bec2a11e4d08a09574f"
+  },
   "subscription.upgradeLabel": {
     "sourceHash": "fad6531905a27b8c178b202408243265075a3f68b3c1598fcfdeda227bbe5216"
   },
@@ -385,5 +391,35 @@
   },
   "subscription.truncated": {
     "sourceHash": "4dbc950c066613bc729982a736b39afbc1af8df283d447b6ce60ab1516b9ddbc"
+  },
+  "subscription.seasonUnmapped": {
+    "sourceHash": "1ef254f2f2dc18b9c0591b13992d1c3ffda97fef2e8d902ae0f0881a410a6ea3"
+  },
+  "subscription.seasonMapped": {
+    "sourceHash": "078b3c4b44ec02abe87dc9ae32e713fdf82e800a57ebb278e03e8cf2a0ab0198"
+  },
+  "subscription.seasonRange": {
+    "sourceHash": "1f8c1cc409d4d91e288e38882ac2124f61cb5a7aafe6979c98d8b31e9a052dba"
+  },
+  "subscription.seasonRangeSingle": {
+    "sourceHash": "bf32dbfa638f3bcd4d5e9b33f5fb8fe9425cd756280f2286b8e79c8b90925c04"
+  },
+  "subscription.episodeNumberRejected": {
+    "sourceHash": "057f0f2fc53f7356d74d879cec6c5dd4dd7142fc09aa02f096709d6c967e390a"
+  },
+  "subscription.episodeFileListUnavailable": {
+    "sourceHash": "990ca94bf98eaffb09baa3435ec89cf64157fa4c861edfba7cb0f064da06d91f"
+  },
+  "subscription.episodeBaseAmbiguous": {
+    "sourceHash": "e640964f1f8830641a25e07708202614a4bd27b9b1b7b44a0b5fc768a9e8f7f9"
+  },
+  "subscription.episodeOutOfRange": {
+    "sourceHash": "651caa8efe36a0bd850da291e754fadb22bd2b681381f461cfc290465c35e991"
+  },
+  "subscription.episodeZeroRejected": {
+    "sourceHash": "2772d6c797a7bf3a7c5320f5039878f1b20e2ab65055fd315d28f68ed11648b2"
+  },
+  "subscription.episodeNumberUnresolved": {
+    "sourceHash": "28fa76a2ef7f87124a8be3731efd87a3df7717983ba45bcfc1ed7d41b02fe00e"
   }
 }

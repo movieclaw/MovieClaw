@@ -3,8 +3,21 @@
 import hashlib
 import json
 import re
+from collections import Counter
 
 SPECIFIER = re.compile(r"%%|%(?:(\d+)\$)?(?:[-+ 0#]*\d*(?:\.\d+)?)?(lld|ld|d|llu|lu|u|lf|f|@)")
+
+
+def printf_signature(text):
+    """Keep implicit arguments in order and count all occurrences of positional arguments."""
+    implicit = []
+    positional = Counter()
+    for match in SPECIFIER.finditer(text):
+        if match[1] or match[0] == "%%":
+            positional[match[0]] += 1
+        else:
+            implicit.append(match[0])
+    return implicit, positional
 
 
 def normalize_printf(text, names):
@@ -123,11 +136,15 @@ def apple_shapes(icu):
     return {icu, plain, whole_plural(icu), whole_plural(plain)}
 
 
-def check_apple(root, web_english, web_parameters, terms=None):
+APPLE_TARGET_LOCALES = (("en", "English"), ("de", "German"), ("es", "Spanish"))
+
+
+def check_apple(root, web_english, web_parameters, terms=None, warnings=None, web_locales=None):
     base = root / "apps/apple"
     meta_path = base / "Localization.meta.json"
     if not meta_path.exists():
         return []
+    web_by_locale = {"en": web_english, **(web_locales or {})}
     meta = json.loads(meta_path.read_text())
     paths = {str(p.relative_to(base)) for p in base.glob("*/*.xcstrings")}
     errors = []
@@ -154,8 +171,8 @@ def check_apple(root, web_english, web_parameters, terms=None):
             ):
                 errors.append(f"Invalid Apple semantic key: {context}")
             translations = entry.get("localizations", {})
-            if translations.keys() != {"zh-Hans", "zh-Hant", "en"}:
-                errors.append(f"Apple missing localization: {context}")
+            if translations.keys() != {"zh-Hans", "zh-Hant", "en", "de", "es"}:
+                errors.append(f"Apple required localizations differ: {context}")
                 continue
             if translations["zh-Hant"] != translations["zh-Hans"]:
                 errors.append(f"Apple simplified alias differs: {context}")
@@ -164,35 +181,46 @@ def check_apple(root, web_english, web_parameters, terms=None):
             try:
                 source = translations["zh-Hans"]["stringUnit"]["value"]
                 record = records.get(key, {})
-                units = translation_units(translations["en"])
-                english = normalized_translation(translations["en"], record)
+                en_units = translation_units(translations["en"])
                 if record.get("sourceHash") != hashlib.sha256(source.encode()).hexdigest():
                     errors.append(f"Stale Apple English: {context}")
                 names = record.get("parameters", [])
                 _, source_params = normalize_printf(source, names)
                 if set(source_params) != set(range(len(names))):
                     errors.append(f"Apple printf parameters differ: {context}")
-                for unit in units.values():
-                    text = unit["value"]
-                    if unit["state"] != "translated":
-                        errors.append(f"Apple translation needs review: {context}")
-                    if re.search(r"[\u3400-\u9fff，。！？：；「」《》、]", text):
-                        errors.append(f"Apple English contains Chinese: {context}")
-                    allowed_terms = (terms or {}).get(key, (terms or {}).get(source))
-                    if allowed_terms is not None and text.lower() not in allowed_terms:
-                        errors.append(f"Apple glossary mismatch: {context}")
-                    _, english_params = normalize_printf(text, names)
-                    if None not in units:
-                        index = names.index(record["pluralParameter"])
-                        english_params.setdefault(index, source_params[index])
-                    if source_params != english_params:
-                        errors.append(f"Apple printf parameters differ: {context}")
-                normalized_english = english
-                if key in web_english:
-                    if normalized_english not in apple_shapes(web_english[key]):
-                        errors.append(f"Apple/Web English differs: {context}")
-                    if set(names) != web_parameters.get(key, set()):
-                        errors.append(f"Apple/Web logical parameters differ: {context}")
+                for lang, label in APPLE_TARGET_LOCALES:
+                    units = translation_units(translations[lang])
+                    if lang == "de" and units.keys() != en_units.keys():
+                        errors.append(f"Apple German variation branches differ: {context}")
+                    normalized = normalized_translation(translations[lang], record)
+                    for category, unit in units.items():
+                        variant = context if category is None else f"{context} ({category})"
+                        text = unit["value"]
+                        if unit["state"] != "translated":
+                            errors.append(f"Apple {label} translation needs review: {variant}")
+                        if not text.strip():
+                            errors.append(f"Apple {label} translation is empty: {variant}")
+                        if re.search(r"[\u3400-\u9fff，。！？：；「」《》、]", text):
+                            errors.append(f"Apple {label} contains Chinese: {context}")
+                        if lang == "en":
+                            allowed_terms = (terms or {}).get(key, (terms or {}).get(source))
+                            if allowed_terms is not None and text.lower() not in allowed_terms:
+                                errors.append(f"Apple glossary mismatch: {context}")
+                        _, target_params = normalize_printf(text, names)
+                        if None not in units:
+                            index = names.index(record["pluralParameter"])
+                            target_params.setdefault(index, source_params[index])
+                        if source_params != target_params:
+                            errors.append(f"Apple {label} printf parameters differ: {variant}")
+                        if lang == "de" and category in en_units and (
+                            printf_signature(text) != printf_signature(en_units[category]["value"])
+                        ):
+                            errors.append(f"Apple German printf parameters differ: {variant}")
+                    if lang == "en" and key in web_by_locale["en"]:
+                        if normalized not in apple_shapes(web_by_locale["en"][key]):
+                            errors.append(f"Apple/Web English differs: {context}")
+                        if set(names) != web_parameters.get(key, set()):
+                            errors.append(f"Apple/Web logical parameters differ: {context}")
             except (KeyError, ValueError) as exc:
                 errors.append(
                     f"Apple catalog needs an explicit parameter/variation mapping: {context}: {exc}"

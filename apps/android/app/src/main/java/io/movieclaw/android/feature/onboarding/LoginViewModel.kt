@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.movieclaw.android.core.discovery.ServerDiscovery
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,7 +57,7 @@ class LoginViewModel @Inject constructor(
                 it.copy(
                     discovering = false,
                     server = found ?: it.server,
-                    error = if (found == null) "没有在局域网里发现服务器，请手动填写地址" else null,
+                    error = if (found == null) MobileStrings.shellLoginDiscoverNotFound() else null,
                 )
             }
         }
@@ -66,11 +67,11 @@ class LoginViewModel @Inject constructor(
         val s = _ui.value
         if (s.loading) return
         if (s.server.isBlank() || s.username.isBlank() || s.password.isBlank()) {
-            _ui.update { it.copy(error = "请填写服务器地址、用户名与密码") }
+            _ui.update { it.copy(error = MobileStrings.shellLoginFieldsRequired()) }
             return
         }
         if (s.needSetup && s.password != s.confirmPassword) {
-            _ui.update { it.copy(error = "两次输入的密码不一致") }
+            _ui.update { it.copy(error = MobileStrings.shellLoginPasswordMismatch()) }
             return
         }
         viewModelScope.launch {

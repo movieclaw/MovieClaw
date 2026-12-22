@@ -37,7 +37,11 @@ from movieclaw_matcher.smart import (
 
 async def confirm_import(session, subscription, wanted, snapshot):
     from movieclaw_api.services.subscription.smart_profiles import read_policy
-    from movieclaw_matcher.smart import quality_vector, verified_target_met
+    from movieclaw_matcher.smart import (
+        quality_vector,
+        smart_subtitle_satisfied,
+        verified_target_met,
+    )
 
     policy = read_policy(subscription)
     if policy is None:
@@ -48,7 +52,10 @@ async def confirm_import(session, subscription, wanted, snapshot):
         if wanted.selection_state
         else SelectionState(anchor=now, deadline=now, observation_end=now)
     )
-    state.target_reached = state.target_reached or verified_target_met(snapshot, policy)
+    if snapshot.subtitle_probed and not smart_subtitle_satisfied(snapshot, policy):
+        state.target_reached = False
+    else:
+        state.target_reached = state.target_reached or verified_target_met(snapshot, policy)
     state.quality_evidence = {
         "resolution_verified": snapshot.resolution_verified,
         "source": snapshot.source_evidence,
@@ -281,7 +288,7 @@ async def plan_selection(session, ctx, entries, *, identity_rejections=None):
         ).scalars()
     }
     open_rows = {**ctx.open_wanted, **ctx.upgrade_wanted}
-    rejected = {
+    rejected = set(ctx.upgrade_excluded) | {
         (attempt.site_id, attempt.torrent_id)
         for attempt in (
             await session.execute(
@@ -298,16 +305,21 @@ async def plan_selection(session, ctx, entries, *, identity_rejections=None):
     for entry in entries:
         candidate, match = entry[:2]
 
-
-        if (candidate.site_id, candidate.torrent_id) in rejected:
+        cand_source = (candidate.site_id, candidate.torrent_id)
+        if cand_source in rejected:
             continue
-        covered = drop_proven_missing(
-            ctx,
-            candidate,
-            covered_units(
-                match, open_rows, published=publish_calendar_date(candidate.publish_time)
-            ),
-        )
+        covered = [
+            w
+            for w in drop_proven_missing(
+                ctx,
+                candidate,
+                covered_units(
+                    match, open_rows, published=publish_calendar_date(candidate.publish_time)
+                ),
+            )
+            if cand_source
+            not in ctx.upgrade_current_sources.get((w.season_number, w.episode_number), ())
+        ]
         units = {(w.season_number, w.episode_number) for w in covered}
         if not units:
             continue
@@ -599,6 +611,7 @@ async def change_wait(
             publish_calendar_date,
             to_candidate,
         )
+        from movieclaw_api.services.subscription.unit_recheck import recheck_file_units
 
         cached = (
             (
@@ -626,6 +639,8 @@ async def change_wait(
         contexts = await load_match_context(session, subscription_ids={sub.id})
         ctx = contexts.get(sub.media_item_id)
         match = match_identity(candidate, ctx.identity) if candidate and ctx else None
+        if match is not None:
+            match = await recheck_file_units(session, candidate, ctx.identity, match)
         if (
             not match
             or match.id_conflict

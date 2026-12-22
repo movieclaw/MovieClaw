@@ -7,15 +7,16 @@ struct SubtitleCue: Equatable {
     let text: String
 }
 
-/// WebVTT 解析（服务端已把 SRT/ASS 统一转成 VTT）。
+/// WebVTT 解析（服务端已把 SRT/ASS 统一转成 VTT；本机副本晚到补齐的 `.srt`/`.vtt` 也可直接解析）。
 ///
 /// 富文本标签一律剥掉（同 Web `plainCueText`）：字幕文件是用户丢进媒体库的任意文本，
-/// 斜体这点观感不值得引入一个富文本解析器（自研引擎直出时 ASS 由引擎按定位画，这里只管服务端流的叠加层）。
+/// 斜体这点观感不值得引入一个富文本解析器（自研引擎直出时 ASS 由引擎按定位画，这里只管叠加层）。
 /// cue 设置（line/position）也忽略——位置由播放器的「字幕位置」统一控制，与网页一致。
 enum WebVTT {
     static func parse(_ raw: String) -> [SubtitleCue] {
         var cues: [SubtitleCue] = []
-        let blocks = raw.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
+        let stripped = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+        let blocks = stripped.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
         for block in blocks {
             let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             guard let timingIndex = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
@@ -35,6 +36,22 @@ enum WebVTT {
             if !text.isEmpty { cues.append(SubtitleCue(start: start, end: end, text: text)) }
         }
         return cues.sorted { $0.start < $1.start }
+    }
+
+    /// 加载远端 HTTP(S) 字幕或本机 `file://` 外挂字幕并解析为 cue 列表
+    static func load(from url: URL, session: URLSession) async -> [SubtitleCue]? {
+        if url.isFileURL {
+            guard let data = try? await Task.detached(priority: .userInitiated, operation: { try Data(contentsOf: url) }).value,
+                  let text = String(data: data, encoding: .utf8) else { return nil }
+            return parse(text)
+        }
+        // 内封轨首次要服务端通读整个容器抽出来（大文件可达数十秒），超时放宽到 5 分钟
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 300
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return parse(text)
     }
 
     /// `hh:mm:ss.mmm` 或 `mm:ss.mmm`
@@ -122,21 +139,16 @@ struct SubtitleOverlay: View {
     private func load() async {
         cues = []
         guard let url else { return }
-        // 内封轨首次要服务端通读整个容器抽出来（大文件可达数十秒），超时放宽到 5 分钟
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 300
         #if DEBUG
         let startedAt = ContinuousClock.now
         #endif
-        guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let text = String(data: data, encoding: .utf8) else {
+        guard let parsed = await WebVTT.load(from: url, session: session) else {
             #if DEBUG
             FileHandle.standardError.write(Data("[Overlay] 字幕加载失败 \(url.path)\n".utf8)) // i18n-ignore: developer diagnostics
             #endif
             return
         }
-        cues = WebVTT.parse(text)
+        cues = parsed
         #if DEBUG
         // 开发期：真机无人值守验证外挂字幕确实拿到了、多久拿到
         FileHandle.standardError.write(Data("[Overlay] 字幕 \(cues.count) 条，耗时 \((ContinuousClock.now - startedAt) / .milliseconds(1)) 毫秒\n".utf8)) // i18n-ignore: developer diagnostics

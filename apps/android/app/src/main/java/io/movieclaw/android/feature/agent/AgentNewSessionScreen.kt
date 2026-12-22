@@ -67,6 +67,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -146,7 +147,7 @@ class AgentNewSessionViewModel @Inject constructor(
                     it.copy(uploading = false, attachments = it.attachments + outcome.attachment)
                 }
                 UploadOutcome.Unreadable -> _ui.update {
-                    it.copy(uploading = false, notice = McNotice("无法读取所选图片", FeedbackTone.Error))
+                    it.copy(uploading = false, notice = McNotice(MobileStrings.exploreAgentUnreadableImage(), FeedbackTone.Error))
                 }
                 is UploadOutcome.Failed -> _ui.update {
                     it.copy(uploading = false, notice = McNotice(friendlyMessage(outcome.error), FeedbackTone.Error))
@@ -206,18 +207,18 @@ fun AgentNewSessionScreen(
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.statusBarsPadding().padding(horizontal = 4.dp)) {
-            TextButton(onClick = onBack) { Text("取消", color = TextMuted) }
-            Text("新会话", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onBack) { Text(MobileStrings.exploreCommonCancel(), color = TextMuted) }
+            Text(MobileStrings.exploreAgentNewSession(), fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.padding(16.dp)) {
             GlassCard(Modifier.fillMaxWidth()) {
-                Text("你可以让我做什么", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(MobileStrings.exploreAgentExamplesHeading(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 listOf(
-                    "「帮我订阅《幕府将军》,只要 4K」",
-                    "「看看现在有哪些任务在跑,失败的重试一下」",
-                    "「这部剧缺了第 4 集,帮我找找资源」",
-                    "「最近空间不够了,清理一下重复文件」",
+                    MobileStrings.exploreAgentExample1(),
+                    MobileStrings.exploreAgentExample2(),
+                    MobileStrings.exploreAgentExample3(),
+                    MobileStrings.exploreAgentExample4(),
                 ).forEach { example ->
                     Text(example, fontSize = 14.sp, color = TextMuted, lineHeight = 21.sp)
                 }
@@ -240,7 +241,7 @@ fun AgentNewSessionScreen(
             AgentComposerBar(
             input = state.input,
             onInput = vm::onInput,
-            placeholder = "描述你的需求…",
+            placeholder = MobileStrings.exploreAgentDescribePrompt(),
             attachments = state.attachments,
             uploading = state.uploading,
             onPickImage = {

@@ -15,8 +15,10 @@ import io.movieclaw.core.model.generated.SessionView
 import io.movieclaw.core.network.ClientIdentity
 import io.movieclaw.core.network.ServerAddress
 import io.movieclaw.core.network.generated.McApi
+import io.movieclaw.core.playback.HdmiPassthrough
 import io.movieclaw.androidtv.core.session.AppModel
 import io.movieclaw.androidtv.core.session.LocalStore
+import io.movieclaw.core.i18n.AppLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +26,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import okhttp3.OkHttpClient
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,7 +48,13 @@ class AppGraph(app: Application) {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
-            chain.proceed(chain.request().newBuilder().header("User-Agent", identity.userAgent).build())
+            chain.proceed(
+                chain.request().newBuilder()
+                    .header("User-Agent", identity.userAgent)
+                    .header("Accept-Language", AppLocale.current)
+                    .header("X-MovieClaw-Timezone", TimeZone.getDefault().id)
+                    .build(),
+            )
         }
         .build()
 
@@ -94,6 +103,24 @@ class AppGraph(app: Application) {
         store.putString(AUTO_PREVIEW, if (on) "on" else null)
     }
 
+    /**
+     * 旧固件（API < 29 且未通过 HDMI 插拔广播报出透传编码）的强制 HDMI 透传开关（#1370）。
+     * 按设备记住、默认关；开启后构造不传 Context 的 AudioSink 固定源码编码，失败自动回退本机解码。
+     */
+    var forceHdmiPassthrough by mutableStateOf(store.string(HdmiPassthrough.PREF_KEY) == "on")
+        private set
+
+    private val offerForceHdmiPassthrough = HdmiPassthrough.shouldOfferOption(app)
+
+    /** 仅在旧系统未上报透传编码（或用户之前已开启）时在「谁在看」页露出，不干扰现代电视 */
+    val showForceHdmiPassthrough: Boolean
+        get() = forceHdmiPassthrough || offerForceHdmiPassthrough
+
+    fun saveForceHdmiPassthrough(on: Boolean) {
+        forceHdmiPassthrough = on
+        store.putString(HdmiPassthrough.PREF_KEY, if (on) "on" else null)
+    }
+
     /** 调试包：实验台让正在放的播放器跳到某个文件时间（毫秒，`am start … --el mc_seek_ms`），量跳转耗时用 */
     val labSeeks = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 4)
 
@@ -108,5 +135,5 @@ class AccountSession(val server: ServerAddress, val token: String, val session: 
     val key: String get() = "$server#${session.username}"
 }
 
-val LocalGraph = compositionLocalOf<AppGraph> { error("LocalGraph 未提供") }
-val LocalSession = compositionLocalOf<AccountSession> { error("LocalSession 未提供") }
+val LocalGraph = compositionLocalOf<AppGraph> { error("LocalGraph 未提供") } // i18n-ignore
+val LocalSession = compositionLocalOf<AccountSession> { error("LocalSession 未提供") } // i18n-ignore

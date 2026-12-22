@@ -1,0 +1,63 @@
+{
+  "network": {
+    "timeout": "Se agotó el tiempo de conexión",
+    "connect": "No se puede conectar; comprueba la dirección, el puerto y la red",
+    "proxy": "No se puede conectar al proxy; revisa «Ajustes → Red»",
+    "unknown": "Error de red",
+    "failed": "MovieClaw Cloud: {reason}",
+    "http": "MovieClaw Cloud no está disponible temporalmente (HTTP {status})",
+    "discovery": "El documento de descubrimiento de MovieClaw Cloud no está disponible (HTTP {status})"
+  },
+  "pairing": {
+    "connectFailed": "{reason}. Comprueba la conexión a internet de este servidor o configura un proxy para MovieClaw Cloud en «Ajustes → Red»",
+    "expired": "El código de vinculación ha caducado. Obtén un código nuevo",
+    "retrying": "{reason}; reintentando…",
+    "denied": "Esta conexión fue rechazada en movieclaw.io",
+    "failed": "Error de vinculación. Obtén un nuevo código de vinculación",
+    "error": "Se produjo un error durante la vinculación. Obtén un nuevo código de vinculación",
+    "credentials": "MovieClaw Cloud devolvió credenciales incompletas. Obtén un nuevo código de vinculación"
+  },
+  "health": {
+    "reason": " ({reason})",
+    "expired": "No se puede conectar con MovieClaw Cloud{reason}. El token ha caducado y las notificaciones push oficiales están en pausa. Se reanudarán cuando la nube se recupere. También puedes revisar la red o el proxy y seleccionar «Sincronizar ahora».",
+    "unreachable": "La última sincronización falló: {reason}. Las notificaciones push seguirán disponibles durante aproximadamente {hours, plural, one {# hora} other {# horas}}. La sincronización se reintentará automáticamente.",
+    "cannotConnect": "No se puede conectar con MovieClaw Cloud",
+    "revoked": "Este servidor se ha desconectado de la cuenta de MovieClaw",
+    "unsupported": "Esta versión ya no es compatible con las notificaciones push oficiales de MovieClaw. Actualiza el servidor"
+  },
+  "disconnect": {
+    "unreachable": "{reason}. Si desconectas de todos modos, este servidor seguirá apareciendo como conectado en movieclaw.io. Elimínalo también allí"
+  },
+  "upload": {
+    "actor": "Subida a la nube",
+    "queued": "Esperando para subir al almacenamiento en la nube",
+    "reloginNeeded": "El almacenamiento en la nube «{account}» requiere que vuelvas a iniciar sesión; la subida continuará automáticamente después",
+    "quotaExceeded": "El almacenamiento en la nube «{account}» se ha quedado sin espacio: {reason}",
+    "rateLimited": "El almacenamiento en la nube «{account}» ha limitado la tasa de solicitudes: {reason}",
+    "riskControl": "El almacenamiento en la nube «{account}» activó el control de riesgos; se subirá más tarde: {reason}",
+    "apiChanged": "La API del almacenamiento en la nube ha cambiado; actualiza el plugin correspondiente: {reason}",
+    "unreachable": "No se puede acceder temporalmente al almacenamiento en la nube: {reason}",
+    "action": {
+      "relogin": "Volver a iniciar sesión",
+      "retryAfterLogin": "Reintentar tras iniciar sesión",
+      "retryAfterSpace": "Reintentar tras liberar espacio",
+      "retryAfterUpdate": "Reintentar tras actualizar el plugin"
+    },
+    "localMissing": "Falta el archivo local",
+    "changingWhileHashing": "El archivo cambió mientras se calculaba su huella (puede que aún se esté escribiendo)",
+    "changedDuringUpload": "El archivo local cambió durante la subida",
+    "mismatch": "La copia en la nube no coincide con el archivo local (el tamaño o el hash difieren), por lo que no se marcó como subida; revisa la copia en la nube",
+    "conflict": "Ya existe un archivo diferente con el mismo nombre en el almacenamiento en la nube: {reason}",
+    "localUnreadable": "No se puede leer el archivo local: {reason}",
+    "yielding": "Alguien está reproduciendo en remoto; la subida se pausa para darle prioridad",
+    "hashing": "Leyendo «{name}» para calcular su huella",
+    "uploading": "Subiendo «{name}»",
+    "progress": "{done} subidos (subida instantánea: {rapid})",
+    "sidecars": "Sincronizando pósteres, NFO y subtítulos con el almacenamiento en la nube ({done}/{total})",
+    "done": "Subida finalizada: {done, plural, one {# archivo} other {# archivos}} (subida instantánea: {rapid}){failed, plural, =0 {} one {; # falló (el motivo se registró en el archivo; se reintentará más tarde)} other {; # fallaron (los motivos se registraron en los archivos; se reintentarán más tarde)}}",
+    "nothingToUpload": "El contenido nuevo de esta biblioteca ya no se guarda en el almacenamiento en la nube; no hay nada que subir"
+  },
+  "drives": {
+    "pluginNotRunning": "El plugin de almacenamiento en la nube {id} no se está ejecutando; se reintentará automáticamente"
+  }
+}

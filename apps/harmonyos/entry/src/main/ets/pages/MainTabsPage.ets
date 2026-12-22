@@ -4,6 +4,9 @@ import {
   HdsTabsController,
   HdsTabsFloatingStyle,
   HdsAnimationMode,
+  HdsBarLayoutMode,
+  HdsBarStyle,
+  HdsTabsBarChangeMode,
   SystemMaterialParams
 } from '@kit.UIDesignKit';
 import { Theme } from '../theme/AppTheme';
@@ -14,6 +17,7 @@ import { AppModel } from '../common/AppModel';
 import { Permissions } from '../common/Permissions';
 import { ShellChrome } from '../common/ShellChrome';
 import { TabBarStyle } from '../common/TabBarStyle';
+import { AppLanguage } from '../common/AppLanguage';
 import { TabBarCollapse } from '../common/TabBarCollapse';
 import { SpatialMaterial } from '../common/SpatialMaterial';
 import { SessionView } from '../api/Models';
@@ -35,8 +39,12 @@ import { NavStacks, ShareRouter } from '../common/ShareLinks';
 import { SharePageParams } from '../share/SharePage';
 import { NotifyCenter } from '../notify/NotifyCenter';
 import { NotifyOpen, NotifyRouter } from '../notify/NotifyRouter';
+import { ContinuationBridge, ContinuationTarget } from '../common/ContinuationBridge';
+import { Haptics } from '../common/Haptics';
+import { PlayerParams } from '../player/PlayerParams';
 import { ItemRouteParams } from '../library/LibraryItemDetailPage';
 import { SubscriptionParams } from '../subscriptions/SubscriptionDetailPage';
+import { SearchMode, SearchParams } from '../search/SearchResultsPage';
 import { ResumeBar, ResumeBarStore } from './ResumeAccessory';
 import { UpNextItemView } from '../api/Models';
 
@@ -76,12 +84,19 @@ export struct MainTabsPage {
   @Local private shareRouter: ShareRouter = ShareRouter.shared();
   /** 系统通知点按中转（通知带着 tab/route 参数拉起：切页签、推详情页落点） */
   @Local private notifyRouter: NotifyRouter = NotifyRouter.shared();
+  /** 鸿蒙分布式跨端接续 / 桌面卡片 / 小艺语音意图 / 碰一碰深链统一落点 */
+  @Local private continuation: ContinuationBridge = ContinuationBridge.shared();
+  /** 双击「我的」底栏秒切上一个账号的时间戳 */
+  private lastMoreTabClickAt: number = 0;
   /** 悬浮底栏上方的「接着看」条（对应 iOS `ResumeAccessory`） */
   @Local private resume: ResumeBarStore = new ResumeBarStore();
   /** 底栏样式（悬浮胶囊 / 经典贴底栏）：设置页开关改的就是这个单例，改了整条底栏跟着重建 */
   @Local private tabBarStyle: TabBarStyle = TabBarStyle.shared();
+  @Local private appLanguage: AppLanguage = AppLanguage.shared();
   /** 内容往下滚后底栏收成圆形按钮的信号（各页签根页在滚动时上报） */
   @Local private collapse: TabBarCollapse = TabBarCollapse.shared();
+  /** 官方胶囊是否处于「滑动后」状态（minibar 展开、页签栏收成圆钮的左右一行） */
+  @Local private miniBarExpanded: boolean = false;
 
   /** App 已在跑又点了一条分享链接：推到当前页签的栈上（iOS 同款行为） */
   @Monitor('shareRouter.pendingSlug')
@@ -100,6 +115,155 @@ export struct MainTabsPage {
   @Monitor('notifyRouter.pendingSeq')
   onPendingNotifyTap(): void {
     this.consumeNotifyTap();
+  }
+
+  /** 收到跨端接续 / 碰一碰 / 桌面卡片 / 小艺语音指令：直达播放或详情 */
+  @Monitor('continuation.pendingSeq')
+  onPendingContinuation(): void {
+    this.consumeContinuation();
+  }
+
+  private consumeContinuation(): void {
+    const target: ContinuationTarget | null = this.continuation.takePending();
+    if (target === null) {
+      return;
+    }
+    if (target.kind === 'play' && target.mediaItemId > 0) {
+      this.pushWhenStackReady(NavStacks.currentKey, (stack: NavPathStack): void => {
+        stack.pushPathByName('player', new PlayerParams(
+          target.mediaItemId, target.fileId, target.season, target.episode, target.positionMs));
+      }, 0);
+      return;
+    }
+    if (target.kind === 'play_by_title') {
+      const kw: string = target.query.trim();
+      this.pushWhenStackReady(NavStacks.currentKey, (stack: NavPathStack): void => {
+        if (kw.length > 0) {
+          stack.pushPathByName('searchResults', new SearchParams(kw, SearchMode.library));
+        } else {
+          stack.pushPathByName('search', null);
+        }
+      }, 0);
+      return;
+    }
+    if (target.kind === 'subscribe_voice') {
+      const kw: string = target.query.trim();
+      this.pushWhenStackReady(NavStacks.currentKey, (stack: NavPathStack): void => {
+        if (kw.length > 0) {
+          stack.pushPathByName('searchResults', new SearchParams(kw, SearchMode.media));
+        } else {
+          stack.pushPathByName('search', null);
+        }
+      }, 0);
+      return;
+    }
+    if (target.kind === 'open_subscriptions') {
+      const subIndex: number = MainTabsPage.indexOfTab(this.visibleTabs(), '订阅');
+      if (subIndex >= 0) {
+        this.tabsController.changeIndex(subIndex);
+      }
+      return;
+    }
+    if (target.kind === 'open_subscription_by_title') {
+      const kw: string = target.query.trim().toLowerCase();
+      const subIndex: number = MainTabsPage.indexOfTab(this.visibleTabs(), '订阅');
+      if (subIndex >= 0) {
+        this.tabsController.changeIndex(subIndex);
+      }
+      const api: MovieClawApi | null = this.model.api;
+      if (api !== null && kw.length > 0) {
+        api.subscriptionsList().then((subs): void => {
+          for (const sub of subs) {
+            if (sub.media.title.toLowerCase().includes(kw)) {
+              this.pushWhenStackReady(subIndex >= 0 ? '订阅' : NavStacks.currentKey, (stack: NavPathStack): void => {
+                stack.pushPathByName('subscriptionDetail', new SubscriptionParams(sub.id));
+              }, 0);
+              return;
+            }
+          }
+        }).catch((): void => {
+        });
+      }
+      return;
+    }
+    if (target.kind === 'offline_storage') {
+      this.pushWhenStackReady(NavStacks.currentKey, (stack: NavPathStack): void => {
+        stack.pushPathByName('offlineStorage', null);
+      }, 0);
+      return;
+    }
+    if (target.kind === 'continue_latest') {
+      const visible: UpNextItemView | null = this.resume.visibleItem;
+      if (visible !== null) {
+        this.pushWhenStackReady(NavStacks.currentKey, (stack: NavPathStack): void => {
+          stack.pushPathByName('player', new PlayerParams(
+            visible.media_item_id, 0, visible.season_number ?? 0, visible.episode_number ?? 0, visible.position_ms ?? 0));
+        }, 0);
+        return;
+      }
+      const api: MovieClawApi | null = this.model.api;
+      if (api !== null) {
+        api.playbackUpNext(1).then((res): void => {
+          if (res.items.length > 0) {
+            const first = res.items[0];
+            this.pushWhenStackReady(NavStacks.currentKey, (stack: NavPathStack): void => {
+              stack.pushPathByName('player', new PlayerParams(
+                first.media_item_id, 0, first.season_number ?? 0, first.episode_number ?? 0, first.position_ms ?? 0));
+            }, 0);
+          } else {
+            this.toast('暂无继续观看记录');
+          }
+        }).catch((): void => {
+          this.toast('暂无继续观看记录');
+        });
+      }
+      return;
+    }
+    if (target.kind === 'item' && target.mediaItemId > 0) {
+      const libIndex: number = MainTabsPage.indexOfTab(this.visibleTabs(), '媒体库');
+      if (libIndex >= 0) {
+        this.tabsController.changeIndex(libIndex);
+      }
+      this.pushWhenStackReady('媒体库', (stack: NavPathStack): void => {
+        stack.pushPathByName('libraryItem', new ItemRouteParams(target.libraryId, target.mediaItemId));
+      }, 0);
+      return;
+    }
+    if (target.kind === 'subscription') {
+      const subIndex: number = MainTabsPage.indexOfTab(this.visibleTabs(), '订阅');
+      if (subIndex >= 0) {
+        this.tabsController.changeIndex(subIndex);
+      }
+      if (target.subscriptionId > 0) {
+        this.pushWhenStackReady(subIndex >= 0 ? '订阅' : NavStacks.currentKey, (stack: NavPathStack): void => {
+          stack.pushPathByName('subscriptionDetail', new SubscriptionParams(target.subscriptionId));
+        }, 0);
+      }
+      return;
+    }
+    if (target.kind === 'search') {
+      const kw: string = target.query.trim();
+      this.pushWhenStackReady(NavStacks.currentKey, (stack: NavPathStack): void => {
+        if (kw.length > 0) {
+          stack.pushPathByName('searchResults', new SearchParams(kw, SearchMode.library));
+        } else {
+          stack.pushPathByName('search', null);
+        }
+      }, 0);
+    }
+  }
+
+  private pushWhenStackReady(stackTitle: string, action: (stack: NavPathStack) => void, attempt: number): void {
+    if (NavStacks.has(stackTitle) || attempt >= 10) {
+      const stack: NavPathStack | null = NavStacks.of(stackTitle) ?? NavStacks.of(NavStacks.currentKey);
+      if (stack !== null) {
+        action(stack);
+      }
+      return;
+    }
+    setTimeout((): void => {
+      this.pushWhenStackReady(stackTitle, action, attempt + 1);
+    }, 100);
   }
 
   /**
@@ -189,6 +353,10 @@ export struct MainTabsPage {
       this.subscribeUpgrade = request.upgrade;
       this.showSubscribe = true;
     });
+    // 冷启动兜底：EntryAbility.onCreate 塞入的流转 / 桌面卡片 / 小艺语音指令在主框架挂载后即刻消费
+    setTimeout((): void => {
+      this.consumeContinuation();
+    }, 80);
     // 跨页切页签（影人页兜底态「去媒体库」这类，对应 iOS router.open(.libraryHome)）
     ShellChrome.observeTabs((tab: string): void => {
       let index: number = -1;
@@ -211,18 +379,26 @@ export struct MainTabsPage {
       }, 400);
     }
     // 「接着看」条：读回叉掉的记录，再取这台设备最近播放的那一条
-    this.resume.init(getContext(this))
-      .then((): Promise<void> => {
-        return this.resume.refresh(this.model.api);
-      })
-      .catch((): void => {
-      });
+    const context = this.getUIContext().getHostContext();
+    if (context !== undefined) {
+      this.resume.init(context)
+        .then((): Promise<void> => {
+          return this.resume.refresh(this.model.api);
+        })
+        .then((): void => {
+          // 取到/取空都重算一次：minibar 行与内容的让位要跟最新的一条对齐
+          this.syncAccessoryInset();
+        })
+        .catch((): void => {
+        });
+    }
     // 离线下载：认领本机存档（对应 iOS `OfflineShell` 的 task(id: origin|username)）
     this.adoptOffline();
     // 通知点按的冷启动兜底：handOff 发生在本页挂载之前，@Monitor 追不到挂载前的值，
     // 延迟取一次（同 takeNotice 的兜底节奏；takePending 有序号对账，重复消费拿不到）
     setTimeout((): void => {
       this.consumeNotifyTap();
+      this.consumeContinuation();
     }, 400);
     // 前台差分轮询：主界面挂着每 10 分钟一轮（登录态每轮自查；退后台由 workScheduler 兜底）
     NotifyCenter.shared().startForegroundTimer();
@@ -268,8 +444,13 @@ export struct MainTabsPage {
       });
   }
 
-  /** 整屏页（播放器/会话/片段）关掉了：底栏放回来，最近播放可能也变了，「接着看」重新取一次 */
-  @Monitor('chrome.immersive')
+  /**
+   * 整屏页（播放器/会话/片段）压上来：底栏收起；退干净：底栏放回来，最近播放可能也变了，
+   * 「接着看」重新取一次。监听栈本体——`immersive` 只是 getter，@Monitor 只认 V2 状态属性
+   * （@Trace），写它的话整个监控从未触发过（对应构建警告「needs to monitor the state
+   * variables that exist」）。
+   */
+  @Monitor('chrome.stack')
   onChromeImmersiveChange(): void {
     this.syncAccessoryInset();
     if (this.chrome.immersive) {
@@ -278,16 +459,33 @@ export struct MainTabsPage {
     }
     this.collapse.expand();
     this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION);
-    this.resume.refresh(this.model.api);
+    this.resume.refresh(this.model.api)
+      .then((): void => {
+        // 退干净后最近播放可能变了：重取完再对齐 minibar 行与内容让位
+        this.syncAccessoryInset();
+      })
+      .catch((): void => {
+      });
   }
 
-  /** 滚动收起只保留当前页签；点圆钮或向上滚动恢复整条导航。 */
+  /**
+   * 滚动收起/放回：有「接着看」时悬浮胶囊走官方「上下布局」状态机——收起 =
+   * `applyMiniBarStyle(EXPAND)` 切滑动后（页签栏收成官方圆钮、minibar 展开成左右
+   * 一行）；没有「接着看」时官方胶囊没配 minibar、状态机不存在，收起退回整条
+   * `applyHideAnimation` 滑出画面（下滑放回）。放回 = COLLAPSE 回滑动前 +
+   * SHOW 滑回。经典贴底栏不参与。
+   */
   @Monitor('collapse.collapsed', 'tabBarStyle.floating')
   onTabBarCollapsed(): void {
     if (this.chrome.immersive) { return; }
     if (this.compactTabs()) {
-      this.tabsController.applyHideAnimation(HdsAnimationMode.SCROLL_ANIMATION);
+      if (this.resumeItem() !== null) {
+        this.tabsController.applyMiniBarStyle(HdsBarStyle.EXPAND);
+      } else {
+        this.tabsController.applyHideAnimation(HdsAnimationMode.SCROLL_ANIMATION);
+      }
     } else {
+      this.tabsController.applyMiniBarStyle(HdsBarStyle.COLLAPSE);
       this.tabsController.applyShowAnimation(HdsAnimationMode.SCROLL_ANIMATION);
     }
   }
@@ -320,9 +518,62 @@ export struct MainTabsPage {
 
   private syncAccessoryInset(): void {
     const quickInput: boolean = this.visibleTabs()[this.currentTab]?.title === '我的' && this.permissions.isAdmin;
+    /*
+     * 「接着看」占的额外高度：官方胶囊滑动后（miniBarExpanded）整条底栏由官方
+     * EXPAND 布局接管、页签让位按整条计，这里不再叠加；其余悬浮形态它是 minibar
+     * 行（56），经典贴底栏时它是悬浮页签上方的独立条（56 条 + 12 间距）。整屏
+     * 页压上来则全让位。
+     */
+    const resumeInset: number = this.tabBarStyle.floating ? (this.miniBarExpanded ? 0 : 56) : 68;
     const inset: number = this.chrome.immersive ? 0 : quickInput ? Theme.agentDockInset
-      : this.resumeItem() !== null ? 68 : 0;
+      : this.resumeItem() !== null ? resumeInset : 0;
     this.chrome.setBottomAccessoryInset(inset);
+    // 让位随「接着看」增减而变，官方收起态的胶囊布局跟着一起对齐
+    this.reconcileCompactBar();
+  }
+
+  /**
+   * 官方收起态的胶囊布局对齐（收起 = 官方 EXPAND 滑动后）：让位重算后顺带调用——
+   * 有内容且尚未展开：先放回整条（此前可能整条不在）再切 EXPAND，交给官方组件摆
+   * 「minibar 一行 + 页签圆钮」；内容没了也停在 EXPAND（minibar 行空着就是一颗
+   * 圆钮，滑动态不变）。非收起态不碰——滑动前/回滚由 onTabBarCollapsed 全权负责。
+   */
+  private reconcileCompactBar(): void {
+    if (this.chrome.immersive || !this.compactTabs()) { return; }
+    if (this.resumeItem() !== null && !this.miniBarExpanded) {
+      this.tabsController.applyShowAnimation(HdsAnimationMode.SCROLL_ANIMATION);
+      this.tabsController.applyMiniBarStyle(HdsBarStyle.EXPAND);
+    }
+  }
+
+  /**
+   * 官方胶囊布局回调：回读 miniBar 实际落位（EXPAND/COLLAPSE）驱动让位重算；
+   * 官方圆钮把页签栏展开回来时同步收起信号，免得自绘圆钮/收起态叠在整条上面。
+   */
+  private onOfficialBarStyleChange(miniBarStyle: HdsBarStyle, tabBarStyle: HdsBarStyle): void {
+    this.miniBarExpanded = miniBarStyle === HdsBarStyle.EXPAND;
+    if (tabBarStyle === HdsBarStyle.EXPAND && this.collapse.collapsed) {
+      this.collapse.expand();
+    }
+    this.syncAccessoryInset();
+  }
+
+  /** 官方胶囊 minibar 行（上下布局变体的上排）：内容交 ResumeBar 的内嵌形态 */
+  @Builder
+  ResumeMiniBar() {
+    ResumeBar({
+      item: this.resumeItem() as UpNextItemView,
+      embedded: true,
+      onHide: (): void => {
+        // 叉掉 minibar：先退回滑动前（COLLAPSE），再把滚动收起信号复位、整条
+        // 放回——EXPAND 的主体就是这行内容，叉掉后只剩官方圆钮行没有意义，回
+        // 到整条页签比停在空壳上自然（顺序：COLLAPSE → 复位 → 隐藏内容 → 重算让位）。
+        this.tabsController.applyMiniBarStyle(HdsBarStyle.COLLAPSE);
+        this.collapse.expand();
+        this.resume.hide();
+        this.syncAccessoryInset();
+      }
+    })
   }
 
   /** 按权限得出可见页签的规格（顺序即底栏从左到右，同 iOS visibleTabs） */
@@ -370,10 +621,28 @@ export struct MainTabsPage {
     return { icon: $r('sys.symbol.person_crop_circle_fill'), title: '我的' };
   }
 
-  /** 悬浮底栏的页签栏宽度（vp）：给「接着看」条对齐用，与 barFloatingStyle.barWidth 同一口径 */
+  /**
+   * 悬浮底栏的页签栏宽度（vp）：给「接着看」条对齐用，与 barFloatingStyle.barWidth 同一口径。
+   * 华为《底部页签》规范（居中布局）：宽度随页签数量与窗口宽度分档，不推荐固定宽度——
+   * ≥5 个上限 360、4 个上限 328；3 个固定 248/272、2 个固定 168/184（600 断点切换）。
+   */
   private tabBarWidth(): number {
     const screenVp: number = this.getUIContext().px2vp(display.getDefaultDisplaySync().width);
-    return Math.min(364, screenVp - 32);
+    const available: number = screenVp - 32;
+    const count: number = this.visibleTabs().length;
+    if (count >= 5) {
+      return Math.min(360, available);
+    }
+    if (count === 4) {
+      return Math.min(328, available);
+    }
+    if (count === 3) {
+      return Math.min(screenVp < 600 ? 248 : 272, available);
+    }
+    if (count === 2) {
+      return Math.min(screenVp < 600 ? 168 : 184, available);
+    }
+    return available;
   }
 
   /** 「接着看」条左边界：悬浮模式下与居中的页签栏左缘对齐，否则页面 16 边距 */
@@ -383,15 +652,6 @@ export struct MainTabsPage {
     }
     const screenVp: number = this.getUIContext().px2vp(display.getDefaultDisplaySync().width);
     return Math.max(16, (screenVp - this.tabBarWidth()) / 2);
-  }
-
-  /** 收起态：为左侧 56vp 导航圆钮留出位置，中间保留 12vp 间距。 */
-  private resumeCompactLeft(): number {
-    return 16 + 56 + 12;
-  }
-
-  private resumeCompactRight(): number {
-    return 16;
   }
 
   private resumeBarRight(): number {
@@ -410,6 +670,30 @@ export struct MainTabsPage {
     if (material !== undefined) {
       style.systemMaterialEffect = material;
     }
+    /*
+     * 上下布局变体：官方胶囊常配 minibar（「继续播放」叠在页签行上面，背景跟随
+     * 页签栏、合成一颗胶囊）——只在有「接着看」内容时才配：空内容也配的话，官
+     * 方内容条带背景关了仍是块透明占位，挡住底下内容的点击（2026-11-17 真机实
+     * 测），比少一个收圆钮动画伤得多。官方内容区的坑：内容区高度跟页签行走、
+     * 实测小于进度环外径，官方默认 enableMiniBarClip 会把环的上下沿切掉——关
+     * 掉裁剪，内容行高随区域走、环缩小画进区域内。两态布局全由官方组件决定；
+     * onBarStyleChange 回读实际落位，驱动让位与收起信号对齐。
+     */
+    if (this.resumeItem() !== null) {
+      style.miniBar = {
+        miniBarBuilder: (): void => {
+          if (this.resumeItem() !== null) {
+            this.ResumeMiniBar();
+          }
+        },
+        enableMiniBarBackground: true,
+        enableMiniBarClip: false,
+        barLayoutMode: HdsBarLayoutMode.VERTICAL,
+        onBarStyleChange: (miniBarStyle: HdsBarStyle, tabBarStyle: HdsBarStyle): void => {
+          this.onOfficialBarStyleChange(miniBarStyle, tabBarStyle);
+        }
+      };
+    }
     return style;
   }
 
@@ -417,87 +701,81 @@ export struct MainTabsPage {
     return ImageUrls.resolve(AppModel.origin(), this.model.session?.avatar_url ?? null, null) ?? '';
   }
 
+  /** 图标统一 24vp（规范默认尺寸）；SymbolGlyph 页签选中时向下弹跳（规范推荐 BounceSymbolEffect），imageIcon/头像不走 Symbol 渲染、保持静态 */
   @Builder
-  TabIcon(tab: AppTabItem) {
+  TabIcon(tab: AppTabItem, selected: boolean) {
     if (tab.title === '我的') {
       Stack() {
         Text(Permissions.initialsOf(this.model.session?.nickname ?? ''))
-          .fontSize(13)
+          .fontSize(12)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.bg)
         if (this.avatarUrl().length > 0) {
           RemoteImage({ url: this.avatarUrl(), placeholderSymbol: $r('sys.symbol.person_crop_circle_fill') })
-            .width(26).height(26)
+            .width(24).height(24)
         }
       }
-      .width(26).height(26).borderRadius(13).clip(true)
+      .width(24).height(24).borderRadius(12).clip(true)
       .linearGradient({ angle: 180, colors: [[Theme.accentStrong, 0], [Theme.accent2, 1]] })
       .id('app-tab-avatar')
     } else if (tab.imageIcon !== undefined) {
-      Image(tab.imageIcon).width(26).height(26).fillColor(Theme.accentStrong)
+      Image(tab.imageIcon).width(24).height(24).fillColor(Theme.accentStrong)
     } else {
-      SymbolGlyph(tab.icon).fontSize(26).fontColor([Theme.accentStrong])
+      SymbolGlyph(tab.icon).fontSize(24).fontColor([Theme.accentStrong])
+        .symbolEffect(new BounceSymbolEffect(EffectScope.LAYER, EffectDirection.DOWN), selected)
     }
+  }
+
+  private localizedTabTitle(title: string): string {
+    if (title === '媒体库') { return this.appLanguage.t('tabs.library'); }
+    if (title === '订阅') { return this.appLanguage.t('tabs.subscriptions'); }
+    if (title === '发现') { return this.appLanguage.t('tabs.discover'); }
+    if (title === '活动') { return this.appLanguage.t('tabs.activity'); }
+    if (title === '我的') { return this.appLanguage.t('tabs.me'); }
+    return title;
   }
 
   @Builder
   TabLabel(tab: AppTabItem, index: number) {
     Column({ space: 2 }) {
-      this.TabIcon(tab)
+      this.TabIcon(tab, this.currentTab === index)
       if (!this.tabBarStyle.floating) {
-        Text(tab.title).fontSize(10).fontColor(Theme.accentStrong)
+        Text(this.localizedTabTitle(tab.title)).fontSize(10).fontColor(Theme.accentStrong)
       }
     }
     .width('100%').height(48).justifyContent(FlexAlign.Center)
     .opacity(this.currentTab === index ? 1 : 0.65)
     .backgroundColor(this.currentTab === index ? Theme.accentSoft : Color.Transparent)
     .borderRadius(24)
-    .visibility(this.chrome.immersive || this.compactTabs() ? Visibility.Hidden : Visibility.Visible)
+      .visibility(this.chrome.immersive ? Visibility.Hidden : Visibility.Visible)
     .id(`app-tab-${tab.title}`)
     .accessibilityGroup(true)
-    .accessibilityText(tab.title)
+    .accessibilityText(this.localizedTabTitle(tab.title))
     .accessibilitySelected(this.currentTab === index)
   }
 
   build() {
     Stack() {
       this.Tabs()
-      if (this.compactTabs()) {
-        Row() {
-          Row() {
-            this.TabIcon(this.visibleTabs()[this.currentTab])
-          }
-          .width(56).height(56).justifyContent(FlexAlign.Center)
-          .backgroundColor(Theme.surfaceRaised).backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-          .border({ width: 0.5, color: Theme.lineStrong }).borderRadius(28)
-          .id('app-tabs-expand')
-          .accessibilityText('展开底部导航')
-          .onClick((): void => { this.collapse.expand(); })
-          Blank()
-        }
-        .width('100%').padding({ left: 16 })
-        .margin({ bottom: 12 + WindowInsets.shared().bottom })
-      }
-      // 官方悬浮底栏上方的「接着看」条（贴底对齐，抬到底栏之上；可见性见 resumeItem）
-      if (this.resumeItem() !== null) {
+      /*
+       * 「接着看」条只剩经典贴底栏一种自绘形态（悬浮页签上方的独立浮条）。悬浮
+       * 胶囊的两种状态都不在这：滑动前它在官方胶囊的 minibar 行（见 ResumeMiniBar），
+       * 滑动后整条底栏由官方 EXPAND 布局接管；没有「接着看」时 minibar 行为空，
+       * 滑动后官方胶囊收成一颗圆钮。
+       */
+      if (this.resumeItem() !== null && !this.tabBarStyle.floating) {
         ResumeBar({
           item: this.resumeItem() as UpNextItemView,
-          // 跟着底栏一起收：滚动向下时整条下移、缩窄，和页签栏的圆钮同高同线
-          compact: this.compactTabs(),
           onHide: (): void => {
             this.resume.hide();
+            this.syncAccessoryInset();
           }
         })
           .margin({
-            left: this.compactTabs() ? this.resumeCompactLeft() : this.resumeBarLeft(),
-            right: this.compactTabs() ? this.resumeCompactRight() : this.resumeBarRight(),
-            /*
-             * 展开：底栏高度（悬浮 56+12 / 贴底 56）+ 手势区，再留 12 呼吸；
-             * 收起：与底栏圆钮同一条水平线（抬起 12 + 手势区）。
-             */
-            bottom: this.compactTabs()
-              ? 12 + WindowInsets.shared().bottom
-              : (this.tabBarStyle.floating ? 56 + 12 : 56) + WindowInsets.shared().bottom + 12
+            left: this.resumeBarLeft(),
+            right: this.resumeBarRight(),
+            // 底栏高度（贴底 48）+ 手势区，再留 12 呼吸
+            bottom: 48 + WindowInsets.shared().bottom + 12
           })
           .id('app-resume-bar')
           .onAppear((): void => { this.syncAccessoryInset(); })
@@ -518,6 +796,7 @@ export struct MainTabsPage {
       height: SheetSize.LARGE,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }
@@ -559,16 +838,18 @@ export struct MainTabsPage {
       }, (tab: AppTabItem, index: number) => `${tab.title}-${index}`)
     }
     .scrollable(false)
-    // 栏高固定 56：悬浮样式的默认值就是 56，贴底模式也按同一个口径（见 Theme.tabBarInset）
-    .barHeight(56)
+    // 栏高：悬浮 56（组件默认）/ 平铺 48（规范平铺式默认高度），Theme.tabBarInset 同口径
+    .barHeight(this.tabBarStyle.floating ? 56 : 48)
     /*
      * 悬浮样式（设置里的「底栏样式」）：官方要求 barPosition=End、vertical=false、
-     * barOverlap=true；切到经典贴底栏时不给 barFloatingStyle，走官方默认整宽底栏。
+     * barOverlap=true；经典贴底栏同样让内容铺到栏下，背景保持透明以透出 HdsTabs
+     * 默认的背板模糊 + 分割线（规范「平铺式适配炫彩透光模糊材质」），不给
+     * barFloatingStyle 即走官方默认整宽底栏。
      */
-    .barOverlap(this.tabBarStyle.floating)
+    .barOverlap(true)
     .vertical(false)
     .barFloatingStyle(this.tabBarStyle.floating ? this.floatingStyle() : undefined)
-    .barBackgroundColor(this.tabBarStyle.floating ? Color.Transparent : Theme.surfaceRaised)
+    .barBackgroundColor(Color.Transparent)
     .onChange((index: number) => {
       this.currentTab = index;
       const title: string = this.visibleTabs()[index].title;
@@ -595,7 +876,26 @@ export struct MainTabsPage {
         const stack: NavPathStack | null = NavStacks.of(tabs[index].title);
         if (stack !== null && stack.size() > 0) {
           stack.clear();
+          this.lastMoreTabClickAt = 0;
+          return;
         }
+        // 已在「我的」根页时双击头像底栏 = 秒切上一个账号（碾压 iOS 的高频多账号家庭切换手感）
+        if (tabs[index].title === '我的') {
+          const now: number = Date.now();
+          if (now - this.lastMoreTabClickAt <= 340) {
+            this.lastMoreTabClickAt = 0;
+            Haptics.heavy();
+            this.model.switchToPreviousAccount().then((switched: boolean): void => {
+              if (!switched) {
+                this.toast('暂无其他已保存账号可快速切换');
+              }
+            }).catch((): void => {});
+            return;
+          }
+          this.lastMoreTabClickAt = now;
+        }
+      } else {
+        this.lastMoreTabClickAt = 0;
       }
     })
     .width('100%')

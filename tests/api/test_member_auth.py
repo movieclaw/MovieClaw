@@ -354,13 +354,20 @@ def test_ui_preferences_isolated_per_member(client: TestClient) -> None:
     member_draft = dict(admin_prefs)
     member_draft["sidebar"] = {**admin_prefs.get("sidebar", {}), "transparency": 0.33}
     member_draft["language"] = "en"
+    member_draft["poster_badges"] = {**admin_prefs["poster_badges"], "unwatched": True}
+    member_draft["reels"] = {"use_clips": True}
     saved = client.put("/api/v1/ui/preferences", json=member_draft)
     assert saved.status_code == 200
     member_prefs = client.get("/api/v1/ui/preferences").json()["data"]
     assert member_prefs["sidebar"]["transparency"] == 0.33
     assert member_prefs["language"] == "en"
+    assert member_prefs["poster_badges"]["unwatched"] is True
+    assert member_prefs["reels"]["use_clips"] is True
     legacy = client.put("/api/v1/ui/preferences", json={"theme": "silver"})
     assert legacy.json()["data"]["language"] == "en"
+    # 不带 poster_badges / reels 的老客户端整体回写：成员自己开的偏好保留
+    assert legacy.json()["data"]["poster_badges"]["unwatched"] is True
+    assert legacy.json()["data"]["reels"]["use_clips"] is True
 
     # 超管的全局配置不受影响
     _use(client, admin_cookie)
@@ -649,6 +656,8 @@ _MEMBER_ALLOWLIST = {
     ("POST", "/api/v1/playback/sessions"),
     ("POST", "/api/v1/playback/sessions/{session_id}/ping"),
     ("DELETE", "/api/v1/playback/sessions/{session_id}"),
+    # 外部播放器链接：可见性与开会话同一组判据，token 只授权成员看得到的那一个文件
+    ("POST", "/api/v1/playback/external-link"),
     # 播放诊断是成员播放器的自助排障入口；使用与取流相同的签名 token，
     # 服务端按 token 中的 member_id 校验会话归属，不暴露其他成员的状态。
     ("GET", "/api/v1/playback/sessions/{session_id}/diagnostics"),
@@ -661,6 +670,8 @@ _MEMBER_ALLOWLIST = {
     ("GET", "/api/v1/playback/sessions/{session_id}/sub{index}.m3u8"),
     ("GET", "/api/v1/playback/sessions/{session_id}/{name}"),
     ("GET", "/api/v1/playback/files/{file_id}/stream"),
+    # 外部播放器链接的直出地址：与上一条同一个处理函数，末段文件名只做显示
+    ("GET", "/api/v1/playback/files/{file_id}/stream/{filename}"),
     # 原盘目录直推（disc-direct-play.md）：只凭签名 token，与原文件直出同属公开取流区
     ("GET", "/api/v1/playback/files/{file_id}/disc"),
     ("GET", "/api/v1/playback/files/{file_id}/disc/{relative_path}"),
@@ -668,8 +679,9 @@ _MEMBER_ALLOWLIST = {
     ("GET", "/api/v1/playback/files/{file_id}/bluray"),
     ("GET", "/api/v1/playback/files/{file_id}/bluray/{index}"),
     ("GET", "/api/v1/playback/files/{file_id}/subtitles"),
-    # 预切片段（reels.md §8）：同原文件直出，只凭签名 token（按文件签发）
+    # 预切片段（reels.md §8）：取流只凭签名 token；policy 只读当前主体两级开关状态
     ("GET", "/api/v1/reels/clips/{file_id}/{start_ms}.mp4"),
+    ("GET", "/api/v1/reels/clips/policy"),
     ("GET", "/api/v1/playback/files/{file_id}/fonts"),
     ("GET", "/api/v1/playback/files/{file_id}/fonts/{name}"),
     ("GET", "/api/v1/playback/files/{file_id}/trickplay"),
@@ -805,6 +817,7 @@ _PATH_DUMMIES = {
     "{file_id}": "1",
     "{device_id}": "no-such-device",
     "{user_code}": "MCLW-TEST",
+    "{filename}": "movie.mkv",
     "{name}": "seg00000.m4s",
     "{token_id}": "1",
     "{notice_id}": "1",

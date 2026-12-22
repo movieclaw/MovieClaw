@@ -211,10 +211,7 @@ function fmtClock(ms) {
 
 // 「48 分钟」「2 小时 12 分钟」——同 Apple 端 Formatters.runtime
 function fmtRuntime(minutes) {
-  if (!minutes || minutes <= 0) return '';
-  const h = Math.floor(minutes / 60), m = minutes % 60;
-  if (!h) return `${m} 分钟`;
-  return m > 0 ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
+  return MovieClawI18n.formatRuntime(minutes);
 }
 
 // 「58.3 GB」——版本行的文件大小
@@ -228,12 +225,31 @@ function fmtBytes(bytes) {
 // Same merge rules as Shared/Library/LibraryHomeRows.swift at the fixed macOS baseline.
 const HomeRows = {
   sorts: ['added_at', 'release_date', 'last_played', 'rating', 'random', 'title'],
-  label(kind) { return kind === 'tv' ? '剧集' : kind === 'video' ? '其他视频' : '电影'; },
-  title(name, sort, order) {
+  label(kind) { return kind === 'tv' ? t('home.kind.tv') : kind === 'video' ? t('home.kind.video') : t('home.kind.movie'); },
+  sortLabel(sort, order) {
     const reversed = order === (sort === 'title' ? 'desc' : 'asc');
-    return sort === 'title' ? name + (reversed ? ' Z–A' : ' A–Z') : sort === 'random' ? '随便看看 · ' + name
-      : ({ added_at: reversed ? '最早添加的' : '最近添加的', release_date: reversed ? '最早上映的' : '最近上映的',
-        last_played: reversed ? '很久没看的' : '最近观看的', rating: reversed ? '评分最低的' : '评分最高的' }[sort] || '最近添加的') + name;
+    if (sort === 'title') return t(reversed ? 'home.sortLabel.titleDesc' : 'home.sortLabel.titleAsc');
+    if (sort === 'random') return t('home.sortLabel.random');
+    const map = {
+      added_at: reversed ? 'home.sortLabel.addedAsc' : 'home.sortLabel.addedDesc',
+      release_date: reversed ? 'home.sortLabel.releaseAsc' : 'home.sortLabel.releaseDesc',
+      last_played: reversed ? 'home.sortLabel.playedAsc' : 'home.sortLabel.playedDesc',
+      rating: reversed ? 'home.sortLabel.ratingAsc' : 'home.sortLabel.ratingDesc',
+    };
+    return t(map[sort] || 'home.sortLabel.addedDesc');
+  },
+  title(name, sort, order) {
+    if (!name) return this.sortLabel(sort, order);
+    const reversed = order === (sort === 'title' ? 'desc' : 'asc');
+    if (sort === 'title') return t(reversed ? 'home.row.libTitleDesc' : 'home.row.libTitleAsc', { name });
+    if (sort === 'random') return t('home.row.libRandom', { name });
+    const map = {
+      added_at: reversed ? 'home.row.libAddedAsc' : 'home.row.libAddedDesc',
+      release_date: reversed ? 'home.row.libReleaseAsc' : 'home.row.libReleaseDesc',
+      last_played: reversed ? 'home.row.libPlayedAsc' : 'home.row.libPlayedDesc',
+      rating: reversed ? 'home.row.libRatingAsc' : 'home.row.libRatingDesc',
+    };
+    return t(map[sort] || 'home.row.libAddedDesc', { name });
   },
   build(prefs, libraries, collections) {
     const visible = libraries.filter(lib => lib.viewer_access !== false && lib.kind !== 'photo');
@@ -241,12 +257,12 @@ const HomeRows = {
     const resolve = pref => {
       const row = { ...pref, hidden: pref.hidden === true, title: pref.name?.trim() || '' };
       if (['up-next', 'libraries', 'favorites'].includes(pref.id)) {
-        row.type = pref.id; row.title = { 'up-next': '接下来继续', libraries: '我的媒体库', favorites: '我的收藏' }[pref.id];
+        row.type = pref.id; row.title = { 'up-next': t('home.row.upNext'), libraries: t('home.row.libraries'), favorites: t('home.row.favorites') }[pref.id];
         row.sort = ['unwatched_first', 'favorited_at', 'rating', 'title'].includes(pref.sort) ? pref.sort : 'unwatched_first';
       } else if (pref.id?.startsWith('genres:')) {
         row.type = 'genres'; row.media_kind = pref.id.slice(7);
         if (!groups.includes(row.media_kind)) return null;
-        row.title = '按类型找' + this.label(row.media_kind);
+        row.title = t('home.row.genresByKind', { kind: this.label(row.media_kind) });
       } else {
         if (pref.id?.startsWith('lib:')) row.library_id = Number(pref.id.slice(4));
         else if (pref.id?.startsWith('kind:') && !row.hidden) row.media_kind = pref.id.slice(5);
@@ -269,7 +285,7 @@ const HomeRows = {
         row.order = savedSort === 'release_date_asc' ? 'asc' : ['asc', 'desc'].includes(pref.order) ? pref.order : row.sort === 'title' ? 'asc' : 'desc';
         row.unwatched = pref.unwatched === true && row.sort !== 'last_played';
         row.title ||= row.type === 'collection' ? collection.name : row.type === 'kind'
-          ? '全部' + this.label(row.media_kind) + ' · ' + this.title('', row.sort, row.order).replace(/的$| · $/, '').trim()
+          ? t('home.row.allKind', { kind: this.label(row.media_kind), sort: this.sortLabel(row.sort, row.order) })
           : this.title(library.name, row.sort, row.order);
       }
       row.order ||= row.sort === 'title' ? 'asc' : 'desc';
@@ -350,7 +366,7 @@ class DesktopPager {
       const byId = new Map(page.items.map(item => [item.media_item_id, item]));
       for (let i = record.start; i < record.end; i++) {
         const old = this.items[i];
-        this.items[i] = byId.get(old?.media_item_id) || { ...old, _evicted: false, title: '项目已移除', source_missing: true };
+        this.items[i] = byId.get(old?.media_item_id) || { ...old, _evicted: false, title: t('wall.itemRemoved'), source_missing: true };
       }
       this.keepPage(record);
     }
@@ -458,7 +474,83 @@ const App = {
     this._resumeRoute = { page: this.currentPage, params: this.currentParams || {} };
     const username = this.session?.username || '';
     await this.resetContext();
-    this.renderLogin({ username, message: '登录已失效，请重新输入密码。' });
+    this.renderLogin({ username, message: t('auth.sessionExpiredReenter'), messageKey: 'auth.sessionExpiredReenter' });
+  },
+
+  languageSelectHtml(id = 'loginLangSelect') {
+    const current = MovieClawI18n.getPreference();
+    const options = MovieClawI18n.getLanguageOptions()
+      .map(([val, label]) => `<option value="${escapeHtml(val)}" ${val === current ? 'selected' : ''}>${escapeHtml(label)}</option>`)
+      .join('');
+    return `<select id="${id}" class="settings-select" aria-label="${escapeHtml(t('settings.appearance.language'))}">${options}</select>`;
+  },
+
+  bindPreLoginLanguageSelect(container) {
+    const select = container?.querySelector?.('#loginLangSelect');
+    if (!select) return;
+    DesktopSelect.enhance(container);
+    select.addEventListener('change', event => {
+      if (this._preLoginView?.type === 'login') {
+        this._preLoginView.username = document.getElementById('loginUser')?.value ?? this._preLoginView.username;
+        this._preLoginView.password = document.getElementById('loginPass')?.value ?? '';
+        this._preLoginView.confirmPassword = document.getElementById('loginConfirm')?.value ?? '';
+      }
+      this.applyLanguagePreference(event.target.value, { syncServer: false, markDirty: true });
+    });
+  },
+
+  applyLanguagePreference(nextPref, { syncServer = true, markDirty = false } = {}) {
+    const normalized = MovieClawI18n.normalizePreference(nextPref);
+    if (markDirty) this._localeDirtyBeforeLogin = true;
+    MovieClawI18n.setPreference(normalized);
+    if (syncServer && this.session && !this._authPending) {
+      this.uiPreferences = { ...(this.uiPreferences || {}), language: normalized };
+      API.saveUiPreferences(this.uiPreferences).catch(() => {});
+    }
+  },
+
+  onLanguageChanged() {
+    document.querySelectorAll('.nav-item[data-page]').forEach(item => {
+      const label = item.querySelector('span')?.textContent || '';
+      if (label) { item.setAttribute('aria-label', label); item.title = label; }
+    });
+    const toggle = document.getElementById('btnToggleSidebar');
+    if (toggle) {
+      const toggleLabel = t(this.sidebarCollapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar');
+      toggle.setAttribute('aria-label', toggleLabel);
+      toggle.title = toggleLabel;
+    }
+    if (!this.session || this._authPending) {
+      const pre = this._preLoginView;
+      if (pre?.type === 'login') {
+        this.renderLogin({
+          setup: pre.setup,
+          addAccount: pre.addAccount,
+          username: pre.username,
+          password: pre.password,
+          confirmPassword: pre.confirmPassword,
+          message: pre.messageKey ? t(pre.messageKey) : pre.message,
+          messageKey: pre.messageKey,
+        });
+      } else if (pre?.type === 'connection') {
+        this.renderConnectionState(pre.phase, pre.messageKey ? t(pre.messageKey) : pre.message, pre.messageKey);
+      } else if (pre?.type === 'chooser') {
+        this.renderAccountChooser(pre.accounts);
+      }
+      return;
+    }
+    this.homeRows = HomeRows.build(this.uiPreferences?.home?.rows || [], this.libraries, this.collections);
+    this.renderSidebar();
+    this.setActiveNav(this.currentPage, this.currentParams?.libraryId);
+    this.tabStates.clear();
+    let params = this.currentParams || {};
+    if (this.currentPage === 'rowWall' && params.row?.id) {
+      const updatedRow = this.homeRows.find(r => r.id === params.row.id);
+      if (updatedRow) params = { ...params, row: updatedRow };
+    }
+    const content = document.getElementById('content');
+    this._routeRestore = { scrollTop: content?.scrollTop || 0 };
+    this.navigate(this.currentPage, params, false);
   },
 
   async init() {
@@ -474,14 +566,14 @@ const App = {
       await API.init();
       if (!current()) return;
       if (!API.baseUrl) {
-        this.renderConnectionState('needsServer', '请先选择一台 MovieClaw 服务器。');
+        this.renderConnectionState('needsServer', t('auth.selectServerFirst'), 'auth.selectServerFirst');
         return;
       }
       const health = await api.request('/health', { timeoutMs: 8000 });
       if (!current()) return;
       const server = health?.data || health;
       if (server?.status !== 'ok') {
-        this.renderConnectionState('incompatible', '这个地址没有返回健康的 MovieClaw 服务，请核对服务器地址。');
+        this.renderConnectionState('incompatible', t('auth.unhealthyServer'), 'auth.unhealthyServer');
         return;
       }
       const bootstrap = await api.getBootstrapStatus();
@@ -502,7 +594,7 @@ const App = {
     } catch (e) {
       if (!current() || e.name === 'AbortError') return;
       if (e.status === 401) this.renderLogin();
-      else if (e.status === 404 || e.status === 405) this.renderConnectionState('incompatible', '服务器缺少本版本必需的接口，请先升级服务器后重试。');
+      else if (e.status === 404 || e.status === 405) this.renderConnectionState('incompatible', t('auth.missingRequiredEndpoints'), 'auth.missingRequiredEndpoints');
       else this.renderConnectionState('unreachable', e.message);
     }
   },
@@ -514,6 +606,7 @@ const App = {
     const controller = this._sessionController = new AbortController();
     const current = () => sequence === this._sessionSequence && epoch === API.contextEpoch && !controller.signal.aborted;
     this.session = response?.data || response;
+    this._preLoginView = null;
     this._authPending = true;
     try {
       await this.loadSidebarData(API.scope(controller.signal));
@@ -521,7 +614,7 @@ const App = {
       if (!current() || error.name === 'AbortError') return;
       this._authPending = false;
       if (error.status === 401) await this.handleSessionExpired();
-      else if (error.status === 404 || error.status === 405) this.renderConnectionState('incompatible', '服务器缺少媒体库或合集接口，请升级服务器后重试。');
+      else if (error.status === 404 || error.status === 405) this.renderConnectionState('incompatible', t('auth.missingLibraryEndpoints'), 'auth.missingLibraryEndpoints');
       else this.renderConnectionState('unreachable', error.message);
       return;
     }
@@ -535,8 +628,9 @@ const App = {
     await this.navigate(route.page, route.params, false);
   },
 
-  renderConnectionState(phase, message) {
+  renderConnectionState(phase, message, messageKey = '') {
     this._authPending = true;
+    this._preLoginView = { type: 'connection', phase, message, messageKey };
     window.DesktopCatalog?.dispose();
     window.DesktopSubtitles?.dispose();
     this._pageController?.abort();
@@ -544,14 +638,16 @@ const App = {
     this.viewGeneration++;
     document.getElementById('sidebar').style.display = 'none';
     const content = document.getElementById('content');
-    const title = phase === 'incompatible' ? '需要兼容的 MovieClaw 服务器' : phase === 'needsServer' ? '连接服务器' : '连不上服务器';
+    const title = phase === 'incompatible' ? t('auth.titleIncompatible') : phase === 'needsServer' ? t('auth.titleNeedsServer') : t('auth.titleUnreachable');
     content.innerHTML = `<div class="login-page"><div class="login-card">
-      <div class="login-logo">MovieClaw</div><h2>${title}</h2>
+      <div class="login-lang-row">${this.languageSelectHtml('loginLangSelect')}</div>
+      <div class="login-logo">MovieClaw</div><h2>${escapeHtml(title)}</h2>
       <p class="login-subtitle">${escapeHtml(message)}</p>
       <p class="login-subtitle">${escapeHtml(API.baseUrl)}</p>
-      <button class="login-btn" id="retryConnection">重试</button>
-      <button class="btn-secondary" id="changeServer">更换服务器</button>
+      <button class="login-btn" id="retryConnection">${escapeHtml(t('common.retry'))}</button>
+      <button class="btn-secondary" id="changeServer">${escapeHtml(t('auth.changeServer'))}</button>
     </div></div>`;
+    this.bindPreLoginLanguageSelect(content);
     document.getElementById('retryConnection').addEventListener('click', () => this.init());
     document.getElementById('changeServer').addEventListener('click', () => this.changeServer());
   },
@@ -563,7 +659,8 @@ const App = {
   },
 
   // ===== 登录 =====
-  renderLogin({ setup = false, addAccount = false, username = '', message = '' } = {}) {
+  renderLogin({ setup = false, addAccount = false, username = '', password = '', confirmPassword = '', message = '', messageKey = '' } = {}) {
+    this._preLoginView = { type: 'login', setup, addAccount, username, password, confirmPassword, message, messageKey };
     window.DesktopCatalog?.dispose();
     window.DesktopSubtitles?.dispose();
     this._pageController?.abort();
@@ -573,33 +670,36 @@ const App = {
     const sidebar = document.getElementById('sidebar');
     if (sidebar) sidebar.style.display = 'none';
 
+    const subtitle = setup ? t('auth.setupSubtitle') : addAccount ? t('auth.addAccountSubtitle') : t('auth.signInSubtitle');
     content.innerHTML = `
       <div class="login-page">
         <div class="login-card">
+          <div class="login-lang-row">${this.languageSelectHtml('loginLangSelect')}</div>
           <div class="login-logo">MovieClaw</div>
-          <div class="login-subtitle">${setup ? '初始化这台服务器' : addAccount ? '添加账号' : '登录到服务器'}</div>
+          <div class="login-subtitle">${escapeHtml(subtitle)}</div>
           <div class="login-subtitle">${escapeHtml(API.baseUrl)}</div>
           <form id="loginForm">
             <div class="login-field">
-              <label for="loginUser">用户名</label>
-              <input type="text" id="loginUser" placeholder="输入用户名" autocomplete="username" value="${escapeHtml(username)}" ${setup ? 'minlength="3" maxlength="32"' : ''} required>
+              <label for="loginUser">${escapeHtml(t('auth.username'))}</label>
+              <input type="text" id="loginUser" placeholder="${escapeHtml(t('auth.usernamePlaceholder'))}" autocomplete="username" value="${escapeHtml(username)}" ${setup ? 'minlength="3" maxlength="32"' : ''} required>
             </div>
             <div class="login-field">
-              <label for="loginPass">密码</label>
-              <input type="password" id="loginPass" placeholder="输入密码" autocomplete="${setup ? 'new-password' : 'current-password'}" ${setup ? 'minlength="8" maxlength="128"' : ''} required>
+              <label for="loginPass">${escapeHtml(t('auth.password'))}</label>
+              <input type="password" id="loginPass" placeholder="${escapeHtml(t('auth.passwordPlaceholder'))}" autocomplete="${setup ? 'new-password' : 'current-password'}" value="${escapeHtml(password)}" ${setup ? 'minlength="8" maxlength="128"' : ''} required>
             </div>
-            ${setup ? '<div class="login-field"><label for="loginConfirm">确认密码</label><input type="password" id="loginConfirm" autocomplete="new-password" required></div>' : ''}
-            <button type="submit" class="login-btn" id="loginBtn">${setup ? '创建管理员' : '登录'}</button>
+            ${setup ? `<div class="login-field"><label for="loginConfirm">${escapeHtml(t('auth.confirmPassword'))}</label><input type="password" id="loginConfirm" autocomplete="new-password" value="${escapeHtml(confirmPassword)}" required></div>` : ''}
+            <button type="submit" class="login-btn" id="loginBtn">${escapeHtml(setup ? t('auth.createAdmin') : t('auth.signIn'))}</button>
             <div class="login-error" id="loginError">${escapeHtml(message)}</div>
           </form>
 
-          ${!setup && API.nativeAuthStatus?.accounts?.length ? '<button class="text-button" id="loginChooseAccount">使用已保存账号</button>' : ''}
-          ${API.nativeAuthStatus?.mode === 'cookie' ? `<p class="login-subtitle">兼容登录 · ${escapeHtml(API.nativeAuthStatus.compatibility_reason || '服务器使用 Cookie 登录')}</p>` : ''}
-          <button class="btn-secondary" id="loginChangeServer">更换服务器</button>
-          ${addAccount ? '<button class="btn-secondary" id="cancelAddAccount">取消</button>' : ''}
+          ${!setup && API.nativeAuthStatus?.accounts?.length ? `<button class="text-button" id="loginChooseAccount">${escapeHtml(t('auth.useSavedAccount'))}</button>` : ''}
+          ${API.nativeAuthStatus?.mode === 'cookie' ? `<p class="login-subtitle">${escapeHtml(t('auth.compatLoginNote', { reason: API.nativeAuthStatus.compatibility_reason || t('auth.compatCookieFallback') }))}</p>` : ''}
+          <button class="btn-secondary" id="loginChangeServer">${escapeHtml(t('auth.changeServer'))}</button>
+          ${addAccount ? `<button class="btn-secondary" id="cancelAddAccount">${escapeHtml(t('common.cancel'))}</button>` : ''}
         </div>
       </div>
     `;
+    this.bindPreLoginLanguageSelect(content);
 
     const form = document.getElementById('loginForm');
     const btn = document.getElementById('loginBtn');
@@ -619,14 +719,15 @@ const App = {
       if (submitting) return;
       const err = document.getElementById('loginError');
       setSubmitting(true);
-      btn.textContent = '正在登录...';
+      btn.textContent = t('auth.signingIn');
       err.textContent = '';
+      if (this._preLoginView?.type === 'login') { this._preLoginView.message = ''; this._preLoginView.messageKey = ''; }
       let attemptGeneration = this.viewGeneration;
 
       try {
         const user = document.getElementById('loginUser').value.trim();
         const pass = document.getElementById('loginPass').value;
-        if (setup && pass !== document.getElementById('loginConfirm').value) throw new Error('两次输入的密码不一致');
+        if (setup && pass !== document.getElementById('loginConfirm').value) throw new Error(t('auth.passwordMismatch'));
         // Stop against the old Cookie first, then retire its request/progress identity before Cookie mutation.
         await this.resetContext();
         attemptGeneration = this.viewGeneration;
@@ -636,8 +737,9 @@ const App = {
         await this.enterSession(result);
       } catch (ex) {
         if (attemptGeneration !== this.viewGeneration) return;
-        err.textContent = ex.message || '登录失败';
-        btn.textContent = setup ? '创建管理员' : '登录';
+        err.textContent = ex.message || t('auth.signInFailed');
+        if (this._preLoginView?.type === 'login') this._preLoginView.message = err.textContent;
+        btn.textContent = setup ? t('auth.createAdmin') : t('auth.signIn');
       } finally {
         if (attemptGeneration === this.viewGeneration && document.getElementById('loginForm') === form) setSubmitting(false);
       }
@@ -659,9 +761,11 @@ const App = {
 
   renderAccountChooser(accounts) {
     this._authPending = true; this.viewGeneration++;
+    this._preLoginView = { type: 'chooser', accounts };
     document.getElementById('sidebar').style.display = 'none';
     const content = document.getElementById('content');
-    content.innerHTML = `<div class="login-page"><div class="login-card"><div class="login-logo">MovieClaw</div><h2>选择账号</h2><p class="login-subtitle">${escapeHtml(API.baseUrl)}</p><div class="welcome-accounts">${accounts.map(account => `<button class="welcome-account" data-account="${escapeHtml(account.username)}"><strong>${escapeHtml(account.nickname || account.username)}</strong><span>${account.authenticated === false ? '登录已失效，请输入密码' : '继续使用这个账号'}</span></button>`).join('')}</div><button class="btn-secondary" id="chooseAddAccount">添加账号</button><button class="btn-secondary" id="chooseChangeServer">更换服务器</button></div></div>`;
+    content.innerHTML = `<div class="login-page"><div class="login-card"><div class="login-lang-row">${this.languageSelectHtml('loginLangSelect')}</div><div class="login-logo">MovieClaw</div><h2>${escapeHtml(t('auth.chooseAccount'))}</h2><p class="login-subtitle">${escapeHtml(API.baseUrl)}</p><div class="welcome-accounts">${accounts.map(account => `<button class="welcome-account" data-account="${escapeHtml(account.username)}"><strong>${escapeHtml(account.nickname || account.username)}</strong><span>${escapeHtml(account.authenticated === false ? t('auth.accountExpiredHint') : t('auth.accountContinueHint'))}</span></button>`).join('')}</div><button class="btn-secondary" id="chooseAddAccount">${escapeHtml(t('auth.addAccountSubtitle'))}</button><button class="btn-secondary" id="chooseChangeServer">${escapeHtml(t('auth.changeServer'))}</button></div></div>`;
+    this.bindPreLoginLanguageSelect(content);
     content.querySelectorAll('[data-account]').forEach(button => button.addEventListener('click', () => {
       const account = accounts.find(account => account.username === button.dataset.account);
       if (account.authenticated === false) this.renderLogin({ username: account.username });
@@ -675,21 +779,22 @@ const App = {
     if (this._pairingStarting) return;
     const content = document.getElementById('content');
     if (!API.nativeAuthAvailable || !API.nativeAuthStatus?.pairing_supported) {
-      this.notice(API.nativeAuthStatus?.compatibility_reason || '服务器暂不支持 Windows 扫码登录，请升级服务器或使用账号密码登录。'); return;
+      this.notice(API.nativeAuthStatus?.compatibility_reason || t('auth.qrUnsupported')); return;
     }
     this._pairingStarting = true;
     try {
       await this.resetContext();
+      this._preLoginView = null;
       const generation = ++this.viewGeneration;
       document.getElementById('sidebar').style.display = 'none';
-      content.innerHTML = `<div class="login-page"><div class="login-card"><div class="login-logo">MovieClaw</div><h2>扫码登录</h2><div id="pairingCode" class="pairing-code"></div><div id="pairingStatus" role="status">正在生成配对码…</div><button id="pairingRetry" class="btn-secondary" hidden>重新生成</button><button id="pairingCancel" class="btn-secondary" disabled>${addAccount ? '取消添加账号' : '使用密码登录'}</button></div></div>`;
+      content.innerHTML = `<div class="login-page"><div class="login-card"><div class="login-logo">MovieClaw</div><h2>${escapeHtml(t('auth.qrSignIn'))}</h2><div id="pairingCode" class="pairing-code"></div><div id="pairingStatus" role="status">${escapeHtml(t('auth.pairingGenerating'))}</div><button id="pairingRetry" class="btn-secondary" hidden>${escapeHtml(t('auth.pairingRegenerate'))}</button><button id="pairingCancel" class="btn-secondary" disabled>${escapeHtml(addAccount ? t('auth.pairingCancelAdd') : t('auth.pairingUsePassword'))}</button></div></div>`;
       const begin = await API.beginPairing();
       if (generation !== this.viewGeneration) { await API.cancelPairing(begin.pairing_id); return; }
       const pairing = this._pairing = { id: begin.pairing_id, generation };
       const status = content.querySelector('#pairingStatus');
       const qr = qrcodegen.QrCode.encodeText(begin.verification_uri_complete, qrcodegen.QrCode.Ecc.MEDIUM);
       let path = ''; for (let y = 0; y < qr.size; y++) for (let x = 0; x < qr.size; x++) if (qr.getModule(x, y)) path += `M${x + 4},${y + 4}h1v1h-1z `;
-      content.querySelector('#pairingCode').innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${qr.size + 8} ${qr.size + 8}" role="img" aria-label="扫码登录二维码"><rect width="100%" height="100%" fill="white"/><path d="${path}" fill="black"/></svg><strong>${escapeHtml(begin.user_code)}</strong><p>用 MovieClaw 手机端扫码，或在服务器设备管理中输入配对码</p>`;
+      content.querySelector('#pairingCode').innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${qr.size + 8} ${qr.size + 8}" role="img" aria-label="${escapeHtml(t('auth.pairingQrAria'))}"><rect width="100%" height="100%" fill="white"/><path d="${path}" fill="black"/></svg><strong>${escapeHtml(begin.user_code)}</strong><p>${escapeHtml(t('auth.pairingInstructions'))}</p>`;
       content.querySelector('#pairingCancel').disabled = false;
       const current = () => this._pairing === pairing && generation === this.viewGeneration && !pairing.terminal;
       const terminal = message => {
@@ -698,17 +803,17 @@ const App = {
         const retry = content.querySelector('#pairingRetry'), cancel = content.querySelector('#pairingCancel');
         retry.hidden = false; retry.disabled = true; cancel.disabled = true;
         pairing.cancelPromise = API.cancelPairing(pairing.id);
-        pairing.cancelPromise.finally(() => { if (generation === this.viewGeneration) { retry.disabled = false; cancel.disabled = false; } }).catch(error => { if (generation === this.viewGeneration) status.textContent = '无法结束配对：' + error.message; });
+        pairing.cancelPromise.finally(() => { if (generation === this.viewGeneration) { retry.disabled = false; cancel.disabled = false; } }).catch(error => { if (generation === this.viewGeneration) status.textContent = t('auth.pairingCancelFailed', { reason: error.message }); });
       };
       const countdown = () => {
         if (!current()) return;
         const remaining = Math.max(0, Math.ceil(begin.expires_at - Date.now() / 1000));
-        if (!remaining) { terminal('配对码已过期，请重新生成。'); return; }
-        status.textContent = `等待手机批准 · ${remaining} 秒后过期`;
+        if (!remaining) { terminal(t('auth.pairingExpired')); return; }
+        status.textContent = t('auth.pairingWaiting', { seconds: remaining });
       };
       countdown(); pairing.countdown = setInterval(countdown, 1000);
       const poll = async () => {
-        if (!current() || Date.now() / 1000 >= begin.expires_at) { terminal('配对码已过期，请重新生成。'); return; }
+        if (!current() || Date.now() / 1000 >= begin.expires_at) { terminal(t('auth.pairingExpired')); return; }
         try {
           const result = await API.pollPairing(pairing.id);
           if (!current()) return;
@@ -719,9 +824,9 @@ const App = {
             if (generation === this.viewGeneration) await this.enterSession({ data: result.session || API.nativeAuthStatus.session });
             return;
           }
-          if (result.status !== 'pending') { terminal({ denied: '配对请求被拒绝，请重试。', expired: '配对码已过期，请重新生成。', cancelled: '配对已取消。' }[result.status] || '配对未完成，请重试。'); return; }
+          if (result.status !== 'pending') { terminal({ denied: t('auth.pairingDenied'), expired: t('auth.pairingExpired'), cancelled: t('auth.pairingCancelled') }[result.status] || t('auth.pairingIncomplete')); return; }
           pairing.timer = setTimeout(poll, Math.max(1, Math.min(30, result.interval || begin.interval)) * 1000);
-        } catch (error) { if (current()) terminal('扫码登录失败：' + error.message); }
+        } catch (error) { if (current()) terminal(t('auth.pairingFailed', { reason: error.message })); }
       };
       pairing.timer = setTimeout(poll, Math.max(1, Math.min(30, begin.interval)) * 1000);
       content.querySelector('#pairingRetry').addEventListener('click', event => { if (!event.currentTarget.disabled) this.renderPairing({ addAccount }); });
@@ -734,7 +839,7 @@ const App = {
           else this.renderLogin();
         } catch (error) { this.renderConnectionState('unreachable', error.message); }
       });
-    } catch (error) { this.renderLogin({ addAccount, message: '无法开始扫码登录：' + error.message }); }
+    } catch (error) { this.renderLogin({ addAccount, message: t('auth.pairingStartFailed', { reason: error.message }) }); }
     finally { this._pairingStarting = false; }
   },
 
@@ -742,7 +847,7 @@ const App = {
     this.sidebarCollapsed = !!collapsed;
     document.documentElement?.classList.toggle('sidebar-collapsed', this.sidebarCollapsed);
     const toggle = document.getElementById('btnToggleSidebar');
-    const label = this.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏';
+    const label = t(this.sidebarCollapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar');
     toggle?.setAttribute('aria-expanded', String(!this.sidebarCollapsed));
     toggle?.setAttribute('aria-label', label);
     if (toggle) toggle.title = label;
@@ -761,6 +866,7 @@ const App = {
   bindEvents() {
     if (this._eventsBound) return;
     this._eventsBound = true;
+    MovieClawI18n?.onChange(() => this.onLanguageChanged());
     this.setSidebarCollapsed(localStorage.getItem('mc_sidebarCollapsed') === 'true', false);
     document.getElementById('btnToggleSidebar')?.addEventListener('click', () => this.setSidebarCollapsed(!this.sidebarCollapsed));
     document.getElementById('btnSidebarSearch')?.addEventListener('click', () => this.focusSearch());
@@ -875,6 +981,22 @@ const App = {
       this.libraries = (libs?.data || libs || []).filter(lib => lib.viewer_access !== false && lib.kind !== 'photo');
       this.collections = colls?.data || colls || [];
       this.uiPreferences = prefs?.data || prefs || {};
+      if (this._localeDirtyBeforeLogin) {
+        this._localeDirtyBeforeLogin = false;
+        const localPref = MovieClawI18n.getPreference();
+        this.uiPreferences = { ...this.uiPreferences, language: localPref };
+        api.saveUiPreferences(this.uiPreferences).catch(() => {});
+      } else if (typeof this.uiPreferences.language === 'string' && this.uiPreferences.language.trim()) {
+        const serverPref = MovieClawI18n.normalizePreference(this.uiPreferences.language);
+        if (serverPref !== MovieClawI18n.getPreference()) {
+          MovieClawI18n.setPreference(serverPref, { notify: false });
+          document.querySelectorAll('.nav-item[data-page]').forEach(item => {
+            const label = item.querySelector('span')?.textContent || '';
+            if (label) { item.setAttribute('aria-label', label); item.title = label; }
+          });
+          this.setSidebarCollapsed(this.sidebarCollapsed, false);
+        }
+      }
       this.homeRows = HomeRows.build(this.uiPreferences.home?.rows || [], this.libraries, this.collections);
       console.log('Libraries:', this.libraries.length, 'Collections:', this.collections.length);
       this.renderSidebar();
@@ -907,9 +1029,10 @@ const App = {
     window.DesktopCatalog?.nav();
     const account = document.getElementById('accountButton');
     if (account) {
-      const name = this.session?.nickname || this.session?.username || '账号';
+      const name = this.session?.nickname || this.session?.username || t('nav.accountFallback');
+      const accountLabel = t('nav.accountNamed', { name });
       account.innerHTML = `${uiIcon('account')}<span>${escapeHtml(name)}</span>${uiIcon('down')}`;
-      account.title = '账号：' + name; account.setAttribute('aria-label', '账号：' + name);
+      account.title = accountLabel; account.setAttribute('aria-label', accountLabel);
     }
   },
 
@@ -978,7 +1101,7 @@ const App = {
         await this.renderHome(content, generation);
         break;
       case 'library':
-        await this.renderLibrary(content, params.libraryId, generation);
+        await this.renderLibrary(content, params.libraryId, generation, params.actor);
         break;
       case 'collection':
         await this.renderCollection(content, params.collectionId, generation);
@@ -1046,7 +1169,7 @@ const App = {
 
   async renderHome(container, generation = this.viewGeneration) {
     const api = this.pageAPI || API;
-    container.innerHTML = '<div class="page-loading" role="status"><div class="spinner"></div><span>正在载入首页…</span></div>';
+    container.innerHTML = `<div class="page-loading" role="status"><div class="spinner"></div><span>${escapeHtml(t('home.loading'))}</span></div>`;
     try {
       const rows = (this.homeRows || HomeRows.build([], this.libraries, this.collections)).filter(row => !row.hidden);
       const cache = new Map();
@@ -1059,27 +1182,29 @@ const App = {
       if (!this.isCurrent(generation)) return;
       this._homeData = { epoch: API.contextEpoch, rows: loaded };
       const continueItems = this.unwrapItems(loaded.find(entry => entry.row.type === 'up-next')?.response).slice(0, 20);
-      const heroHtml = continueItems.length ? `<section class="hero-banner" id="heroBanner" aria-label="接下来继续">
+      const heroHtml = continueItems.length ? `<section class="hero-banner" id="heroBanner" aria-label="${escapeHtml(t('home.row.upNext'))}">
         <div class="hero-bg"><img id="heroImg" alt="" data-raw=""></div>
         <div class="hero-info"><div id="heroIdentity"></div><div class="hero-meta" id="heroMeta"></div>
-          <p class="hero-overview" id="heroOverview"></p><div class="hero-actions"><button class="btn-play" id="heroPlayBtn">${uiIcon('play')}<span>继续播放</span></button><button class="btn-secondary" id="heroDetailBtn">详情</button></div>
-        </div><div class="hero-navigation"><button id="heroPrev" aria-label="上一部">${uiIcon('left')}</button><div id="heroDots"></div><button id="heroNext" aria-label="下一部">${uiIcon('right')}</button></div></section>` : '';
+          <p class="hero-overview" id="heroOverview"></p><div class="hero-actions"><button class="btn-play" id="heroPlayBtn">${uiIcon('play')}<span>${escapeHtml(t('home.heroPlay'))}</span></button><button class="btn-secondary" id="heroDetailBtn">${escapeHtml(t('home.heroDetail'))}</button></div>
+        </div><div class="hero-navigation"><button id="heroPrev" aria-label="${escapeHtml(t('home.heroPrev'))}">${uiIcon('left')}</button><div id="heroDots"></div><button id="heroNext" aria-label="${escapeHtml(t('home.heroNext'))}">${uiIcon('right')}</button></div></section>` : '';
+      const scrollLeftLbl = escapeHtml(t('common.scrollLeft'));
+      const scrollRightLbl = escapeHtml(t('common.scrollRight'));
       const shelves = loaded.map(({ row, response, error }) => {
-        if (error) return `<section class="shelf-section" data-home-row="${escapeHtml(row.id)}"><h2 class="shelf-title">${escapeHtml(row.title)}</h2><div class="empty-state" role="alert">${escapeHtml(error.message)} <button class="btn-secondary home-retry">重试</button></div></section>`;
+        if (error) return `<section class="shelf-section" data-home-row="${escapeHtml(row.id)}"><h2 class="shelf-title">${escapeHtml(row.title)}</h2><div class="empty-state" role="alert">${escapeHtml(error.message)} <button class="btn-secondary home-retry">${escapeHtml(t('common.retry'))}</button></div></section>`;
         let cards = '';
-        if (row.type === 'libraries') cards = this.libraries.map(lib => `<button class="library-tile" data-open-library="${Number(lib.id)}"><div class="library-cover">${libraryCover(lib.kind, '/libraries/' + Number(lib.id) + '/cover?w=600')}<div class="library-name-band"><strong>${escapeHtml(lib.name)}</strong><small>${Number(lib.stats?.item_count || 0)} 部</small></div></div></button>`).join('')
-          + HomeRows.pinned(this.homeRows || []).map(collection => `<button class="library-tile collection-tile" data-open-collection="${Number(collection.id)}"><div class="library-cover">${libraryCover('collection', collection.covers?.length ? '/collections/' + Number(collection.id) + '/cover?w=600' : '')}<div class="library-name-band"><strong>${escapeHtml(collection.name)}</strong><small>${Number(collection.item_count || 0)} 部</small><span>合集</span></div></div></button>`).join('');
-        else if (row.type === 'genres') cards = this.unwrapItems(response).map(genre => `<button class="genre-tile" data-kind="${escapeHtml(row.media_kind)}" data-genre="${escapeHtml(genre.value)}" data-label="${escapeHtml(genre.label)}"><img loading="lazy" src="${escapeHtml(resolveUrl(genre.cover_url))}" alt="" data-raw="${escapeHtml(genre.cover_url)}"><span>${escapeHtml(genre.label)}</span><small>${Number(genre.count || 0)} 部</small></button>`).join('');
+        if (row.type === 'libraries') cards = this.libraries.map(lib => `<button class="library-tile" data-open-library="${Number(lib.id)}"><div class="library-cover">${libraryCover(lib.kind, '/libraries/' + Number(lib.id) + '/cover?w=600')}<div class="library-name-band"><strong>${escapeHtml(lib.name)}</strong><small>${escapeHtml(t('units.titleCount', { count: Number(lib.stats?.item_count || 0) }))}</small></div></div></button>`).join('')
+          + HomeRows.pinned(this.homeRows || []).map(collection => `<button class="library-tile collection-tile" data-open-collection="${Number(collection.id)}"><div class="library-cover">${libraryCover('collection', collection.covers?.length ? '/collections/' + Number(collection.id) + '/cover?w=600' : '')}<div class="library-name-band"><strong>${escapeHtml(collection.name)}</strong><small>${escapeHtml(t('units.titleCount', { count: Number(collection.item_count || 0) }))}</small><span>${escapeHtml(t('home.collectionBadge'))}</span></div></div></button>`).join('');
+        else if (row.type === 'genres') cards = this.unwrapItems(response).map(genre => `<button class="genre-tile" data-kind="${escapeHtml(row.media_kind)}" data-genre="${escapeHtml(genre.value)}" data-label="${escapeHtml(genre.label)}"><img loading="lazy" src="${escapeHtml(resolveUrl(genre.cover_url))}" alt="" data-raw="${escapeHtml(genre.cover_url)}"><span>${escapeHtml(genre.label)}</span><small>${escapeHtml(t('units.titleCount', { count: Number(genre.count || 0) }))}</small></button>`).join('');
         else {
           const items = this.filterMediaItems(this.unwrapItems(response)).slice(0, 20);
           cards = items.map(item => this.posterCard(item, row.library_id, row.type === 'up-next')).join('');
-          if (items.length >= 20 && row.type !== 'up-next') cards += `<button class="see-all-card" data-open-row="${escapeHtml(row.id)}">查看全部 ${uiIcon('right')}</button>`;
+          if (items.length >= 20 && row.type !== 'up-next') cards += `<button class="see-all-card" data-open-row="${escapeHtml(row.id)}">${escapeHtml(t('home.seeAll'))} ${uiIcon('right')}</button>`;
         }
         if (!cards) return '';
         const title = ['up-next', 'libraries', 'genres'].includes(row.type) ? `<h2 class="shelf-title">${escapeHtml(row.title)}</h2>` : `<button class="shelf-title row-title" data-open-row="${escapeHtml(row.id)}">${escapeHtml(row.title)} ${uiIcon('right')}</button>`;
-        return `<section class="shelf-section" data-home-row="${escapeHtml(row.id)}"><div class="shelf-header">${title}</div><div class="shelf-wrapper"><button class="shelf-arrow shelf-arrow-left" data-dir="-1" aria-label="向左">${uiIcon('left')}</button><div class="shelf-row ${row.type === 'up-next' ? 'continue-row' : ''}">${cards}</div><button class="shelf-arrow shelf-arrow-right" data-dir="1" aria-label="向右">${uiIcon('right')}</button></div></section>`;
+        return `<section class="shelf-section" data-home-row="${escapeHtml(row.id)}"><div class="shelf-header">${title}</div><div class="shelf-wrapper"><button class="shelf-arrow shelf-arrow-left" data-dir="-1" aria-label="${scrollLeftLbl}">${uiIcon('left')}</button><div class="shelf-row ${row.type === 'up-next' ? 'continue-row' : ''}">${cards}</div><button class="shelf-arrow shelf-arrow-right" data-dir="1" aria-label="${scrollRightLbl}">${uiIcon('right')}</button></div></section>`;
       }).join('');
-      container.innerHTML = heroHtml + shelves || '<div class="empty-state">暂无内容，请在服务器添加媒体库。</div>';
+      container.innerHTML = heroHtml + shelves || `<div class="empty-state">${escapeHtml(t('home.emptyNoLibraries'))}</div>`;
       this.bindPosterCards(container);
       container.querySelectorAll('[data-open-row]').forEach(button => button.addEventListener('click', () => {
         const row = rows.find(value => value.id === button.dataset.openRow);
@@ -1108,10 +1233,10 @@ const App = {
         const img = container.querySelector('#heroImg'); img.dataset.raw = raw || ''; delete img.dataset.retried; img.style.display = raw ? '' : 'none';
         if (raw) api.proxyImage(raw).then(uri => { if (this.isCurrent(generation) && request === heroRequest) img.src = uri || resolveUrl(raw); }).catch(() => {});
         container.querySelector('#heroIdentity').innerHTML = item.logo_url ? `<img class="hero-logo" src="${escapeHtml(resolveUrl(item.logo_url))}" alt="${escapeHtml(item.title)}" data-raw="${escapeHtml(item.logo_url)}" data-title-fallback><h1 class="hero-title" hidden>${escapeHtml(item.title)}</h1>` : `<h1 class="hero-title">${escapeHtml(item.title)}</h1>`;
-        container.querySelector('#heroMeta').textContent = [item.year, ...(item.genres || []).slice(0, 2), item.kind === 'tv' ? `第 ${item.season_number} 季第 ${item.episode_number} 集 · ${item.episode_title || ''}` : null,
-          item.duration_ms > item.position_ms ? `还剩 ${fmtRuntime(Math.ceil((item.duration_ms - item.position_ms) / 60000))}` : null].filter(Boolean).join(' · ');
+        container.querySelector('#heroMeta').textContent = [item.year, ...(item.genres || []).slice(0, 2), item.kind === 'tv' ? t('home.heroEpisode', { season: item.season_number, episode: item.episode_number, title: item.episode_title || '' }) : null,
+          item.duration_ms > item.position_ms ? t('home.heroRemaining', { time: fmtRuntime(Math.ceil((item.duration_ms - item.position_ms) / 60000)) }) : null].filter(Boolean).join(' · ');
         container.querySelector('#heroOverview').textContent = item.overview || '';
-        container.querySelector('#heroDots').innerHTML = continueItems.slice(0, 12).map((_, n) => `<button class="hero-dot ${index === n ? 'active' : ''}" data-index="${n}" aria-label="第 ${n + 1} 部" aria-pressed="${index === n}"></button>`).join('');
+        container.querySelector('#heroDots').innerHTML = continueItems.slice(0, 12).map((_, n) => `<button class="hero-dot ${index === n ? 'active' : ''}" data-index="${n}" aria-label="${escapeHtml(t('home.heroDotAria', { index: n + 1 }))}" aria-pressed="${index === n}"></button>`).join('');
         container.querySelectorAll('.hero-dot').forEach(button => button.addEventListener('click', () => showHero(Number(button.dataset.index))));
         container.querySelector('#heroPrev').disabled = index === 0; container.querySelector('#heroNext').disabled = index === continueItems.length - 1;
         container.querySelectorAll('.continue-card').forEach(card => card.classList.toggle('selected', continueItems.length > 1 && card.dataset.itemId === String(item.media_item_id)));
@@ -1160,18 +1285,24 @@ const App = {
   },
 
   // ===== 媒体库 / 合集 / 收藏 / 搜索：共享按需分页 =====
-  async renderLibrary(container, libraryId, generation = this.viewGeneration) {
+  // actor：详情页点没有 TMDB 影人 id 的演员带进来，按演员名（整名）筛同库海报墙
+  async renderLibrary(container, libraryId, generation = this.viewGeneration, actor) {
     const api = this.pageAPI || API;
     const lib = this.libraries.find(l => Number(l.id) === Number(libraryId));
     const prefs = this.wallPreferences('library-' + libraryId);
-    await this.renderPagedWall(container, {
-      title: lib?.name || '媒体库', libraryId, generation, prefs,
+    actor = actor?.trim() || '';
+    const rendered = this.renderPagedWall(container, {
+      title: lib?.name || t('wall.libraryFallback'), libraryId, generation, prefs,
       preferenceId: 'library-' + libraryId, unwatched: true,
+      header: actor ? `<div id="libraryFilters"><div class="person-filter">${escapeHtml(t('wall.actorFilter', { actor }))} <button class="text-button" id="clearActorFilter">${escapeHtml(t('wall.clearActorFilter'))}</button></div></div>` : '',
       fetchPage: async page => this.offsetPage(await api.listLibraryItems(libraryId, {
         offset: page.offset, limit: page.limit, sort: prefs.sort, order: prefs.order,
-        ...(prefs.unwatched ? { w: 'unwatched' } : {}),
-      }), page.limit, prefs.unwatched ? undefined : lib?.stats?.item_count),
+        ...(prefs.unwatched ? { w: 'unwatched' } : {}), ...(actor ? { actor } : {}),
+      }), page.limit, prefs.unwatched || actor ? undefined : lib?.stats?.item_count),
     });
+    // 清掉演员条件：原地换成整库海报墙，不多压一层返回。墙骨架同步写好，首页还在加载时就能点
+    container.querySelector?.('#clearActorFilter')?.addEventListener('click', () => this.navigate('library', { libraryId }, false));
+    await rendered;
   },
 
   async renderCollection(container, collectionId, generation = this.viewGeneration) {
@@ -1179,7 +1310,7 @@ const App = {
     const collection = this.collections.find(c => Number(c.id) === Number(collectionId));
     const prefs = this.wallPreferences('collection-' + collectionId, 'default');
     await this.renderPagedWall(container, {
-      title: collection?.name || '合集', generation, prefs, preferenceId: 'collection-' + collectionId,
+      title: collection?.name || t('wall.collectionFallback'), generation, prefs, preferenceId: 'collection-' + collectionId,
       fetchPage: async page => this.offsetPage(await api.listCollectionItems(collectionId, {
         offset: page.offset, limit: page.limit,
         ...(prefs.sort !== 'default' ? { sort: prefs.sort, order: prefs.order } : {}),
@@ -1191,7 +1322,7 @@ const App = {
     const api = this.pageAPI || API;
     const prefs = this.wallPreferences('favorites', 'favorited_at');
     await this.renderPagedWall(container, {
-      title: '我的收藏', generation, prefs, preferenceId: 'favorites',
+      title: t('nav.favorites'), generation, prefs, preferenceId: 'favorites',
       fetchPage: async page => this.offsetPage(await api.getFavorites({
         offset: page.offset, limit: page.limit, sort: prefs.sort, order: prefs.order,
       }), page.limit),
@@ -1215,12 +1346,12 @@ const App = {
     const hidden = new Set((this.uiPreferences?.home?.rows || []).filter(row => row.hidden)
       .map(row => Number(row.library_id ?? (row.id?.startsWith('lib:') ? row.id.slice(4) : 0))));
     const libraryIds = this.libraries.filter(lib => !lib.exclude_from_home && !hidden.has(Number(lib.id))
-      && !lib.adult && !lib.is_adult && !/(?:\b(?:AV|JAV|NSFW|XXX)\b|成人|色情)/i.test(lib.name || ''))
+      && !lib.adult && !lib.is_adult && !/(?:\b(?:AV|JAV|NSFW|XXX)\b|成人|色情)/i.test(lib.name || '')) // i18n-ignore
       .map(lib => Number(lib.id));
     const allowed = new Set(libraryIds);
     if (!query?.trim()) {
       const recent = this.recentSearches();
-      container.innerHTML = `<div class="page-header"><h1 class="page-title">搜索</h1></div><div class="search-idle"><p>搜索片名、演员、导演或类型</p>${recent.items.length ? `<h2>最近搜索 <button class="text-button" id="clearRecentSearches">清除</button></h2><div class="search-chips">${recent.items.map(value => `<button data-recent-query="${escapeHtml(value)}">${escapeHtml(value)}</button>`).join('')}</div>` : ''}</div>`;
+      container.innerHTML = `<div class="page-header"><h1 class="page-title">${escapeHtml(t('search.title'))}</h1></div><div class="search-idle"><p>${escapeHtml(t('search.idlePrompt'))}</p>${recent.items.length ? `<h2>${escapeHtml(t('search.recentHeading'))} <button class="text-button" id="clearRecentSearches">${escapeHtml(t('common.clear'))}</button></h2><div class="search-chips">${recent.items.map(value => `<button data-recent-query="${escapeHtml(value)}">${escapeHtml(value)}</button>`).join('')}</div>` : ''}</div>`;
       container.querySelectorAll('[data-recent-query]').forEach(button => button.addEventListener('click', () => { document.getElementById('searchInput').value = button.dataset.recentQuery; this.navigate('search', { query: button.dataset.recentQuery }, false); }));
       container.querySelector('#clearRecentSearches')?.addEventListener('click', () => { localStorage.setItem(recent.key, '[]'); this.renderSearch(container, '', generation); });
       return;
@@ -1230,9 +1361,9 @@ const App = {
     const updateHeader = () => {
       const filters = container.querySelector('#searchFilters');
       if (!filters) return;
-      filters.innerHTML = `${person ? `<div class="person-filter">正在找 ${escapeHtml(person.name)} 的作品 <button class="text-button" id="clearPersonFilter">返回全部结果</button></div>` : ''}
-        ${people.length ? `<div class="search-chips people-chips" aria-label="人物匹配">${people.map(value => `<button data-search-person="${Number(value.person_id ?? value.id)}"><strong>${escapeHtml(value.name)}</strong><small>${Number(value.item_count || 0)} 部作品${value.match?.label ? ' · ' + escapeHtml(value.match.label) : ''}</small></button>`).join('')}</div>` : ''}
-        ${suggestions.length ? `<div class="search-chips suggestions" aria-label="搜索建议">你可能想找：${suggestions.map(value => { const text = typeof value === 'string' ? value : value.query || value.text || value.label || ''; return `<button data-suggestion="${escapeHtml(text)}">${escapeHtml(text)}</button>`; }).join('')}</div>` : ''}`;
+      filters.innerHTML = `${person ? `<div class="person-filter">${escapeHtml(t('search.personFilter', { name: person.name }))} <button class="text-button" id="clearPersonFilter">${escapeHtml(t('search.clearPersonFilter'))}</button></div>` : ''}
+        ${people.length ? `<div class="search-chips people-chips" aria-label="${escapeHtml(t('search.peopleMatchesAria'))}">${people.map(value => `<button data-search-person="${Number(value.person_id ?? value.id)}"><strong>${escapeHtml(value.name)}</strong><small>${escapeHtml(t('search.personWorkCount', { count: Number(value.item_count || 0) }))}${value.match?.label ? ' · ' + escapeHtml(value.match.label) : ''}</small></button>`).join('')}</div>` : ''}
+        ${suggestions.length ? `<div class="search-chips suggestions" aria-label="${escapeHtml(t('search.suggestionsAria'))}">${escapeHtml(t('search.didYouMean'))}${suggestions.map(value => { const text = typeof value === 'string' ? value : value.query || value.text || value.label || ''; return `<button data-suggestion="${escapeHtml(text)}">${escapeHtml(text)}</button>`; }).join('')}</div>` : ''}`;
       filters.querySelector('#clearPersonFilter')?.addEventListener('click', () => this.navigate('search', { query }, false));
       filters.querySelectorAll('[data-search-person]').forEach(button => button.addEventListener('click', () => {
         const value = people.find(value => Number(value.person_id ?? value.id) === Number(button.dataset.searchPerson));
@@ -1244,7 +1375,7 @@ const App = {
       }));
     };
     await this.renderPagedWall(container, {
-      title: `“${query}” 的搜索结果`, generation, header: '<div id="searchFilters"></div>', afterPage: updateHeader,
+      title: t('search.resultsTitle', { query }), generation, header: '<div id="searchFilters"></div>', afterPage: updateHeader,
       fetchPage: async page => {
         if (!libraryIds.length) return { items: [], hasMore: false };
         const response = await api.search(query, { library_ids: libraryIds, home_only: true, exclude_adult: true,
@@ -1261,7 +1392,7 @@ const App = {
         return {
           items: this.filterMediaItems((data.items || []).flatMap(hit => {
             const item = hit.item || {}, id = (hit.library_ids || [item.library_id]).find(id => allowed.has(Number(id)));
-            if (!id || item.adult || item.is_adult || /^(?:XXX|X|R18\+?|NC-17|ADULT|成人)$/i.test(item.content_rating || '')) return [];
+            if (!id || item.adult || item.is_adult || /^(?:XXX|X|R18\+?|NC-17|ADULT|成人)$/i.test(item.content_rating || '')) return []; // i18n-ignore
             return [{ ...item, library_id: Number(id), source_missing: false, match_label: hit.match?.label }];
           })), cursor: data.next_cursor, hasMore: !!data.next_cursor,
         };
@@ -1287,14 +1418,19 @@ const App = {
       order: stored.order === 'asc' ? 'asc' : 'desc', unwatched: stored.unwatched === true };
   },
 
+  wallCountText(pager) {
+    if (pager.total != null) return t('units.itemCount', { count: pager.total });
+    return t(pager.hasMore ? 'units.itemCountPlus' : 'units.itemCount', { count: pager.items.length });
+  },
+
   async renderPagedWall(container, { title, libraryId, generation, prefs, preferenceId, unwatched = false, fetchPage, header = '', afterPage }) {
-    const sorts = [['added_at', '最近添加'], ['release_date', '最近上映'], ['rating', '评分'], ['title', '片名']];
-    if (preferenceId?.startsWith('collection')) sorts.unshift(['default', '合集顺序']);
-    if (preferenceId === 'favorites') sorts.unshift(['favorited_at', '最近收藏']);
-    container.innerHTML = `${this.navStack.length ? '<button class="text-button wall-back" id="wallBack">‹ 返回</button>' : ''}<div class="page-header"><h1 class="page-title">${escapeHtml(title)}</h1><span class="page-subtitle" id="wallCount"></span>
-      ${prefs ? `<div class="wall-toolbar"><select id="wallSort" class="settings-select" aria-label="排序">${sorts.map(([value, label]) => `<option value="${value}" ${prefs.sort === value ? 'selected' : ''}>${label}</option>`).join('')}</select>
-        <select id="wallOrder" class="settings-select" aria-label="排序方向"><option value="desc" ${prefs.order === 'desc' ? 'selected' : ''}>降序</option><option value="asc" ${prefs.order === 'asc' ? 'selected' : ''}>升序</option></select>
-        ${unwatched ? `<label><input type="checkbox" id="wallUnwatched" ${prefs.unwatched ? 'checked' : ''}> 只看没看过的</label>` : ''}</div>` : ''}</div>
+    const sorts = [['added_at', t('wall.sort.addedAt')], ['release_date', t('wall.sort.releaseDate')], ['rating', t('wall.sort.rating')], ['title', t('wall.sort.title')]];
+    if (preferenceId?.startsWith('collection')) sorts.unshift(['default', t('wall.sort.collectionOrder')]);
+    if (preferenceId === 'favorites') sorts.unshift(['favorited_at', t('wall.sort.favoritedAt')]);
+    container.innerHTML = `${this.navStack.length ? `<button class="text-button wall-back" id="wallBack">${escapeHtml(t('common.backWithChevron'))}</button>` : ''}<div class="page-header"><h1 class="page-title">${escapeHtml(title)}</h1><span class="page-subtitle" id="wallCount"></span>
+      ${prefs ? `<div class="wall-toolbar"><select id="wallSort" class="settings-select" aria-label="${escapeHtml(t('wall.sortAria'))}">${sorts.map(([value, label]) => `<option value="${value}" ${prefs.sort === value ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
+        <select id="wallOrder" class="settings-select" aria-label="${escapeHtml(t('wall.orderAria'))}"><option value="desc" ${prefs.order === 'desc' ? 'selected' : ''}>${escapeHtml(t('wall.order.desc'))}</option><option value="asc" ${prefs.order === 'asc' ? 'selected' : ''}>${escapeHtml(t('wall.order.asc'))}</option></select>
+        ${unwatched ? `<label><input type="checkbox" id="wallUnwatched" ${prefs.unwatched ? 'checked' : ''}> ${escapeHtml(t('wall.unwatchedOnly'))}</label>` : ''}</div>` : ''}</div>
       ${header}<div class="poster-wall"><div class="poster-grid" id="posterGrid"></div><div id="wallStatus" class="empty-state" role="status"></div><div id="wallSentinel" style="height:1px"></div></div>`;
     const grid = container.querySelector('#posterGrid');
     const status = container.querySelector('#wallStatus');
@@ -1339,22 +1475,22 @@ const App = {
     if (virtual) {
       const schedule = () => {
         if (animationFrame != null || !this.isCurrent(generation)) return;
-        animationFrame = requestAnimationFrame(() => { animationFrame = null; renderItems().catch(error => { if (this.isCurrent(generation) && error.name !== 'AbortError') status.textContent = '无法载入这一页：' + error.message; }); });
+        animationFrame = requestAnimationFrame(() => { animationFrame = null; renderItems().catch(error => { if (this.isCurrent(generation) && error.name !== 'AbortError') status.textContent = t('wall.loadPageFailed', { reason: error.message }); }); });
       };
       container.addEventListener('scroll', schedule, { passive: true, signal: this._pageController.signal });
       window.addEventListener('resize', schedule, { signal: this._pageController.signal });
     }
     const load = async () => {
       if (wall.refreshing || pager.loading || !pager.hasMore || !this.isCurrent(generation)) return;
-      status.textContent = '加载中…';
+      status.textContent = t('common.loadingEllipsis');
       try {
         const added = await pager.loadMore();
         if (!this.isCurrent(generation)) return;
         if (virtual) await renderItems();
         else { grid.insertAdjacentHTML('beforeend', added.map(item => this.posterCard(item, libraryId)).join('')); this.bindPosterCards(grid); }
         afterPage?.();
-        count.textContent = pager.total != null ? `${pager.total} 个项目` : `${pager.items.length}${pager.hasMore ? '+' : ''} 个项目`;
-        status.textContent = pager.items.length ? (pager.hasMore ? '' : '已加载全部') : '这里还没有内容';
+        count.textContent = this.wallCountText(pager);
+        status.textContent = pager.items.length ? (pager.hasMore ? '' : t('wall.allLoaded')) : t('wall.empty');
         if (!pager.hasMore) this._wallObserver?.disconnect();
         else if (this._wallObserver && container.querySelector('#wallSentinel').getBoundingClientRect().top <= container.getBoundingClientRect().bottom + 400) {
           queueMicrotask(load);
@@ -1363,7 +1499,7 @@ const App = {
         if (!this.isCurrent(generation) || error.name === 'AbortError' || error.status === 401) return;
         status.textContent = error.message;
         const retry = document.createElement('button');
-        retry.className = 'btn-secondary'; retry.textContent = '重试';
+        retry.className = 'btn-secondary'; retry.textContent = t('common.retry');
         retry.addEventListener('click', () => { status.textContent = ''; load(); });
         status.appendChild(retry);
       }
@@ -1388,8 +1524,8 @@ const App = {
       container.scrollTop = this._routeRestore.scrollTop || 0;
       if (virtual) await renderItems();
       else { grid.innerHTML = pager.items.map(item => this.posterCard(item, libraryId)).join(''); this.bindPosterCards(grid); }
-      count.textContent = pager.total != null ? `${pager.total} 个项目` : `${pager.items.length}${pager.hasMore ? '+' : ''} 个项目`;
-      status.textContent = pager.hasMore ? '' : '已加载全部';
+      count.textContent = this.wallCountText(pager);
+      status.textContent = pager.hasMore ? '' : t('wall.allLoaded');
       afterPage?.();
     } else await load();
     if (!this.isCurrent(generation) || !pager.hasMore) return;
@@ -1448,7 +1584,7 @@ const App = {
             this.bindPosterCards(wall.grid);
           }
         }
-        wall.count.textContent = wall.pager.total != null ? `${wall.pager.total} 个项目` : `${wall.pager.items.length}${wall.pager.hasMore ? '+' : ''} 个项目`;
+        wall.count.textContent = this.wallCountText(wall.pager);
         if (wall.grid.dataset?.virtual) await wall.render();
       } else {
         item.is_favorite = marks?.is_favorite ?? item.is_favorite;
@@ -1468,7 +1604,7 @@ const App = {
 
   renderPageError(container, error, generation) {
     if (!this.isCurrent(generation) || error.name === 'AbortError' || error.status === 401) return;
-    container.innerHTML = `<div class="empty-state"><p>${escapeHtml(error.message || '加载失败')}</p><button class="btn-secondary" id="retryPage">重试</button></div>`;
+    container.innerHTML = `<div class="empty-state"><p>${escapeHtml(error.message || t('common.loadFailed'))}</p><button class="btn-secondary" id="retryPage">${escapeHtml(t('common.retry'))}</button></div>`;
     container.querySelector('#retryPage').addEventListener('click', () => this.navigate(this.currentPage, this.currentParams, false));
   },
 
@@ -1483,13 +1619,13 @@ const App = {
 
       // 加载作品
       const credits = person.credits || [];
-      const sections = [['参演', credits.filter(c => c.department === 'cast')], ['执导', credits.filter(c => c.department === 'director')]].filter(([, items]) => items.length);
+      const sections = [[t('person.acting'), credits.filter(c => c.department === 'cast')], [t('person.directing'), credits.filter(c => c.department === 'director')]].filter(([, items]) => items.length);
       const avatar = person.avatar_url || person.profile_url;
 
       container.innerHTML = `
         ${avatar ? `<div class="person-backdrop" aria-hidden="true"><img src="${escapeHtml(resolveUrl(avatar))}" alt="" data-raw="${escapeHtml(avatar)}"></div>` : ''}
         <div class="person-hero">
-          <button class="detail-back-btn" id="personBack" aria-label="返回">
+          <button class="detail-back-btn" id="personBack" aria-label="${escapeHtml(t('common.back'))}">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
           </button>
           <div class="person-header">
@@ -1500,27 +1636,27 @@ const App = {
               <h1 class="person-name">${escapeHtml(person.name)}</h1>
               <div class="person-meta">
                 ${person.original_name && person.original_name !== person.name ? `<span>${escapeHtml(person.original_name)}</span>` : ''}
-                ${credits.length ? `<span>库内 ${new Set(credits.map(c => c.media_item_id)).size} 部${sections.length > 1 ? sections.map(([title, items]) => ` · ${title} ${items.length}`).join('') : ''}</span>` : ''}
+                ${credits.length ? `<span>${escapeHtml(t('person.libraryCount', { count: new Set(credits.map(c => c.media_item_id)).size }))}${sections.length > 1 ? sections.map(([title, items]) => ` · ${escapeHtml(title)} ${items.length}`).join('') : ''}</span>` : ''}
               </div>
             </div>
           </div>
         </div>
-        ${sections.map(([title, items]) => `<div class="person-works"><h2 class="shelf-title" style="margin-bottom:16px">${title}</h2><div class="poster-grid">
+        ${sections.map(([title, items]) => `<div class="person-works"><h2 class="shelf-title" style="margin-bottom:16px">${escapeHtml(title)}</h2><div class="poster-grid">
           ${items.map(item => this.posterCard({ ...item, source_missing: item.library_id == null,
-            match_label: item.library_id == null ? '片源已移除' : item.department === 'director' ? (item.kind === 'tv' ? '主创' : '导演') : item.character ? '饰 ' + item.character : '',
-          }, item.library_id)).join('')}</div></div>`).join('') || '<div class="empty-state"><p>库内没有这位影人的作品</p></div>'}
+            match_label: item.library_id == null ? t('person.sourceRemoved') : item.department === 'director' ? (item.kind === 'tv' ? t('person.creator') : t('person.director')) : item.character ? t('person.asCharacter', { character: item.character }) : '',
+          }, item.library_id)).join('')}</div></div>`).join('') || `<div class="empty-state"><p>${escapeHtml(t('person.emptyWorks'))}</p></div>`}
       `;
       container.querySelector('#personBack').addEventListener('click', () => this.goBack());
       this.bindPosterCards(container);
       container.querySelectorAll('.poster-card').forEach(card => {
         if (String(params.fromItem || '') !== card.dataset.itemId) return;
         card.dataset.currentItem = 'true';
-        card.querySelector('.poster-art').insertAdjacentHTML('beforeend', '<div class="series-badge">本片</div>');
+        card.querySelector('.poster-art').insertAdjacentHTML('beforeend', `<div class="series-badge">${escapeHtml(t('person.currentBadge'))}</div>`);
       });
     } catch (e) {
       if (!this.isCurrent(generation) || e.name === 'AbortError') return;
       if (e.status === 404) {
-        container.innerHTML = '<div class="empty-state"><p>库内没有这位影人的作品</p><p>作品可能已被移除，或尚未建立影人档案。</p><button class="btn-secondary" id="personBack">返回</button></div>';
+        container.innerHTML = `<div class="empty-state"><p>${escapeHtml(t('person.emptyWorks'))}</p><p>${escapeHtml(t('person.emptyWorksHint'))}</p><button class="btn-secondary" id="personBack">${escapeHtml(t('common.back'))}</button></div>`;
         container.querySelector('#personBack').addEventListener('click', () => this.goBack());
       } else this.renderPageError(container, e, generation);
     }
@@ -1569,7 +1705,7 @@ const App = {
           <div class="detail-hero-bg">
             <img src="${escapeHtml(resolveUrl(backdropRaw))}" alt="" style="opacity:0;transition:opacity 0.4s" data-raw="${escapeHtml(backdropRaw)}" data-fade>
           </div>
-          <button class="detail-back-btn" id="btnBack" title="返回 (Esc)">
+          <button class="detail-back-btn" id="btnBack" title="${escapeHtml(t('detail.backShortcut'))}">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
           </button>
           <div class="detail-stage">
@@ -1583,10 +1719,10 @@ const App = {
             <div id="detailSeasonArea"></div>
             <div id="detailSeriesArea"></div>
             <section id="detailTracks" class="detail-section"></section>
-            ${cast.length ? this.shelfHtml('演职员', null, 'cast-row', cast.map(p => this.personCardHtml(p)).join('')) : ''}
+            ${cast.length ? this.shelfHtml(t('detail.castAndCrew'), null, 'cast-row', cast.map(p => this.personCardHtml(p)).join('')) : ''}
             ${info.collections?.length ? `
               <div class="detail-section">
-                <h2 class="shelf-title">所属合集</h2>
+                <h2 class="shelf-title">${escapeHtml(t('detail.collections'))}</h2>
                 <div class="collection-chips">
                   ${info.collections.map(c => `<a class="collection-chip" data-collection-id="${Number(c.id)}" href="#">${escapeHtml(c.name)}</a>`).join('')}
                 </div>
@@ -1628,22 +1764,22 @@ const App = {
         const finished = st.watched?.played || false;
         const playable = canPlay();
         const resumable = playable && position > 0;
-        const verb = resumable ? '继续' : finished ? '重新播放' : '播放';
+        const verb = resumable ? t('detail.verbResume') : finished ? t('detail.verbReplay') : t('detail.verbPlay');
         const unit = !isMovie && ep
-          ? (st.season === 0 ? `特别篇第 ${ep.episode_number} 集` : `第 ${st.season} 季第 ${ep.episode_number} 集`)
+          ? (st.season === 0 ? t('detail.specialEpisode', { episode: ep.episode_number }) : t('detail.seasonEpisode', { season: st.season, episode: ep.episode_number }))
           : null;
-        const parts = [verb, unit, resumable ? fmtClock(position) : null].filter(Boolean);
-        const label = parts.length > 2 ? `${parts[0]} ${parts[1]} · ${parts[2]}` : parts.join(' ');
+        const verbUnit = unit ? t('detail.playVerbEpisode', { verb, episode: unit }) : verb;
+        const label = resumable ? (unit ? `${verbUnit} · ${fmtClock(position)}` : `${verbUnit} ${fmtClock(position)}`) : verbUnit;
         const metaLine = [
           info.year || null,
           ...genres.slice(0, 2),
           isMovie
             ? (runtime ? fmtRuntime(runtime) : null)
-            : (seasonCount >= 2 ? `共 ${seasonCount} 季` : null),
+            : (seasonCount >= 2 ? t('units.totalSeasons', { count: seasonCount }) : null),
         ].filter(Boolean).join(' · ');
         const hint = playable ? '' : (isMovie
-          ? '片源已移除，暂时不能播放'
-          : ((info.seasons || []).length ? '这一集还没有片源，在下面挑别的集' : '这部剧还没有可播放的分集'));
+          ? t('detail.sourceRemoved')
+          : ((info.seasons || []).length ? t('detail.episodeMissingPickAnother') : t('detail.noPlayableEpisodes')));
 
         replaceContentPreservingImages(document.getElementById('detailStage'), `
           ${logoRaw
@@ -1658,7 +1794,7 @@ const App = {
           ` : ''}
           ${!isMovie && ep ? `<div class="detail-episode-line">${escapeHtml(this.episodeLine(st.season, ep))}</div>` : ''}
           ${overview ? `<p class="detail-hero-overview">${escapeHtml(overview)}</p>` : ''}
-          ${hint ? `<div class="detail-hint">${hint}</div>` : ''}
+          ${hint ? `<div class="detail-hint">${escapeHtml(hint)}</div>` : ''}
           <div class="detail-actions">
             ${playable ? `
               <button class="btn-play" id="btnPlay">
@@ -1666,19 +1802,19 @@ const App = {
                 <span>${escapeHtml(label)}</span>
               </button>
               ${resumable ? `
-                <button class="btn-secondary" id="btnRestart" title="从头播放">
+                <button class="btn-secondary" id="btnRestart" title="${escapeHtml(t('detail.playFromBeginning'))}">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-                  <span>从头播放</span>
+                  <span>${escapeHtml(t('detail.playFromBeginning'))}</span>
                 </button>
               ` : ''}
             ` : ''}
-            <button class="btn-icon ${st.favorite ? 'active' : ''}" id="btnFavorite" title="${st.favorite ? '取消收藏' : '收藏'}">
+            <button class="btn-icon ${st.favorite ? 'active' : ''}" id="btnFavorite" title="${escapeHtml(st.favorite ? t('card.unfavorite') : t('card.favorite'))}">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
               </svg>
             </button>
             ${playable ? `
-              <button class="btn-icon ${finished ? 'active' : ''}" id="btnMarkWatched" title="${finished ? '标为未看' : '标为已看'}">
+              <button class="btn-icon ${finished ? 'active' : ''}" id="btnMarkWatched" title="${escapeHtml(finished ? t('card.markUnwatched') : t('card.markWatched'))}">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                   <circle cx="12" cy="12" r="10"/><polyline points="9 12 11 14 15 10"/>
                 </svg>
@@ -1795,26 +1931,32 @@ const App = {
         const playedCount = eps.filter(e => e.played).length;
         const missingCount = eps.filter(e => !e.owned).length;
         const summary = (!st.episodesLoading && eps.length)
-          ? [`共 ${eps.length} 集`, playedCount ? `已看 ${playedCount} 集` : null, missingCount ? `缺 ${missingCount} 集` : null].filter(Boolean).join(' · ')
+          ? [t('detail.totalEpisodes', { count: eps.length }), playedCount ? t('detail.watchedEpisodes', { count: playedCount }) : null, missingCount ? t('detail.missingEpisodes', { count: missingCount }) : null].filter(Boolean).join(' · ')
           : null;
         const cards = st.episodesLoading
           ? '<div class="page-loading"><div class="spinner"></div></div>'
           : (eps.length
             ? visibleEpisodes.map(ep => this.episodeCardHtml(ep, st, runtime)).join('')
-            : `<div class="empty-state">${escapeHtml(st.episodesError || '暂无剧集信息')}</div>`);
+            : `<div class="empty-state">${escapeHtml(st.episodesError || t('detail.noEpisodeInfo'))}</div>`);
         replaceContentPreservingImages(area, `
           ${(info.seasons || []).length > 1 ? `
             <div class="season-selector">
-              ${(info.seasons || []).map(s => `<button class="season-pill ${s === st.browseSeason ? 'active' : ''}" data-season="${Number(s)}">${s === 0 ? '特别篇' : `第 ${Number(s)} 季`}</button>`).join('')}
+              ${(info.seasons || []).map(s => `<button class="season-pill ${s === st.browseSeason ? 'active' : ''}" data-season="${Number(s)}">${escapeHtml(s === 0 ? t('detail.specials') : t('detail.seasonNumber', { season: Number(s) }))}</button>`).join('')}
             </div>
           ` : ''}
-          ${ranges.length ? `<div class="episode-ranges" aria-label="分集范围">${ranges.map(range => `<button data-episode-range="${range.index}" class="${range.index === st.browseRange ? 'active' : ''} ${EpisodeRanges.index(st.browseAnchor) === range.index ? 'resume-anchor' : ''}" aria-pressed="${range.index === st.browseRange}">${range.label}</button>`).join('')}<button id="allEpisodes">全部 ${eps.length} 集</button></div>` : ''}
-          ${this.shelfHtml(st.browseSeason === 0 ? '特别篇' : `第 ${st.browseSeason} 季`, summary, 'episode-row', cards)}
+          ${ranges.length ? `<div class="episode-ranges" aria-label="${escapeHtml(t('detail.episodeRangesAria'))}">${ranges.map(range => `<button data-episode-range="${range.index}" class="${range.index === st.browseRange ? 'active' : ''} ${EpisodeRanges.index(st.browseAnchor) === range.index ? 'resume-anchor' : ''}" aria-pressed="${range.index === st.browseRange}">${range.label}</button>`).join('')}<button id="allEpisodes">${escapeHtml(t('detail.allEpisodesCount', { count: eps.length }))}</button></div>` : ''}
+          ${this.shelfHtml(st.browseSeason === 0 ? t('detail.specials') : t('detail.seasonNumber', { season: st.browseSeason }), summary, 'episode-row', cards)}
         `);
         area.querySelectorAll('[data-episode-range]').forEach(button => button.addEventListener('click', () => { st.browseRange = Number(button.dataset.episodeRange); renderEpisodeShelf(); }));
         area.querySelector('#allEpisodes')?.addEventListener('click', () => {
           const dialog = document.createElement('dialog'); dialog.className = 'episode-grid-dialog'; dialog.id = 'episodeGridDialog';
-          dialog.innerHTML = `<div class="episode-grid-header"><h2>${st.browseSeason === 0 ? '特别篇' : '第 ' + st.browseSeason + ' 季'} · 全部 ${eps.length} 集</h2><button class="panel-close" aria-label="关闭">×</button></div><div class="all-episodes-grid">${eps.map(ep => `<button data-grid-episode="${Number(ep.episode_number)}" class="${ep.played ? 'played' : ''} ${ep.episode_number === st.episode?.episode_number && st.browseSeason === st.season ? 'active' : ''}" ${ep.owned ? '' : 'disabled'} aria-label="第 ${Number(ep.episode_number)} 集${ep.owned ? ep.played ? '，已看' : '' : '，缺集'}">${Number(ep.episode_number)}${ep.played ? ' ✓' : ''}</button>`).join('')}</div>`;
+          const seasonTitle = st.browseSeason === 0 ? t('detail.specials') : t('detail.seasonNumber', { season: st.browseSeason });
+          dialog.innerHTML = `<div class="episode-grid-header"><h2>${escapeHtml(seasonTitle)} · ${escapeHtml(t('detail.allEpisodesCount', { count: eps.length }))}</h2><button class="panel-close" aria-label="${escapeHtml(t('common.close'))}">×</button></div><div class="all-episodes-grid">${eps.map(ep => {
+            const epAria = ep.owned
+              ? (ep.played ? t('detail.gridEpisodeWatchedAria', { episode: Number(ep.episode_number) }) : t('detail.episodeNumber', { episode: Number(ep.episode_number) }))
+              : t('detail.gridEpisodeMissingAria', { episode: Number(ep.episode_number) });
+            return `<button data-grid-episode="${Number(ep.episode_number)}" class="${ep.played ? 'played' : ''} ${ep.episode_number === st.episode?.episode_number && st.browseSeason === st.season ? 'active' : ''}" ${ep.owned ? '' : 'disabled'} aria-label="${escapeHtml(epAria)}">${Number(ep.episode_number)}${ep.played ? ' ✓' : ''}</button>`;
+          }).join('')}</div>`;
           document.body.appendChild(dialog); dialog.showModal();
           const close = () => { dialog.close(); dialog.remove(); };
           dialog.querySelector('.panel-close').addEventListener('click', close);
@@ -1832,8 +1974,8 @@ const App = {
             card.addEventListener('click', () => selectEpisode(st.browseSeason, ep));
             card.addEventListener('keydown', event => { if (event.target === card && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); selectEpisode(st.browseSeason, ep); } });
             card.addEventListener('contextmenu', event => {
-              event.preventDefault(); this.showMenu([{ label: ep.owned ? '播放' : '缺集', disabled: !ep.owned, run: () => playUnit(null, st.browseSeason, ep) },
-                { label: ep.played ? '标为未看' : '标为已看', disabled: !ep.owned, run: () => markEpisode(ep) }], event.clientX, event.clientY);
+              event.preventDefault(); this.showMenu([{ label: ep.owned ? t('common.play') : t('detail.missingEpisodeBadge'), disabled: !ep.owned, run: () => playUnit(null, st.browseSeason, ep) },
+                { label: ep.played ? t('card.markUnwatched') : t('card.markWatched'), disabled: !ep.owned, run: () => markEpisode(ep) }], event.clientX, event.clientY);
             });
           }
         });
@@ -1883,7 +2025,7 @@ const App = {
           await api.setMarks(mediaId, { played: !ep.played, seasonNumber: season, episodeNumber: ep.episode_number });
           if (!this.isCurrent(generation)) return;
           if (st.season === season && st.episode?.episode_number === ep.episode_number) await loadUnitResume();
-          await loadBrowse(season, true); this.notice(ep.played ? '已标为未看' : '已标为已看');
+          await loadBrowse(season, true); this.notice(ep.played ? t('card.markedUnwatchedNotice') : t('card.markedWatchedNotice'));
         } catch (error) { if (this.isCurrent(generation)) this.notice(error.message); }
         finally { st.marking = false; }
       };
@@ -1906,7 +2048,7 @@ const App = {
         } catch (e) {
           if (!this.isCurrent(generation) || request !== st.browseRequest || e.name === 'AbortError') return;
           console.error('Load episodes failed:', e);
-          st.episodesError = '无法载入分集：' + e.message;
+          st.episodesError = t('detail.loadEpisodesFailed', { reason: e.message });
         }
         st.episodesLoading = false;
         renderEpisodeShelf();
@@ -1921,10 +2063,11 @@ const App = {
           if (id) this.navigate('collection', { collectionId: id });
         });
       });
-      container.querySelectorAll('.person-card[data-person-id]').forEach(card => {
+      container.querySelectorAll('.person-card[data-person-id], .person-card[data-actor-name]').forEach(card => {
         card.addEventListener('click', () => {
           const pid = card.dataset.personId;
           if (pid) this.navigate('person', { personId: pid, fromItem: mediaId });
+          else if (card.dataset.actorName) this.navigate('library', { libraryId: params.libraryId, actor: card.dataset.actorName });
         });
         card.addEventListener('keydown', event => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); card.click(); }
@@ -1994,8 +2137,8 @@ const App = {
           if (series?.available && (series.parts || []).length > 1) {
             const area = document.getElementById('detailSeriesArea');
             area.innerHTML = this.shelfHtml(
-              series.series_name || info.series_name || '系列',
-              `已有 ${series.owned_count} / 共 ${series.total}`,
+              series.series_name || info.series_name || t('detail.seriesFallback'),
+              t('detail.seriesOwnedCount', { owned: series.owned_count, total: series.total }),
               'series-row',
               series.parts.map(part => this.seriesCardHtml(part, mediaId, params.libraryId)).join(''),
             );
@@ -2028,9 +2171,9 @@ const App = {
 
   // 「第 2 季 第 6 集 · 集名」（同 Mac MacStageInfo.episodeLine）：TMDB 没起名字的集不重复写
   episodeLine(season, ep) {
-    const number = season === 0 ? `特别篇 第 ${ep.episode_number} 集` : `第 ${season} 季 第 ${ep.episode_number} 集`;
+    const number = season === 0 ? t('detail.playerSpecialEpisode', { episode: ep.episode_number }) : t('detail.playerSeasonEpisode', { season, episode: ep.episode_number });
     const name = (ep.name || '').trim();
-    if (!name || /^(第\s*\d+\s*集|Episode\s*\d+)$/i.test(name)) return number;
+    if (!name || /^(第\s*\d+\s*集|Episode\s*\d+|Folge\s*\d+|Episodio\s*\d+)$/i.test(name)) return number; // i18n-ignore
     return `${number} · ${name}`;
   },
 
@@ -2069,32 +2212,43 @@ const App = {
     return badges;
   },
 
+  isDirectorCredit(person) {
+    if (!person) return false;
+    if (person.isDirector === true) return true;
+    if (person.actor === true) return false;
+    const job = String(person.job || person.department || '').trim().toLowerCase();
+    if (job === 'director' || job === 'directing') return true;
+    const role = String(person.role || '').trim().toLowerCase();
+    return role === '导演' || role === 'director' || role === 'regie' || role === 'dirección' || role === 'direccion' || role === t('detail.director').trim().toLowerCase(); // i18n-ignore
+  },
+
   // 演职员：导演在前（结构化 person 关系优先，没有退回姓名），演员跟着（同 Mac castPeople）
   castPeople(meta) {
     const people = [];
     const credits = meta.director_credits || [];
     if (credits.length) {
-      credits.forEach(d => people.push({ name: d.name, role: '导演', avatar: d.thumb_url, personId: d.tmdb_person_id }));
+      credits.forEach(d => people.push({ name: d.name, role: t('detail.director'), job: d.job || 'Director', isDirector: true, avatar: d.thumb_url, personId: d.tmdb_person_id }));
     } else {
-      [...new Set(meta.directors || [])].forEach(n => people.push({ name: n, role: '导演', avatar: null, personId: null }));
+      [...new Set(meta.directors || [])].forEach(n => people.push({ name: n, role: t('detail.director'), job: 'Director', isDirector: true, avatar: null, personId: null }));
     }
     (meta.actors || []).forEach(a => people.push({
       name: a.name,
-      role: (a.role || '').trim() ? `饰 ${a.role}` : '',
+      role: (a.role || '').trim() ? t('person.asCharacter', { character: a.role }) : '',
       avatar: a.thumb_url,
       personId: a.tmdb_person_id,
+      actor: true,
     }));
     return people;
   },
 
   // 头图右下角的演职员：「导演 某某」「主演 某某、某某」（同 Apple TV App）
   detailCreditsHtml(cast) {
-    const directors = cast.filter(p => p.role === '导演');
-    const actors = cast.filter(p => p.role !== '导演');
+    const directors = (cast || []).filter(p => this.isDirectorCredit(p));
+    const actors = (cast || []).filter(p => !this.isDirectorCredit(p));
     const line = (label, names) => (names.length
-      ? `<div class="credit-line"><span class="credit-label">${escapeHtml(label)}</span><span class="credit-names">${escapeHtml(names.join('、'))}</span></div>`
+      ? `<div class="credit-line"><span class="credit-label">${escapeHtml(label)}</span><span class="credit-names">${escapeHtml(MovieClawI18n.formatList(names))}</span></div>`
       : '');
-    const html = line('导演', directors.slice(0, 1).map(p => p.name)) + line('主演', actors.slice(0, 3).map(p => p.name));
+    const html = line(t('detail.director'), directors.slice(0, 1).map(p => p.name)) + line(t('detail.starring'), actors.slice(0, 3).map(p => p.name));
     return html ? `<div class="detail-credits">${html}</div>` : '';
   },
 
@@ -2107,11 +2261,11 @@ const App = {
           ${detail ? `<span class="shelf-detail">${escapeHtml(detail)}</span>` : ''}
         </div>
         <div class="shelf-wrapper">
-          <button class="shelf-arrow shelf-arrow-left" data-dir="-1" aria-label="向左">
+          <button class="shelf-arrow shelf-arrow-left" data-dir="-1" aria-label="${escapeHtml(t('common.scrollLeft'))}">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
           </button>
           <div class="shelf-row ${rowClass}">${cardsHtml}</div>
-          <button class="shelf-arrow shelf-arrow-right" data-dir="1" aria-label="向右">
+          <button class="shelf-arrow shelf-arrow-right" data-dir="1" aria-label="${escapeHtml(t('common.scrollRight'))}">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
         </div>
@@ -2123,48 +2277,54 @@ const App = {
   // 悬停浮出播放键；下面第几集、集名、三行简介、首播日期（缺集写「缺集」并置灰）
   episodeCardHtml(ep, st, runtimeMinutes) {
     const inProgress = ep.position_ms > 0;
-    const bandText = inProgress ? `看到 ${fmtClock(ep.position_ms)}` : (runtimeMinutes ? `▶ ${fmtRuntime(runtimeMinutes)}` : '');
+    const bandText = inProgress ? t('detail.watchedUpTo', { clock: fmtClock(ep.position_ms) }) : (runtimeMinutes ? `▶ ${fmtRuntime(runtimeMinutes)}` : '');
     const isStage = !!st.episode && ep.owned && st.browseSeason === st.season
       && ep.episode_number === st.episode.episode_number;
+    const epNum = Number(ep.episode_number);
+    const epLabel = t('detail.episodeNumber', { episode: epNum });
+    const markLabel = ep.played ? t('card.markUnwatched') : t('card.markWatched');
     return `
-      <div class="episode-card ${ep.owned ? '' : 'missing'} ${isStage ? 'stage' : ''}" role="button" tabindex="${ep.owned ? '0' : '-1'}" aria-disabled="${!ep.owned}" aria-label="第 ${Number(ep.episode_number)} 集${ep.owned ? '' : '，缺集'}" data-episode-number="${Number(ep.episode_number)}">
+      <div class="episode-card ${ep.owned ? '' : 'missing'} ${isStage ? 'stage' : ''}" role="button" tabindex="${ep.owned ? '0' : '-1'}" aria-disabled="${!ep.owned}" aria-label="${escapeHtml(ep.owned ? epLabel : t('detail.gridEpisodeMissingAria', { episode: epNum }))}" data-episode-number="${epNum}">
         <div class="episode-art">
           ${ep.still_url ? `<img src="${escapeHtml(resolveUrl(ep.still_url))}" alt="" data-raw="${escapeHtml(ep.still_url)}">` : ''}
           ${ep.played ? `
             <div class="episode-watched">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="5 13 10 18 19 6"/></svg>
-              已看
+              ${escapeHtml(t('detail.watchedBadge'))}
             </div>
           ` : ''}
           ${ep.owned ? `
             <div class="episode-hover">
-              <button class="episode-play-btn" data-episode-number="${Number(ep.episode_number)}" title="播放">
+              <button class="episode-play-btn" data-episode-number="${epNum}" title="${escapeHtml(t('common.play'))}">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
               </button>
-              <button class="episode-mark-btn" data-episode-number="${Number(ep.episode_number)}" title="${ep.played ? '标为未看' : '标为已看'}" aria-label="第 ${Number(ep.episode_number)} 集${ep.played ? '标为未看' : '标为已看'}">${ep.played ? '✓' : '○'}</button>
+              <button class="episode-mark-btn" data-episode-number="${epNum}" title="${escapeHtml(markLabel)}" aria-label="${escapeHtml(t('detail.episodeMarkAria', { episode: epNum, action: markLabel }))}">${ep.played ? '✓' : '○'}</button>
             </div>
           ` : ''}
           ${bandText || inProgress ? `
             <div class="episode-band">
-              ${bandText ? `<div class="episode-band-text">${bandText}</div>` : ''}
+              ${bandText ? `<div class="episode-band-text">${escapeHtml(bandText)}</div>` : ''}
               ${inProgress && ep.progress_percent ? `<div class="episode-progress"><div class="episode-progress-fill" style="width:${Math.max(0, Math.min(100, Number(ep.progress_percent) || 0))}%"></div></div>` : ''}
             </div>
           ` : ''}
         </div>
         <div class="episode-info">
-          <div class="episode-ep">第 ${Number(ep.episode_number)} 集</div>
-          <div class="episode-title">${escapeHtml(ep.name || '第 ' + ep.episode_number + ' 集')}</div>
+          <div class="episode-ep">${escapeHtml(epLabel)}</div>
+          <div class="episode-title">${escapeHtml(ep.name || t('detail.episodeNumber', { episode: ep.episode_number }))}</div>
           <div class="episode-overview">${escapeHtml(ep.overview)}</div>
-          <div class="episode-subtitle">${escapeHtml(ep.owned ? (ep.air_date ? String(ep.air_date).slice(0, 10) : '') : '缺集')}</div>
+          <div class="episode-subtitle">${escapeHtml(ep.owned ? (ep.air_date ? String(ep.air_date).slice(0, 10) : '') : t('detail.missingEpisodeBadge'))}</div>
         </div>
       </div>
     `;
   },
 
-  // 演职员一格（同 Mac MacPersonCard）：圆头像 + 姓名 + 身份；有 TMDB 影人 id 的点进人物页
+  // 演职员一格（同 Mac MacPersonCard）：圆头像 + 姓名 + 身份；有 TMDB 影人 id 的点进人物页；
+  // 没有 id 的演员（本地/NFO 库）点进同库按演员名筛的海报墙。导演不给：后端只按演员表筛
   personCardHtml(p) {
+    const actorName = !p.personId && p.actor ? (p.name || '').trim() : '';
     return `
-      <div class="person-card" ${p.personId ? `data-person-id="${Number(p.personId)}" role="button" tabindex="0" aria-label="${escapeHtml(p.name)} ${escapeHtml(p.role)}"` : ''}>
+      <div class="person-card" ${p.personId ? `data-person-id="${Number(p.personId)}" role="button" tabindex="0" aria-label="${escapeHtml(p.name)} ${escapeHtml(p.role)}"`
+        : actorName ? `data-actor-name="${escapeHtml(actorName)}" role="button" tabindex="0" aria-label="${escapeHtml(t('person.viewActorInLibraryAria', { name: actorName }))}"` : ''}>
         ${p.avatar
           ? `<img class="person-card-avatar" src="${escapeHtml(resolveUrl(p.avatar))}" alt="" data-raw="${escapeHtml(p.avatar)}">`
           : `<div class="person-card-avatar person-card-avatar-placeholder" aria-hidden="true">${escapeHtml((p.name || '?').slice(0, 1))}</div>`}
@@ -2182,7 +2342,7 @@ const App = {
       <div class="series-card ${missing ? 'missing' : ''}" ${part.media_item_id != null ? `data-item-id="${Number(part.media_item_id)}"` : ''} data-library-id="${Number(libraryId)}">
         <div class="series-art">
           ${part.poster_url ? `<img src="${escapeHtml(resolveUrl(part.poster_url))}" alt="" data-raw="${escapeHtml(part.poster_url)}">` : ''}
-          ${current ? '<div class="series-badge">本片</div>' : missing ? '<div class="series-badge">未入库</div>' : ''}
+          ${current ? `<div class="series-badge">${escapeHtml(t('person.currentBadge'))}</div>` : missing ? `<div class="series-badge">${escapeHtml(t('person.notInLibraryBadge'))}</div>` : ''}
         </div>
         <div class="series-title">${escapeHtml(part.title)}</div>
         <div class="series-year">${escapeHtml(part.release_date ? String(part.release_date).slice(0, 4) : '')}</div>
@@ -2193,17 +2353,17 @@ const App = {
   // 页底信息（同 Apple Music 专辑页的发行信息）：事实 + 电影的在位版本
   detailInfoHtml(info, meta, inPlace, isMovie, seasonCount) {
     const facts = [];
-    if (info.original_title && info.original_title !== info.title) facts.push(['原名', info.original_title]);
-    if (info.year) facts.push(['年份', String(info.year)]);
-    if ((meta.genres || []).length) facts.push(['类型', meta.genres.join(' / ')]);
-    if (meta.rating) facts.push(['评分', Number(meta.rating).toFixed(1)]);
+    if (info.original_title && info.original_title !== info.title) facts.push([t('detail.factOriginalTitle'), info.original_title]);
+    if (info.year) facts.push([t('detail.factYear'), String(info.year)]);
+    if ((meta.genres || []).length) facts.push([t('detail.factGenres'), meta.genres.join(' / ')]);
+    if (meta.rating) facts.push([t('detail.factRating'), Number(meta.rating).toFixed(1)]);
     if (isMovie) {
-      if (meta.runtime_minutes > 0) facts.push(['片长', fmtRuntime(meta.runtime_minutes)]);
+      if (meta.runtime_minutes > 0) facts.push([t('detail.factRuntime'), fmtRuntime(meta.runtime_minutes)]);
     } else if (seasonCount > 0) {
-      facts.push(['季数', `${seasonCount} 季`]);
+      facts.push([t('detail.factSeasons'), t('units.seasonCount', { count: seasonCount })]);
     }
     const inPlaceSize = inPlace.reduce((n, f) => n + (f.size_bytes || 0), 0);
-    facts.push(['文件', inPlace.length ? `${inPlace.length} 个 · ${fmtBytes(inPlaceSize)}` : '没有在位的文件']);
+    facts.push([t('detail.factFiles'), inPlace.length ? t('detail.factFileCountSize', { count: inPlace.length, size: fmtBytes(inPlaceSize) }) : t('detail.factNoFilesInPlace')]);
     const versions = isMovie ? inPlace.map(f => [
       f.resolution,
       f.video_codec ? String(f.video_codec).toUpperCase() : null,
@@ -2212,14 +2372,14 @@ const App = {
     ].filter(Boolean).join(' · ')) : [];
     return `
       <div class="detail-section detail-info">
-        <h2 class="shelf-title">信息</h2>
+        <h2 class="shelf-title">${escapeHtml(t('detail.infoHeading'))}</h2>
         <div class="detail-info-cols">
           <div class="detail-info-grid">
             ${facts.map(([k, v]) => `<div class="info-row"><span class="info-label">${escapeHtml(k)}</span><span class="info-value">${escapeHtml(v)}</span></div>`).join('')}
           </div>
           ${versions.length ? `
             <div class="detail-versions">
-              <div class="info-label">版本</div>
+              <div class="info-label">${escapeHtml(t('detail.versionsLabel'))}</div>
               ${versions.map(v => `<div class="version-line">${escapeHtml(v)}</div>`).join('')}
             </div>
           ` : ''}
@@ -2259,18 +2419,18 @@ const App = {
     event.preventDefault(); event.stopPropagation();
     const generation = this.viewGeneration, epoch = API.contextEpoch, api = this.pageAPI || API;
     const rect = event.currentTarget.getBoundingClientRect();
-    const actions = [{ label: item.source_missing ? '片源不在当前媒体库' : '播放', disabled: !!item.source_missing, run: () => this.playCard(item) },
-      { label: '查看详情', disabled: !!item.source_missing, run: () => this.navigate('detail', { libraryId: item.library_id, itemId: item.media_item_id }) }];
+    const actions = [{ label: item.source_missing ? t('card.sourceNotInLibrary') : t('common.play'), disabled: !!item.source_missing, run: () => this.playCard(item) },
+      { label: t('card.viewDetails'), disabled: !!item.source_missing, run: () => this.navigate('detail', { libraryId: item.library_id, itemId: item.media_item_id }) }];
     if (!item.source_missing) {
       try {
         const response = await api.getMarks(item.media_item_id);
         if (!this.isCurrent(generation) || epoch !== API.contextEpoch) return;
         const marks = response?.data || response || {};
-        actions.push({ label: marks.is_favorite ? '取消收藏' : '收藏', run: async () => {
-          try { await api.setMarks(item.media_item_id, { favorite: !marks.is_favorite }); if (this.isCurrent(generation)) { item.is_favorite = !marks.is_favorite; this.notice(item.is_favorite ? '已收藏' : '已取消收藏'); } } catch (error) { if (this.isCurrent(generation)) this.notice(error.message); }
+        actions.push({ label: marks.is_favorite ? t('card.unfavorite') : t('card.favorite'), run: async () => {
+          try { await api.setMarks(item.media_item_id, { favorite: !marks.is_favorite }); if (this.isCurrent(generation)) { item.is_favorite = !marks.is_favorite; this.notice(item.is_favorite ? t('card.favoritedNotice') : t('card.unfavoritedNotice')); } } catch (error) { if (this.isCurrent(generation)) this.notice(error.message); }
         } });
-        actions.push({ label: marks.played ? '标为未看' : '标为已看', run: async () => {
-          try { await api.setMarks(item.media_item_id, { played: !marks.played }); if (this.isCurrent(generation)) { this.notice(marks.played ? '已标为未看' : '已标为已看'); await this.refreshStoppedItem({ mediaItemId: item.media_item_id, libraryId: item.library_id }); } } catch (error) { if (this.isCurrent(generation)) this.notice(error.message); }
+        actions.push({ label: marks.played ? t('card.markUnwatched') : t('card.markWatched'), run: async () => {
+          try { await api.setMarks(item.media_item_id, { played: !marks.played }); if (this.isCurrent(generation)) { this.notice(marks.played ? t('card.markedUnwatchedNotice') : t('card.markedWatchedNotice')); await this.refreshStoppedItem({ mediaItemId: item.media_item_id, libraryId: item.library_id }); } } catch (error) { if (this.isCurrent(generation)) this.notice(error.message); }
         } });
       } catch (error) { if (this.isCurrent(generation)) this.notice(error.message); }
     }
@@ -2283,7 +2443,7 @@ const App = {
     const progress = item.progress_percent != null ? item.progress_percent / 100 : 0;
     const itemId = item.media_item_id || '';
     const libId = item.library_id ?? defaultLibId ?? '';
-    const title = item.title || '未知';
+    const title = item.title || t('common.unknown');
     const rawPoster = (landscape ? item.episode_still_url || item.backdrop_url : '') || item.poster_url || '';
     const posterUrl = resolveUrl(rawPoster);
     const year = item.year || '';
@@ -2296,9 +2456,9 @@ const App = {
         <div class="poster-art">
           ${rawPoster ? `<img src="${escapeHtml(posterUrl)}" alt="" loading="lazy" style="opacity:0;transition:opacity 0.3s" data-raw="${escapeHtml(rawPoster)}" data-fade>` : ''}
           <div class="focus-glow"></div>
-          <div class="poster-hover"><button class="card-play" aria-label="播放 ${escapeHtml(title)}" ${item.source_missing ? 'disabled' : ''}>${uiIcon('play')}</button><button class="card-more" aria-label="更多 ${escapeHtml(title)}">${uiIcon('more')}</button></div>
-          ${item.source_missing ? '<span class="source-missing">片源已移除</span>' : ''}
-          ${landscape ? `<div class="continue-band">${item.advanced ? '<span>下一集</span> · ' : ''}${item.kind === 'tv' ? `S${Number(item.season_number)} E${Number(item.episode_number)} · ` : ''}${escapeHtml(item.position_ms > 0 && item.duration_ms > item.position_ms ? '剩 ' + fmtRuntime(Math.ceil((item.duration_ms - item.position_ms) / 60000)) : item.duration_ms ? fmtRuntime(Math.ceil(item.duration_ms / 60000)) : '')}</div>` : ''}
+          <div class="poster-hover"><button class="card-play" aria-label="${escapeHtml(t('card.playAria', { title }))}" ${item.source_missing ? 'disabled' : ''}>${uiIcon('play')}</button><button class="card-more" aria-label="${escapeHtml(t('card.moreAria', { title }))}">${uiIcon('more')}</button></div>
+          ${item.source_missing ? `<span class="source-missing">${escapeHtml(t('person.sourceRemoved'))}</span>` : ''}
+          ${landscape ? `<div class="continue-band">${item.advanced ? `<span>${escapeHtml(t('card.nextEpisodeBadge'))}</span> · ` : ''}${item.kind === 'tv' ? `S${Number(item.season_number)} E${Number(item.episode_number)} · ` : ''}${escapeHtml(item.position_ms > 0 && item.duration_ms > item.position_ms ? t('card.remainingShort', { time: fmtRuntime(Math.ceil((item.duration_ms - item.position_ms) / 60000)) }) : item.duration_ms ? fmtRuntime(Math.ceil(item.duration_ms / 60000)) : '')}</div>` : ''}
           ${isFav ? '<div class="poster-fav"><svg width="14" height="14" viewBox="0 0 24 24" fill="#ff375f"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>' : ''}
           ${progress > 0 && progress < 1 ? `
             <div class="poster-progress">
@@ -2309,12 +2469,12 @@ const App = {
         <div class="poster-info">
           <div class="poster-title">${escapeHtml(title)}</div>
           <div class="poster-subtitle">${[
-            landscape && item.kind === 'tv' ? `第 ${item.season_number} 季第 ${item.episode_number} 集` : '',
+            landscape && item.kind === 'tv' ? t('card.seasonEpisode', { season: item.season_number, episode: item.episode_number }) : '',
             landscape ? item.episode_title || '' : '',
             year,
             rating != null ? Number(rating).toFixed(1) : '',
             item.match_label || '',
-            item.kind === 'tv' && item.seasons?.length ? item.seasons.length + ' 季' : (item.episode_count > 0 ? item.episode_count + ' 集' : '')
+            item.kind === 'tv' && item.seasons?.length ? t('units.seasonCount', { count: item.seasons.length }) : (item.episode_count > 0 ? t('units.episodeCount', { count: item.episode_count }) : '')
           ].filter(Boolean).map(escapeHtml).join(' · ')}</div>
         </div>
       </div>
@@ -2364,7 +2524,7 @@ const App = {
 
   async logout() {
     if (this._authPending || this._changingContext) return;
-    if (!window.confirm('退出当前账号？其他已保存账号会保留。')) return;
+    if (!window.confirm(t('account.confirmLogout'))) return;
     try {
       await this.resetContext();
       const response = await API.logout();
@@ -2379,8 +2539,8 @@ const App = {
     if (this._authPending || this._changingContext) return;
     document.getElementById('accountPanel')?.remove();
     const panel = document.createElement('dialog'); panel.id = 'accountPanel'; panel.className = 'account-panel';
-    panel.innerHTML = `<button class="panel-close" aria-label="关闭">${uiIcon('close')}</button><h2>${escapeHtml(this.session?.nickname || this.session?.username)}</h2><p>${escapeHtml(API.baseUrl)}</p>
-      <div id="panelAccountList" class="account-list" role="status">正在读取账号…</div><div class="account-actions"><button id="panelAddAccount" class="btn-secondary">添加账号</button><button id="panelSettings" class="btn-secondary">设置</button><button id="panelAbout" class="btn-secondary">关于 MovieClaw</button><button id="panelLogout" class="btn-secondary">退出当前账号</button></div>`;
+    panel.innerHTML = `<button class="panel-close" aria-label="${escapeHtml(t('common.close'))}">${uiIcon('close')}</button><h2>${escapeHtml(this.session?.nickname || this.session?.username)}</h2><p>${escapeHtml(API.baseUrl)}</p>
+      <div id="panelAccountList" class="account-list" role="status">${escapeHtml(t('account.loadingAccounts'))}</div><div class="account-actions"><button id="panelAddAccount" class="btn-secondary">${escapeHtml(t('auth.addAccountSubtitle'))}</button><button id="panelSettings" class="btn-secondary">${escapeHtml(t('nav.settings'))}</button><button id="panelAbout" class="btn-secondary">${escapeHtml(t('account.aboutMovieClaw'))}</button><button id="panelLogout" class="btn-secondary">${escapeHtml(t('account.signOutCurrent'))}</button></div>`;
     document.body.appendChild(panel); panel.showModal();
     const close = () => { panel.close(); panel.remove(); };
     panel.querySelector('.panel-close').addEventListener('click', close);
@@ -2397,15 +2557,15 @@ const App = {
     document.getElementById('aboutDialog')?.remove();
     const dialog = document.createElement('dialog'); dialog.id = 'aboutDialog'; dialog.className = 'about-dialog';
     dialog.setAttribute('aria-labelledby', 'aboutTitle');
-    dialog.innerHTML = `<button class="panel-close" aria-label="关闭关于">${uiIcon('close')}</button><h2 id="aboutTitle">关于 MovieClaw</h2><div class="about-body" role="status">正在读取…</div>`;
+    dialog.innerHTML = `<button class="panel-close" aria-label="${escapeHtml(t('about.closeAria'))}">${uiIcon('close')}</button><h2 id="aboutTitle">${escapeHtml(t('account.aboutMovieClaw'))}</h2><div class="about-body" role="status">${escapeHtml(t('about.loading'))}</div>`;
     dialog.querySelector('.panel-close').addEventListener('click', () => dialog.close());
     dialog.addEventListener('close', () => dialog.remove());
     document.body.appendChild(dialog); dialog.showModal();
     try {
       const info = await window.__TAURI__.core.invoke('get_about_info');
       if (!dialog.isConnected) return;
-      dialog.querySelector('.about-body').innerHTML = `<p>版本 ${escapeHtml(info.version)} · 构建 ${escapeHtml(info.revision?.slice(0, 8) || '未知')}</p><p>媒体、账号与观看记录保存在你连接的 MovieClaw 服务器上。</p><h3>数据来源</h3><p>影视资料与图片由服务器从 TMDB 等来源获取。本产品使用 TMDB API，但未经 TMDB 认可或认证。</p><h3>开源组件</h3>${info.components.map(component => `<details><summary>${escapeHtml(component.name)}</summary><p class="about-source">${escapeHtml(component.source)}</p><pre>${escapeHtml(component.text)}</pre></details>`).join('')}`;
-    } catch (_) { if (dialog.isConnected) dialog.querySelector('.about-body').textContent = '无法读取关于信息，请重试。'; }
+      dialog.querySelector('.about-body').innerHTML = `<p>${escapeHtml(t('about.versionBuild', { version: info.version, revision: info.revision?.slice(0, 8) || t('common.unknown') }))}</p><p>${escapeHtml(t('about.serverDataNote'))}</p><h3>${escapeHtml(t('about.dataSourcesHeading'))}</h3><p>${escapeHtml(t('about.tmdbAttribution'))}</p><h3>${escapeHtml(t('about.openSourceHeading'))}</h3>${info.components.map(component => `<details><summary>${escapeHtml(component.name)}</summary><p class="about-source">${escapeHtml(component.source)}</p><pre>${escapeHtml(component.text)}</pre></details>`).join('')}`;
+    } catch (_) { if (dialog.isConnected) dialog.querySelector('.about-body').textContent = t('about.loadFailed'); }
   },
 
   // ===== 设置 =====
@@ -2414,78 +2574,85 @@ const App = {
     container.innerHTML = `
       <div class="settings-page">
       <div class="page-header">
-        <h1 class="page-title">设置</h1>
+        <h1 class="page-title">${escapeHtml(t('settings.title'))}</h1>
       </div>
+      <section class="settings-card settings-appearance" id="appearance">
+        <h3>${escapeHtml(t('settings.appearance.heading'))}</h3>
+        <div class="settings-row">
+          <span>${escapeHtml(t('settings.appearance.language'))}<small class="settings-hint">${escapeHtml(t('settings.appearance.languageHint'))}</small></span>
+          ${this.languageSelectHtml('setAppLang')}
+        </div>
+      </section>
       <div class="settings-body">
         <div class="settings-card settings-playback">
-          <h3>播放设置</h3>
+          <h3>${escapeHtml(t('settings.playback.heading'))}</h3>
           <div class="settings-preferences">
           <div class="settings-row">
-            <span>自动播放下一集</span>
+            <span>${escapeHtml(t('settings.playback.autoNext'))}</span>
             <label class="settings-toggle">
-              <input type="checkbox" id="setAutoNext" aria-label="自动播放下一集" ${localStorage.getItem('mc_autoNext') !== '0' ? 'checked' : ''}>
+              <input type="checkbox" id="setAutoNext" aria-label="${escapeHtml(t('settings.playback.autoNext'))}" ${localStorage.getItem('mc_autoNext') !== '0' ? 'checked' : ''}>
               <span class="toggle-slider"></span>
             </label>
           </div>
           <div class="settings-row">
-            <span>硬件解码</span>
+            <span>${escapeHtml(t('settings.playback.hwDecode'))}</span>
             <label class="settings-toggle">
-              <input type="checkbox" id="setHwDecode" aria-label="硬件解码" ${localStorage.getItem('mc_hwDecode') !== '0' ? 'checked' : ''}>
+              <input type="checkbox" id="setHwDecode" aria-label="${escapeHtml(t('settings.playback.hwDecode'))}" ${localStorage.getItem('mc_hwDecode') !== '0' ? 'checked' : ''}>
               <span class="toggle-slider"></span>
             </label>
           </div>
           <div class="settings-row">
-            <span>播放时置顶</span>
+            <span>${escapeHtml(t('settings.playback.alwaysOnTop'))}</span>
             <label class="settings-toggle">
-              <input type="checkbox" id="setAlwaysOnTop" aria-label="播放时置顶" ${localStorage.getItem('mc_alwaysOnTop') !== 'false' ? 'checked' : ''}>
+              <input type="checkbox" id="setAlwaysOnTop" aria-label="${escapeHtml(t('settings.playback.alwaysOnTop'))}" ${localStorage.getItem('mc_alwaysOnTop') !== 'false' ? 'checked' : ''}>
               <span class="toggle-slider"></span>
             </label>
           </div>
           <div class="settings-row">
-            <span>窗口贴合画面</span>
+            <span>${escapeHtml(t('settings.playback.fitWindow'))}</span>
             <label class="settings-toggle">
-              <input type="checkbox" id="setFitWindow" aria-label="窗口贴合画面" ${localStorage.getItem('mc_fitWindow') !== 'false' ? 'checked' : ''}>
+              <input type="checkbox" id="setFitWindow" aria-label="${escapeHtml(t('settings.playback.fitWindow'))}" ${localStorage.getItem('mc_fitWindow') !== 'false' ? 'checked' : ''}>
               <span class="toggle-slider"></span>
             </label>
           </div>
           <div class="settings-row">
-            <span>默认字幕语言</span>
-            <select id="setSubLang" class="settings-select" aria-label="默认字幕语言">
-              <option value="">关闭</option>
-              <option value="zh" ${localStorage.getItem('mc_subLang') === 'zh' ? 'selected' : ''}>中文</option>
-              <option value="en" ${localStorage.getItem('mc_subLang') === 'en' ? 'selected' : ''}>English</option>
+            <span>${escapeHtml(t('settings.playback.defaultSubLang'))}</span>
+            <select id="setSubLang" class="settings-select" aria-label="${escapeHtml(t('settings.playback.defaultSubLang'))}">
+              <option value="">${escapeHtml(t('settings.playback.subOff'))}</option>
+              <option value="zh" ${localStorage.getItem('mc_subLang') === 'zh' ? 'selected' : ''}>${escapeHtml(t('settings.playback.langZhOption'))}</option>
+              <option value="en" ${localStorage.getItem('mc_subLang') === 'en' ? 'selected' : ''}>${escapeHtml(t('settings.playback.langEnOption'))}</option>
             </select>
           </div>
           <div class="settings-row">
-            <span>默认音轨语言</span>
-            <select id="setAudioLang" class="settings-select" aria-label="默认音轨语言">
-              <option value="">自动</option>
-              <option value="zh" ${localStorage.getItem('mc_audioLang') === 'zh' ? 'selected' : ''}>中文</option>
-              <option value="en" ${localStorage.getItem('mc_audioLang') === 'en' ? 'selected' : ''}>English</option>
+            <span>${escapeHtml(t('settings.playback.defaultAudioLang'))}</span>
+            <select id="setAudioLang" class="settings-select" aria-label="${escapeHtml(t('settings.playback.defaultAudioLang'))}">
+              <option value="">${escapeHtml(t('settings.playback.audioAuto'))}</option>
+              <option value="zh" ${localStorage.getItem('mc_audioLang') === 'zh' ? 'selected' : ''}>${escapeHtml(t('settings.playback.langZhOption'))}</option>
+              <option value="en" ${localStorage.getItem('mc_audioLang') === 'en' ? 'selected' : ''}>${escapeHtml(t('settings.playback.langEnOption'))}</option>
             </select>
           </div>
           </div>
         </div>
 
         <div class="settings-card">
-          <h3>服务器</h3>
+          <h3>${escapeHtml(t('settings.server.heading'))}</h3>
           <div class="settings-row">
-            <span>当前服务器</span>
-            <span class="settings-value">${escapeHtml(API.baseUrl || '未配置')}</span>
+            <span>${escapeHtml(t('settings.server.current'))}</span>
+            <span class="settings-value">${escapeHtml(API.baseUrl || t('settings.server.unconfigured'))}</span>
           </div>
           <div class="settings-actions">
-            <button class="btn-secondary" id="btnSwitchServer">更改服务器</button>
-            <button class="btn-secondary btn-danger" id="btnLogout">退出登录</button>
+            <button class="btn-secondary" id="btnSwitchServer">${escapeHtml(t('settings.server.switchBtn'))}</button>
+            <button class="btn-secondary btn-danger" id="btnLogout">${escapeHtml(t('settings.server.signOutBtn'))}</button>
           </div>
         </div>
 
         <div class="settings-card">
-          <h3>账号</h3>
+          <h3>${escapeHtml(t('settings.accounts.heading'))}</h3>
           <div id="accountList">
-            <div style="color:var(--text-secondary);padding:8px 0">加载中...</div>
+            <div style="color:var(--text-secondary);padding:8px 0">${escapeHtml(t('common.loadingDots'))}</div>
           </div>
           <div class="settings-actions">
-            <button class="btn-secondary" id="btnAddAccount">添加账号</button>
+            <button class="btn-secondary" id="btnAddAccount">${escapeHtml(t('auth.addAccountSubtitle'))}</button>
 
           </div>
 
@@ -2493,26 +2660,29 @@ const App = {
 
         <div class="settings-card settings-about">
           <div class="settings-product">
-          <h3>关于</h3>
+          <h3>${escapeHtml(t('settings.about.heading'))}</h3>
           <p>MovieClaw for Windows</p>
-          <p class="settings-value" id="settingsVersion">正在读取版本…</p>
+          <p class="settings-value" id="settingsVersion">${escapeHtml(t('settings.about.loadingVersion'))}</p>
           </div>
           <div class="settings-actions">
-          <button class="btn-secondary" id="btnCheckUpdates">检查更新</button>
-          <button class="btn-secondary" id="btnAbout">开源许可与数据来源</button>
+          <button class="btn-secondary" id="btnCheckUpdates">${escapeHtml(t('settings.about.checkUpdates'))}</button>
+          <button class="btn-secondary" id="btnAbout">${escapeHtml(t('settings.about.licensesAndSources'))}</button>
           </div>
         </div>
       </div>
       </div>
     `;
     window.__TAURI__.core.invoke('get_app_version').then(version => {
-      if (this.isCurrent(generation)) document.getElementById('settingsVersion').textContent = '版本 ' + version;
+      if (this.isCurrent(generation)) document.getElementById('settingsVersion').textContent = t('settings.about.versionValue', { version });
     }).catch(() => {
-      if (this.isCurrent(generation)) document.getElementById('settingsVersion').textContent = '版本信息暂不可用';
+      if (this.isCurrent(generation)) document.getElementById('settingsVersion').textContent = t('settings.about.versionUnavailable');
     });
 
     DesktopSelect.enhance(container);
     // 事件绑定
+    document.getElementById('setAppLang')?.addEventListener('change', (e) => {
+      this.applyLanguagePreference(e.target.value, { syncServer: true });
+    });
     window.DesktopCatalog?.settings(container);
     window.DesktopFriends?.settings(container);
     document.getElementById('btnCheckUpdates')?.addEventListener('click', () => window.DesktopUpdates?.check());
@@ -2561,15 +2731,15 @@ const App = {
       list.innerHTML = accounts.map(acc => `
         <div class="settings-row" data-username="${escapeHtml(acc.username)}">
           <span>${escapeHtml(acc.nickname || acc.username)}</span><div class="settings-account-actions">
-            ${acc.active ? '<span style="color:var(--accent);font-size:12px">当前</span>' : '<button class="btn-secondary account-switch" style="padding:4px 12px;font-size:12px">切换</button>'}
-            <button class="btn-secondary account-remove" style="padding:4px 12px;font-size:12px">移除</button>
+            ${acc.active ? `<span style="color:var(--accent);font-size:12px">${escapeHtml(t('account.currentBadge'))}</span>` : `<button class="btn-secondary account-switch" style="padding:4px 12px;font-size:12px">${escapeHtml(t('account.switchBtn'))}</button>`}
+            <button class="btn-secondary account-remove" style="padding:4px 12px;font-size:12px">${escapeHtml(t('common.remove'))}</button>
           </div>
-        </div>`).join('') || '<div style="color:var(--text-secondary)">没有已保存账号</div>';
+        </div>`).join('') || `<div style="color:var(--text-secondary)">${escapeHtml(t('account.noSavedAccounts'))}</div>`;
       list.querySelectorAll('.account-switch').forEach(button => button.addEventListener('click', () => this.switchToAccount(button.closest('[data-username]').dataset.username)));
       list.querySelectorAll('.account-remove').forEach(button => button.addEventListener('click', async () => {
         if (this._authPending || this._changingContext) return;
         const username = button.closest('[data-username]').dataset.username;
-        if (!window.confirm(`从这台电脑移除“${username}”的登录状态？`)) return;
+        if (!window.confirm(t('account.confirmRemove', { username }))) return;
         button.disabled = true;
         try {
           await this.resetContext();
@@ -2579,14 +2749,14 @@ const App = {
           else if (API.nativeAuthStatus?.accounts?.length) this.renderAccountChooser(API.nativeAuthStatus.accounts);
           else this.renderLogin();
         } catch (error) {
-          if (error.status === 401) this.renderLogin({ message: '登录已失效，请重新输入密码。' });
+          if (error.status === 401) this.renderLogin({ message: t('auth.sessionExpiredReenter'), messageKey: 'auth.sessionExpiredReenter' });
           else this.renderConnectionState('unreachable', error.message);
         }
       }));
     } catch (error) {
       if (!this.isCurrent(generation) || error.name === 'AbortError') return;
       if (error.status === 401) { this.handleSessionExpired(); return; }
-      list.textContent = '无法读取账号：' + error.message;
+      list.textContent = t('account.loadFailed', { reason: error.message });
     }
   },
 
@@ -2598,8 +2768,8 @@ const App = {
       await this.enterSession(response);
     } catch (error) {
       if (error.status === 404 || error.status === 401) {
-        this.renderLogin({ addAccount: true, username, message: '该账号的登录已失效，请重新输入密码。' });
-      } else this.renderConnectionState('unreachable', '切换失败：' + error.message);
+        this.renderLogin({ addAccount: true, username, message: t('auth.accountExpiredReenter'), messageKey: 'auth.accountExpiredReenter' });
+      } else this.renderConnectionState('unreachable', t('auth.switchAccountFailed', { reason: error.message }));
     }
   },
 
@@ -2639,17 +2809,17 @@ const App = {
     // 显示加载状态
     playerView.hidden = false;
     loading.hidden = false;
-    if (loadingText) loadingText.textContent = '正在获取播放链接...';
+    if (loadingText) loadingText.textContent = t('playback.fetchingUrl');
 
     try {
       await closing;
       if (!alive()) return;
       if (!Player._qoe || Player._qoe.attempt_id !== item.attemptId) Player.beginAttempt(item);
 
-      if (!API.baseUrl) throw new Error('未配置服务器地址');
+      if (!API.baseUrl) throw new Error(t('playback.serverUnconfigured'));
 
       const mediaId = Number(item.media_item_id);
-      if (!mediaId || isNaN(mediaId)) throw new Error('无效的媒体项 ID: ' + item.media_item_id);
+      if (!mediaId || isNaN(mediaId)) throw new Error(t('playback.invalidMediaId', { id: item.media_item_id }));
 
       // TV 剧集需要季/集号 — 若未指定则自动选择。
       // 详情页起播已把 kind 带在 item 上（和 files 同理）：已知就不用为判「是不是剧集」
@@ -2717,6 +2887,7 @@ const App = {
       const mpvReady = await this.hasEmbeddedPlayer();
       if (!alive()) return;
       let wantsMpv = false;
+      let unitFile = null;
       if (mpvReady && !item.__forceHtml5 && !item.__forceServerDisc && !qualityCapped) {
         // 详情页起播已把 files 带在 item 上（省一次详情请求）；别的入口没有就现查
         let files = item.files;
@@ -2727,8 +2898,8 @@ const App = {
             if (files) item.files = files;
           } catch (_) { /* 查不到片源元数据就不报 universal，按浏览器真值走 */ }
         }
-        const unitFile = files?.find(f => Number(f.id) === Number(item.file_id)) || this.pickUnitFile(files, item.seasonNumber, item.episodeNumber);
-        wantsMpv = !!unitFile && this.needsNativePlayer(unitFile, unitFile.audio_streams);
+        unitFile = files?.find(f => Number(f.id) === Number(item.file_id)) || this.pickUnitFile(files, item.seasonNumber, item.episodeNumber);
+        wantsMpv = !!unitFile && (this.needsNativePlayer(unitFile, unitFile.audio_streams) || this.selectedEmbeddedPgs(item, unitFile));
       }
       item.__universalClaim = wantsMpv;
 
@@ -2742,7 +2913,8 @@ const App = {
       };
       if (item.file_id != null) body.file_id = Number(item.file_id);
       if (item.audio_track != null) body.audio_track = item.audio_track;
-      if (item.subtitle_track != null) body.subtitle_track = item.subtitle_track;
+      const deferPgs = wantsMpv && !item.__pgsNegotiated && this.selectedEmbeddedPgs(item, unitFile);
+      if (item.subtitle_track != null && !deferPgs) body.subtitle_track = item.subtitle_track;
       if (item.seasonNumber != null) body.season_number = Number(item.seasonNumber);
       if (item.episodeNumber != null) body.episode_number = Number(item.episodeNumber);
       // 上几档播失败了：带上让服务端跳过它们换下一档（decide.py 降档回路）
@@ -2774,7 +2946,7 @@ const App = {
         sessionResp = await Promise.race([
           request,
           new Promise((_, reject) => {
-            sessionTimeout = setTimeout(() => { timedOut = true; reject(new Error('播放服务响应超时，请稍后重试')); }, 45000);
+            sessionTimeout = setTimeout(() => { timedOut = true; reject(new Error(t('playback.serviceTimeout'))); }, 45000);
           }),
         ]);
         Player.measure('negotiation', { elapsedMs: performance.now() - negotiationAt });
@@ -2796,13 +2968,13 @@ const App = {
       }
       if (outcome === 'rejected') {
         this.releasePlaybackSession(session);
-        this._showPlaybackError(session.decision.reason || '播放不可用', session.decision.suggestion);
+        this._showPlaybackError(session.decision.reason || t('playback.unavailable'), session.decision.suggestion);
         return;
       }
       if (outcome && outcome !== 'plan') {
-        throw new Error('播放不可用: ' + (session.decision.reason || outcome));
+        throw new Error(t('playback.unavailableWithReason', { reason: session.decision.reason || outcome }));
       }
-      if (!session?.stream_url) throw new Error('服务器未返回播放地址');
+      if (!session?.stream_url) throw new Error(t('playback.noStreamUrl'));
 
       // 处理流地址
       const origin = API.baseUrl;
@@ -2838,9 +3010,9 @@ const App = {
           return this.startPlayback({ ...item, __forceServerDisc: true, __forceHtml5: true }, true);
         }
         this._showPlaybackError(sourceKind === 'iso' || decision.disc === 'image'
-          ? 'Windows 播放器暂不支持通过 HTTP 直接读取 ISO 镜像'
-          : '此原盘目录需要服务端先按主播放列表生成可播放的视频流',
-          '请将 ISO 解出 BDMV 后入库，或使用服务器可处理的普通视频文件。');
+          ? t('playback.isoUnsupported')
+          : t('playback.bdmvNeedsServerStream'),
+          t('playback.discSuggestion'));
         return;
       }
       const needsNative = !item.__forceHtml5 && !qualityCapped
@@ -2851,10 +3023,12 @@ const App = {
         // 档 0 直出的是裸文件，mpv 自己就 demux 得出 MKV 内封字幕轨。再把
         // embedded:N 当 --sub-file 传进去：轨重复一遍，还让服务端现场从几十 GB
         // 的 MKV 里逐条抽字幕——同一部片 10 条字幕首播实测 30 秒没出首帧。
-        // 只留外挂字幕（容器里没有，必须旁挂）。HLS 档的流里没有内封轨，全留
-        const nativeSubs = decision.tier === 0
-          ? subtitleUrls.filter((_, i) => !decision.subtitles?.[i]?.track_ref?.startsWith('embedded:'))
-          : subtitleUrls;
+        // 只留文本外挂字幕（容器里没有，必须旁挂）；PGS .sup 由服务端烧录，绝不旁挂。
+        const nativeSubs = subtitleUrls.filter((_, i) => {
+          const plan = decision.subtitles?.[i];
+          if (plan?.kind === 'pgs') return false;
+          return decision.tier !== 0 || !plan?.track_ref?.startsWith('embedded:');
+        });
         await this.openEmbeddedPlayer(item, streamUrl, nativeSubs, startMs, session, seq);
       } else {
         // 打开内置 HTML5 播放器
@@ -2866,7 +3040,7 @@ const App = {
       if (session?.session_id && Player.sessionId !== session.session_id) this.releasePlaybackSession(session);
       if (!alive()) return; // 已被新的播放请求取代，别覆盖新界面
       Player.measure('error');
-      console.error('Playback error:', e.message || '播放失败');
+      console.error('Playback error:', e.message || t('playback.failedFallback'));
       // 错误对话框（重试/关闭）代替「5 秒后自己消失」的加载文案：用户还没表态
       this._showPlaybackError((e && e.message) || String(e));
     }
@@ -2893,9 +3067,9 @@ const App = {
       Player._qoe.error_stage = Player._everPlayed ? 'playing' : 'startup';
     }
     if ([401, 403, 404, 410, 507].includes(failure.status)) {
-      const message = failure.status === 507 ? '服务器磁盘空间不足' : failure.status === 404 || failure.status === 410
-        ? '片源或播放会话已不可用' : '此账号没有播放权限';
-      this._showPlaybackError(message + '，请检查服务器后重试');
+      const message = failure.status === 507 ? t('playback.serverDiskFull') : failure.status === 404 || failure.status === 410
+        ? t('playback.sourceOrSessionGone') : t('playback.noPermission');
+      this._showPlaybackError(t('playback.checkServerAndRetry', { message }));
       return;
     }
     const view = document.getElementById('playerView');
@@ -2930,12 +3104,12 @@ const App = {
       for (let t = 0; t < 4; t += 1) failed.add(t);
     }
     if (tier >= 4) {
-      this._showPlaybackError(reason + '（已尝试所有播放方式）');
+      this._showPlaybackError(t('playback.allTiersExhausted', { reason }));
       return;
     }
     this._failedTiers = [...failed].sort((a, b) => a - b);
     const loadingText = document.getElementById('playerLoadingText');
-    if (loadingText) loadingText.textContent = '正在切换播放方式...';
+    if (loadingText) loadingText.textContent = t('playback.switchingTier');
     // 降档是「换一档接着看」，不是「从头再来」：把当前位置带上（startPlayback 会先
     // Player.close()，位置必须在这之前读）
     const resumeMs = Math.floor(Player.engPos() * 1000);
@@ -2954,15 +3128,15 @@ const App = {
     this._netRestarts = (this._netRestarts || 0) + 1;
     this._totalNetRestarts = (this._totalNetRestarts || 0) + 1;
     const loadingText = document.getElementById('playerLoadingText');
-    if (this._totalNetRestarts > 6) { this._showPlaybackError(reason + '（重连预算已用尽）'); return; }
+    if (this._totalNetRestarts > 6) { this._showPlaybackError(t('playback.reconnectBudgetExhausted', { reason })); return; }
     if (this._netRestarts > 2) {
       // 预算用尽：原文件直出没得可降，落错误页；服务端流还能走降档回路
       const tier = sd && sd.decision ? sd.decision.tier : null;
-      if (tier === 0) this._showPlaybackError(reason + '（已多次重连失败）');
+      if (tier === 0) this._showPlaybackError(t('playback.reconnectFailedRepeatedly', { reason }));
       else this.onPlaybackContentFailed(reason);
       return;
     }
-    if (loadingText) loadingText.textContent = '连接中断，正在重连...';
+    if (loadingText) loadingText.textContent = t('playback.reconnecting');
     const resumeMs = Math.floor(Player.engPos() * 1000);
     const generation = Player.generation;
     clearTimeout(this._networkRetryTimer);
@@ -2997,11 +3171,11 @@ const App = {
     Player.showPlayerDialog({
       title: reason,
       message: originalAvailable
-        ? `当前 ${this._retryItem.__maxHeight}p 播放依赖服务器处理。可改用原画，由本机播放器解码；流量会增加。`
+        ? t('playback.originalFallbackHint', { height: this._retryItem.__maxHeight })
         : suggestion || null,
-      primary: ['重试', () => this.retryPlayback()],
-      secondary: ['关闭', () => Player.close()],
-      alternative: originalAvailable ? ['原画播放', () => this.retryPlayback(true)] : null,
+      primary: [t('common.retry'), () => this.retryPlayback()],
+      secondary: [t('common.close'), () => Player.close()],
+      alternative: originalAvailable ? [t('playback.playOriginal'), () => this.retryPlayback(true)] : null,
     });
   },
 
@@ -3033,7 +3207,7 @@ const App = {
     const view = (saved && saved.data !== undefined) ? saved.data : saved;
     // 保存接口回显的是落库后的取值：不是 true 说明开关根本没生效，不能假装成功
     if (!view || view.software_transcode_enabled !== true) {
-      throw new Error('软件转码开关保存后未生效，请重试或查看服务端日志');
+      throw new Error(t('playback.swTranscodeToggleNotEffective'));
     }
     this.retryPlayback();
   },
@@ -3049,7 +3223,7 @@ const App = {
     this.showAutoNextCard({
       context: Player.context,
       media_item_id: Player.sessionData?.media_item_id ?? Player.mediaItemId,
-      title: next.name || `第 ${next.episode_number} 集`,
+      title: next.name || t('detail.episodeNumber', { episode: next.episode_number }),
       season_number: Player.seasonNumber,
       episode_number: next.episode_number,
     });
@@ -3078,6 +3252,13 @@ const App = {
     const vcodec = (source.video_codec || '').toLowerCase();
     if (['vp9', 'vc-1', 'vc1', 'mpeg2', 'mpeg-2', 'theora'].includes(vcodec)) return true;
     return false;
+  },
+
+  selectedEmbeddedPgs(item, file) {
+    const match = String(item.subtitle_track || '').match(/^embedded:(\d+)$/);
+    if (!match) return false;
+    const codec = String(file?.subtitle_streams?.[Number(match[1])]?.codec || '').toLowerCase();
+    return codec === 'pgs' || codec === 'hdmv_pgs_subtitle';
   },
 
   // 嵌入式 mpv 在不在（只查路径，不启动进程）。结果缓存住：起播热路径上不能
@@ -3111,14 +3292,14 @@ const App = {
     if (session.decision?.disc || /\/playback\/files\/\d+\/disc(?:[?#]|$)/.test(streamUrl)
       || ['iso', 'dvd'].includes(String(session.source?.container || '').toLowerCase()) && session.decision?.tier === 0) {
       await this.releasePlaybackSession(session);
-      if (alive()) this._showPlaybackError('该光盘输入需要服务端生成可播放的视频流');
+      if (alive()) this._showPlaybackError(t('playback.discNeedsServerStream'));
       return;
     }
     try {
       // 获取视频区域位置
       const playerView = document.getElementById('playerView');
       const videoWrap = document.querySelector('.player-video-wrap');
-      if (!playerView || !videoWrap) throw new Error('播放器容器未找到');
+      if (!playerView || !videoWrap) throw new Error(t('playback.containerNotFound'));
 
       // 显示播放器 UI（但不显示 video 元素，mpv 自己渲染）
       playerView.hidden = false;
@@ -3212,14 +3393,14 @@ const App = {
     card.className = 'auto-next-card';
     card.innerHTML = `
       <div class="auto-next-info">
-        <div class="auto-next-label">即将播放</div>
-        <div class="auto-next-title">${escapeHtml(next.title || '下一集')}</div>
+        <div class="auto-next-label">${escapeHtml(t('playback.upNextLabel'))}</div>
+        <div class="auto-next-title">${escapeHtml(next.title || t('playback.nextEpisodeFallback'))}</div>
         <div class="auto-next-subtitle">S${next.season_number || 1}E${next.episode_number || ''}</div>
       </div>
       <div class="auto-next-countdown" id="autoNextCountdown">8</div>
       <div class="auto-next-actions">
-        <button class="btn-secondary" id="btnCancelAutoNext">取消</button>
-        <button class="btn-play" id="btnPlayNext">立即播放</button>
+        <button class="btn-secondary" id="btnCancelAutoNext">${escapeHtml(t('common.cancel'))}</button>
+        <button class="btn-play" id="btnPlayNext">${escapeHtml(t('playback.playNow'))}</button>
       </div>
     `;
     document.getElementById('playerView')?.appendChild(card);
@@ -3257,4 +3438,7 @@ const App = {
 };
 
 // 启动
-document.addEventListener('DOMContentLoaded', () => App.init());
+document.addEventListener('DOMContentLoaded', () => {
+  MovieClawI18n?.syncToNative();
+  App.init();
+});

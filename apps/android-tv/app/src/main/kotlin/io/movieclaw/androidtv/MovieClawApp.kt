@@ -16,6 +16,7 @@ class MovieClawApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        io.movieclaw.androidtv.i18n.TvLocale.init(this)
         graph = AppGraph(this)
         // 崩溃那一刻同步写下崩溃栈与播放器日志尾巴：下次播放时随「异常退出」记录补报（真机排查用）
         val previous = Thread.getDefaultUncaughtExceptionHandler()

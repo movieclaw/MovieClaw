@@ -15,6 +15,7 @@ from movieclaw_media.douban import (
     DoubanDiscoverService,
     DoubanError,
     DoubanNotFoundError,
+    _people_members,
 )
 from movieclaw_media.models import MediaKind, MediaSource
 
@@ -207,6 +208,144 @@ async def test_detail_falls_back_to_plain_actor_names_when_celebrities_unavailab
     assert detail.facts.director_credits[0].avatar_url is None
     assert [person.name for person in detail.facts.cast] == ["吴京", "屈楚萧"]
     assert detail.facts.cast[0].avatar_url is None
+
+
+def test_people_members_drops_occupation_placeholder_roles_and_keeps_real_roles() -> None:
+    """豆瓣未录角色名时，celebrities/credits 里的职业占位视为空角色，真实角色名不受影响。"""
+    placeholders = _people_members(
+        [
+            # celebrities 形态：无角色名时 character 为纯职业词
+            {"name": "安妮·海瑟薇", "character": "演员"},
+            {"name": "配音甲", "character": "配音"},
+            {"name": "配音乙", "character": "配音演员"},
+            {"name": "导演甲", "character": "导演"},
+            # credits 形态：无角色名时 character 为「职业 + 英文尾巴」，常伴随 category
+            {"name": "帕特里克·威尔森", "category": "演员", "character": "演员 Actor"},
+            {"name": "克里·杜瓦尔", "category": "演员", "character": "演员 Actress"},
+            {"name": "大卫·摩斯", "character": "演员 Actor"},
+            {"name": "声优甲", "category": "配音", "character": "配音 Voice"},
+            {"name": "声优乙", "character": "配音 Voice Actress"},
+            {"name": "特邀甲", "category": "特邀出演", "character": "特邀出演 Guest"},
+            {"name": "纯英文占位", "character": "Actress"},
+        ]
+    )
+    assert [(m.name, m.role) for m in placeholders] == [
+        ("安妮·海瑟薇", None),
+        ("配音甲", None),
+        ("配音乙", None),
+        ("导演甲", None),
+        ("帕特里克·威尔森", None),
+        ("克里·杜瓦尔", None),
+        ("大卫·摩斯", None),
+        ("声优甲", None),
+        ("声优乙", None),
+        ("特邀甲", None),
+        ("纯英文占位", None),
+    ]
+
+    # 正常角色名：不应被误杀
+    real_roles = _people_members(
+        [
+            {
+                "name": "真实角色中英",
+                "category": "演员",
+                "character": "饰 克莱尔·萨默斯 Claire Summers",
+            },
+            {"name": "真实角色饰演", "character": "饰演 老东家"},
+            {"name": "真实角色英文", "character": "饰 Andy Dufresne"},
+            {"name": "真实角色纯英文", "category": "演员", "character": "Cobb"},
+            {"name": "含职业字眼的角色", "category": "演员", "character": "饰 演员甲"},
+            {"name": "戏中导演角色", "category": "演员", "character": "饰 导演"},
+            {"name": "本色出演", "category": "演员", "character": "饰 本人"},
+        ]
+    )
+    assert [(m.name, m.role) for m in real_roles] == [
+        ("真实角色中英", "克莱尔·萨默斯"),
+        ("真实角色饰演", "老东家"),
+        ("真实角色英文", "Andy Dufresne"),
+        ("真实角色纯英文", "Cobb"),
+        ("含职业字眼的角色", "演员甲"),
+        ("戏中导演角色", "导演"),
+        ("本色出演", "本人"),
+    ]
+
+
+async def test_detail_strips_placeholder_roles_from_douban_celebrities() -> None:
+    """回归 #1384：《乘客》等未录角色名的豆瓣条目，演职员 role 置空而不返回「演员」。"""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/movie/2133422"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "2133422",
+                    "type": "movie",
+                    "title": "乘客",
+                    "original_title": "Passengers",
+                    "year": "2008",
+                    "rating": {"value": 6.8},
+                    "cover_url": "https://img3.doubanio.com/passengers.jpg",
+                    "directors": [{"name": "罗德里戈·加西亚"}],
+                    "actors": [
+                        {"name": "安妮·海瑟薇"},
+                        {"name": "帕特里克·威尔森"},
+                    ],
+                },
+            )
+        if request.url.path.endswith("/movie/2133422/celebrities"):
+            return httpx.Response(
+                200,
+                json={
+                    "directors": [
+                        {
+                            "name": "罗德里戈·加西亚",
+                            "category": "导演",
+                            "character": "导演 Director",
+                            "avatar": {"large": "https://img.douban.test/d.jpg"},
+                        }
+                    ],
+                    "actors": [
+                        {
+                            "name": "安妮·海瑟薇",
+                            "character": "演员",
+                            "avatar": {"large": "https://img.douban.test/a1.jpg"},
+                        },
+                        {
+                            "name": "帕特里克·威尔森",
+                            "category": "演员",
+                            "character": "演员 Actor",
+                            "avatar": {"large": "https://img.douban.test/a2.jpg"},
+                        },
+                        {
+                            "name": "克里·杜瓦尔",
+                            "category": "演员",
+                            "character": "演员 Actress",
+                            "avatar": {"large": "https://img.douban.test/a3.jpg"},
+                        },
+                        {
+                            "name": "大卫·摩斯",
+                            "category": "演员",
+                            "character": "饰 阿金 Arkin",
+                            "avatar": {"large": "https://img.douban.test/a4.jpg"},
+                        },
+                    ],
+                },
+            )
+        raise AssertionError(f"unexpected path: {request.url.path}")
+
+    client = DoubanClient(transport=httpx.MockTransport(handler))
+    try:
+        detail = await DoubanDiscoverService(client).media_detail("2133422")
+    finally:
+        await client.aclose()
+
+    assert detail.facts.director_credits[0].role is None
+    assert [(m.name, m.role) for m in detail.facts.cast] == [
+        ("安妮·海瑟薇", None),
+        ("帕特里克·威尔森", None),
+        ("克里·杜瓦尔", None),
+        ("大卫·摩斯", "阿金"),
+    ]
 
 
 async def test_collection_filters_wrong_media_type() -> None:

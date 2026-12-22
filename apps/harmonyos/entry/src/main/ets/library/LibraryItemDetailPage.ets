@@ -1,9 +1,15 @@
 import { display } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { Theme } from '../theme/AppTheme';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
 import { WindowInsets } from '../common/WindowInsets';
 import { Formatters } from '../common/Formatters';
+import { Haptics } from '../common/Haptics';
+import { ExternalPlayerSheet } from '../common/ExternalPlayerSheet';
+import { ContinuationBridge } from '../common/ContinuationBridge';
+import { HarmonyShareBridge, KnockSharePayload } from '../common/HarmonyShareBridge';
+import { shareAbsoluteUrl } from '../common/ShareLinks';
 import { SharePanel, shareMessage } from './ShareSheet';
 import { ArtworkPickerSheet } from './ArtworkPickerSheet';
 import { TransferItemSheet } from './TransferItemSheet';
@@ -18,7 +24,7 @@ import { RemoteImage } from '../common/RemoteImage';
 import { ImmersiveHeroBackdrop } from '../common/ImmersiveHero';
 import { ImageUrls, ImageVariant } from '../common/ImageUrls';
 import { AppFooter } from '../common/AppFooter';
-import { ApiError } from '../api/ApiClient';
+import { ApiClient, ApiError, ApiQuery, QueryPair } from '../api/ApiClient';
 import { MovieClawApi } from '../api/Endpoints';
 import {
   ChapterView,
@@ -29,14 +35,17 @@ import {
   LibraryItemDetailView,
   LibraryItemView,
   PlaybackMarksRequest,
+  PlaybackHistoryClearView,
   PlaybackStateView,
   SeasonAirScheduleView,
   SeasonEpisodesView,
   SeriesPartView,
   LibraryView,
-  SubscriptionView
+  SubscriptionView,
+  UpNextItemView
 } from '../api/Models';
 import { libraryBytes } from './LibraryShared';
+import { LibraryHomeStore } from './LibraryHomeStore';
 import {
   EpisodeRange,
   EpisodeRanges,
@@ -45,17 +54,17 @@ import {
 } from './EpisodeRanges';
 import {
   AirTone,
-  arrivalText,
   episodeTone,
-  futureAirText,
-  todayArrival
+  futureAirText
 } from './AirSchedule';
-import { AirScheduleCard, AirScheduleSheet, arrivalColor } from './AirScheduleCard';
+import { AirScheduleCard, AirScheduleSheet } from './AirScheduleCard';
 import { PersonParams } from '../discover/PersonDetailPage';
+import { LibraryRouteParams } from './LibraryRouteParams';
 import { DiscoverDetailParams } from '../discover/DiscoverDetailPage';
 import { SubscribeCenter } from '../subscriptions/SubscribeCenter';
 import { SubscriptionParams } from '../subscriptions/SubscriptionDetailPage';
 import { OfflineStore } from '../offline/OfflineStore';
+import { OfflineSubtitleSync } from '../offline/OfflineSubtitleSync';
 import { OfflineProgress, OfflineUnit } from '../offline/OfflineModels';
 import {
   OfflineDownloadChoices,
@@ -65,6 +74,7 @@ import {
   OfflineItemDownloadButton,
   OfflineProfileSheet
 } from '../offline/OfflineUi';
+import { SpatialMaterial } from '../common/SpatialMaterial';
 
 /**
  * 条目详情页路由参数。
@@ -130,17 +140,37 @@ class CastPerson {
   readonly avatar: string;
   /** TMDB 影人 ID；有值时这一格链到库内影人页（null = 不可点，同 iOS personId） */
   readonly personId: number | null;
+  /** 演员（导演为 false）：没有影人 id 的演员点进同库按演员筛的海报墙 */
+  readonly isActor: boolean;
 
-  constructor(name: string, subtitle: string | null, avatar: string, personId: number | null = null) {
+  constructor(name: string, subtitle: string | null, avatar: string, personId: number | null = null,
+    isActor: boolean = false) {
     this.name = name;
     this.subtitle = subtitle;
     this.avatar = avatar;
     this.personId = personId;
+    this.isActor = isActor;
   }
 
   key(): string {
     return `${this.name}-${this.subtitle ?? ''}`;
   }
+}
+
+/**
+ * 演职员卡点一下去哪（纯判断，单测用）：
+ * - 有 TMDB 影人 id → 'person'（库内影人页，原行为）；
+ * - 没有影人 id 的**演员**（本地 / NFO 库常见）→ 'libraryDetail'（同库海报墙按演员名筛，同 Web）；
+ * - 其余（没有 id 的导演、名字为空、库 id 无效）→ ''，不可点。
+ */
+export function castTapTarget(personId: number | null, isActor: boolean, name: string, libraryId: number): string {
+  if (personId !== null && personId > 0) {
+    return 'person';
+  }
+  if (isActor && libraryId > 0 && name.trim().length > 0) {
+    return 'libraryDetail';
+  }
+  return '';
 }
 
 @Component
@@ -176,13 +206,26 @@ export struct LibraryItemDetailPage {
   @State private watched: PlaybackStateView | null = null;
   /** 收藏（null = 还没问到） */
   @State private favorite: boolean | null = null;
+  /** 我的个人十分制评分（0 = 未评分，1..10 对应半星 0.5..5.0） */
+  /** 多版本当前选中的文件 ID（0 = 默认第一个在位文件） */
+  @State private selectedFileId: number = 0;
+  /** 外部播放器面板显隐 */
+  @State private showExternalPlayer: boolean = false;
   /** 标记请求在途：防连点 */
   @State private marking: boolean = false;
+  /** loadResume 请求代数：选集快速变化时丢弃过期响应，上一集的进度不盖到新集上 */
+  private resumeSeq: number = 0;
 
   /** 当前季的集列表（null = 还没拿到） */
   @State private episodes: SeasonEpisodesView | null = null;
   /** 集列表拉失败：与「加载中」分开，否则失败会一直转圈（对应 iOS SeasonEpisodesSection 的 failed） */
   @State private episodesFailed: boolean = false;
+  /** 集列表数据代数：每次替换 episodes 自增。ForEach 同键不重建，季内刷新/慢换季时数据换了键不变，行会一直停在旧渲染 */
+  @State private episodesSeq: number = 0;
+  /** 分集横排的滚动器：选集（含进页落锚点、宫格跳集）后把选中集滚到中间 */
+  private episodeScroller: Scroller = new Scroller();
+  /** 是否已显示过一次：NavDestination.onShown 首显跳过（初始加载已拉过），从播放页/下级页返回时再刷新 */
+  private hasShownOnce: boolean = false;
   @State private season: number = 1;
   /** 选中的集（剧集才有；电影恒为 null） */
   @State private selectedEpisode: EpisodeView | null = null;
@@ -254,6 +297,23 @@ export struct LibraryItemDetailPage {
     return out;
   }
 
+  /** 当前播放单元实际选中的文件 ID（优先版本选择器选中项，退回首个在位文件，否则 0） */
+  private resolvedSelectedFileId(): number {
+    const inPlace: LibraryFileView[] = this.inPlaceFiles();
+    if (this.selectedFileId > 0) {
+      for (const f of inPlace) {
+        if (f.id === this.selectedFileId) {
+          return f.id;
+        }
+      }
+    }
+    if (inPlace.length > 0) {
+      return inPlace[0].id;
+    }
+    const all: LibraryFileView[] = this.currentFiles();
+    return all.length > 0 ? all[0].id : 0;
+  }
+
   /** 当前播放单元的季（电影是 0，剧集是选中的那一季） */
   private playUnitSeasonNumber(): number {
     return !this.isMovie() && this.selectedEpisode !== null ? this.season : 0;
@@ -262,6 +322,20 @@ export struct LibraryItemDetailPage {
   private playUnitEpisodeNumber(): number {
     const picked: EpisodeView | null = this.selectedEpisode;
     return !this.isMovie() && picked !== null ? picked.episode_number : 0;
+  }
+
+  /** 当前播放单元有没有可播的文件：剧集选中缺集（库里还没资源）或条目文件全没
+   *  了时，整行播放/收藏/标已看按钮直接隐藏（2026-11-18 用户定：缺集不给标记） */
+  private playUnitMissing(): boolean {
+    const detail: LibraryItemDetailView | null = this.detail;
+    if (detail === null) {
+      return false;
+    }
+    if (this.isMovie()) {
+      return detail.files.length === 0;
+    }
+    const picked: EpisodeView | null = this.selectedEpisode;
+    return picked !== null && this.currentFiles().length === 0;
   }
 
   /** 简介：剧集优先用当前集的 overview，退回本体的 plot（同 iOS） */
@@ -483,9 +557,17 @@ export struct LibraryItemDetailPage {
       out.push(new CastPerson(name,
         role !== null && role.length > 0 ? `饰 ${role}` : null,
         this.avatarUrl(actor.thumb_url ?? null),
-        (actor.tmdb_person_id ?? 0) > 0 ? actor.tmdb_person_id as number : null));
+        (actor.tmdb_person_id ?? 0) > 0 ? actor.tmdb_person_id as number : null, true));
     }
     return out;
+  }
+
+  /** 去同库按演员筛的卡给读屏补一句去向（同 Web media.cards.actorInLibrary）；其余卡不补 */
+  private castTapHint(person: CastPerson): string {
+    if (castTapTarget(person.personId, person.isActor, person.name, this.libraryId) === 'libraryDetail') {
+      return `在本库查看 ${person.name.trim()} 的作品`;
+    }
+    return '';
   }
 
   /** 头像地址（相对路径要拼服务器地址；后端地址自带 ?v= 时也能正确接参数，见 ImageUrls） */
@@ -550,6 +632,8 @@ export struct LibraryItemDetailPage {
       this.failed = false;
       this.localOnly = false;
       this.pickInitialEpisode(detail);
+      this.syncContinuationAndKnock(detail);
+      OfflineSubtitleSync.shared.syncForDetail(detail, api);
       this.loadEpisodes();
       this.loadResume();
       this.loadRelated();
@@ -589,6 +673,34 @@ export struct LibraryItemDetailPage {
     } catch (error) {
       this.favorite = null;
     }
+  }
+
+  /** 注册分布式跨端流转与鸿蒙碰一碰分享上下文 */
+  private syncContinuationAndKnock(detail: LibraryItemDetailView): void {
+    const origin: string = AppModel.origin();
+    ContinuationBridge.shared().publishItem(
+      origin,
+      this.libraryId,
+      this.mediaItemId,
+      this.playUnitSeasonNumber(),
+      this.playUnitEpisodeNumber(),
+      detail.title
+    );
+    HarmonyShareBridge.armKnockShare((): KnockSharePayload | null => {
+      const currentDetail: LibraryItemDetailView | null = this.detail;
+      if (currentDetail === null) {
+        return null;
+      }
+      const shareObj: ShareView | null = this.share;
+      const url: string = shareObj !== null && shareObj.url.length > 0
+        ? shareAbsoluteUrl(shareObj.url, AppModel.origin())
+        : `movieclaw://item/${this.libraryId}/${this.mediaItemId}?origin=${encodeURIComponent(AppModel.origin())}`;
+      return new KnockSharePayload(
+        `《${currentDetail.title}》`,
+        '来自 MovieClaw 鸿蒙碰一碰分享',
+        url
+      );
+    });
   }
 
   // MARK: 相似推荐 + 作品系列（iOS ItemRelated；顺序 演职员 → 相似 → 系列，2026-10-12 用户定）
@@ -637,9 +749,21 @@ export struct LibraryItemDetailPage {
 
   // MARK: 章节（iOS ChapterStripSection；素材搬自 ShareItemView 的 ChaptersBlock）
 
-  /** 当前单元带章节的文件（取第一个有章节的；电影多版本就是选中的第一份） */
+  /** 当前单元带章节的文件（优先当前版本选择器选中的那份，否则取第一个有章节的） */
   private chapterSourceFile(): LibraryFileView | null {
     const files: LibraryFileView[] = this.currentFiles();
+    const chosenId: number = this.resolvedSelectedFileId();
+    if (chosenId > 0) {
+      for (const file of files) {
+        if (file.id === chosenId) {
+          const chapters: ChapterView[] | null | undefined = file.chapters;
+          if (chapters !== null && chapters !== undefined && chapters.length > 0) {
+            return file;
+          }
+          break;
+        }
+      }
+    }
     for (const file of files) {
       const chapters: ChapterView[] | null | undefined = file.chapters;
       if (chapters !== null && chapters !== undefined && chapters.length > 0) {
@@ -683,13 +807,13 @@ export struct LibraryItemDetailPage {
     return resume >= chapter.start_ms && (end === null || resume < end);
   }
 
-  /** 从这一章起播：带上当前的季/集（同 play，只是续播位置换成章起点） */
+  /** 从这一章起播：带上当前的季/集与选中的多版本文件（同 play，只是续播位置换成章起点） */
   private playFromChapter(chapter: ChapterView): void {
     const picked: EpisodeView | null = this.selectedEpisode;
     const season: number = !this.isMovie() && picked !== null ? this.season : 0;
     const episode: number = !this.isMovie() && picked !== null ? picked.episode_number : 0;
     this.navStack.pushPathByName('player',
-      new PlayerParams(this.mediaItemId, 0, season, episode, this.chapterStart(chapter)));
+      new PlayerParams(this.mediaItemId, this.resolvedSelectedFileId(), season, episode, this.chapterStart(chapter)));
   }
 
   private chapterUrl(chapter: ChapterView): string {
@@ -794,20 +918,57 @@ export struct LibraryItemDetailPage {
   }
 
   /**
-   * 选起始集：路由带了季/集就用它（且该集确实在库），否则用库里有的第一季的第一集。
-   * 对应 iOS SeasonEpisodesSection 的 requestedSeason 兜底链。
+   * 选起始季（对应 iOS currentSeason / TV 端 startSeasonOf 的兜底链）：
+   * 路由带的季（得有片源）→ 首页「接下来继续」里这部剧的那一季（得有片源）
+   * → 第一个有片源的正片季 → 第一个有片源的季（特别篇）→ 第一个正片季 → 第一个季。
+   * 一二季没片源、只有四季有文件时落在第四季；特别篇排在最前但不该先开它。
    */
   private pickInitialEpisode(detail: LibraryItemDetailView): void {
     const seasons: number[] = detail.seasons;
     if (seasons.length === 0) {
       return;
     }
-    let season: number = seasons[0];
-    const wantedSeason: number | null = this.initialSeason;
-    if (wantedSeason !== null && seasons.indexOf(wantedSeason) >= 0) {
-      season = wantedSeason;
+    // 有片源的季：只算在库文件（同 TV 端 startSeasonOf）
+    const owned: Set<number> = new Set<number>();
+    for (const file of detail.files) {
+      if (file.state === 'in_place') {
+        owned.add(file.season_number);
+      }
     }
-    this.season = season;
+    const wantedSeason: number | null = this.initialSeason;
+    if (wantedSeason !== null && seasons.indexOf(wantedSeason) >= 0 && owned.has(wantedSeason)) {
+      this.season = wantedSeason;
+      return;
+    }
+    const upNext: UpNextItemView[] = LibraryHomeStore.shared.upNext ?? [];
+    for (const item of upNext) {
+      if (item.media_item_id === this.mediaItemId && item.kind === 'tv') {
+        if (seasons.includes(item.season_number) && owned.has(item.season_number)) {
+          this.season = item.season_number;
+          return;
+        }
+        break;
+      }
+    }
+    for (const s of seasons) {
+      if (s > 0 && owned.has(s)) {
+        this.season = s;
+        return;
+      }
+    }
+    for (const s of seasons) {
+      if (owned.has(s)) {
+        this.season = s;
+        return;
+      }
+    }
+    for (const s of seasons) {
+      if (s > 0) {
+        this.season = s;
+        return;
+      }
+    }
+    this.season = seasons[0];
   }
 
   /** 拉当前季的集列表 */
@@ -832,6 +993,7 @@ export struct LibraryItemDetailPage {
         return;
       }
       this.episodes = view;
+      this.episodesSeq += 1;
       this.episodesFailed = false;
       this.pickEpisode(view, previousAnchor);
     } catch (error) {
@@ -844,6 +1006,7 @@ export struct LibraryItemDetailPage {
         // 播出日历不画（issue #547：离线模式不显示；存档里的排期也是旧的）
         local.air_schedule = null;
         this.episodes = OfflineStore.shared.offlineSeason(local, mediaItemId);
+        this.episodesSeq += 1;
         this.episodesFailed = false;
         this.pickEpisode(this.episodes as SeasonEpisodesView, previousAnchor);
         return;
@@ -860,14 +1023,16 @@ export struct LibraryItemDetailPage {
   private pickEpisode(view: SeasonEpisodesView, previousAnchor: number | null): void {
     const list: EpisodeView[] = view.episodes;
     if (list.length === 0) {
-      this.selectedEpisode = null;
-      this.episodeRangeIndex = null;
+      this.lockEpisode(null);
       return;
     }
     const wanted: number | null = this.initialEpisode;
     if (wanted !== null) {
       for (const episode of list) {
         if (episode.episode_number === wanted) {
+          // 路由带的集只认一次：消费掉，之后刷新/回页按锚点走，
+          // 看完自动跳的下一集不会被路由集拽回去
+          this.initialEpisode = null;
           this.lockEpisode(episode);
           return;
         }
@@ -885,10 +1050,22 @@ export struct LibraryItemDetailPage {
     }
   }
 
-  /** 选中一集并把段锁到它所在的段（对齐 iOS `lock`） */
+  /** 选中一集并把段锁到它所在的段（对齐 iOS `lock`）。选中集变了联动重拉播放/已
+   *  看状态——入口落锚点、宫格选集、标已看后的跳集、手动换段都走这里，播放键与
+   *  已看对勾不再停在上一集的状态上 */
   private lockEpisode(episode: EpisodeView | null): void {
+    const previousNumber: number = this.selectedEpisode === null ? -1 : this.selectedEpisode.episode_number;
+    const nextNumber: number = episode === null ? -1 : episode.episode_number;
     this.selectedEpisode = episode;
     this.episodeRangeIndex = episode === null ? null : EpisodeRanges.indexOf(episode.episode_number);
+    this.scrollEpisodesToSelected();
+    if (previousNumber !== nextNumber) {
+      this.selectedFileId = 0;
+      this.loadResume();
+      if (this.detail !== null) {
+        this.syncContinuationAndKnock(this.detail as LibraryItemDetailView);
+      }
+    }
   }
 
   /** 本季的段：不分段时为空 */
@@ -938,6 +1115,48 @@ export struct LibraryItemDetailPage {
     return out;
   }
 
+  /** 分集横卡：这一集的剧照地址（16:9 横卡预设）；无剧照返回空串 */
+  private episodeStillUrl(episode: EpisodeView): string {
+    const raw: string | null = episode.still_url ?? null;
+    if (raw === null || raw.length === 0) {
+      return '';
+    }
+    return ImageUrls.resolve(AppModel.origin(), raw, ImageVariant.landscapeCard) ?? '';
+  }
+
+  /** 分集横卡：卡下那行「集号. 集名」 */
+  private episodeCardTitle(episode: EpisodeView): string {
+    const name: string | null = episode.name ?? null;
+    const label: string = name !== null && name.length > 0 ? name : `第 ${episode.episode_number} 集`;
+    return `${episode.episode_number}. ${label}`;
+  }
+
+  /** 把选中集滚到横排中间（等一帧再滚：刚换季/刚选集时列表还没按新数据布局） */
+  private scrollEpisodesToSelected(): void {
+    const picked: EpisodeView | null = this.selectedEpisode;
+    if (picked === null) {
+      return;
+    }
+    const list: EpisodeView[] = this.shownEpisodes();
+    let index: number = -1;
+    for (let i: number = 0; i < list.length; i++) {
+      if (list[i].episode_number === picked.episode_number) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) {
+      return;
+    }
+    setTimeout((): void => {
+      try {
+        this.episodeScroller.scrollToIndex(index, false, ScrollAlign.CENTER);
+      } catch (error) {
+        // 列表还没布局好：忽略，下一次选集/刷新还会再触发
+      }
+    }, 0);
+  }
+
   /** 本季在库的集数（「在库 X / Y 集」） */
   private ownedEpisodeCount(): number {
     const view: SeasonEpisodesView | null = this.episodes;
@@ -981,42 +1200,10 @@ export struct LibraryItemDetailPage {
     return episodeTone(episode, schedule) === AirTone.Upcoming;
   }
 
-  /** 今天播出的那集右侧的入库状态（下载中/整理中/预计 HH:MM 入库/等待资源/未订阅） */
-  private todayStatusText(episode: EpisodeView): string {
-    const schedule: SeasonAirScheduleView | null = this.airSchedule();
-    return schedule === null ? '' : arrivalText(todayArrival(episode, schedule));
-  }
-
-  private todayStatusColor(episode: EpisodeView): string {
-    const schedule: SeasonAirScheduleView | null = this.airSchedule();
-    return schedule === null ? Theme.textMuted : arrivalColor(todayArrival(episode, schedule));
-  }
-
   /** 还没播的那集的状态行：未来写播出日、没定档写「待定档」 */
   private unairedStatusText(episode: EpisodeView): string {
     const schedule: SeasonAirScheduleView | null = this.airSchedule();
     return schedule === null ? '' : futureAirText(episode, schedule);
-  }
-
-  private rowBackground(episode: EpisodeView): ResourceColor {
-    if (this.isPicked(episode)) {
-      return Theme.glassFillHover;
-    }
-    if (this.airsToday(episode)) {
-      return 'rgba(59,130,246,0.10)';
-    }
-    return Color.Transparent;
-  }
-
-  /** 今天播出描蓝边、之后虚线框（同 Web/iOS 分集卡口径） */
-  private rowBorder(episode: EpisodeView): BorderOptions {
-    if (this.airsToday(episode)) {
-      return { width: 1, color: 'rgba(59,130,246,0.75)' };
-    }
-    if (this.isUnaired(episode)) {
-      return { width: 1, color: 'rgba(255,255,255,0.25)', style: BorderStyle.Dashed };
-    }
-    return { width: 0 };
   }
 
   /** 这张集卡要不要标「接着看」：本季有观看记录且它是锚点（短季同样标，对齐 iOS） */
@@ -1080,9 +1267,11 @@ export struct LibraryItemDetailPage {
 
   /**
    * 当前单元的观看进度（播放键文案用）。只读模式 / 服务器要不到时取本机进度
-   * （同 iOS `loadResume`：先服务器，拿不到回落 `localWatched`）。
+   * （同 iOS `loadResume`：先服务器，拿不到回落 `localWatched`）。选集变化由
+   * `lockEpisode` 联动重拉；连点换集以最后一次为准，过期响应直接丢弃。
    */
   private async loadResume(): Promise<void> {
+    const seq: number = ++this.resumeSeq;
     const season: number = this.playUnitSeasonNumber();
     const episode: number = this.playUnitEpisodeNumber();
     if (this.localOnly) {
@@ -1094,8 +1283,15 @@ export struct LibraryItemDetailPage {
       return;
     }
     try {
-      this.watched = await api.playbackResume(this.mediaItemId, season, episode);
+      const state: PlaybackStateView = await api.playbackResume(this.mediaItemId, season, episode);
+      if (seq !== this.resumeSeq) {
+        return;
+      }
+      this.watched = state;
     } catch (error) {
+      if (seq !== this.resumeSeq) {
+        return;
+      }
       this.watched = this.localWatched(season, episode);
     }
   }
@@ -1119,6 +1315,8 @@ export struct LibraryItemDetailPage {
       };
       await api.playbackMarksSet(body);
       await this.loadResume();
+      // 集卡角标（已看 / 已看 N%）实时跟上：只重拉当前季列表，锚点与用户浏览位不动
+      this.loadEpisodes();
       const toaster = this.getUIContext().getPromptAction();
       toaster.showToast({ message: next ? '已标记为已看' : '已标记为未看' });
     } catch (error) {
@@ -1158,9 +1356,15 @@ export struct LibraryItemDetailPage {
     }
     this.season = season;
     this.selectedEpisode = null;
+    this.selectedFileId = 0;
     this.episodeRangeIndex = null;
     this.showAirSchedule = false;
     this.loadEpisodes();
+  }
+
+  /** 季显示名：0 是特别篇（同 LibraryWall 与通知文案） */
+  private seasonLabel(season: number): string {
+    return season === 0 ? '特别篇' : `第 ${season} 季`;
   }
 
   /** 选集：换简介、换文件区、换播放键的进度；段跟到它所在的段 */
@@ -1178,7 +1382,8 @@ export struct LibraryItemDetailPage {
     const picked: EpisodeView | null = this.selectedEpisode;
     const season: number = !this.isMovie() && picked !== null ? this.season : 0;
     const episode: number = !this.isMovie() && picked !== null ? picked.episode_number : 0;
-    this.navStack.pushPathByName('player', new PlayerParams(this.mediaItemId, 0, season, episode, resume));
+    this.navStack.pushPathByName('player',
+      new PlayerParams(this.mediaItemId, this.resolvedSelectedFileId(), season, episode, resume));
   }
 
   // MARK: 视图
@@ -1204,14 +1409,31 @@ export struct LibraryItemDetailPage {
         height: SheetSize.LARGE,
         dragBar: true,
         showClose: false,
+        systemMaterial: SpatialMaterial.sheet(),
         backgroundColor: Theme.bg
       })
     }
     .hideTitleBar(true)
+    .onShown((): void => {
+      if (this.detail !== null) {
+        this.syncContinuationAndKnock(this.detail as LibraryItemDetailView);
+      }
+      // 首显时初始加载已拉过，跳过；从播放页/下级详情返回时刷新集卡角标与播放键进度
+      if (!this.hasShownOnce) {
+        this.hasShownOnce = true;
+        return;
+      }
+      this.loadEpisodes();
+      this.loadResume();
+    })
+    .onHidden((): void => {
+      HarmonyShareBridge.disarmKnockShare();
+    })
     .bindSheet($$this.showShare, this.ShareSheetContent(), {
       height: SheetSize.MEDIUM,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
     .onReady((ctx: NavDestinationContext) => {
@@ -1269,20 +1491,20 @@ export struct LibraryItemDetailPage {
           }
         })
           .margin({ right: 8 })
-        // 管理员动作（对应 iOS 条目详情的 ⋯ 菜单）
-        if (this.canManage()) {
-          Stack({ alignContent: Alignment.Center }) {
-            SymbolGlyph($r('sys.symbol.more'))
-              .fontSize(20)
-              .fontColor([Theme.text])
-          }
-          .width(40)
-          .height(40)
-          .backgroundColor('rgba(0, 0, 0, 0.35)')
-          .borderRadius(20)
-          .bindMenu(this.ItemActionsMenu())
-          .margin({ right: 8 })
+        // ⋯ 菜单（对应 Web 条目详情的页面级操作菜单）：清除自己的播放记录对
+        // 所有能开这页的人生效（Web onClearHistory 不挂权限），管理动作在菜单
+        // 内部按 canManage 收起
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.more'))
+            .fontSize(20)
+            .fontColor([Theme.text])
         }
+        .width(40)
+        .height(40)
+        .backgroundColor('rgba(0, 0, 0, 0.35)')
+        .borderRadius(20)
+        .bindMenu(this.ItemActionsMenu())
+        .margin({ right: 8 })
         // 分享：生成一条不用登录就能看的公开链接（对应 iOS `LibraryShareSheet`）
         Button() {
           Stack({ alignContent: Alignment.Center }) {
@@ -1308,12 +1530,13 @@ export struct LibraryItemDetailPage {
       height: SheetSize.LARGE,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }
 
   /** 打开分享面板：先拉一次已有的链接（没有就是「还没建过」） */
-  /** 有没有管理权限（决定 ⋯ 菜单出不出来） */
+  /** 有没有管理权限（决定 ⋯ 菜单里的管理动作出不出来；清除播放记录不受它限） */
   /** 把错误转成人话（`ApiError` 里已经是后端原话） */
   private static describe(error: Object): string {
     if (error instanceof ApiError) {
@@ -1332,17 +1555,23 @@ export struct LibraryItemDetailPage {
   /** 电影当前可下载的文件（选中的版本在前，供顶栏按钮判断要不要出现） */
   private downloadableFileIds(): number[] {
     const out: number[] = [];
+    const chosen: number = this.resolvedSelectedFileId();
+    if (chosen > 0) {
+      out.push(chosen);
+    }
     const files: LibraryFileView[] = this.currentFiles();
     for (const file of files) {
-      out.push(file.id);
+      if (out.indexOf(file.id) < 0) {
+        out.push(file.id);
+      }
     }
     return out;
   }
 
-  /** 打开电影的下载画质面板：选中的版本在前 */
+  /** 打开电影的下载画质面板：选中的版本优先 */
   private openMovieDownload(): void {
-    const files: LibraryFileView[] = this.currentFiles();
-    this.downloadFileId = files.length > 0 ? files[0].id : -1;
+    const chosen: number = this.resolvedSelectedFileId();
+    this.downloadFileId = chosen > 0 ? chosen : -1;
     this.showDownloadSheet = true;
   }
 
@@ -1360,9 +1589,9 @@ export struct LibraryItemDetailPage {
 
   /** 选中的集要传给范围算法的文件号：选中版本的文件优先，退回这一集在库的任一文件 */
   private selectedDownloadFile(): number | null {
-    const files: LibraryFileView[] = this.currentFiles();
-    if (files.length > 0) {
-      return files[0].id;
+    const chosen: number = this.resolvedSelectedFileId();
+    if (chosen > 0) {
+      return chosen;
     }
     const picked: EpisodeView | null = this.selectedEpisode;
     if (picked !== null && picked.file_ids.length > 0) {
@@ -1372,8 +1601,8 @@ export struct LibraryItemDetailPage {
   }
 
   /**
-   * 剧集下载范围面板的整张集表（对应 iOS `OfflineEpisodeSelection.load`）：
-   * 逐季拉集列表，只收在库的；`local` 标记交给范围算法排除本机已有的。
+   * 剧集下载范围面板的本季集表（对应 iOS `downloadChoices`）：
+   * 只拉当前选中的季，收本季在库的集；`local` 标记交给范围算法排除本机已有的。
    */
   private async buildSeriesChoices(): Promise<OfflineDownloadChoices> {
     const api: MovieClawApi | null = AppModel.shared.api;
@@ -1382,16 +1611,10 @@ export struct LibraryItemDetailPage {
       return new OfflineDownloadChoices([], null);
     }
     const multiSeason: boolean = detail.seasons.length > 1;
-    const seasons: number[] = detail.seasons.length > 0 ? detail.seasons : [this.season];
+    const targetSeason: number = this.season;
     const selected: OfflineEpisodeChoice[] = [];
-    for (const season of seasons) {
-      let view: SeasonEpisodesView;
-      try {
-        view = await api.libraryItemsListEpisodes(this.libraryId, this.mediaItemId, season);
-      } catch (error) {
-        // 这一季拉不到就跳过，别的季照常
-        continue;
-      }
+    try {
+      const view: SeasonEpisodesView = await api.libraryItemsListEpisodes(this.libraryId, this.mediaItemId, targetSeason);
       for (const episode of view.episodes) {
         if (!episode.owned) {
           continue;
@@ -1399,18 +1622,20 @@ export struct LibraryItemDetailPage {
         const ids: number[] = episode.file_ids;
         const file: number | null = ids.length > 0 ? ids[0] : null;
         const unit: OfflineUnit | null =
-          OfflineStore.shared.unitOf(this.mediaItemId, season, episode.episode_number);
+          OfflineStore.shared.unitOf(this.mediaItemId, targetSeason, episode.episode_number);
         let local: string | null = null;
         if (unit !== null) {
           local = unit.playable ? 'done' : 'active';
         }
-        selected.push(new OfflineEpisodeChoice(season, episode.episode_number, file, episode.played, local));
+        selected.push(new OfflineEpisodeChoice(targetSeason, episode.episode_number, file, episode.played, local));
       }
+    } catch (error) {
+      // 当前季拉不到时返回空列表
     }
     const picked: EpisodeView | null = this.selectedEpisode;
-    return OfflineDownloadChoices.make(selected, this.season,
+    return OfflineDownloadChoices.make(selected, targetSeason,
       picked !== null ? picked.episode_number : null,
-      this.selectedDownloadFile(), multiSeason);
+      this.selectedDownloadFile(), multiSeason, targetSeason);
   }
 
   /** 洗版：已有订阅直接去订阅详情跑一轮洗版；没有则以洗版模式打开订阅对话框（同 iOS `upgrade`） */
@@ -1441,32 +1666,40 @@ export struct LibraryItemDetailPage {
   @Builder
   ItemActionsMenu() {
     Menu() {
-      MenuItem({ content: this.actionBusy ? '正在处理…' : '刷新元数据' })
-        .onClick(() => {
-          this.refreshMetadata();
-        })
-      MenuItem({ content: '重新识别…' })
-        .onClick(() => {
-          this.showReidentify = true;
-        })
-      if (this.detail !== null && this.detail.source === 'tmdb') {
-        MenuItem({ content: '更换图片…' })
+      if (this.canManage()) {
+        MenuItem({ content: this.actionBusy ? '正在处理…' : '刷新元数据' })
           .onClick(() => {
-            this.showArtwork = true;
+            this.refreshMetadata();
+          })
+        MenuItem({ content: '重新识别…' })
+          .onClick(() => {
+            this.showReidentify = true;
+          })
+        if (this.detail !== null && this.detail.source === 'tmdb') {
+          MenuItem({ content: '更换图片…' })
+            .onClick(() => {
+              this.showArtwork = true;
+            })
+        }
+        MenuItem({ content: '转移到其他库…' })
+          .onClick(() => {
+            this.showTransfer = true;
+          })
+        // 洗版：已有订阅直接去订阅详情跑一轮；没有则以洗版模式打开订阅对话框（同 iOS `upgrade`）
+        MenuItem({ content: '洗版' })
+          .onClick(() => {
+            this.upgrade();
+          })
+        MenuItem({ content: '删除条目' })
+          .onClick(() => {
+            this.confirmDelete();
           })
       }
-      MenuItem({ content: '转移到其他库…' })
+      // 清除播放记录：只动自己这份（续播进度/已看标记/播放次数），普通成员
+      // 也有（同 Web ⋯ 菜单 onClearHistory 不挂权限）
+      MenuItem({ content: '清除播放记录…' })
         .onClick(() => {
-          this.showTransfer = true;
-        })
-      // 洗版：已有订阅直接去订阅详情跑一轮；没有则以洗版模式打开订阅对话框（同 iOS `upgrade`）
-      MenuItem({ content: '洗版' })
-        .onClick(() => {
-          this.upgrade();
-        })
-      MenuItem({ content: '删除条目' })
-        .onClick(() => {
-          this.confirmDelete();
+          this.confirmClearHistory();
         })
     }
   }
@@ -1511,6 +1744,51 @@ export struct LibraryItemDetailPage {
 
   private toastText(message: string): void {
     this.getUIContext().getPromptAction().showToast({ message: message, duration: 2500 });
+  }
+
+  /**
+   * 清除这部作品**自己的**观看记录（Web 详情页 ⋯ 菜单同款，scope=item）：
+   * 续播进度、已看标记、播放次数一起清掉，「继续观看」行与播放键随即回落。
+   * 确认文案与 Web zh-Hans `library.item.clearHistoryTitle/Hint` 一致。
+   */
+  private confirmClearHistory(): void {
+    const detail: LibraryItemDetailView | null = this.detail;
+    if (detail === null) {
+      return;
+    }
+    this.getUIContext().getPromptAction().showDialog({
+      title: `清除《${detail.title}》的观看记录？`,
+      message: '续播进度、已看标记和播放次数都会清除，无法恢复。只影响你自己的记录。',
+      buttons: [
+        { text: '取消', color: Theme.accent2 },
+        { text: '清除', color: Theme.danger }
+      ]
+    }).then((result: Object): void => {
+      const idx: number = (result as Record<string, number>)['index'] ?? 0;
+      if (idx === 1) {
+        this.performClearHistory();
+      }
+    }).catch((): void => {
+    });
+  }
+
+  private async performClearHistory(): Promise<void> {
+    const client: ApiClient | null = AppModel.shared.client;
+    if (client === null) {
+      return;
+    }
+    const pairs: QueryPair[] = [
+      { key: 'scope', value: 'item' },
+      { key: 'media_item_id', value: this.mediaItemId }
+    ];
+    try {
+      const result = await client.delWithMessage<PlaybackHistoryClearView>(
+        '/playback/history' + ApiQuery.build(pairs), null);
+      this.toastText(result.message.length > 0 ? result.message : '已清除观看记录');
+      await this.reload();
+    } catch (error) {
+      this.toastText(LibraryItemDetailPage.describe(error));
+    }
   }
 
   private async openShare(): Promise<void> {
@@ -1571,11 +1849,38 @@ export struct LibraryItemDetailPage {
   @Builder
   ShareSheetContent() {
     Column({ space: 12 }) {
-      Text('分享')
-        .fontSize(17)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(Theme.text)
-        .padding({ top: 16 })
+      Row() {
+        Text('分享')
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.text)
+        Blank()
+        if (this.share !== null && (this.share as ShareView).url.length > 0) {
+          Button() {
+            Text('系统分享 / 碰一碰')
+              .fontSize(12)
+              .fontColor(Theme.accentStrong)
+          }
+          .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .borderRadius(14)
+          .onClick(() => {
+            const s: ShareView | null = this.share;
+            const d: LibraryItemDetailView | null = this.detail;
+            const host = this.getUIContext().getHostContext() as common.UIAbilityContext;
+            if (s !== null && d !== null && host !== undefined) {
+              HarmonyShareBridge.shareLink(
+                host,
+                `《${d.title}》`,
+                '点击在浏览器或 MovieClaw 中直接观看',
+                shareAbsoluteUrl(s.url, AppModel.origin())
+              );
+            }
+          })
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16 })
       SharePanel({
         share: this.share,
         busy: this.shareBusy,
@@ -1701,6 +2006,7 @@ export struct LibraryItemDetailPage {
             height: SheetSize.LARGE,
             dragBar: true,
             showClose: false,
+            systemMaterial: SpatialMaterial.sheet(),
             backgroundColor: Theme.bg
           })
           AppFooter()
@@ -1711,6 +2017,7 @@ export struct LibraryItemDetailPage {
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
+          systemMaterial: SpatialMaterial.sheet(),
           backgroundColor: Theme.bg
         })
       }
@@ -1723,6 +2030,7 @@ export struct LibraryItemDetailPage {
         height: SheetSize.LARGE,
         dragBar: true,
         showClose: false,
+        systemMaterial: SpatialMaterial.sheet(),
         backgroundColor: Theme.bg
       })
     }
@@ -1737,6 +2045,7 @@ export struct LibraryItemDetailPage {
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }
@@ -1744,8 +2053,8 @@ export struct LibraryItemDetailPage {
   /** 沉浸剧照：高度 = min(屏宽 × 1.15, 屏高 × 0.62)，底部渐变融进底色（同 iOS hero） */
   @Builder
   Hero() {
-    // 与订阅轮播**共用同一份底图实现**（common/ImmersiveHero.ets），别再各写一遍
-    ImmersiveHeroBackdrop(this.posterUrl(), this.heroHeight)
+    // 共享元素一镜到底（mc-item-{id}）+ 双区影院环境流光底图（common/ImmersiveHero.ets）
+    ImmersiveHeroBackdrop(this.posterUrl(), this.heroHeight, `mc-item-${this.mediaItemId}`)
   }
 
   @Builder
@@ -1805,9 +2114,22 @@ export struct LibraryItemDetailPage {
         this.MetaLinkRow('合集', this.collectionsText(detail))
       }
       // 媒体轨道区（iOS MediaTrackSection，位于元数据行下、播放键上）：
-      // 只认在位文件（state == "in_place"，同 iOS availableFiles）
-      MediaTrackSection({ files: this.inPlaceFiles() })
-      this.PlayAction(detail)
+      // 双向绑定多版本选择（selectedFileId），切换版本即同步起播、章节、下载与外部播放器
+      MediaTrackSection({
+        files: this.inPlaceFiles(),
+        selectedFileId: this.resolvedSelectedFileId(),
+        onSelectFile: (fileId: number): void => {
+          this.selectedFileId = fileId;
+          Haptics.tick();
+        },
+        onChanged: (): void => {
+          this.reload();
+        }
+      })
+      // 选中集库里还没资源：整行播放/收藏/标已看直接隐藏，不给播也不能标
+      if (!this.playUnitMissing()) {
+        this.PlayAction(detail)
+      }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -1838,8 +2160,8 @@ export struct LibraryItemDetailPage {
 
   /**
    * 播放区（对应 iOS `playAction`）：
-   * **播放键独占一行通栏**，下面一行才是「收藏 · 标为已看」两颗次键，
-   * 再下面是续播进度条与「看过 N 次」。原来三颗挤一行是不对的。
+   * 播放键（占满剩余宽）与「收藏 · 标为已看」两颗**图标键**同一行，
+   * 再下面是续播进度条与「看过 N 次」。
    */
   @Builder
   PlayAction(detail: LibraryItemDetailView) {
@@ -1848,39 +2170,72 @@ export struct LibraryItemDetailPage {
       if (this.isMovie()) {
         OfflineDownloadControl({ mediaItemId: this.mediaItemId, title: detail.title })
       }
-      Button(this.playLabel())
-      .attributeModifier(new GlassButtonModifier(GlassTone.Primary))
-      .width('100%')
-      .height(46)
-      .fontSize(16)
-      .fontWeight(600)
-      .fontColor('#0b0d12')
-      .borderRadius(14)
-      .onClick(() => {
-        this.onPlay();
-      })
-
       Row({ space: 10 }) {
-        Button(this.favorite === true ? '已收藏' : '收藏')
+        Button(this.playLabel())
+          .attributeModifier(new GlassButtonModifier(GlassTone.Primary))
+          .layoutWeight(1)
+          .height(46)
+          .fontSize(16)
+          .fontWeight(600)
+          .fontColor('#0b0d12')
+          .borderRadius(14)
+          .onClick(() => {
+            this.onPlay();
+          })
+        // 收藏图标键：heart ↔ heart_fill，已收藏点亮红
+        Button() {
+          SymbolGlyph(this.favorite === true ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+            .fontSize(21)
+            .fontColor([this.favorite === true ? Theme.danger : Theme.text])
+        }
+        .accessibilityText(this.favorite === true ? '已收藏' : '收藏')
         .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
-        .height(42)
-        .fontSize(14)
-        .fontColor(this.favorite === true ? Theme.danger : Theme.text)
-        .borderRadius(12)
+        .width(46)
+        .height(46)
+        .borderRadius(14)
         .enabled(!this.marking)
         .onClick(() => {
           this.toggleFavorite();
         })
-        Button(this.watchedLabel())
+        // 标为已看图标键：checkmark_circle ↔ checkmark_circle_fill，已看完点亮绿
+        Button() {
+          SymbolGlyph(this.played() ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.checkmark_circle'))
+            .fontSize(21)
+            .fontColor([this.played() ? Theme.ok : Theme.text])
+        }
+        .accessibilityText(this.watchedLabel())
         .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
-        .height(42)
-        .fontSize(14)
-        .fontColor(this.played() ? Theme.ok : Theme.text)
-        .borderRadius(12)
+        .width(46)
+        .height(46)
+        .borderRadius(14)
         .enabled(!this.marking)
         .onClick(() => {
           this.toggleWatched();
         })
+        // 外部播放器图标键：签发 12h 直链拉起系统播放器 / VLC / 复制直链与外挂字幕
+        if (!this.localOnly && this.resolvedSelectedFileId() > 0) {
+          Button() {
+            SymbolGlyph($r('sys.symbol.arrow_up_right'))
+              .fontSize(19)
+              .fontColor([Theme.text])
+          }
+          .accessibilityText('外部播放器')
+          .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+          .width(46)
+          .height(46)
+          .borderRadius(14)
+          .onClick(() => {
+            Haptics.click();
+            this.showExternalPlayer = true;
+          })
+          .bindSheet($$this.showExternalPlayer, this.ExternalPlayerSheetContent(detail), {
+            height: SheetSize.FIT_CONTENT,
+            dragBar: true,
+            showClose: false,
+            systemMaterial: SpatialMaterial.sheet(),
+            backgroundColor: Theme.bg
+          })
+        }
       }
       .width('100%')
 
@@ -1915,6 +2270,19 @@ export struct LibraryItemDetailPage {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .margin({ top: 10 })
+  }
+
+  @Builder
+  ExternalPlayerSheetContent(_detail: LibraryItemDetailView) {
+    ExternalPlayerSheet({
+      mediaItemId: this.mediaItemId,
+      seasonNumber: this.playUnitSeasonNumber(),
+      episodeNumber: this.playUnitEpisodeNumber(),
+      fileId: this.resolvedSelectedFileId(),
+      onClose: (): void => {
+        this.showExternalPlayer = false;
+      }
+    })
   }
 
   private played(): boolean {
@@ -1956,10 +2324,13 @@ export struct LibraryItemDetailPage {
     return minutes >= 1 ? `剩余 ${minutes} 分钟` : '即将看完';
   }
 
-  /** 播放键文案：有进度就是「继续观看 mm:ss」，看完或没看过就是「播放」（同 iOS） */
+  /** 播放键文案：已看完是「重新播放」，有进度是「继续观看 mm:ss」，没看过是「播放」 */
   private playLabel(): string {
     const state: PlaybackStateView | null = this.watched;
-    if (state === null || state.played) {
+    if (state !== null && state.played) {
+      return '重新播放';
+    }
+    if (state === null) {
       return '播放';
     }
     const position: number = state.position_ms ?? 0;
@@ -2044,7 +2415,20 @@ export struct LibraryItemDetailPage {
     .width('100%')
   }
 
-  /** 剧集：季切换 + 本季集列表；一季超过 50 集分段（段胶囊 + 「全部 N 集」宫格入口） */
+  /** 季下拉菜单：当前季打勾 */
+  @Builder
+  SeasonMenu(detail: LibraryItemDetailView) {
+    Menu() {
+      ForEach(detail.seasons, (season: number) => {
+        MenuItem({ content: this.seasonLabel(season) + (season === this.season ? ' ✓' : '') })
+          .onClick(() => {
+            this.onSeasonPick(season);
+          })
+      }, (season: number) => `${season}`)
+    }
+  }
+
+  /** 剧集：季选择（多季下拉、单季直接显示）+ 本季集列表；一季超过 50 集分段（段胶囊 + 「全部 N 集」宫格入口） */
   @Builder
   SeasonBlock(detail: LibraryItemDetailView) {
     Column({ space: 12 }) {
@@ -2053,6 +2437,29 @@ export struct LibraryItemDetailPage {
           .fontSize(17)
           .fontWeight(600)
           .fontColor(Theme.text)
+        if (detail.seasons.length > 1) {
+          Button() {
+            Row({ space: 4 }) {
+              Text(this.seasonLabel(this.season))
+                .fontSize(14)
+                .fontColor(Theme.text)
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(12)
+                .fontWeight(600)
+                .fontColor([Theme.textMuted])
+            }
+          }
+          .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .borderRadius(16)
+          .margin({ left: 8 })
+          .bindMenu(this.SeasonMenu(detail))
+        } else {
+          Text(this.seasonLabel(this.season))
+            .fontSize(14)
+            .fontColor(Theme.textFaint)
+            .margin({ left: 8 })
+        }
         Blank()
         if (this.episodes !== null) {
           if (this.episodeRanges().length > 0) {
@@ -2077,27 +2484,6 @@ export struct LibraryItemDetailPage {
       }
       .width('100%')
 
-      Scroll() {
-        Row({ space: 8 }) {
-          ForEach(detail.seasons, (season: number) => {
-            Button() {
-              Text(`第 ${season} 季`)
-                .fontSize(14)
-                .fontColor(season === this.season ? '#0b0d12' : Theme.text)
-            }
-            .attributeModifier(new GlassButtonModifier(season === this.season ? GlassTone.Primary : GlassTone.Secondary))
-            .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-            .borderRadius(16)
-            .onClick(() => {
-              this.onSeasonPick(season);
-            })
-          }, (season: number) => `${season}`)
-        }
-      }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
-
       // 段胶囊：选中的段白底黑字，锚点所在的段带橙点
       if (this.episodeRanges().length > 0) {
         this.RangeChipsRow()
@@ -2119,6 +2505,7 @@ export struct LibraryItemDetailPage {
           detents: [SheetSize.MEDIUM, SheetSize.LARGE],
           dragBar: true,
           showClose: false,
+          systemMaterial: SpatialMaterial.sheet(),
           backgroundColor: Theme.bg
         })
       }
@@ -2143,11 +2530,17 @@ export struct LibraryItemDetailPage {
           .height(18)
           .color(Theme.textFaint)
       } else {
-        Column({ space: 2 }) {
+        // 分集横排（对齐 iOS SeasonEpisodesSection）：左右滑动选集，选中集自动滚到中间；
+        // 竖排一季几十集要把整页撑出几十行，横排只占一屏高度的一条带
+        List({ space: 10, scroller: this.episodeScroller }) {
           ForEach(this.shownEpisodes(), (episode: EpisodeView) => {
-            this.EpisodeRow(episode)
-          }, (episode: EpisodeView) => `${episode.episode_number}`)
+            ListItem() {
+              this.EpisodeCard(episode)
+            }
+          }, (episode: EpisodeView) => `${this.season}-${episode.episode_number}-${this.episodesSeq}`)
         }
+        .listDirection(Axis.Horizontal)
+        .scrollBar(BarState.Off)
         .width('100%')
       }
     }
@@ -2158,6 +2551,7 @@ export struct LibraryItemDetailPage {
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }
@@ -2184,6 +2578,8 @@ export struct LibraryItemDetailPage {
       EpisodeGridSheet({
         episodes: this.episodes.episodes,
         ranges: this.episodeRanges(),
+        season: this.season,
+        seq: this.episodesSeq,
         anchor: this.currentAnchorNumber(),
         selectedNumber: this.selectedEpisode === null ? -1 : (this.selectedEpisode as EpisodeView).episode_number,
         onPick: (episodeNumber: number): void => {
@@ -2300,74 +2696,145 @@ export struct LibraryItemDetailPage {
     })
   }
 
+  /** 分集横卡（对齐 iOS `EpisodeCard`）：16:9 剧照、选中白描边、接着看/已看/缺集/今天角标与进度条，卡下「集号. 集名」 */
   @Builder
-  EpisodeRow(episode: EpisodeView) {
-    Button() {
-      Row({ space: 12 }) {
-        Text(`${episode.episode_number}`)
-          .fontSize(15)
-          .fontWeight(600)
-          .fontColor(this.isPicked(episode) ? Theme.accentStrong : Theme.textFaint)
-          .width(28)
-        Column({ space: 3 }) {
-          Row({ space: 6 }) {
-            if (this.isResumeEpisode(episode)) {
-              Text('接着看')
-                .fontSize(10)
-                .fontWeight(700)
-                .fontColor('#0b0d12')
-                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-                .backgroundColor(Theme.warning)
-                .borderRadius(4)
-            }
-            Text(episode.name !== null && episode.name !== undefined && episode.name.length > 0
-              ? episode.name : `第 ${episode.episode_number} 集`)
-              .fontSize(15)
-              // 还没播的集不再按缺集置灰（issue #547）
-              .fontColor(episode.owned || this.airsToday(episode) || this.isUnaired(episode)
-                ? Theme.text : Theme.textFaint)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-          }
-          .width('100%')
-          if (!episode.owned && this.airsToday(episode)) {
-            // 今天播出：描蓝边、右侧写入库状态
-            Row({ space: 6 }) {
-              Text('今天播出')
-                .fontSize(12)
-                .fontWeight(600)
-                .fontColor(Theme.text)
-              Text(this.todayStatusText(episode))
-                .fontSize(12)
-                .fontColor(this.todayStatusColor(episode))
+  EpisodeCard(episode: EpisodeView) {
+    Column({ space: 6 }) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        if (this.episodeStillUrl(episode).length > 0 && !this.isUnaired(episode)) {
+          RemoteImage({ url: this.episodeStillUrl(episode), placeholderSymbol: $r('sys.symbol.film') })
+            .width('100%')
+            .height('100%')
+        } else {
+          // 无剧照 / 还没播：占位底 + 大字集号（未播的再补一行播出日）
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({ angle: 135, colors: [['#1C212E', 0], ['#0F121C', 1]] })
+          Column({ space: 2 }) {
+            Text(`${episode.episode_number}`)
+              .fontSize(22)
+              .fontWeight(600)
+              .fontColor('rgba(255, 255, 255, 0.22)')
+            if (this.isUnaired(episode)) {
+              Text(this.unairedStatusText(episode))
+                .fontSize(9)
+                .fontColor(Theme.textMuted)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 8, right: 8 })
             }
-          } else if (!episode.owned && this.isUnaired(episode)) {
-            // 之后播出：状态行写播出日（「10月30日 周五 播出 · 3 天后」），没定档「待定档」
-            Text(this.unairedStatusText(episode))
-              .fontSize(12)
-              .fontColor(Theme.textMuted)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          } else if (!episode.owned) {
-            Text('未入库')
-              .fontSize(12)
-              .fontColor(Theme.textFaint)
-          } else if (episode.played) {
-            Text('已看')
-              .fontSize(12)
-              .fontColor(Theme.ok)
-          } else if ((episode.progress_percent ?? 0) > 0) {
-            Text(`已看 ${Math.round(episode.progress_percent ?? 0)}%`)
-              .fontSize(12)
-              .fontColor(Theme.textFaint)
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        }
+        // 今天播出的取片标记由 Stack 外沿描边画（蓝边），这里不再叠内描边
+
+        if (this.isResumeEpisode(episode)) {
+          Text('接着看')
+            .fontSize(10)
+            .fontWeight(700)
+            .fontColor('#0b0d12')
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+            .backgroundColor(Theme.warning)
+            .borderRadius(5)
+            .margin({ left: 6, top: 6 })
+        }
+        // 右上角：已看对勾 / 缺集 / 今天播出
+        Column() {
+          if (episode.played) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(10)
+              .fontColor(['#FFFFFF'])
+              .width(16)
+              .height(16)
+              .backgroundColor(Theme.ok)
+              .borderRadius(8)
+          } else if (this.airsToday(episode)) {
+            Text('今天')
+              .fontSize(10)
+              .fontWeight(600)
+              .fontColor(Theme.text)
+              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+              .backgroundColor('rgba(0, 0, 0, 0.6)')
+              .borderRadius(4)
+          } else if (!episode.owned && !this.isUnaired(episode)) {
+            Text('缺')
+              .fontSize(10)
+              .fontWeight(600)
+              .fontColor(Theme.warning)
+              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+              .backgroundColor('rgba(0, 0, 0, 0.6)')
+              .borderRadius(4)
           }
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-        // 行尾的本机下载小标（本机已下 / 在下才有，见 OfflineEpisodeDownloadMark）
+        .width('100%')
+        .height('100%')
+        .alignItems(HorizontalAlign.End)
+        .padding({ top: 6, right: 6 })
+        // 底部观看进度：在看按百分比；已看完满条；只打开过给一条暗条
+        if (episode.played || (episode.progress_percent ?? 0) > 0 || episode.position_ms > 0) {
+          Column() {
+            Stack({ alignContent: Alignment.Start }) {
+              Column()
+                .width('100%')
+                .height(3)
+                .borderRadius(1.5)
+                .backgroundColor('rgba(255, 255, 255, 0.25)')
+              if (episode.position_ms > 0 && (episode.progress_percent ?? 0) > 0) {
+                Column()
+                  .width(`${Math.min(100, Math.max(1, Math.round(episode.progress_percent ?? 0)))}%`)
+                  .height(3)
+                  .borderRadius(1.5)
+                  .backgroundColor(Theme.accent2)
+              } else if (episode.played) {
+                Column()
+                  .width('100%')
+                  .height(3)
+                  .borderRadius(1.5)
+                  .backgroundColor(Theme.ok)
+              } else {
+                Column()
+                  .width('100%')
+                  .height(3)
+                  .borderRadius(1.5)
+                  .backgroundColor('rgba(159, 176, 201, 0.6)')
+              }
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.End)
+          .padding({ left: 6, right: 6, bottom: 6 })
+        }
+      }
+      .width('100%')
+      .aspectRatio(16 / 9)
+      // 四边恒留 2vp 描边槽：剧照往里缩，选中白框/今天蓝边画在槽里，视觉上落在剧照框外沿
+      .padding(2)
+      .borderRadius(12)
+      .clip(true)
+      .backgroundColor(Theme.surfaceRaised)
+      .border({
+        width: this.isPicked(episode) ? 2 : 1,
+        color: this.isPicked(episode) ? 'rgba(255, 255, 255, 0.85)'
+          : (this.airsToday(episode) ? 'rgba(59, 130, 246, 0.75)'
+            : (this.isUnaired(episode) ? 'rgba(255, 255, 255, 0.25)' : 'rgba(255, 255, 255, 0.08)')),
+        style: this.isUnaired(episode) && !this.airsToday(episode) && !this.isPicked(episode)
+          ? BorderStyle.Dashed : BorderStyle.Solid
+      })
+      Row({ space: 4 }) {
+        Text(this.episodeCardTitle(episode))
+          .fontSize(13)
+          .fontWeight(this.isPicked(episode) ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.isPicked(episode) ? '#FFFFFF' : Theme.text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        // 本机下载小标（本机已下 / 在下才有，见 OfflineEpisodeDownloadMark）
         OfflineEpisodeDownloadMark({
           mediaItemId: this.mediaItemId,
           season: this.season,
@@ -2375,15 +2842,10 @@ export struct LibraryItemDetailPage {
         })
       }
       .width('100%')
-      .padding({ left: 10, right: 10, top: 10, bottom: 10 })
     }
-    .width('100%')
-    .padding({ left: 10, right: 10, top: 10, bottom: 10 })
-    .attributeModifier(new GlassButtonModifier(this.isPicked(episode) ? GlassTone.Strong : GlassTone.Secondary))
-    .backgroundColor(this.rowBackground(episode))
-    .clip(true)
-    .borderRadius(10)
-    .border(this.rowBorder(episode))
+    .width(148)
+    // 没入库且不是「还没播」的集压暗（同 iOS）：缺集一眼看得出
+    .opacity(episode.owned || this.airsToday(episode) || this.isUnaired(episode) ? 1 : 0.45)
     .onClick(() => {
       this.onEpisodePick(episode);
     })
@@ -2452,11 +2914,16 @@ export struct LibraryItemDetailPage {
               }
               .width(96)
               .alignItems(HorizontalAlign.Start)
+              .accessibilityDescription(this.castTapHint(person))
               .onClick(() => {
-                // 有 TMDB 影人 ID 才可点，进库内影人页（同 iOS NavigationLink(.person)）
-                const id: number | null = person.personId;
-                if (id !== null && id > 0) {
-                  this.navStack.pushPathByName('person', new PersonParams(id));
+                // 有 TMDB 影人 ID 进库内影人页（同 iOS NavigationLink(.person)）；
+                // 没有 ID 的演员进同库海报墙、按演员名筛（同 Web cast-row）
+                const target: string = castTapTarget(person.personId, person.isActor, person.name, this.libraryId);
+                if (target === 'person') {
+                  this.navStack.pushPathByName('person', new PersonParams(person.personId as number));
+                } else if (target === 'libraryDetail') {
+                  this.navStack.pushPathByName('libraryDetail',
+                    LibraryRouteParams.forActor(this.libraryId, person.name.trim()));
                 }
               })
             }, (person: CastPerson) => person.key())
@@ -3002,6 +3469,10 @@ class FileSpecRow {
 struct EpisodeGridSheet {
   @Prop episodes: EpisodeView[] = [];
   @Prop ranges: EpisodeRange[] = [];
+  /** 季号：宫格键要带它，换季后旧键不复用（ForEach 同键不重渲染） */
+  @Prop season: number = 1;
+  /** 集列表数据代数：季内刷新数据换了也要换键，否则宫格停在旧渲染 */
+  @Prop seq: number = 0;
   /** 锚点集号（-1 = 没有） */
   @Prop anchor: number = -1;
   /** 选中的集号（-1 = 没有） */
@@ -3084,7 +3555,7 @@ struct EpisodeGridSheet {
             GridItem() {
               this.GridCell(episode)
             }
-          }, (episode: EpisodeView) => `${episode.episode_number}`)
+          }, (episode: EpisodeView) => `${this.season}-${episode.episode_number}-${this.seq}`)
         }
         .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
         .columnsGap(8)

@@ -1,8 +1,11 @@
+import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { Theme } from '../theme/AppTheme';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
 import { WindowInsets } from '../common/WindowInsets';
 import { AppModel, SignInResult } from '../common/AppModel';
 import { DevConfig } from '../common/DevConfig';
+import { PrivacyConsent } from '../common/PrivacyConsent';
 import { AppFooter } from '../common/AppFooter';
 
 /** 一句台词：中文（外语片为字幕）+ 原句 + 片名 + 年份（对齐 iOS WelcomeScene，取精简集）。 */
@@ -70,6 +73,8 @@ export struct WelcomePage {
   @State private passwordInput: string = '';
   @State private loggingIn: boolean = false;
   @State private formError: string = '';
+  /** 合规（应用市场整改·问题 1）：登录/注册（建管理员）前必须勾选同意《隐私政策》 */
+  @State private privacyChecked: boolean = false;
 
   aboutToAppear(): void {
     if (this.openFormFirst) {
@@ -94,6 +99,11 @@ export struct WelcomePage {
 
   private async submitLogin(): Promise<void> {
     if (this.loggingIn) {
+      return;
+    }
+    // 合规（问题 1）：未勾选同意《隐私政策》时不发起登录/注册请求
+    if (!this.privacyChecked) {
+      this.formError = '请先阅读并勾选同意《隐私政策》';
       return;
     }
     const address: string = this.addressInput.trim();
@@ -152,6 +162,17 @@ export struct WelcomePage {
     } finally {
       this.loggingIn = false;
     }
+  }
+
+  /** 打开隐私政策全文（与「关于」页同一链接、同一方式） */
+  private openPolicy(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    context?.openLink(PrivacyConsent.POLICY_URL).catch((error: BusinessError): void => {
+      try {
+        this.getUIContext().getPromptAction().showToast({ message: `打不开链接（${error.code}）` });
+      } catch (e2) {
+      }
+    });
   }
 
   build() {
@@ -367,6 +388,32 @@ export struct WelcomePage {
         .onSubmit(() => {
           this.submitLogin();
         })
+
+      // 合规（问题 1）：登录/注册提交前必须勾选同意《隐私政策》
+      Row({ space: 8 }) {
+        Checkbox()
+          .select(this.privacyChecked)
+          .selectedColor(Theme.accent)
+          .width(18)
+          .height(18)
+          .onChange((value: boolean) => {
+            this.privacyChecked = value;
+          })
+        Text('已阅读并同意')
+          .fontSize(13)
+          .fontColor(Theme.textMuted)
+          .onClick(() => {
+            this.privacyChecked = !this.privacyChecked;
+          })
+        Text('《隐私政策》')
+          .fontSize(13)
+          .fontColor(Theme.accent)
+          .onClick(() => {
+            this.openPolicy();
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       if (this.formError.length > 0) {
         Text(this.formError)

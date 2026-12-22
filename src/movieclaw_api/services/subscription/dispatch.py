@@ -29,7 +29,15 @@ from movieclaw_api.i18n.stored import (
     stored_fields,
 )
 from movieclaw_api.services.subscription.attempt_notes import note_fields, set_note
-from movieclaw_api.services.subscription.matching import units_reference
+from movieclaw_api.services.subscription.matching import (
+    IMPORTED_CONFLICT_SOURCES_KEY,
+    UNIT_UNRESOLVED_MEMORY_KEY,
+    format_unit_codes,
+    has_imported_unit_conflict,
+    log_imported_unit_conflict,
+    units_reference,
+)
+from movieclaw_api.services.subscription.smart_submission import SubmissionRejected
 from movieclaw_db.models import (
     ActivityType,
     DownloadAttemptStatus,
@@ -45,6 +53,7 @@ from movieclaw_db.models import (
 )
 from movieclaw_db.repositories import SubscriptionRepository
 from movieclaw_matcher import IdentityMatch, RuleVerdict, TorrentCandidate
+from movieclaw_matcher.seasons import SNAPSHOT_KEY, mapping_for_task
 
 logger = logging.getLogger("movieclaw_api.download_dispatch")
 
@@ -55,6 +64,96 @@ def _utc_text(value: datetime | None) -> str | None:
         return None
     value = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
     return value.isoformat()
+
+
+def _has_unresolved_snapshot(submission: dict) -> bool:
+    """冻结映射下是否有同一 hash 已证伪的解析记忆。"""
+    old_mapping = submission.get(SNAPSHOT_KEY)
+    return any(
+        record.get("mapping") == old_mapping
+        for record in submission.get(UNIT_UNRESOLVED_MEMORY_KEY, [])
+        if isinstance(record, dict)
+    )
+
+
+class _ImportedUnitConflict(SubmissionRejected):
+    """同一 info_hash 已作为其他单元入库，拒绝重复跨单元投递（issue #1394）。"""
+
+    def __init__(self, info_hash: str, imported_units: set[tuple[int, int]]) -> None:
+        self.info_hash = info_hash
+        self.imported_units = frozenset(imported_units)
+        super().__init__(
+            "subscription.matching.importedUnitConflict",
+            imported=format_unit_codes(imported_units),
+        )
+
+
+async def _find_imported_hash_conflict(
+    session: AsyncSession,
+    *,
+    subscription_id: int,
+    item: MediaItem,
+    candidate: TorrentCandidate,
+    all_targets: list[WantedItem],
+    match: IdentityMatch | None,
+    info_hash: str,
+    exclude_attempt_id: int | None = None,
+    existing_attempt: SubscriptionDownloadAttempt | None = None,
+) -> set[tuple[int, int]] | None:
+    """检查该 info_hash 是否已在本订阅作为其他单元入库且与本次目标冲突。
+
+    命中冲突时顺手把本次来源记进既有 attempt，供后续匹配轮次在取种前直接跳过。
+    """
+    normalized_hash = info_hash.lower()
+    imported_rows = (
+        await session.execute(
+            select(WantedItem.season_number, WantedItem.episode_number).where(
+                WantedItem.subscription_id == subscription_id,
+                WantedItem.info_hash == normalized_hash,
+                WantedItem.status == WantedStatus.IMPORTED,
+            )
+        )
+    ).tuples()
+    imported_units = {(int(season), int(episode)) for season, episode in imported_rows}
+    if not imported_units:
+        return None
+    attempt = existing_attempt
+    if attempt is None:
+        stmt = select(SubscriptionDownloadAttempt).where(
+            SubscriptionDownloadAttempt.subscription_id == subscription_id,
+            SubscriptionDownloadAttempt.info_hash == normalized_hash,
+        )
+        if exclude_attempt_id is not None:
+            stmt = stmt.where(SubscriptionDownloadAttempt.id != exclude_attempt_id)  # type: ignore[arg-type]
+        attempt = (await session.execute(stmt)).scalar_one_or_none()
+    current_mapping = item.season_mapping or []
+    frozen = dict((attempt.submission if attempt is not None else None) or {})
+    retrying_new_mapping = (
+        attempt is not None
+        and SNAPSHOT_KEY in frozen
+        and frozen[SNAPSHOT_KEY] != current_mapping
+        and _has_unresolved_snapshot(frozen)
+    )
+    target_units = {(w.season_number, w.episode_number) for w in all_targets}
+    if not has_imported_unit_conflict(
+        imported_units, target_units, match, retrying_new_mapping=retrying_new_mapping
+    ):
+        return None
+    if attempt is not None and candidate.site_id and candidate.torrent_id:
+        sources = {
+            (str(entry[0]), str(entry[1]))
+            for entry in frozen.get(IMPORTED_CONFLICT_SOURCES_KEY, [])
+            if isinstance(entry, list) and len(entry) == 2
+        }
+        source_pair = (candidate.site_id, candidate.torrent_id)
+        if source_pair not in sources and (attempt.site_id, attempt.torrent_id) != source_pair:
+            sources.add(source_pair)
+            frozen[IMPORTED_CONFLICT_SOURCES_KEY] = [
+                [site, tid] for site, tid in sorted(sources)
+            ]
+            attempt.submission = frozen
+            session.add(attempt)
+    return imported_units
 
 
 async def dispatch(
@@ -68,6 +167,8 @@ async def dispatch(
     source: str,
     upgrade_rows: list[WantedItem] | None = None,
     upgrade_labels: tuple[str, str] | None = None,
+    upgrade_relation: str | None = None,
+    upgraded_rows: list[WantedItem] | None = None,
     manual: bool = False,
     match: IdentityMatch | None = None,
     shadow_notes: dict | None = None,
@@ -75,6 +176,7 @@ async def dispatch(
     selection_versions: dict[int, int] | None = None,
     submission_intent: SubscriptionDownloadAttempt | None = None,
     replacing_attempt: SubscriptionDownloadAttempt | None = None,
+    replace_file_id: int | None = None,
 ) -> bool:
     """把候选投递给下载器，满足给定的一批工单。返回是否有实际投递发生。
 
@@ -108,6 +210,19 @@ async def dispatch(
         # 洗版没有工单认领这道 DB 防线（不改 status），用投递前复查兜住
         # 被动匹配与搜索 worker 的并发窗口：单元已有在途洗版 attempt 即剔除
         upgrade_rows = await _filter_upgrade_in_flight(session, subscription, upgrade_rows)
+    strictly_upgraded: list[WantedItem] = []
+    non_upgraded: list[WantedItem] = []
+    if upgrade_rows and upgrade_relation == "partial":
+        upgraded_ids = {w.id for w in (upgraded_rows or [])}
+        strictly_upgraded = [w for w in upgrade_rows if w.id in upgraded_ids]
+        non_upgraded = [w for w in upgrade_rows if w.id not in upgraded_ids]
+        if not non_upgraded:
+            upgrade_relation = None
+        elif not strictly_upgraded:
+            upgrade_relation = "notHigher"
+            # 原 upgrade_labels 取自已被过滤掉的可升级单元基线，继续沿用会导致
+            # 文案写「未高于当前版本」却括号展示旧低档标签，退回候选规格描述
+            upgrade_labels = None
     intent = submission_intent
     if subscription.selection_mode == "smart":
         from movieclaw_api.services.subscription.smart_submission import claim_intent
@@ -131,6 +246,9 @@ async def dispatch(
             )
         if intent is None:
             return False
+        if replace_file_id is not None:
+            intent.submission = {**(intent.submission or {}), "replace_file_id": replace_file_id}
+            await session.commit()
         claimed = wanted_rows
     else:
         claimed = await _claim(session, wanted_rows)
@@ -168,6 +286,9 @@ async def dispatch(
                 known_seasons=subscription.selected_seasons,
                 selection_owner=f"movieclaw-intent-{intent.id}",
             )
+            # 站点季号映射也一起冻结（issue #1155）：select_units 是按这份映射
+            # 换算出来的，恢复时必须用同一份去认文件
+            payload[SNAPSHOT_KEY] = item.season_mapping or []
             intent.submission = payload
             await session.commit()
         if payload.get("select_units"):
@@ -225,6 +346,19 @@ async def dispatch(
                 from movieclaw_api.services.subscription.smart_submission import prepare_remote
 
                 async def before_submit(info_hash, downloader_id):
+                    if not is_trial:
+                        conflict_units = await _find_imported_hash_conflict(
+                            session,
+                            subscription_id=subscription.id,  # type: ignore[arg-type]
+                            item=item,
+                            candidate=candidate,
+                            all_targets=all_targets,
+                            match=match,
+                            info_hash=info_hash,
+                            exclude_attempt_id=intent.id,
+                        )
+                        if conflict_units:
+                            raise _ImportedUnitConflict(info_hash.lower(), conflict_units)
                     await prepare_remote(session, intent, info_hash, downloader_id, dispatch_dir)
 
                 async def before_resume():
@@ -240,6 +374,21 @@ async def dispatch(
                     "selection_owner": (intent.submission or {}).get("selection_owner"),
                     "before_resume": before_resume,
                 }
+            elif not is_trial:
+                async def before_submit(info_hash, _downloader_id):
+                    conflict_units = await _find_imported_hash_conflict(
+                        session,
+                        subscription_id=subscription.id,  # type: ignore[arg-type]
+                        item=item,
+                        candidate=candidate,
+                        all_targets=all_targets,
+                        match=match,
+                        info_hash=info_hash,
+                    )
+                    if conflict_units:
+                        raise _ImportedUnitConflict(info_hash.lower(), conflict_units)
+
+                submit_options["before_submit"] = before_submit
             recovered = None
             if intent is not None:
                 from movieclaw_api.services.subscription.smart_submission import reconcile_remote
@@ -283,18 +432,42 @@ async def dispatch(
                         subtitle=candidate.subtitle if entry_level else None,
                         select_units=selective_units,
                         known_seasons=subscription.selected_seasons or None,
+                        # 站点季号映射（issue #1155）：选择性下载要能认出
+                        # 站点 S02 的文件，否则会把要下的集全标成不下载。
+                        # 智能投递用意图里冻结的那份（与 select_units 同源）
+                        season_mapping=mapping_for_task(
+                            intent.submission if intent is not None else None,
+                            item.season_mapping,
+                        ),
                         media_kind=item.kind,
                         **submit_options,
                     )
             skipped_files = submit_result.skipped_file_count
         except Exception as exc:  # noqa: BLE001 -- 投递失败退回调度通道重试
             reason = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, _ImportedUnitConflict):
+                if intent is not None:
+                    from movieclaw_api.services.subscription.smart_submission import reject_intent
+
+                    await reject_intent(session, intent, all_targets, exc.ref)
+                else:
+                    await _rollback_claim(session, claimed, retry_delay=DISPATCH_RETRY_DELAY)
+                await log_imported_unit_conflict(
+                    repo,
+                    subscription.id,
+                    candidate,
+                    all_targets,
+                    exc.imported_units,
+                    source,
+                    info_hash=exc.info_hash,
+                )
+                await recompute_subscription_status(session, subscription, item)
+                return False
             if intent is not None:
                 from movieclaw_api.services.subscription.file_selection import (
                     UnsatisfiableSelection,
                 )
                 from movieclaw_api.services.subscription.smart_submission import (
-                    SubmissionRejected,
                     reject_intent,
                 )
 
@@ -348,7 +521,8 @@ async def dispatch(
                 payload = dict(intent.submission or {})
                 failures = int(payload.get("recover_failures", 0)) + 1
                 retry_after = min(
-                    SMART_RECOVER_BASE_DELAY * 2 ** (failures - 1), SMART_RECOVER_MAX_DELAY
+                    SMART_RECOVER_BASE_DELAY * (2 ** min(max(0, failures - 1), 20)),
+                    SMART_RECOVER_MAX_DELAY,
                 )
                 intent.submission = {
                     **payload,
@@ -411,6 +585,81 @@ async def dispatch(
             now = utcnow()
             normalized_hash = submit_result.info_hash.lower()
             submitted_info_hash = normalized_hash
+            existing_attempt = (
+                await session.execute(
+                    select(SubscriptionDownloadAttempt).where(
+                        SubscriptionDownloadAttempt.subscription_id == subscription.id,
+                        SubscriptionDownloadAttempt.info_hash == normalized_hash,
+                    )
+                )
+            ).scalar_one_or_none()
+            current_mapping = item.season_mapping or []
+            frozen = dict((existing_attempt.submission if existing_attempt else None) or {})
+            retrying_new_mapping = (
+                existing_attempt is not None
+                and SNAPSHOT_KEY in frozen
+                and frozen[SNAPSHOT_KEY] != current_mapping
+                and _has_unresolved_snapshot(frozen)
+            )
+            if retrying_new_mapping:
+                # 同一 attempt 只能冻结一份映射。旧快照负责的单元还在等待入库时，
+                # 新单元不能共享该 hash：既不能改写旧解释，也不能沿用旧解释重放。
+                old_targets = (
+                    await session.execute(
+                        select(WantedItem.id).where(
+                            WantedItem.subscription_id == subscription.id,
+                            WantedItem.info_hash == normalized_hash,
+                            WantedItem.status.in_(  # type: ignore[attr-defined]
+                                (WantedStatus.GRABBED, WantedStatus.DOWNLOADED)
+                            ),
+                        )
+                    )
+                ).first()
+                if old_targets is not None:
+                    await _rollback_claim(session, claimed, retry_delay=DISPATCH_RETRY_DELAY)
+                    logger.info(
+                        "同一 hash 仍有旧映射单元在途，暂缓用新映射重投：%s/%s",
+                        candidate.site_id,
+                        candidate.torrent_id,
+                    )
+                    return False
+            elif not is_trial:
+                conflict_units = await _find_imported_hash_conflict(
+                    session,
+                    subscription_id=subscription.id,
+                    item=item,
+                    candidate=candidate,
+                    all_targets=all_targets,
+                    match=match,
+                    info_hash=normalized_hash,
+                    exclude_attempt_id=intent.id if intent is not None else None,
+                    existing_attempt=(
+                        existing_attempt
+                        if intent is None or (existing_attempt and existing_attempt.id != intent.id)
+                        else None
+                    ),
+                )
+                if conflict_units:
+                    conflict_exc = _ImportedUnitConflict(normalized_hash, conflict_units)
+                    if intent is not None:
+                        from movieclaw_api.services.subscription.smart_submission import (
+                            reject_intent,
+                        )
+
+                        await reject_intent(session, intent, all_targets, conflict_exc.ref)
+                    else:
+                        await _rollback_claim(session, claimed, retry_delay=DISPATCH_RETRY_DELAY)
+                    await log_imported_unit_conflict(
+                        repo,
+                        subscription.id,
+                        candidate,
+                        all_targets,
+                        conflict_units,
+                        source,
+                        info_hash=normalized_hash,
+                    )
+                    await recompute_subscription_status(session, subscription, item)
+                    return False
             for wanted in [] if is_trial else claimed:
                 await session.execute(
                     update(WantedItem)
@@ -449,14 +698,6 @@ async def dispatch(
                     and parent.status == DownloadAttemptStatus.REPLACEMENT_PENDING
                     and any(w.in_scope for w in all_targets)
                 )
-            existing_attempt = (
-                await session.execute(
-                    select(SubscriptionDownloadAttempt).where(
-                        SubscriptionDownloadAttempt.subscription_id == subscription.id,
-                        SubscriptionDownloadAttempt.info_hash == normalized_hash,
-                    )
-                )
-            ).scalar_one_or_none()
             # 所有权：全新提交归我们；「已存在」通常是用户自己的任务（不碰），
             # 但刷流引擎抢下后被接管的（reclaimed_from_boost）本来就是
             # movieclaw 的，数据也已迁到目标目录——按自有任务记
@@ -506,6 +747,18 @@ async def dispatch(
                 ),
                 "updated_at": now,
             }
+            # 在途任务的站点季号映射快照（issue #1155）：核验、逐集进度、整包扩选
+            # 都按投递时用的这一份解释文件名，下载期间元数据刷新改了映射也不会把
+            # 同一个文件认成另一集。同一 hash 续用通常保留首次冻结的那份（智能
+            # 投递的意图上早已冻结）；只有旧解释已证伪、旧单元也全部结束后，才
+            # 允许重投时换成当前映射。其余载荷原样保留。
+            if retrying_new_mapping:
+                frozen[SNAPSHOT_KEY] = current_mapping
+            else:
+                frozen.setdefault(SNAPSHOT_KEY, current_mapping)
+            if replace_file_id is not None:
+                frozen["replace_file_id"] = replace_file_id
+            values["submission"] = frozen
             if existing_attempt is None:
                 session.add(
                     SubscriptionDownloadAttempt(
@@ -611,23 +864,52 @@ async def dispatch(
             "activity.subscription.trialSubmitted", units=units_ref, title=candidate.title[:60]
         )
     else:
+        label_ref = (
+            reference(
+                "activity.subscription.upgradeLabel",
+                new=upgrade_labels[1],
+                old=upgrade_labels[0],
+            )
+            if upgrade_labels
+            else spec_ref
+        )
         if upgrade_rows and not claimed:
-            activity_type = ActivityType.UPGRADE_GRABBED
-            head = [
-                reference(
-                    "activity.subscription.upgradeGrabbed",
-                    units=units_ref,
-                    site=candidate.site_id,
-                    title=candidate.title[:60],
-                    label=reference(
-                        "activity.subscription.upgradeLabel",
-                        new=upgrade_labels[1],
-                        old=upgrade_labels[0],
+            if upgrade_relation is None:
+                activity_type = ActivityType.UPGRADE_GRABBED
+                head = [
+                    reference(
+                        "activity.subscription.upgradeGrabbed",
+                        units=units_ref,
+                        site=candidate.site_id,
+                        title=candidate.title[:60],
+                        label=label_ref,
                     )
-                    if upgrade_labels
-                    else spec_ref,
-                )
-            ]
+                ]
+            elif upgrade_relation == "partial":
+                activity_type = ActivityType.GRABBED
+                head = [
+                    reference(
+                        "activity.subscription.manualPartialUpgradeGrabbed",
+                        units=units_ref,
+                        site=candidate.site_id,
+                        title=candidate.title[:60],
+                        label=label_ref,
+                        upgradeUnits=units_reference(strictly_upgraded),
+                        otherUnits=units_reference(non_upgraded),
+                    )
+                ]
+            else:
+                activity_type = ActivityType.GRABBED
+                head = [
+                    reference(
+                        "activity.subscription.manualVersionGrabbed",
+                        units=units_ref,
+                        relation=upgrade_relation,
+                        site=candidate.site_id,
+                        title=candidate.title[:60],
+                        label=label_ref,
+                    )
+                ]
         else:
             activity_type = ActivityType.GRABBED
             head = [
@@ -639,11 +921,16 @@ async def dispatch(
                     spec=spec_ref,
                 )
             ]
-            if upgrade_rows:
+            actual_upgrades = (
+                upgrade_rows
+                if upgrade_relation is None
+                else (strictly_upgraded if upgrade_relation == "partial" else [])
+            )
+            if actual_upgrades:
                 head.append(
                     reference(
                         "activity.subscription.grabbedUpgradeUnits",
-                        units=units_reference(upgrade_rows),
+                        units=units_reference(actual_upgrades),
                     )
                 )
         message = reference(
@@ -681,7 +968,7 @@ async def dispatch(
             info_hash=submitted_info_hash,
             resolution=candidate.attrs.resolution,
             spec=spec_text,
-            upgrade=bool(upgrade_rows and not claimed),
+            upgrade=bool(upgrade_rows and not claimed and upgrade_relation is None),
             actor_member_id=actor_member_id,
         )
     await repo.add_activity(
@@ -706,6 +993,7 @@ async def dispatch(
                 "save_path": decision.entry_dir,
                 "staging_path": staging,
                 "dispatch_dir": dispatch_dir,
+                **({"upgrade_relation": upgrade_relation} if upgrade_relation else {}),
                 **({"skipped_files": skipped_files} if skipped_files else {}),
                 **({"shadow": shadow_notes} if shadow_notes else {}),
             },
@@ -987,6 +1275,7 @@ async def _submit_real(
     subtitle: str | None = None,
     select_units: set[tuple[int, int]] | None = None,
     known_seasons: Collection[int] | None = None,
+    season_mapping=None,
     before_submit=None,
     downloader_id: int | None = None,
     selection_owner: str | None = None,
@@ -1014,6 +1303,7 @@ async def _submit_real(
         subtitle=subtitle,
         select_units=select_units,
         known_seasons=known_seasons,
+        season_mapping=season_mapping,
         before_submit=before_submit,
         downloader_id=downloader_id,
         selection_owner=selection_owner,

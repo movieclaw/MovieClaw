@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from importlib import import_module
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -18,22 +20,29 @@ from sqlmodel import select
 
 from movieclaw_api.core.config import get_settings
 from movieclaw_api.services import download_progress
-from movieclaw_api.services.download_progress import _observed_units, _rescue_group
+from movieclaw_api.services.download_progress import (
+    _observed_units,
+    _rescue_group,
+    _unit_progress,
+)
 from movieclaw_api.services.media_library import MediaLibraryService
 from movieclaw_api.services.subscription import SubscriptionService
-from movieclaw_api.services.subscription.matching import covered_units
+from movieclaw_api.services.subscription.matching import covered_units, evaluate_and_dispatch
 from movieclaw_db.engine import dispose_db, get_database, init_db
 from movieclaw_db.migrations import run_migrations
 from movieclaw_db.models import (
     ActivityType,
     DownloadAttemptStatus,
+    MediaItem,
+    SiteTorrent,
     SubscriptionActivity,
     SubscriptionDownloadAttempt,
+    TorrentSource,
     WantedItem,
     WantedStatus,
 )
 from movieclaw_db.models.base import utcnow
-from movieclaw_downloader import TorrentStatus
+from movieclaw_downloader import SubmitResult, TorrentStatus
 from movieclaw_downloader.models import TorrentFile
 from movieclaw_matcher.models import IdentityMatch
 from movieclaw_media.models import MediaKind
@@ -56,7 +65,11 @@ _ROUTES = {
         "external_ids": {},
         "alternative_titles": {"results": []},
         "translations": {"translations": []},
-        "seasons": [{"season_number": 0}, {"season_number": 1}],
+        "seasons": [
+            {"season_number": 0},
+            {"season_number": 1},
+            {"season_number": 2},
+        ],
     },
     "/3/tv/300/season/0": {
         "name": "特别篇",
@@ -72,6 +85,14 @@ _ROUTES = {
         "episodes": [
             {"episode_number": 1, "name": "E1", "air_date": _AIRED},
             {"episode_number": 2, "name": "E2", "air_date": _AIRED},
+        ],
+    },
+    "/3/tv/300/season/2": {
+        "name": "第 2 季",
+        "air_date": _AIRED,
+        "episodes": [
+            {"episode_number": 3, "name": "E3", "air_date": _AIRED},
+            {"episode_number": 4, "name": "E4", "air_date": _AIRED},
         ],
     },
     "/3/movie/100": {
@@ -212,6 +233,29 @@ def test_observed_units_multi_episode_and_range() -> None:
     assert _observed_units(_files("Show.S01E05-E08.mkv")) == {(1, 5), (1, 6), (1, 7), (1, 8)}
 
 
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "Show.S01E01_E02.mkv",
+        "Show.S01E01.E02.mkv",
+        "Show.S01E01–E02.mkv",
+        "Show.S01E01—E02.mkv",
+    ],
+)
+def test_observed_units_uses_shared_multi_episode_separators(filename: str) -> None:
+    assert _observed_units(_files(filename)) == {(1, 1), (1, 2)}
+    assert download_progress._observed_unit_rejections(_files(filename)) == set()
+
+
+def test_observed_units_fails_closed_for_cross_season_file() -> None:
+    files = _files("Show.S21E01-S22E02.mkv")
+
+    assert _observed_units(files) == set()
+    assert download_progress._observed_unit_rejections(files) == {
+        "episode_multi_unit_ambiguous"
+    }
+
+
 def test_observed_units_ignores_unselected_files() -> None:
     """下载器里没勾选的文件永远不会落盘，不能算「清单里有」。"""
     files = [
@@ -224,6 +268,65 @@ def test_observed_units_ignores_unselected_files() -> None:
 def test_observed_units_unrecognized_is_empty() -> None:
     """认不出集数（原盘结构/裸名）返回空集——调用方据此保守不动。"""
     assert _observed_units(_files("BDMV/STREAM/00001.m2ts", "Movie.2020.1080p.mkv")) == set()
+
+
+def test_observed_units_translates_site_season(monkeypatch) -> None:
+    """issue #1155：站点 S02 的文件名按映射归一到 TMDB 的 (1, 13)+。
+
+    不换算的话（本用例的第二个断言）13 个文件会被判成「13 集全缺」，
+    写进 content_missing 后该来源被永久排除，订阅彻底废掉。
+    """
+    from movieclaw_matcher.seasons import SeasonBlock, SeasonMapping
+
+    mapping = SeasonMapping(
+        blocks=(
+            SeasonBlock(site_season=1, season=1, start=1, end=12),
+            SeasonBlock(site_season=2, season=1, start=13, end=25),
+        )
+    )
+    files = _files(*[f"Show.S02E{n:02d}.1080p.mkv" for n in range(1, 14)])
+    assert _observed_units(files, mapping) == {(1, ep) for ep in range(13, 26)}
+    assert _observed_units(files) == {(2, ep) for ep in range(1, 14)}
+
+
+def test_observed_units_relocates_first_season_absolute_episode() -> None:
+    """issue #1224 B：下载核验把文件 S01E892 对到 TMDB S21E892。"""
+    from movieclaw_matcher.seasons import EpisodeRange, SeasonMapping
+
+    mapping = SeasonMapping(
+        episode_ranges=(
+            EpisodeRange(1, 1, 61),
+            EpisodeRange(21, 892, 1088),
+            EpisodeRange(22, 1089, 1155),
+        )
+    )
+
+    assert _observed_units(_files("One.Piece.S01E892.mkv"), mapping) == {(21, 892)}
+
+
+def test_observed_units_accepts_labels_that_resolve_to_the_same_unit() -> None:
+    from movieclaw_matcher.seasons import EpisodeRange, SeasonMapping
+
+    mapping = SeasonMapping(
+        episode_ranges=(EpisodeRange(1, 1, 61), EpisodeRange(21, 892, 1088))
+    )
+    files = _files("One.Piece.S21E01.mkv", "One.Piece.S21E892.mkv")
+
+    assert _observed_units(files, mapping) == {(21, 892)}
+    assert download_progress._observed_unit_rejections(files, mapping) == set()
+
+
+def test_unit_progress_translates_site_season() -> None:
+    """详情页逐集进度条同一口径：站点 S02E01 的进度要落到 (1, 13)。"""
+    from movieclaw_matcher.seasons import SeasonBlock, SeasonMapping
+
+    mapping = SeasonMapping(blocks=(SeasonBlock(site_season=2, season=1, start=13, end=25),))
+    files = [
+        TorrentFile(path="Show.S02E01.mkv", size_bytes=100, completed_bytes=50),
+        TorrentFile(path="Show.S02E02.mkv", size_bytes=100, completed_bytes=100),
+    ]
+    assert _unit_progress(files, mapping) == {(1, 13): 0.5, (1, 14): 1.0}
+    assert set(_unit_progress(files)) == {(2, 1), (2, 2)}
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +492,88 @@ async def test_all_episodes_present_untouched(db, tmp_path, monkeypatch) -> None
 
 
 @pytest.mark.asyncio
+async def test_multi_episode_separator_completion_does_not_record_content_missing(
+    db, tmp_path, monkeypatch
+) -> None:
+    """同季多集文件覆盖全部显式单元，不能只看 E01 后把 E02 永久判缺。"""
+    async with db.session() as session:
+        sub_id = await _grabbed_subscription(session, MediaKind.TV, 300, selected_seasons=[1])
+        session.add(
+            SubscriptionDownloadAttempt(
+                subscription_id=sub_id,
+                info_hash=_HASH,
+                site_id="testsite",
+                torrent_id="multi-separator",
+                units=[[1, 1], [1, 2]],
+                last_progress_at=utcnow(),
+                status=DownloadAttemptStatus.COMPLETED,
+            )
+        )
+        await session.commit()
+    _stub_query(
+        monkeypatch,
+        _completed_status(tmp_path, ["Show/Show.S01E01–E02.mkv"]),
+    )
+
+    await _rescue_group(sub_id, _HASH, [(object(), object())])
+
+    async with db.session() as session:
+        wanted = await _wanted_map(session, sub_id)
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.subscription_id == sub_id
+                )
+            )
+        ).scalar_one()
+        assert all(row.status == WantedStatus.GRABBED for row in wanted.values())
+        assert not attempt.content_missing
+        assert await _dispatch_failed(session, sub_id) == []
+
+
+@pytest.mark.asyncio
+async def test_cross_season_completion_is_unresolved_not_content_missing(
+    db, tmp_path, monkeypatch
+) -> None:
+    """跨季范围无法只靠文件名展开；保守退回并留下可重试的解析失败记忆。"""
+    async with db.session() as session:
+        sub_id = await _grabbed_subscription(session, MediaKind.TV, 300, selected_seasons=[1, 2])
+        session.add(
+            SubscriptionDownloadAttempt(
+                subscription_id=sub_id,
+                info_hash=_HASH,
+                submission={"season_mapping": []},
+                site_id="testsite",
+                torrent_id="cross-season",
+                units=[[1, 1], [1, 2], [2, 3], [2, 4]],
+                last_progress_at=utcnow(),
+                status=DownloadAttemptStatus.COMPLETED,
+            )
+        )
+        await session.commit()
+    _stub_query(
+        monkeypatch,
+        _completed_status(tmp_path, ["Show/Show.S01E01-S02E04.mkv"]),
+    )
+
+    await _rescue_group(sub_id, _HASH, [(object(), object())])
+
+    async with db.session() as session:
+        wanted = await _wanted_map(session, sub_id)
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.subscription_id == sub_id
+                )
+            )
+        ).scalar_one()
+        activities = await _dispatch_failed(session, sub_id)
+        assert all(row.status == WantedStatus.WANTED for row in wanted.values())
+        assert not attempt.content_missing
+        assert activities[-1].payload["reason"] == "unit_unresolved"
+
+
+@pytest.mark.asyncio
 async def test_unrecognized_filenames_untouched(db, tmp_path, monkeypatch) -> None:
     """清单一个集数都认不出（原盘目录）：证据不足，保守不动。"""
     async with db.session() as session:
@@ -402,6 +587,304 @@ async def test_unrecognized_filenames_untouched(db, tmp_path, monkeypatch) -> No
     async with db.session() as session:
         wanted = await _wanted_map(session, sub_id)
         assert all(w.status == WantedStatus.GRABBED for w in wanted.values())
+
+
+@pytest.mark.asyncio
+async def test_out_of_range_absolute_episode_is_requeued_with_explanation(
+    db, tmp_path, monkeypatch
+) -> None:
+    """旧版已在途任务遇到越界绝对号时不静默挂起，也不误记内容缺失。"""
+    async with db.session() as session:
+        sub_id = await _grabbed_subscription(session, MediaKind.TV, 300, selected_seasons=[1])
+        item = (
+            await session.execute(select(MediaItem).where(MediaItem.tmdb_id == 300))
+        ).scalar_one()
+        item.season_mapping = [
+            {"absolute": True, "season": 1, "start": 1, "end": 2},
+            {"absolute": True, "season": 2, "start": 3, "end": 4},
+        ]
+        session.add(item)
+        await session.commit()
+    _stub_query(
+        monkeypatch,
+        _completed_status(tmp_path, ["Show/Show.S01E99.mkv"]),
+    )
+    await _rescue_group(sub_id, _HASH, [(object(), object())])
+
+    async with db.session() as session:
+        wanted = await _wanted_map(session, sub_id)
+        assert all(row.status == WantedStatus.WANTED for row in wanted.values())
+        activities = await _dispatch_failed(session, sub_id)
+        assert activities[-1].payload["reason"] == "unit_unresolved"
+        assert "无法安全对应" in activities[-1].message
+
+
+@pytest.mark.asyncio
+async def test_unit_unresolved_source_retries_only_after_mapping_changes(
+    db, tmp_path, monkeypatch
+) -> None:
+    """越界文件证伪来源；同映射不重选，映射快照变化后才允许重新判断。"""
+    async with db.session() as session:
+        sub_id = await _grabbed_subscription(session, MediaKind.TV, 300, selected_seasons=[2])
+        item = (
+            await session.execute(select(MediaItem).where(MediaItem.tmdb_id == 300))
+        ).scalar_one()
+        snapshot = [
+            {"absolute": True, "season": 1, "start": 1, "end": 2},
+            {"absolute": True, "season": 2, "start": 3, "end": 4},
+        ]
+        item.season_mapping = snapshot
+        attempt = SubscriptionDownloadAttempt(
+            subscription_id=sub_id,
+            info_hash=_HASH,
+            submission={"season_mapping": snapshot},
+            site_id="testsite",
+            torrent_id="bad-unit",
+            units=[[2, 3], [2, 4]],
+            last_progress_at=utcnow(),
+            status=DownloadAttemptStatus.COMPLETED,
+        )
+        torrent = SiteTorrent(
+            site_id="testsite",
+            torrent_id="bad-unit",
+            title="Test Show S02E01 1080p WEB-DL",
+            attrs={
+                "media_type": "tv",
+                "seasons": [2],
+                "episodes": [1],
+                "resolution": "1080p",
+            },
+            enrich_version=1,
+            source=TorrentSource.LIST,
+            seeders=10,
+            publish_time=utcnow(),
+        )
+        session.add_all([item, attempt, torrent])
+        await session.commit()
+
+    _stub_query(
+        monkeypatch,
+        _completed_status(tmp_path, ["Show/Show.S02E99.mkv"]),
+    )
+    await _rescue_group(sub_id, _HASH, [(object(), object())])
+
+    monkeypatch.setenv("SUBSCRIPTION_DISPATCH_DRY_RUN", "true")
+    get_settings.cache_clear()
+    async with db.session() as session:
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.subscription_id == sub_id
+                )
+            )
+        ).scalar_one()
+        assert not attempt.content_missing
+        unresolved = (attempt.submission or {}).get("unit_unresolved", [])
+        assert unresolved == [
+            {
+                "mapping": snapshot,
+                "sources": [["testsite", "bad-unit"]],
+                "units": [[2, 3], [2, 4]],
+            }
+        ]
+        assert "season_mapping" not in (attempt.submission or {})
+
+        torrent = (
+            await session.execute(
+                select(SiteTorrent).where(SiteTorrent.torrent_id == "bad-unit")
+            )
+        ).scalar_one()
+        same_mapping = await evaluate_and_dispatch(session, [torrent], source="主动搜索")
+        wanted = await _wanted_map(session, sub_id)
+        assert same_mapping.dispatched_units == 0
+        assert wanted[(2, 3)].status == WantedStatus.WANTED
+
+        item = (
+            await session.execute(select(MediaItem).where(MediaItem.tmdb_id == 300))
+        ).scalar_one()
+        item.season_mapping = [
+            *snapshot,
+            {"absolute": True, "season": 3, "start": 5, "end": 6},
+        ]
+        session.add(item)
+        await session.commit()
+
+        changed_mapping = await evaluate_and_dispatch(session, [torrent], source="主动搜索")
+        wanted = await _wanted_map(session, sub_id)
+        assert changed_mapping.dispatched_units == 1
+        assert wanted[(2, 3)].status == WantedStatus.GRABBED
+
+
+@pytest.mark.asyncio
+async def test_partial_unit_unresolved_replaces_snapshot_before_same_hash_retry(
+    db, tmp_path, monkeypatch
+) -> None:
+    """部分单元仍按旧快照在途时拒绝重投；结束后同 hash 重投必须冻结新快照。"""
+    old_mapping = [
+        {"absolute": True, "season": 1, "start": 1, "end": 2},
+        {"absolute": True, "season": 2, "start": 3, "end": 4},
+    ]
+    # 季边界修正：同一标题 S02E02 从旧快照的 TMDB E04 移到新快照的 E05。
+    # 旧 unresolved 记忆因此与新目标没有单元交集，仍必须按同 hash 更新快照。
+    new_mapping = [
+        {"absolute": True, "season": 1, "start": 1, "end": 3},
+        {"absolute": True, "season": 2, "start": 4, "end": 5},
+    ]
+    async with db.session() as session:
+        sub_id = await _grabbed_subscription(session, MediaKind.TV, 300, selected_seasons=[2])
+        item = (
+            await session.execute(select(MediaItem).where(MediaItem.tmdb_id == 300))
+        ).scalar_one()
+        item.season_mapping = old_mapping
+        attempt = SubscriptionDownloadAttempt(
+            subscription_id=sub_id,
+            info_hash=_HASH,
+            submission={"season_mapping": old_mapping},
+            site_id="testsite",
+            torrent_id="partial-bad-unit",
+            units=[[2, 3], [2, 4]],
+            last_progress_at=utcnow(),
+            status=DownloadAttemptStatus.COMPLETED,
+        )
+        torrent = SiteTorrent(
+            site_id="testsite",
+            torrent_id="partial-bad-unit",
+            title="Test Show S02E02 1080p WEB-DL",
+            attrs={
+                "media_type": "tv",
+                "seasons": [2],
+                "episodes": [2],
+                "resolution": "1080p",
+            },
+            enrich_version=1,
+            source=TorrentSource.LIST,
+            seeders=10,
+            publish_time=utcnow(),
+        )
+        mirror = SiteTorrent(
+            site_id="mirror",
+            torrent_id="partial-bad-unit-mirror",
+            title=torrent.title,
+            attrs=torrent.attrs,
+            enrich_version=1,
+            source=TorrentSource.LIST,
+            seeders=10,
+            publish_time=utcnow(),
+        )
+        session.add_all([item, attempt, torrent, mirror])
+        await session.commit()
+
+    status = _completed_status(
+        tmp_path,
+        ["Show/Show.S02E01.mkv", "Show/Show.S02E99.mkv"],
+    )
+    _stub_query(monkeypatch, status)
+    await _rescue_group(sub_id, _HASH, [(object(), object())])
+
+    submitted_mappings = []
+
+    async def submit(*args, **kwargs):
+        submitted_mappings.append(kwargs["season_mapping"].to_json())
+        return (
+            SubmitResult(info_hash=_HASH, name="Test.Show", already_exists=True),
+            SimpleNamespace(id=None),
+        )
+
+    monkeypatch.setenv("SUBSCRIPTION_DISPATCH_DRY_RUN", "false")
+    get_settings.cache_clear()
+    monkeypatch.setattr(
+        import_module("movieclaw_api.services.subscription.dispatch"), "_submit_real", submit
+    )
+    async with db.session() as session:
+        item = (
+            await session.execute(select(MediaItem).where(MediaItem.tmdb_id == 300))
+        ).scalar_one()
+        item.season_mapping = new_mapping
+        session.add(item)
+        assert item.id is not None
+        session.add(
+            WantedItem(
+                subscription_id=sub_id,
+                media_item_id=item.id,
+                season_number=2,
+                episode_number=5,
+                air_date=_TODAY,
+            )
+        )
+        await session.commit()
+        torrent = (
+            await session.execute(
+                select(SiteTorrent).where(SiteTorrent.torrent_id == "partial-bad-unit")
+            )
+        ).scalar_one()
+        mirror = (
+            await session.execute(
+                select(SiteTorrent).where(
+                    SiteTorrent.torrent_id == "partial-bad-unit-mirror"
+                )
+            )
+        ).scalar_one()
+
+        # 已证伪的原来源在匹配层直接挡住新目标，避免无意义地再次提交。
+        blocked = await evaluate_and_dispatch(session, [torrent], source="主动搜索")
+        wanted = await _wanted_map(session, sub_id)
+        assert blocked.dispatched_units == 0
+        assert submitted_mappings == []
+        assert wanted[(2, 3)].status == WantedStatus.GRABBED
+        assert wanted[(2, 5)].status == WantedStatus.WANTED
+
+        # 跨站镜像在拿到 hash 前无法预知是同一内容；真实提交返回相同 hash 后，
+        # 投递层必须因 E3 仍受旧快照解释而拒绝挂接，并保持旧快照不变。
+        guarded = await evaluate_and_dispatch(session, [mirror], source="主动搜索")
+        wanted = await _wanted_map(session, sub_id)
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.subscription_id == sub_id
+                )
+            )
+        ).scalar_one()
+        assert guarded.dispatched_units == 0
+        assert submitted_mappings == [new_mapping]
+        assert attempt.submission["season_mapping"] == old_mapping
+        assert wanted[(2, 5)].status == WantedStatus.WANTED
+
+        # 旧快照负责的单元结束后，重投同一 hash；此时必须换成新映射。
+        wanted[(2, 3)].status = WantedStatus.IMPORTED
+        session.add(wanted[(2, 3)])
+        await session.commit()
+        retried = await evaluate_and_dispatch(session, [mirror], source="主动搜索")
+        wanted = await _wanted_map(session, sub_id)
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.subscription_id == sub_id
+                )
+            )
+        ).scalar_one()
+        assert retried.dispatched_units == 1
+        assert submitted_mappings == [new_mapping, new_mapping]
+        assert attempt.submission["season_mapping"] == new_mapping
+        assert wanted[(2, 5)].status == WantedStatus.GRABBED
+        wanted[(2, 5)].grabbed_at = utcnow() - timedelta(minutes=25)
+        session.add(wanted[(2, 5)])
+        await session.commit()
+
+    # 新映射下再次证伪会写入新版本记忆；同一来源不再完成→退回→重选。
+    await _rescue_group(sub_id, _HASH, [(object(), object())])
+    async with db.session() as session:
+        mirror = (
+            await session.execute(
+                select(SiteTorrent).where(
+                    SiteTorrent.torrent_id == "partial-bad-unit-mirror"
+                )
+            )
+        ).scalar_one()
+        repeated = await evaluate_and_dispatch(session, [mirror], source="主动搜索")
+        wanted = await _wanted_map(session, sub_id)
+        assert repeated.dispatched_units == 0
+        assert submitted_mappings == [new_mapping, new_mapping]
+        assert wanted[(2, 5)].status == WantedStatus.WANTED
 
 
 @pytest.mark.asyncio
@@ -505,3 +988,15 @@ async def test_empty_file_list_untouched(db, tmp_path, monkeypatch) -> None:
     async with db.session() as session:
         wanted = await _wanted_map(session, sub_id)
         assert all(w.status == WantedStatus.GRABBED for w in wanted.values())
+
+
+def test_observed_units_does_not_shift_site_season_pilot() -> None:
+    """PR #1176 评审第 4 点：清单里的站点 S02E00 是特辑，不能被认成正片 (1, 12)。
+
+    否则"包里有 E12"的错误结论会让核验放过真正缺的 E12。
+    """
+    from movieclaw_matcher.seasons import SeasonBlock, SeasonMapping
+
+    mapping = SeasonMapping(blocks=(SeasonBlock(site_season=2, season=1, start=13, end=25),))
+    files = _files("Show.S02E00.Special.mkv", "Show.S02E01.mkv")
+    assert _observed_units(files, mapping) == {(2, 0), (1, 13)}

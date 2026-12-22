@@ -93,6 +93,7 @@ final class NativeEngine: NSObject, PlayerEngine {
     /// 软件通路的画中画源（控制器是「采样缓冲」式时非空，小窗的时间与播放控制都问它）
     private var softwarePiP: AetherPlayback.SoftwarePictureInPicture?
     private(set) var isPictureInPictureActive = false
+    var isExternalPlaybackActive: Bool { core.isExternalPlaybackActive }
 
     init(playsOriginalFile: Bool) throws {
         self.playsOriginalFile = playsOriginalFile
@@ -104,6 +105,7 @@ final class NativeEngine: NSObject, PlayerEngine {
         core.onFailure = { [weak self] failure in self?.handle(failure) }
         core.onTracksChanged = { [weak self] in self?.tracksChanged() }
         core.onFirstFrame = { [weak self] in self?.firstFrameReady() }
+        core.onExternalPlaybackChanged = { [weak self] active in self?.onEvent?(.externalPlayback(active)) }
         core.onStartupStage = { [weak self] stage in self?.onEvent?(.startupStage(stage)) }
         core.onSeekOutcome = { [weak self] outcome in self?.seekOutcome(outcome) }
         core.onSoftwareFrameGeneration = { [weak self] in self?.softwareFrameGeneration() }
@@ -160,8 +162,12 @@ final class NativeEngine: NSObject, PlayerEngine {
         AetherPlayback.setServesSegmentsProgressively(!UserDefaults.standard.bool(forKey: "mcNoProgressiveSegments"))
         // -mcNoHostCues YES：不用服务端给的 MKV 精简索引，照旧下载原索引（引擎补丁 P58 之前的行为，对照用）
         AetherPlayback.setUsesHostMatroskaCues(!UserDefaults.standard.bool(forKey: "mcNoHostCues"))
-        // -mcNoMediaIndependent YES：只在主播放列表声明分片独立（引擎补丁 P59 之前的行为，对照用）
-        AetherPlayback.setDeclaresIndependentMediaSegments(!UserDefaults.standard.bool(forKey: "mcNoMediaIndependent"))
+        // -mcNoAirPlayTranscode YES：无线 AirPlay 时软解片源不做本机硬编换封装（上游 AE#1216 之前的行为，对照用）
+        AetherPlayback.setTranscodesVideoForAirPlayReceiver(!UserDefaults.standard.bool(forKey: "mcNoAirPlayTranscode"))
+        // -mcNoFirstFrameAttachments YES：MKV 内封字体照旧等缓冲垫满再读（上游 7.79.0 默认行为，对照用）
+        AetherPlayback.setReadsContainerAttachmentsAtFirstFrame(!UserDefaults.standard.bool(forKey: "mcNoFirstFrameAttachments"))
+        // -mcNoSoftwareHardwareDecode YES：软件播放宿主上的 H.264/HEVC 照旧纯 CPU 解码（上游 PR #1163 默认行为，对照用）
+        AetherPlayback.setSoftwarePathHardwareDecode(!UserDefaults.standard.bool(forKey: "mcNoSoftwareHardwareDecode"))
         // -mcWitnessInterval <秒>：起播 / 跳转后看缓冲过没过开播线的间隔（引擎补丁 P28，默认 0.025，原来 0.1；真机对照用）
         let witness = UserDefaults.standard.double(forKey: "mcWitnessInterval")
         if witness > 0 { AetherPlayback.vodStartWitnessIntervalSeconds = witness }
@@ -261,11 +267,11 @@ final class NativeEngine: NSObject, PlayerEngine {
     func setPrefetchSuspended(_ suspended: Bool) { core.setPrefetchSuspended(suspended) }
     func pause() { core.pause() }
 
-    /// 引擎的定位本身就是精确的（主力通路由 AVPlayer 按帧落点），exact 不区分
+    /// 主力通路由 AVPlayer 按帧落点，两种都精确；软件通路的 AV1 不要求精确时落到附近关键帧（上游 7.54）
     func seek(to seconds: Double, exact: Bool) {
         awaitingSeekPicture = true
         seekLanded = false
-        core.seek(to: seconds)
+        core.seek(to: seconds, exact: exact)
     }
 
     func setRate(_ rate: Float) { core.setRate(rate) }
@@ -288,6 +294,7 @@ final class NativeEngine: NSObject, PlayerEngine {
         }
         var details = readouts.details
         details.append(playsOriginalFile ? String(localized: .playerEngineOriginalFile) : String(localized: .playerEngineServerHls))
+        if isExternalPlaybackActive { details.append(String(localized: .playerEngineAirplayActive)) }
         if isPictureInPictureActive { details.append(String(localized: .playerEnginePipActive)) }
         let time = currentTime
         return EngineStats(

@@ -109,6 +109,7 @@ import io.movieclaw.android.core.playback.PlayTargetFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
@@ -247,7 +248,7 @@ class LibraryViewModel @Inject constructor(
             if (_state.value !is Loadable.Ready) _state.value = Loadable.Loading
             val origin = repository.ui.value.origin
             if (origin == null) {
-                _state.value = Loadable.Failed("尚未连接服务器")
+                _state.value = Loadable.Failed(MobileStrings.libCommonServerNotConnected())
                 return@coroutineScope
             }
             // 快照先行（iOS `LibraryHomeStore` 的 stale-while-revalidate）：不是首次进来时先什么都不动；
@@ -258,7 +259,7 @@ class LibraryViewModel @Inject constructor(
                     _state.value = Loadable.Ready(homeFromSnapshot(snap))
                     android.util.Log.i(
                         "McPerf",
-                        "媒体库首屏：快照先画（库 ${snap.libraries.size} 个 · 行 ${snap.rows.size} 条）",
+                        "媒体库首屏：快照先画（库 ${snap.libraries.size} 个 · 行 ${snap.rows.size} 条）", // i18n-ignore: developer log
                     )
                 }
             }
@@ -313,6 +314,7 @@ class LibraryViewModel @Inject constructor(
                                 // 「只看没看过的」与它互斥，HomeRows 合并时已经保证不会同时成立
                                 val watch = when {
                                     k.sort == "last_played" -> "seen"
+                                    k.unfinished -> "unfinished"
                                     k.unwatched -> "unwatched"
                                     else -> null
                                 }
@@ -365,7 +367,11 @@ class LibraryViewModel @Inject constructor(
                 // 照片库不做（另一种形态，见 library-home-perspective.md §8）。
                 val kindRows = buildList {
                     val pending = mutableListOf<kotlinx.coroutines.Deferred<KindRow?>>()
-                    listOf("movie" to "电影", "tv" to "剧集", "video" to "其他视频").forEach { (kind, label) ->
+                    listOf(
+                        "movie" to MobileStrings.libMediaKindMovie(),
+                        "tv" to MobileStrings.libMediaKindTv(),
+                        "video" to MobileStrings.libMediaKindOtherVideo(),
+                    ).forEach { (kind, label) ->
                         val members = libraries.filter {
                             it.viewerAccess && !it.excludeFromHome && it.kind == kind
                         }
@@ -386,8 +392,8 @@ class LibraryViewModel @Inject constructor(
                 // 冷启动分段打点（等价 iOS PerfTrace 的页面数据就绪）：给后续优化做基准
                 android.util.Log.i(
                     "McPerf",
-                    "媒体库首屏：全部=${android.os.SystemClock.elapsedRealtime() - t0}ms " +
-                        "行=${rowData.size} 跨库行=${kindRows.size} 首屏=${_state.value !is Loadable.Ready}",
+                    "媒体库首屏：全部=${android.os.SystemClock.elapsedRealtime() - t0}ms " + // i18n-ignore: developer log
+                        "行=${rowData.size} 跨库行=${kindRows.size} 首屏=${_state.value !is Loadable.Ready}", // i18n-ignore: developer log
                 )
                 _state.value = Loadable.Ready(
                     LibraryHome(
@@ -630,7 +636,7 @@ private fun GenreTileCard(
                 .padding(start = 18.dp * scale, end = 36.dp * scale, bottom = 38.dp * scale),
         )
         Text(
-            "${genre.count} 部" + if (kind == "tv") "剧集" else "电影",
+            if (kind == "tv") MobileStrings.libHomeGenreTvCount(genre.count) else MobileStrings.libHomeGenreMovieCount(genre.count),
             fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f),
             // 等宽数字（Web `tabular-nums` / iOS `monospacedDigit`）
             style = TextStyle(fontFeatureSettings = "tnum"),
@@ -717,6 +723,7 @@ private fun GenreCoverFallback(scale: Float) {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
+    onOpenHomeRow: (HomeRows.Row) -> Unit = {},
     onOpenLibrary: (Long, String) -> Unit,
     onOpenItem: (Long, Long) -> Unit,
     onPlay: (io.movieclaw.android.core.playback.PlayTarget) -> Unit = {},
@@ -762,7 +769,7 @@ fun LibraryScreen(
                     .padding(top = McMetrics.topBarHeight + 2.dp, bottom = McTabBarContentPadding),
             ) {
                 Text(
-                    "媒体库",
+                    MobileStrings.libCommonLibrary(),
                     fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
                     color = TextPrimary,
                     modifier = Modifier.padding(horizontal = mcCards.pagePadding, vertical = 2.dp),
@@ -815,7 +822,7 @@ fun LibraryScreen(
                     ReelsFloorGap(floor, floorStills, origin)
                     // 大标题（iOS inlineLarge：34/700，左对齐 16）
                     Text(
-                        "媒体库",
+                        MobileStrings.libCommonLibrary(),
                         fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
                         color = TextPrimary,
                         modifier = Modifier.padding(horizontal = mcCards.pagePadding, vertical = 2.dp),
@@ -833,10 +840,10 @@ fun LibraryScreen(
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("与后端通信失败，正在自动重试；下方显示的是最近一次成功加载的数据", style = McType.footnote, color = Color(0xFFFCE68A))
+                            Text(MobileStrings.libHomeStaleWarning(), style = McType.footnote, color = Color(0xFFFCE68A))
                             if (downloadedItemIds.isNotEmpty()) {
                                 Text(
-                                    "看${io.movieclaw.android.feature.offline.deviceName()}上的 ${downloadedItemIds.size} 部",
+                                    MobileStrings.libHomeWatchOfflineOnDevice(io.movieclaw.android.feature.offline.deviceName(), downloadedItemIds.size),
                                     style = McType.footnote.copy(fontWeight = FontWeight.SemiBold),
                                     color = TextPrimary,
                                     modifier = Modifier
@@ -853,8 +860,8 @@ fun LibraryScreen(
                     if (floorTip && !touchExploration && home.libraries.isNotEmpty()) {
                         androidx.compose.runtime.LaunchedEffect(Unit) { vm.floorTipShown() }
                         io.movieclaw.android.core.designsystem.TipCard(
-                            title = "下拉，开始欣赏片段",
-                            message = "在这里一直往下拉，胶片走起来、片门合上时松手，就能开始欣赏片段。",
+                            title = MobileStrings.libHomeFloorTipTitle(),
+                            message = MobileStrings.libHomeFloorTipMessage(),
                             onClose = vm::closeFloorTip,
                             modifier = Modifier
                                 .padding(start = mcCards.pagePadding, end = mcCards.pagePadding, top = 12.dp)
@@ -902,12 +909,12 @@ fun LibraryScreen(
                                         }
                                         val ago = McFormat.relativeFromNow(item.lastPlayedAt).orEmpty()
                                         val stateLabel = when {
-                                            item.advanced -> "${ago}看完上一集"
+                                            item.advanced -> if (ago.isEmpty()) MobileStrings.libHomeUpNextPrevDoneNoTime() else MobileStrings.libHomeUpNextPrevDone(ago)
                                             // 有「已播/总时长」时那一行已经说明了进度，第三行只留时间
                                             item.positionMs > 0 && item.progressPercent > 0 && clockText == null ->
-                                                "${ago}看到 ${item.progressPercent}%"
-                                            item.positionMs > 0 -> "${ago}看过一段"
-                                            else -> "${ago}打开过"
+                                                if (ago.isEmpty()) MobileStrings.libHomeUpNextProgressNoTime(item.progressPercent) else MobileStrings.libHomeUpNextProgress(ago, item.progressPercent)
+                                            item.positionMs > 0 -> if (ago.isEmpty()) MobileStrings.libHomeUpNextPartlyNoTime() else MobileStrings.libHomeUpNextPartly(ago)
+                                            else -> if (ago.isEmpty()) MobileStrings.libHomeUpNextOpenedNoTime() else MobileStrings.libHomeUpNextOpened(ago)
                                         }
                                         ContinueWatchingCard(
                                             imageUrl = item.episodeStillUrl ?: item.backdropUrl ?: item.posterUrl,
@@ -939,7 +946,7 @@ fun LibraryScreen(
                                 Spacer(Modifier.height(McMetrics.sectionTop))
                                 SectionHeader(
                                     title = data.row.title,
-                                    actionText = if (home.favoriteTotal > 0) "查看全部 ${home.favoriteTotal} 部" else "查看全部",
+                                    actionText = if (home.favoriteTotal > 0) MobileStrings.libHomeSeeAllCount(home.favoriteTotal) else MobileStrings.libCommonSeeAll(),
                                     onAction = onOpenFavorites,
                                 )
                                 Spacer(Modifier.height(McMetrics.sectionBottom))
@@ -969,7 +976,7 @@ fun LibraryScreen(
 
                             is HomeRows.Kind.Libraries -> {
                                 Spacer(Modifier.height(McMetrics.sectionTop))
-                                SectionHeader("我的媒体库")
+                                SectionHeader(MobileStrings.libHomeMyLibraries())
                                 Spacer(Modifier.height(McMetrics.sectionBottom))
                                 LazyRow(
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = mcCards.pagePadding),
@@ -993,10 +1000,10 @@ fun LibraryScreen(
                                 val targetLibraryId = (k as? HomeRows.Kind.Library)?.library?.id
                                 SectionHeader(
                                     title = data.row.title,
-                                    actionText = "查看全部",
+                                    actionText = MobileStrings.libCommonSeeAll(),
                                     onAction = {
                                         when (k) {
-                                            is HomeRows.Kind.Library -> onOpenLibrary(k.library.id, k.library.name)
+                                            is HomeRows.Kind.Library -> onOpenHomeRow(data.row)
                                             is HomeRows.Kind.Collection -> onOpenCollection(k.collection.id, k.collection.name)
                                             else -> Unit
                                         }
@@ -1055,8 +1062,13 @@ fun LibraryScreen(
                     home.kindRows.forEach { row ->
                         Spacer(Modifier.height(McMetrics.sectionTop))
                         SectionHeader(
-                            title = "全部${row.label} · 最近添加",
-                            actionText = "查看全部",
+                            title = when (row.kind) {
+                                "movie" -> MobileStrings.libHomeAllMoviesRecent()
+                                "tv" -> MobileStrings.libHomeAllTvRecent()
+                                "video" -> MobileStrings.libHomeAllVideosRecent()
+                                else -> MobileStrings.libHomeAllKindRecent(row.label)
+                            },
+                            actionText = MobileStrings.libCommonSeeAll(),
                             onAction = { onOpenKind(row.kind) },
                         )
                         Spacer(Modifier.height(McMetrics.sectionBottom))
@@ -1131,7 +1143,7 @@ fun LibraryScreen(
                     ) {
                         Icon(
                             Icons.Rounded.PlayCircle,
-                            contentDescription = "片段",
+                            contentDescription = MobileStrings.libHomeClips(),
                             tint = TextPrimary,
                             modifier = Modifier.size(18.dp),
                         )
@@ -1147,7 +1159,7 @@ fun LibraryScreen(
                 ) {
                     Icon(
                         Icons.Rounded.MoreHoriz,
-                        contentDescription = "媒体库操作",
+                        contentDescription = MobileStrings.libHomeLibraryActions(),
                         tint = TextPrimary,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1160,7 +1172,7 @@ fun LibraryScreen(
                 Spacer(Modifier.width(2.dp))
                 McNavButton(
                     Icons.Rounded.Search,
-                    contentDescription = "搜索",
+                    contentDescription = MobileStrings.libCommonSearch(),
                     onClick = onOpenSearch,
                     modifier = Modifier.offset(y = io.movieclaw.android.core.designsystem.McMetrics.topBarActionsOffset),
                 )
@@ -1194,16 +1206,16 @@ fun LibraryScreen(
                     .border(1.dp, LineSoft, RoundedCornerShape(McMetrics.menuRadius))
                     .padding(4.dp),
             ) {
-                MenuItem("自定义首页") {
+                MenuItem(MobileStrings.libCustomizeTitle()) {
                     moreOpen = false
                     // 原生行清单编辑器（Web `/library/customize` 的对应页）：
                     // 此前是 ACTION_VIEW 甩给浏览器，用户要的是原生页
                     onOpenCustomize()
                 }
-                MenuItem("全部合集") { moreOpen = false; onOpenCollections() }
+                MenuItem(MobileStrings.libCollectionsAllTitle()) { moreOpen = false; onOpenCollections() }
                 // 媒体库管理是超管页面（Web accessiblePathFor / iOS .libraryManage 同口径）
                 if (io.movieclaw.android.core.session.LocalPermissions.current.canManageLibraries) {
-                    MenuItem("管理媒体库") { moreOpen = false; onOpenManage() }
+                    MenuItem(MobileStrings.libHomeManageLibraries()) { moreOpen = false; onOpenManage() }
                 }
             }
         }
@@ -1232,16 +1244,16 @@ private fun StorageStatsLine(home: LibraryHome) {
     val series = home.libraries.filter { it.kind == "tv" }.sumOf { it.stats.itemCount }
     val others = home.libraries.filter { it.kind != "movie" && it.kind != "tv" }.sumOf { it.stats.itemCount }
     val totalBytes = home.libraries.sumOf { it.stats.totalSizeBytes }
-    val text = buildString {
-        if (home.libraries.isEmpty()) {
-            append("还没有媒体库，创建后会在这里显示库存统计")
-            return@buildString
-        }
-        append("${home.libraries.size} 个媒体库")
-        append(" · ").append("$movies 部电影")
-        append(" · ").append("$series 部剧集")
-        if (others > 0) append(" · ").append("$others 个其他视频")
-        append(" · 共占用 ").append(formatBytes(totalBytes)).append(" 存储空间")
+    val text = if (home.libraries.isEmpty()) {
+        MobileStrings.libHomeEmptyStats()
+    } else {
+        listOfNotNull(
+            MobileStrings.libManageLibrariesCount(home.libraries.size),
+            MobileStrings.libHomeGenreMovieCount(movies),
+            MobileStrings.libHomeGenreTvCount(series),
+            if (others > 0) MobileStrings.libHomeOtherVideoCount(others) else null,
+            MobileStrings.libHomeStorageUsed(formatBytes(totalBytes)),
+        ).joinToString(" · ")
     }
     Text(
         text,
@@ -1293,7 +1305,7 @@ private fun LibraryCollageCard(
             Text(library.name, style = McType.bodySemibold, color = io.movieclaw.android.core.designsystem.TextPrimary)
             Spacer(Modifier.width(8.dp))
             Text(
-                "默认",
+                MobileStrings.libCommonDefaultBadge(),
                 style = McType.micro,
                 color = TextMuted,
                 modifier = Modifier

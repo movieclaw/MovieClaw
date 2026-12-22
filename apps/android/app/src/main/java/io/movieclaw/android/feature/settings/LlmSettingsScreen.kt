@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 「模型接入」（iOS `.settingsSection(.llm)` / Web `/settings/llm`）：
@@ -160,10 +161,10 @@ class LlmSettingsViewModel @Inject constructor(
 
 /** 状态胶囊文案（iOS `SettingsBLLMSupport` / Web `STATUS_META` 同口径） */
 private fun statusLabel(status: String): String = when (status) {
-    "active" -> "已连接"
-    "verifying" -> "测试中"
-    "pending" -> "待测试"
-    "failed" -> "连接失败"
+    "active" -> MobileStrings.setbLlmStatusActive()
+    "verifying" -> MobileStrings.setbLlmStatusVerifying()
+    "pending" -> MobileStrings.setbLlmStatusPending()
+    "failed" -> MobileStrings.setbLlmStatusFailed()
     else -> status
 }
 
@@ -183,7 +184,7 @@ fun LlmSettingsScreen(onBack: () -> Unit, vm: LlmSettingsViewModel = hiltViewMod
     var deleting by remember { mutableStateOf<LlmProviderView?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        SettingsTopBar(title = "模型接入", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setbLlmTitle(), onBack = onBack)
         when (val s = state) {
             Loadable.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TextMuted)
@@ -201,9 +202,9 @@ fun LlmSettingsScreen(onBack: () -> Unit, vm: LlmSettingsViewModel = hiltViewMod
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (data.providers.isEmpty()) {
-                            "接入一个或多个大语言模型供应商，AI 能力（对话助手、字幕处理、智能识别等）将由它们驱动。"
+                            MobileStrings.setbLlmEmptyIntro()
                         } else {
-                            "接入后该供应商目录里的全部模型都可在对话框里选用；各场景默认用哪个模型，在「AI 设定」里配置。"
+                            MobileStrings.setbLlmConnectedIntro()
                         },
                         style = McType.sub, color = TextMuted,
                     )
@@ -212,15 +213,15 @@ fun LlmSettingsScreen(onBack: () -> Unit, vm: LlmSettingsViewModel = hiltViewMod
                     if (data.providers.isEmpty()) {
                         FlatCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp)) {
-                                Text("还没有接入模型供应商", style = McType.bodySemibold, color = TextPrimary)
+                                Text(MobileStrings.setbLlmEmptyTitle(), style = McType.bodySemibold, color = TextPrimary)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    "支持 OpenAI、阿里云百炼，以及任何 OpenAI 兼容端点（如自建 vLLM / Ollama）。",
+                                    MobileStrings.setbLlmSupportedHint(),
                                     style = McType.sub, color = TextMuted,
                                 )
                                 Spacer(Modifier.height(14.dp))
                                 Text(
-                                    "接入模型供应商",
+                                    MobileStrings.setbLlmFormAddTitle(),
                                     style = McType.subSemibold, color = Color(0xFF0A0E12),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
@@ -242,7 +243,7 @@ fun LlmSettingsScreen(onBack: () -> Unit, vm: LlmSettingsViewModel = hiltViewMod
                             Spacer(Modifier.height(12.dp))
                         }
                         Text(
-                            "＋ 接入另一家供应商",
+                            MobileStrings.setbLlmAddAnother(),
                             style = McType.subSemibold, color = Accent,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -269,20 +270,20 @@ fun LlmSettingsScreen(onBack: () -> Unit, vm: LlmSettingsViewModel = hiltViewMod
     deleting?.let { provider ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("删除「${provider.name}」？", style = McType.bodySemibold) },
+            title = { Text(MobileStrings.setbLlmDeleteTitle(provider.name), style = McType.bodySemibold) },
             text = {
                 Text(
-                    "它目录里的模型将不再可选；AI 设定中指向它的默认模型会自动兜底到其它已接入的供应商。",
+                    MobileStrings.setbLlmDeleteHint(),
                     style = McType.sub, color = TextMuted,
                 )
             },
             confirmButton = {
                 TextButton(onClick = { vm.delete(provider.id); deleting = null }) {
-                    Text("删除", color = Color(0xFFFF9F9F))
+                    Text(MobileStrings.setbCommonDelete(), color = Color(0xFFFF9F9F))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("取消", color = TextMuted) }
+                TextButton(onClick = { deleting = null }) { Text(MobileStrings.setbCommonCancel(), color = TextMuted) }
             },
         )
     }
@@ -317,24 +318,23 @@ private fun LlmProviderCard(
             Spacer(Modifier.height(4.dp))
             Text(
                 provider.lastError?.takeIf { provider.status == "failed" && it.isNotBlank() }
-                    ?: buildString {
-                        append(preset?.displayName ?: provider.providerType)
-                        if (provider.extraModels.isNotEmpty()) append(" · ${provider.extraModels.size} 个自定义模型")
-                        append(" · 上次检查 ")
-                        append(relativeTime(provider.lastCheckedAt))
-                    },
+                    ?: buildList {
+                        add(preset?.displayName ?: provider.providerType)
+                        if (provider.extraModels.isNotEmpty()) add(MobileStrings.setbLlmCustomModelCount(provider.extraModels.size))
+                        add(MobileStrings.setbLlmLastChecked(relativeTime(provider.lastCheckedAt)))
+                    }.joinToString(" · "),
                 style = McType.caption, color = TextMuted,
             )
             Spacer(Modifier.height(10.dp))
-            InfoRow("API 端点", provider.baseUrl ?: preset?.baseUrl ?: "官方默认")
-            InfoRow("连接测试模型", provider.defaultModel)
+            InfoRow(MobileStrings.setbLlmEndpoint(), provider.baseUrl ?: preset?.baseUrl ?: MobileStrings.setbLlmOfficialDefault())
+            InfoRow(MobileStrings.setbLlmTestModel(), provider.defaultModel)
             provider.userAgent?.takeIf { it.isNotBlank() }?.let { InfoRow("User-Agent", it) }
-            provider.apiProtocol?.let { InfoRow("API 协议", protocolLabel(it)) }
+            provider.apiProtocol?.let { InfoRow(MobileStrings.setbLlmFormProtocol(), protocolLabel(it)) }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CardAction("编辑配置", onClick = onEdit)
-                CardAction("重新测试", enabled = !verified, onClick = onVerify)
-                CardAction("删除", danger = true, onClick = onDelete)
+                CardAction(MobileStrings.setbLlmEditConfig(), onClick = onEdit)
+                CardAction(MobileStrings.setbLlmRetest(), enabled = !verified, onClick = onVerify)
+                CardAction(MobileStrings.setbCommonDelete(), danger = true, onClick = onDelete)
             }
         }
     }
@@ -368,15 +368,15 @@ private fun CardAction(label: String, enabled: Boolean = true, danger: Boolean =
 
 /** 相对时间（「上次检查 3 分钟前 / 从未」）：服务端给的是 ISO 时间串 */
 private fun relativeTime(iso: String?): String {
-    if (iso.isNullOrBlank()) return "从未"
+    if (iso.isNullOrBlank()) return MobileStrings.setbLlmNever()
     val then = runCatching { java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }
         .recoverCatching { java.time.Instant.parse(iso).toEpochMilli() }
-        .getOrNull() ?: return "从未"
+        .getOrNull() ?: return MobileStrings.setbLlmNever()
     val minutes = (System.currentTimeMillis() - then) / 60_000
     return when {
-        minutes < 1 -> "刚刚"
-        minutes < 60 -> "$minutes 分钟前"
-        minutes < 24 * 60 -> "${minutes / 60} 小时前"
-        else -> "${minutes / (24 * 60)} 天前"
+        minutes < 1 -> MobileStrings.setbLlmJustNow()
+        minutes < 60 -> MobileStrings.setbLlmMinutesAgo(minutes)
+        minutes < 24 * 60 -> MobileStrings.setbLlmHoursAgo(minutes / 60)
+        else -> MobileStrings.setbLlmDaysAgo(minutes / (24 * 60))
     }
 }

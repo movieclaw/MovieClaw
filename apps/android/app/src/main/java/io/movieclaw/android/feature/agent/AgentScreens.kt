@@ -93,6 +93,7 @@ import io.movieclaw.android.core.designsystem.TextPrimary
 import io.movieclaw.android.core.designsystem.TextMuted
 import io.movieclaw.android.core.designsystem.Warning
 import io.movieclaw.android.core.model.SessionSummary
+import io.movieclaw.android.i18n.MobileStrings
 
 /** AI 助手会话列表 */
 @Composable
@@ -111,13 +112,13 @@ fun AgentSessionsScreen(
         ) {
             McNavButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
+                contentDescription = MobileStrings.exploreCommonBack(),
                 onClick = onBack,
             )
-            Text("AI 助手", style = McType.headline)
+            Text(MobileStrings.exploreAgentTitle(), style = McType.headline)
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onNewSession) {
-                Icon(Icons.Rounded.Add, contentDescription = "新会话", tint = Accent)
+                Icon(Icons.Rounded.Add, contentDescription = MobileStrings.exploreAgentNewSession(), tint = Accent)
             }
         }
         when {
@@ -127,9 +128,9 @@ fun AgentSessionsScreen(
             state.error != null -> ErrorPane(message = state.error!!, onRetry = vm::load)
             state.sessions.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("还没有会话", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(MobileStrings.exploreAgentEmptySessionsTitle(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    Text("点右上角「+」开始与 AI 助手对话", fontSize = 11.5.sp, color = TextFaint)
+                    Text(MobileStrings.exploreAgentEmptySessionsHint(), fontSize = 11.5.sp, color = TextFaint)
                 }
             }
             else -> LazyColumn(
@@ -157,7 +158,7 @@ private fun SessionRow(session: SessionSummary, onOpen: () -> Unit, onDelete: ()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                session.title?.takeIf { it.isNotEmpty() } ?: "未命名会话",
+                session.title?.takeIf { it.isNotEmpty() } ?: MobileStrings.exploreAgentUnnamedSession(),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -167,10 +168,10 @@ private fun SessionRow(session: SessionSummary, onOpen: () -> Unit, onDelete: ()
             if (session.running) {
                 CircularProgressIndicator(color = Accent, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(6.dp))
-                Text("运行中", fontSize = 10.5.sp, color = Accent)
+                Text(MobileStrings.exploreAgentRunning(), fontSize = 10.5.sp, color = Accent)
             }
             IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = TextFaint, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Delete, contentDescription = MobileStrings.exploreCommonDelete(), tint = TextFaint, modifier = Modifier.size(16.dp))
             }
         }
         session.lastPrompt?.takeIf { it.isNotEmpty() }?.let {
@@ -179,7 +180,7 @@ private fun SessionRow(session: SessionSummary, onOpen: () -> Unit, onDelete: ()
         }
         Spacer(Modifier.height(5.dp))
         Text(
-            "${session.entryCount} 条记录 · ${McFormat.relative(session.updatedAt)}",
+            MobileStrings.exploreAgentEntryCountRelative(session.entryCount, McFormat.relative(session.updatedAt)),
             fontSize = 10.5.sp,
             color = TextFaint,
         )
@@ -228,7 +229,7 @@ fun AgentConversationScreen(
             ) {
                 McNavButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = MobileStrings.exploreCommonBack(),
                     onClick = onBack,
                 )
                 Column(Modifier.weight(1f)) {
@@ -247,7 +248,7 @@ fun AgentConversationScreen(
                     TextButton(onClick = vm::stop) {
                         Icon(Icons.Rounded.Stop, contentDescription = null, tint = Danger, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("停止", fontSize = 12.sp, color = Danger)
+                        Text(MobileStrings.exploreCommonStop(), fontSize = 12.sp, color = Danger)
                     }
                 }
             }
@@ -303,7 +304,7 @@ fun AgentConversationScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(color = Accent, modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("思考中…", fontSize = 12.sp, color = TextMuted)
+                                Text(MobileStrings.exploreAgentThinking(), fontSize = 12.sp, color = TextMuted)
                             }
                         }
                     }
@@ -333,7 +334,7 @@ fun AgentConversationScreen(
                         }
                     }
                     if (state.uploading) {
-                        Text("上传中…", fontSize = 11.sp, color = TextFaint)
+                        Text(MobileStrings.exploreAgentUploading(), fontSize = 11.sp, color = TextFaint)
                     }
                 }
             }
@@ -351,7 +352,7 @@ fun AgentConversationScreen(
                 AgentComposerBar(
                     input = state.input,
                     onInput = vm::onInput,
-                    placeholder = "问点什么,或让我干活…",
+                    placeholder = MobileStrings.exploreAgentChatPlaceholder(),
                     attachments = state.attachments,
                     uploading = state.uploading,
                     onPickImage = {
@@ -421,7 +422,7 @@ internal fun ModelMenu(
             .padding(4.dp),
     ) {
         Text(
-            "模型",
+            MobileStrings.exploreAgentModel(),
             fontSize = 13.sp,
             color = TextFaint,
             modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 2.dp),
@@ -455,7 +456,7 @@ internal fun ModelMenu(
         if (stops.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             Text(
-                "思维链",
+                MobileStrings.exploreAgentReasoning(),
                 fontSize = 15.sp,
                 color = TextMuted,
                 modifier = Modifier.padding(start = 10.dp, bottom = 6.dp),
@@ -545,11 +546,11 @@ private fun conversationRows(
 
 /** 进行中的一句话状态（iOS AgentTimeline.processStatus，逐条对齐） */
 private fun processStatus(items: List<AgentConversationViewModel.Bubble>): String {
-    val tail = items.lastOrNull() ?: return "思考中…"
-    if (tail.role != "tool") return "思考中…"
+    val tail = items.lastOrNull() ?: return MobileStrings.exploreAgentThinking()
+    if (tail.role != "tool") return MobileStrings.exploreAgentThinking()
     // 安卓的 tool 气泡在调用事件到达时就有名字：还没有输出 = 正在执行
-    if (tail.toolOutput == null) return "正在执行 ${tail.toolName ?: "工具"}…"
-    return "思考中…" // 工具已返回，正在等模型的下一步
+    if (tail.toolOutput == null) return MobileStrings.exploreAgentRunningTool(tail.toolName ?: MobileStrings.exploreAgentToolWord())
+    return MobileStrings.exploreAgentThinking() // 工具已返回，正在等模型的下一步
 }
 
 /** 已完成处理块的一句话总结（iOS AgentTimeline.processSummary 同文案） */
@@ -565,11 +566,12 @@ private fun processSummary(items: List<AgentConversationViewModel.Bubble>): Stri
         }
     }
     val parts = buildList {
-        if (hasThinking) add("思考")
-        if (commands > 0) add("执行 $commands 次命令")
-        if (others > 0) add("调用 $others 次工具")
+        if (hasThinking) add(MobileStrings.exploreAgentThinkingPart())
+        if (commands > 0) add(MobileStrings.exploreAgentRanCommands(commands))
+        if (others > 0) add(MobileStrings.exploreAgentCalledTools(others))
     }
-    return if (parts.isEmpty()) "处理过程" else "已" + parts.joinToString("，")
+    val sep = if (io.movieclaw.core.i18n.AppLocale.current == io.movieclaw.core.i18n.AppLocale.ZH_HANS) "，" else "; " // i18n-ignore: zh-Hans clause separator
+    return if (parts.isEmpty()) MobileStrings.exploreAgentProcess() else MobileStrings.exploreAgentProcessDone(parts.joinToString(sep))
 }
 
 /** 进行中的呼吸感（iOS AgentPulse 同款：透明度往复） */
@@ -606,7 +608,7 @@ private fun ProcessBlock(
         ) {
             Icon(
                 if (open) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                contentDescription = if (open) "收起过程" else "展开过程",
+                contentDescription = if (open) MobileStrings.exploreAgentCollapseProcess() else MobileStrings.exploreAgentExpandProcess(),
                 tint = TextFaint,
                 modifier = Modifier.size(17.dp),
             )
@@ -769,7 +771,7 @@ private fun BubbleRow(
                                 modifier = Modifier.size(13.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("复制", fontSize = 13.sp, color = TextFaint)
+                            Text(MobileStrings.exploreCommonCopy(), fontSize = 13.sp, color = TextFaint)
                         }
                         if (onEditMessage != null) {
                             Row(
@@ -789,7 +791,7 @@ private fun BubbleRow(
                                     modifier = Modifier.size(13.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("改写", fontSize = 13.sp, color = TextFaint)
+                                Text(MobileStrings.exploreAgentRewrite(), fontSize = 13.sp, color = TextFaint)
                             }
                         }
                     }

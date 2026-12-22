@@ -35,6 +35,7 @@ from movieclaw_api.services.auth import Principal
 from movieclaw_api.services.library.access import assert_item_visible, visible_library_ids
 from movieclaw_api.services.playback import events as playback_events
 from movieclaw_api.services.playback import plan as playback_plan
+from movieclaw_api.services.playback.completion import completion_options, completion_runtime_ms
 from movieclaw_db.models import LibraryFile, MediaItem, PlaybackLog
 from movieclaw_db.models.base import utcnow
 from movieclaw_playback import state as playback_state
@@ -126,8 +127,12 @@ async def apply_viewings(
     latest = max((r.updated_at for r in payload.records), default=None, key=_naive_utc)
     clock = _Clock(payload.sent_at, utcnow(), latest)
     results: list[PlaybackViewingResultView] = []
-    for record in payload.records:
-        located = await _locate(session, principal, record)
+    located_all = [await _locate(session, principal, record) for record in payload.records]
+    # 补传会清「接下来继续」隐藏：作品级锁先于任何写入按 id 升序拿齐（见 lock_titles）
+    await playback_state.lock_titles(
+        session, member_id, [located[0][0] for located in located_all if located is not None]
+    )
+    for record, located in zip(payload.records, located_all, strict=True):
         if located is None:
             results.append(
                 PlaybackViewingResultView(viewing_id=record.viewing_id, status="rejected")
@@ -156,8 +161,19 @@ async def _apply_one(
     fresh = clock.now - updated <= _FRESH
     files = await playback_state.unit_files(session, unit)
     played_files = [f for f in files if f.id == file_id] or files
-    runtime_ms = await playback_state.unit_runtime_ms(session, unit, files=played_files)
-    runtime_ms = runtime_ms or record.duration_ms
+    runtime_ms = record.duration_ms or await completion_runtime_ms(
+        session, unit, files, file_id=record.file_id
+    )
+    preserve_unknown_runtime = record.file_id is not None and runtime_ms is None
+    completion_percent, completion_position_ms = await completion_options(
+        session, played_files, runtime_ms, file_id=record.file_id
+    )
+    # 客户端的 completed 可能只是播放器自己的百分比估算；有实际位置时以服务器规则为准。
+    completion = resolve_progress(
+        record.position_ms, runtime_ms, currently_played=False,
+        completion_percent=completion_percent, completion_position_ms=completion_position_ms,
+        preserve_unknown_runtime=preserve_unknown_runtime,
+    )
 
     log = (
         await session.execute(
@@ -215,9 +231,12 @@ async def _apply_one(
     if newer:
         was_played = row.played
         outcome = resolve_progress(
-            None if record.completed else record.position_ms,
+            record.position_ms,
             runtime_ms,
             currently_played=row.played,
+            completion_percent=completion_percent,
+            completion_position_ms=completion_position_ms,
+            preserve_unknown_runtime=preserve_unknown_runtime,
         )
         row.position_ms = outcome.position_ms
         row.played = outcome.played
@@ -225,6 +244,11 @@ async def _apply_one(
         newly_played = outcome.played and not was_played
     if row.last_played_at is None or updated > row.last_played_at:
         row.last_played_at = updated
+    # 「接下来继续」隐藏按发生时间比，不按 last_played_at：隐藏不动最近播放时间，
+    # 早于隐藏的那场离线播放晚到也不能把作品带回来
+    await playback_state.note_playback(
+        session, member_id=member_id, media_item_id=unit[0], played_at=updated
+    )
 
     if not first_time:
         if updated >= log.last_seen_at:
@@ -232,7 +256,7 @@ async def _apply_one(
             log.end_position_ms = record.position_ms
         log.watched_ms = max(log.watched_ms, watched)
         log.updated_at = clock.now
-    log.completed = log.completed or newly_played or record.completed
+    log.completed = log.completed or completion.played
     if record.ended:
         log.ended_at = updated
 

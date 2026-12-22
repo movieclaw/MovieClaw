@@ -13,7 +13,9 @@ struct OfflineLocalFileRow: View {
     /// 改下其他画质时选档面板的标题
     let title: String
 
+    @Environment(\.api) private var api
     @Environment(\.permissions) private var permissions
+    @Environment(Feedback.self) private var feedback
     @State private var store = OfflineStore.shared
     @State private var reachability = ServerReachability.shared
     @State private var expanded = false
@@ -44,6 +46,11 @@ struct OfflineLocalFileRow: View {
                     .accessibilityIdentifier("local-file-row-\(fileId)")
                     .accessibilityValue("\(unit.state.rawValue)|\(unit.profile)")
                     .contextMenu {
+                        if canSyncSubtitles {
+                            Button(String(localized: .offlineSyncSubtitles), systemImage: "arrow.clockwise") {
+                                syncSubtitles(unit)
+                            }
+                        }
                         if canChangeProfile {
                             Button(String(localized: .offlineChangeQuality), systemImage: "arrow.triangle.2.circlepath") { picking = true }
                         }
@@ -75,8 +82,31 @@ struct OfflineLocalFileRow: View {
         }
     }
 
+    private var canSyncSubtitles: Bool {
+        !reachability.isOffline && store.key != nil
+    }
+
     private var canChangeProfile: Bool {
         !reachability.isOffline && permissions.canDownloadVideo && source != nil
+    }
+
+    private func syncSubtitles(_ unit: OfflineUnit) {
+        guard let ownerKey = store.key else { return }
+        let api = self.api
+        let feedback = self.feedback
+        Task {
+            guard let outcome = await OfflineSubtitleSync.shared.syncOutcome(unit: unit, ownerKey: ownerKey, api: api) else { return }
+            switch outcome {
+            case let .updated(downloads, _, _) where downloads > 0:
+                feedback.success(String(localized: .playerSubtitlesRefreshedCount(downloads)))
+            case .updated:
+                feedback.success(String(localized: .playerSubtitlesRefreshed))
+            case .skipped(.upToDate):
+                feedback.info(String(localized: .playerSubtitlesUpToDate))
+            case .skipped, .failed:
+                feedback.error(String(localized: .playerSubtitlesRefreshFailed))
+            }
+        }
     }
 
     private var localTag: some View {

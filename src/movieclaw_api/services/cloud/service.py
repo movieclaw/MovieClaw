@@ -109,7 +109,7 @@ def jitter(seconds: float) -> float:
 
 def backoff_seconds(failures: int) -> float:
     """第 n 次连续失败后的等待：30 秒起、每次翻倍、最长 1 小时（未加抖动）。"""
-    return float(min(_BACKOFF_MAX_S, _BACKOFF_FIRST_S * 2 ** max(0, failures - 1)))
+    return float(min(_BACKOFF_MAX_S, _BACKOFF_FIRST_S * (2 ** min(max(0, failures - 1), 20))))
 
 
 def _qrcode_data_url(content: str) -> str:

@@ -52,6 +52,7 @@ import io.movieclaw.android.core.designsystem.MenuSurface
 import io.movieclaw.android.core.designsystem.TextFaint
 import io.movieclaw.android.core.designsystem.TextMuted
 import io.movieclaw.android.core.designsystem.TextPrimary
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 发现页的筛选状态 —— 口径与移动端网页 lib/discovery-filters.ts 一致：
@@ -90,32 +91,64 @@ data class DiscoveryFilter(
      * （那一格的完整条件在结果页的胶囊行里）。
      */
     fun label(): String {
-        val first = genreIds.firstOrNull() ?: return "全部"
-        val name = GenreLabel[first] ?: "1 个类型"
+        val first = genreIds.firstOrNull() ?: return MobileStrings.exploreCommonAll()
+        val name = genreLabel(first) ?: MobileStrings.exploreDiscoverOneGenreFallback()
         return if (genreIds.size == 1) name else "$name +${genreIds.size - 1}"
     }
 }
 
-/** TMDB 类型 ID → 中文名（与网页后端下发的本地化清单口径一致） */
-private val GENRE_OPTIONS = listOf(
-    "28" to "动作", "12" to "冒险", "16" to "动画", "35" to "喜剧", "80" to "犯罪",
-    "99" to "纪录", "18" to "剧情", "10751" to "家庭", "14" to "奇幻", "36" to "历史",
-    "27" to "恐怖", "10402" to "音乐", "9648" to "悬疑", "10749" to "爱情", "878" to "科幻",
-    "10770" to "电视电影", "53" to "惊悚", "10752" to "战争", "37" to "西部",
-)
-private val COUNTRY_OPTIONS = listOf(
-    "CN" to "中国大陆", "US" to "美国", "JP" to "日本", "KR" to "韩国", "GB" to "英国",
-    "FR" to "法国", "HK" to "中国香港", "TW" to "中国台湾", "IN" to "印度",
-)
-private val YEAR_OPTIONS = (2026 downTo 2016).map { it.toString() to it.toString() }
-private val RATING_OPTIONS = listOf("9" to "9 分以上", "8" to "8 分以上", "7" to "7 分以上", "6" to "6 分以上")
-private val RUNTIME_OPTIONS = listOf("60" to "60 分钟以内", "90" to "90 分钟以内", "120" to "120 分钟以内", "150" to "150 分钟以内")
-private val SORT_OPTIONS = listOf(
-    "popular" to "热门优先", "rating" to "评分优先", "newest" to "最新优先", "most-rated" to "最多评分",
+/** TMDB 类型 ID → 本地化名称（每次访问动态读取，支持运行时即时切换语言） */
+private fun genreOptions(): List<Pair<String, String>> = listOf(
+    "28" to MobileStrings.exploreDiscoverGenreAction(),
+    "12" to MobileStrings.exploreDiscoverGenreAdventure(),
+    "16" to MobileStrings.exploreDiscoverGenreAnimation(),
+    "35" to MobileStrings.exploreDiscoverGenreComedy(),
+    "80" to MobileStrings.exploreDiscoverGenreCrime(),
+    "99" to MobileStrings.exploreDiscoverGenreDocumentary(),
+    "18" to MobileStrings.exploreDiscoverGenreDrama(),
+    "10751" to MobileStrings.exploreDiscoverGenreFamily(),
+    "14" to MobileStrings.exploreDiscoverGenreFantasy(),
+    "36" to MobileStrings.exploreDiscoverGenreHistory(),
+    "27" to MobileStrings.exploreDiscoverGenreHorror(),
+    "10402" to MobileStrings.exploreDiscoverGenreMusic(),
+    "9648" to MobileStrings.exploreDiscoverGenreMystery(),
+    "10749" to MobileStrings.exploreDiscoverGenreRomance(),
+    "878" to MobileStrings.exploreDiscoverGenreSciFi(),
+    "10770" to MobileStrings.exploreDiscoverGenreTvMovie(),
+    "53" to MobileStrings.exploreDiscoverGenreThriller(),
+    "10752" to MobileStrings.exploreDiscoverGenreWar(),
+    "37" to MobileStrings.exploreDiscoverGenreWestern(),
 )
 
-private val GenreLabel = GENRE_OPTIONS.toMap()
-private val CountryLabel = COUNTRY_OPTIONS.toMap()
+private fun countryOptions(): List<Pair<String, String>> = listOf(
+    "CN" to MobileStrings.exploreDiscoverCountryCn(),
+    "US" to MobileStrings.exploreDiscoverCountryUs(),
+    "JP" to MobileStrings.exploreDiscoverCountryJp(),
+    "KR" to MobileStrings.exploreDiscoverCountryKr(),
+    "GB" to MobileStrings.exploreDiscoverCountryGb(),
+    "FR" to MobileStrings.exploreDiscoverCountryFr(),
+    "HK" to MobileStrings.exploreDiscoverCountryHk(),
+    "TW" to MobileStrings.exploreDiscoverCountryTw(),
+    "IN" to MobileStrings.exploreDiscoverCountryIn(),
+)
+
+private val YEAR_OPTIONS = (2026 downTo 2016).map { it.toString() to it.toString() }
+
+private fun ratingOptions(): List<Pair<String, String>> =
+    listOf("9", "8", "7", "6").map { it to MobileStrings.exploreDiscoverRatingAbove(it) }
+
+private fun runtimeOptions(): List<Pair<String, String>> =
+    listOf("60", "90", "120", "150").map { it to MobileStrings.exploreDiscoverRuntimeWithin(it) }
+
+private fun sortOptions(): List<Pair<String, String>> = listOf(
+    "popular" to MobileStrings.exploreDiscoverSortPopular(),
+    "rating" to MobileStrings.exploreDiscoverSortRating(),
+    "newest" to MobileStrings.exploreDiscoverSortNewest(),
+    "most-rated" to MobileStrings.exploreDiscoverSortMostRated(),
+)
+
+private fun genreLabel(id: String): String? = genreOptions().firstOrNull { it.first == id }?.second
+private fun countryLabel(code: String): String? = countryOptions().firstOrNull { it.first == code }?.second
 
 private class Dim(
     val key: String,
@@ -125,13 +158,13 @@ private class Dim(
     val multi: Boolean = false,
 )
 
-private val DIMS = listOf(
-    Dim("genres", "类型", Icons.Rounded.Layers, GENRE_OPTIONS, multi = true),
-    Dim("country", "国家 / 地区", Icons.Rounded.Language, COUNTRY_OPTIONS),
-    Dim("year", "上映年份", Icons.Rounded.Timeline, YEAR_OPTIONS),
-    Dim("rating", "最低评分", Icons.Rounded.Star, RATING_OPTIONS),
-    Dim("runtime", "最长片长", Icons.Rounded.Timer, RUNTIME_OPTIONS),
-    Dim("sort", "排序", Icons.Rounded.Timeline, SORT_OPTIONS),
+private fun dims(): List<Dim> = listOf(
+    Dim("genres", MobileStrings.exploreDiscoverDimGenres(), Icons.Rounded.Layers, genreOptions(), multi = true),
+    Dim("country", MobileStrings.exploreDiscoverDimCountry(), Icons.Rounded.Language, countryOptions()),
+    Dim("year", MobileStrings.exploreDiscoverDimYear(), Icons.Rounded.Timeline, YEAR_OPTIONS),
+    Dim("rating", MobileStrings.exploreDiscoverDimRating(), Icons.Rounded.Star, ratingOptions()),
+    Dim("runtime", MobileStrings.exploreDiscoverDimRuntime(), Icons.Rounded.Timer, runtimeOptions()),
+    Dim("sort", MobileStrings.exploreDiscoverDimSort(), Icons.Rounded.Timeline, sortOptions()),
 )
 
 /**
@@ -148,12 +181,12 @@ fun SourceMenu(
     modifier: Modifier = Modifier,
 ) {
     MenuPanel(width = 192.dp, modifier = modifier) {
-        MenuGroupLabel("类型")
-        MenuRow("电影", icon = Icons.Rounded.Movie, selected = mediaType != "tv") { onPickMediaType("movie") }
-        MenuRow("剧集", icon = Icons.Rounded.Tv, selected = mediaType == "tv") { onPickMediaType("tv") }
-        MenuGroupLabel("数据源")
+        MenuGroupLabel(MobileStrings.exploreDiscoverMenuType())
+        MenuRow(MobileStrings.exploreDiscoverTitleMovie(), icon = Icons.Rounded.Movie, selected = mediaType != "tv") { onPickMediaType("movie") }
+        MenuRow(MobileStrings.exploreDiscoverTitleTv(), icon = Icons.Rounded.Tv, selected = mediaType == "tv") { onPickMediaType("tv") }
+        MenuGroupLabel(MobileStrings.exploreDiscoverMenuSource())
         MenuRow("TMDB", selected = source.equals("tmdb", ignoreCase = true)) { onPickSource("tmdb") }
-        MenuRow("豆瓣", selected = source.equals("douban", ignoreCase = true)) { onPickSource("douban") }
+        MenuRow(MobileStrings.exploreDiscoverSourceDouban(), selected = source.equals("douban", ignoreCase = true)) { onPickSource("douban") }
     }
 }
 
@@ -170,19 +203,20 @@ fun DiscoveryFilterMenu(
     onApply: (DiscoveryFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var openDim by remember { mutableStateOf<Dim?>(null) }
+    var openDimKey by remember { mutableStateOf<String?>(null) }
+    val allDims = dims()
+    val dim = openDimKey?.let { key -> allDims.firstOrNull { it.key == key } }
     // 出现动画由**调用点**包（DiscoverScreen 的 MenuAppear，带对齐）：菜单本身不管动画，
     // 两层包裹会把起始缩放叠成 0.82²=0.67，而且 align 得挂在同一层才不掉
     MenuPanel(width = 272.dp, maxHeight = 416.dp, modifier = modifier) {
-        val dim = openDim
         if (dim == null) {
-            DIMS.forEach { d ->
-                MenuRow(d.title, value = dimValue(d, filter), icon = d.icon, chevron = true) { openDim = d }
+            allDims.forEach { d ->
+                MenuRow(d.title, value = dimValue(d, filter), icon = d.icon, chevron = true) { openDimKey = d.key }
             }
             if (filter.activeCount > 0) {
                 Spacer(Modifier.height(4.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
-                MenuRow("清空条件", icon = Icons.Rounded.Close, danger = true) { onApply(DiscoveryFilter()) }
+                MenuRow(MobileStrings.exploreDiscoverClearFilters(), icon = Icons.Rounded.Close, danger = true) { onApply(DiscoveryFilter()) }
             }
         } else {
             // 结果页头部的条件胶囊点开也走这一份（见 DiscoverFilterChips 的调用）
@@ -190,7 +224,7 @@ fun DiscoveryFilterMenu(
                 dimKey = dim.key,
                 filter = filter,
                 onApply = onApply,
-                onBack = { openDim = null },
+                onBack = { openDimKey = null },
             )
         }
     }
@@ -199,28 +233,28 @@ fun DiscoveryFilterMenu(
 /** 某一维度当前的显示值（菜单行与条件胶囊共用同一套文案） */
 private fun dimValue(dim: Dim, filter: DiscoveryFilter): String = when (dim.key) {
     "genres" -> when {
-        filter.genreIds.isEmpty() -> "不限"
-        filter.genreIds.size == 1 -> GenreLabel[filter.genreIds.first()] ?: "1 个类型"
-        else -> "${GenreLabel[filter.genreIds.first()] ?: ""} +${filter.genreIds.size - 1}"
+        filter.genreIds.isEmpty() -> MobileStrings.exploreDiscoverUnlimited()
+        filter.genreIds.size == 1 -> genreLabel(filter.genreIds.first()) ?: MobileStrings.exploreDiscoverOneGenreFallback()
+        else -> "${genreLabel(filter.genreIds.first()).orEmpty()} +${filter.genreIds.size - 1}"
     }
-    "country" -> filter.originCountry?.let { CountryLabel[it] ?: it } ?: "不限"
-    "year" -> filter.year ?: "不限"
-    "rating" -> filter.ratingGte?.let { "$it 分以上" } ?: "不限"
-    "runtime" -> filter.runtimeLte?.let { "$it 分钟以内" } ?: "不限"
+    "country" -> filter.originCountry?.let { countryLabel(it) ?: it } ?: MobileStrings.exploreDiscoverUnlimited()
+    "year" -> filter.year ?: MobileStrings.exploreDiscoverUnlimited()
+    "rating" -> filter.ratingGte?.let { MobileStrings.exploreDiscoverRatingAbove(it) } ?: MobileStrings.exploreDiscoverUnlimited()
+    "runtime" -> filter.runtimeLte?.let { MobileStrings.exploreDiscoverRuntimeWithin(it) } ?: MobileStrings.exploreDiscoverUnlimited()
     else -> filter.sort?.takeIf { it != DEFAULT_SORT }
-        ?.let { s -> SORT_OPTIONS.firstOrNull { it.first == s }?.second ?: s } ?: "热门优先"
+        ?.let { s -> sortOptions().firstOrNull { it.first == s }?.second ?: s } ?: MobileStrings.exploreDiscoverSortPopular()
 }
 
 /** 维度名（筛选结果页的条件胶囊上用它 + 当前值） */
 internal fun discoveryDimTitle(key: String): String =
-    DIMS.firstOrNull { it.key == key }?.title ?: key
+    dims().firstOrNull { it.key == key }?.title ?: key
 
 /** 六个维度固定顺序的 key（结果页的条件胶囊按这个顺序排，不按启用与否重排） */
-internal val discoveryDimKeys: List<String> = DIMS.map { it.key }
+internal val discoveryDimKeys: List<String> = listOf("genres", "country", "year", "rating", "runtime", "sort")
 
 /** 一个维度的当前值摘要（未启用返回 null；排序停在「热门优先」也算未启用，与角标口径一致） */
 internal fun discoveryDimSummary(key: String, filter: DiscoveryFilter): String? {
-    val dim = DIMS.firstOrNull { it.key == key } ?: return null
+    val dim = dims().firstOrNull { it.key == key } ?: return null
     if (!dimEnabled(dim, filter)) return null
     return dimValue(dim, filter)
 }
@@ -249,7 +283,7 @@ fun DiscoveryFilterOptionsPanel(
     onApply: (DiscoveryFilter) -> Unit,
     onBack: (() -> Unit)? = null,
 ) {
-    val dim = DIMS.firstOrNull { it.key == dimKey } ?: return
+    val dim = dims().firstOrNull { it.key == dimKey } ?: return
     Column(Modifier.fillMaxWidth()) {
         if (onBack != null) {
             MenuRow(dim.title, icon = Icons.AutoMirrored.Rounded.ArrowBack, highlight = true, onClick = onBack)
@@ -257,7 +291,7 @@ fun DiscoveryFilterOptionsPanel(
         Column(Modifier.heightIn(max = 370.dp).verticalScroll(rememberScrollState())) {
             // 排序没有「不限」语义（默认档就是「热门优先」）；类型是多选，也不给「不限」
             if (dim.key != "sort" && !dim.multi) {
-                OptionRow("不限", selected = !dimEnabled(dim, filter)) { onApply(clear(dim.key, filter)) }
+                OptionRow(MobileStrings.exploreDiscoverUnlimited(), selected = !dimEnabled(dim, filter)) { onApply(clear(dim.key, filter)) }
             }
             dim.options.forEach { (value, label) ->
                 val on = when (dim.key) {

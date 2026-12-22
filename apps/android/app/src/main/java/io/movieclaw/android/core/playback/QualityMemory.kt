@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.movieclaw.android.i18n.MobileStrings
 import java.net.InetAddress
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -59,17 +60,22 @@ class QualityMemory @Inject constructor(
 object ReelsQuality {
     const val AUTO = 0
 
-    val options: List<Pair<Int, String>> = listOf(
-        AUTO to "自动",
-        2160 to "4K",
-        1080 to "1080p",
-        720 to "720p",
-    )
+    val options: List<Pair<Int, String>>
+        get() = listOf(
+            AUTO to MobileStrings.coreReelsQualityAuto(),
+            2160 to "4K",
+            1080 to "1080p",
+            720 to "720p",
+        )
 
     /** 这一档在当前网络下实际会用什么（给界面写小字用） */
     fun label(cap: Int, network: PlaybackNetwork): String = when (cap) {
-        AUTO -> if (network == PlaybackNetwork.AWAY) "自动（外网 720p）" else "自动（局域网原画）"
-        else -> options.firstOrNull { it.first == cap }?.second ?: "自动"
+        AUTO -> if (network == PlaybackNetwork.AWAY) {
+            MobileStrings.coreReelsQualityAutoAway()
+        } else {
+            MobileStrings.coreReelsQualityAutoHome()
+        }
+        else -> options.firstOrNull { it.first == cap }?.second ?: MobileStrings.coreReelsQualityAuto()
     }
 
     /** 记住的档位 → 这次实际要用的上限；null = 直出 */
@@ -80,11 +86,18 @@ object ReelsQuality {
 }
 
 /** 网络环境:服务器是私网地址 → 局域网;公网域名/IP → 外网(iOS 另有同网段判定,这里按私网近似) */
-enum class PlaybackNetwork(val id: String, val label: String) {
-    HOME("home", "局域网"),
-    AWAY("away", "外网"),
-    UNKNOWN("unknown", ""),
+enum class PlaybackNetwork(val id: String) {
+    HOME("home"),
+    AWAY("away"),
+    UNKNOWN("unknown"),
     ;
+
+    val label: String
+        get() = when (this) {
+            HOME -> MobileStrings.corePlaybackNetworkHome()
+            AWAY -> MobileStrings.corePlaybackNetworkAway()
+            UNKNOWN -> ""
+        }
 
     companion object {
         fun of(host: String?): PlaybackNetwork {

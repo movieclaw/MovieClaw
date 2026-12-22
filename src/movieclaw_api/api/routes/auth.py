@@ -333,7 +333,16 @@ async def bootstrap_create(
 
     scrape = current_scrape_setting()
     if not scrape.language_priority and "tmdb_language" not in get_settings().model_fields_set:
-        languages = ["en-US"] if current_locale.get() == "en" else ["zh-CN", "en-US"]
+        loc = current_locale.get()
+        languages = (
+            ["en-US"]
+            if loc == "en"
+            else ["de-DE", "en-US"]
+            if loc == "de"
+            else ["es-ES", "en-US"]
+            if loc == "es"
+            else ["zh-CN", "en-US"]
+        )
         await save_scrape_setting(scrape.model_copy(update={"language_priority": languages}))
     await mark_initialized()
 

@@ -8,6 +8,7 @@ name: MovieClaw
 options:
   bundleIdPrefix: io.movieclaw
   developmentLanguage: zh-Hans
+  preGenCommand: python3 scripts/prepare-project.py --stage-catalogs
   deploymentTarget:
     iOS: "26.0"
     tvOS: "26.0"
@@ -24,13 +25,13 @@ packages:
   # 更新与验证流程见 docs/design/player-engine.md §5。
   AetherEngine:
     url: https://github.com/yipengfei329/AetherEngine
-    revision: "0912813a54e9febe22be07e5c337bb58dfa7b2e5"
+    revision: "a07f811a15682ca3216320bb249a6bb8e10568c5"
   # AetherEngine 自带的 FFmpeg（AetherLib* 动态框架，LGPL-2.1，无 GPL 组件）。
   # 单独声明是为了让 App 目标把这些动态框架嵌进包里（见 MovieClaw 目标的依赖说明）；
   # 版本必须与 AetherEngine 当前版本要求的一致，升级 AetherEngine 时一起改。
   FFmpegBuild:
     url: https://github.com/superuser404notfound/FFmpegBuild
-    exactVersion: "3.10.1"
+    exactVersion: "4.1.3"
   # 自动更新（MIT）：只给 GitHub 直接分发版（MovieClawMacDirect）用，商店版不链接
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
@@ -50,7 +51,7 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     # App 自己的版本号，iPhone、Apple TV、Mac 三端共用（docs/design/ios-release.md §3），与服务器版本无关
-    MARKETING_VERSION: "0.12.3"
+    MARKETING_VERSION: "0.14.1"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
 targetTemplates:
@@ -62,8 +63,14 @@ targetTemplates:
     sources:
       - path: MovieClawMac
         type: syncedFolder
-      - path: Shared
+        excludes: [InfoPlist.xcstrings]
+      - path: build/LocalizedCatalogs/MovieClawMac/InfoPlist.xcstrings
+      - &sharedSources
+        path: Shared
         type: syncedFolder
+        excludes: [Localizable.xcstrings]
+      - &sharedCatalog
+        path: build/LocalizedCatalogs/Shared/Localizable.xcstrings
     dependencies:
       - package: Nuke
         product: Nuke
@@ -81,6 +88,8 @@ targetTemplates:
           - zh-Hans
           - zh-Hant
           - en
+          - de
+          - es
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.entertainment
@@ -114,9 +123,11 @@ targets:
     sources:
       - path: MovieClaw
         type: syncedFolder
+        excludes: [InfoPlist.xcstrings]
+      - path: build/LocalizedCatalogs/MovieClaw/InfoPlist.xcstrings
       # 与 Apple TV 版共用的代码（接口层、登录与账号、播放逻辑、主题与图片加载），见 docs/design/tvos-app.md §6
-      - path: Shared
-        type: syncedFolder
+      - *sharedSources
+      - *sharedCatalog
       # 推送的密文、密钥与登录对照：App 与通知扩展共用（docs/design/cloud-push.md §9）
       - path: PushShared
         type: syncedFolder
@@ -145,6 +156,8 @@ targets:
           - zh-Hans
           - zh-Hant
           - en
+          - de
+          - es
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -204,6 +217,9 @@ targets:
     sources:
       - path: MovieClawNotificationService
         type: syncedFolder
+        excludes: [InfoPlist.xcstrings, Localizable.xcstrings]
+      - path: build/LocalizedCatalogs/MovieClawNotificationService/InfoPlist.xcstrings
+      - path: build/LocalizedCatalogs/MovieClawNotificationService/Localizable.xcstrings
       - path: PushShared
         type: syncedFolder
     info:
@@ -243,6 +259,9 @@ targets:
     sources:
       - path: MovieClawNotificationContent
         type: syncedFolder
+        excludes: [InfoPlist.xcstrings, Localizable.xcstrings]
+      - path: build/LocalizedCatalogs/MovieClawNotificationContent/InfoPlist.xcstrings
+      - path: build/LocalizedCatalogs/MovieClawNotificationContent/Localizable.xcstrings
       - path: PushShared
         type: syncedFolder
     # 要显式链接：系统按 Info.plist 找扩展上下文类（_UNNotificationContentExtensionVendorContext），
@@ -294,6 +313,8 @@ targets:
     sources:
       - path: AetherCore
         type: syncedFolder
+        excludes: [Localizable.xcstrings]
+      - path: build/LocalizedCatalogs/AetherCore/Localizable.xcstrings
     dependencies:
       - package: AetherEngine
         product: AetherEngine
@@ -337,8 +358,10 @@ targets:
     sources:
       - path: MovieClawTV
         type: syncedFolder
-      - path: Shared
-        type: syncedFolder
+        excludes: [InfoPlist.xcstrings]
+      - path: build/LocalizedCatalogs/MovieClawTV/InfoPlist.xcstrings
+      - *sharedSources
+      - *sharedCatalog
       # Top Shelf 的数据格式与 App 内部链接：App 写、扩展读，同一份代码
       - path: MovieClawTVTopShelf/TopShelfSnapshot.swift
     dependencies:
@@ -360,6 +383,8 @@ targets:
           - zh-Hans
           - zh-Hant
           - en
+          - de
+          - es
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -404,6 +429,8 @@ targets:
     sources:
       - path: MovieClawTVTopShelf
         type: syncedFolder
+        excludes: [Localizable.xcstrings]
+      - path: build/LocalizedCatalogs/MovieClawTVTopShelf/Localizable.xcstrings
     info:
       path: MovieClawTVTopShelf/Info.plist
       properties:

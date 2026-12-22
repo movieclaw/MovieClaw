@@ -183,9 +183,12 @@ async def update_llm_defaults(
     payload: LlmDefaultsPayload,
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[LlmDefaultsView]:
-    """引用取自 llm.models 的 ref；传 null 则回到自动推荐（最早实例的第一个模型）。"""
+    """只更新请求带来的字段；传 null 则回到自动推荐（最早实例的第一个模型）。"""
     view = await LlmConfigService(session).update_defaults(
-        agent_model=payload.agent_model, subtitle_model=payload.subtitle_model
+        agent_model=(payload.agent_model if "agent_model" in payload.model_fields_set else ...),
+        subtitle_model=(
+            payload.subtitle_model if "subtitle_model" in payload.model_fields_set else ...
+        ),
     )
     return ok(view, message=t("settings.ai.saved"))
 
@@ -273,7 +276,10 @@ async def update_llm_provider(
         provider_type=payload.provider_type,
         base_url=payload.base_url,
         api_key=payload.api_key,
-        default_model=payload.default_model,
+        # 请求没带该字段（老客户端或只改无关字段）时沿用原值；显式传 null 才回退目录第一个
+        default_model=(
+            payload.default_model if "default_model" in payload.model_fields_set else ...
+        ),
         extra_models=payload.extra_models,
         user_agent=payload.user_agent,
         # 请求没带该字段（老客户端）时沿用原值，不能当成「清空」

@@ -83,6 +83,7 @@ import io.movieclaw.android.core.model.SearchTabView
 import io.movieclaw.android.core.model.TorrentCategory
 import io.movieclaw.android.core.model.TorrentHit
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 @Composable
 fun SearchScreen(
@@ -208,7 +209,7 @@ fun SearchScreen(
                                 Spacer(Modifier.width(3.dp))
                                 Icon(
                                     Icons.Rounded.Close,
-                                    contentDescription = "清除分类，回到全部分类",
+                                    contentDescription = MobileStrings.exploreSearchClearCategoryCd(),
                                     tint = Color.White.copy(alpha = 0.85f),
                                     modifier = Modifier.size(12.dp),
                                 )
@@ -236,7 +237,7 @@ fun SearchScreen(
                     } else if (state.query.isNotEmpty()) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "清空",
+                            contentDescription = MobileStrings.exploreSearchClear(),
                             tint = TextFaint,
                             modifier = Modifier.size(16.dp).clickable { vm.onQuery("") },
                         )
@@ -244,7 +245,7 @@ fun SearchScreen(
                 }
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    "取消",
+                    MobileStrings.exploreSearchCancel(),
                     style = McType.headline.copy(fontWeight = FontWeight.Normal),
                     color = TextPrimary,
                     modifier = Modifier.clickable { keyboard?.hide(); onBack() },
@@ -256,7 +257,7 @@ fun SearchScreen(
             if (searchAccess.ready && availableModes.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Text(
-                        "当前账号没有可用的搜索入口，请联系管理员调整成员权限。",
+                        MobileStrings.exploreSearchNoAccess(),
                         fontSize = 13.sp,
                         color = TextMuted,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -279,7 +280,7 @@ fun SearchScreen(
             // 手动选种模式的横幅：这一页搜出的种子都会投给这条订阅（跳过规则组过滤，身份匹配照常）
             state.grabTarget?.let { (_, title) ->
                 Text(
-                    "手动选种：把选中的种子投给《$title》",
+                    MobileStrings.exploreSearchGrabBanner(title),
                     fontSize = 12.5.sp,
                     color = Info,
                     modifier = Modifier
@@ -306,9 +307,9 @@ fun SearchScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("最近搜索", style = McType.headline)
+                    Text(MobileStrings.exploreSearchRecentSearches(), style = McType.headline)
                     Spacer(Modifier.weight(1f))
-                    Text("清空", style = McType.caption, color = TextFaint, modifier = Modifier.clickable { vm.clearHistory() })
+                    Text(MobileStrings.exploreSearchClear(), style = McType.caption, color = TextFaint, modifier = Modifier.clickable { vm.clearHistory() })
                 }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = mcCards.pagePadding, vertical = 6.dp),
@@ -337,11 +338,11 @@ fun SearchScreen(
                 state.titles.isEmpty() && state.librarySearch?.items.isNullOrEmpty()
             ) {
                 Text(
-                    "还没有搜索记录。" + when (state.mode) {
-                        SearchMode.TITLES -> "在豆瓣与 TMDB 中搜索影视条目"
-                        SearchMode.LIBRARY -> "在媒体库中搜索已入库的影片"
-                        else -> "跨全部已配置站点搜索种子"
-                    } + "。",
+                    when (state.mode) {
+                        SearchMode.TITLES -> MobileStrings.exploreSearchEmptyHistoryTitles()
+                        SearchMode.LIBRARY -> MobileStrings.exploreSearchEmptyHistoryLibrary()
+                        else -> MobileStrings.exploreSearchEmptyHistoryTorrents()
+                    },
                     fontSize = 13.sp,
                     color = TextFaint,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -374,7 +375,7 @@ fun SearchScreen(
                     state.done?.let { done ->
                         item {
                             Text(
-                                "共 ${done.total} 条 · ${done.elapsedMs} ms · ${done.sites.size} 个站点",
+                                MobileStrings.exploreSearchStreamSummary(done.total, done.elapsedMs, done.sites.size),
                                 fontSize = 11.5.sp,
                                 color = TextFaint,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -395,7 +396,7 @@ fun SearchScreen(
                             Modifier.fillMaxWidth().padding(horizontal = mcCards.pagePadding, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            listOf("豆瓣" to douban, "TMDB" to tmdb).forEach { (label, list) ->
+                            listOf(MobileStrings.exploreSearchProviderDouban() to douban, "TMDB" to tmdb).forEach { (label, list) ->
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         label,
@@ -406,7 +407,7 @@ fun SearchScreen(
                                             .background(Color.White.copy(alpha = 0.06f))
                                             .padding(horizontal = 7.dp, vertical = 3.dp),
                                     )
-                                    Text("共 ${list.size} 条结果", fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+                                    Text(MobileStrings.exploreSearchResultCount(list.size), fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
                                     list.forEach { title ->
                                         TitleRow(
                                             title = title,
@@ -415,7 +416,7 @@ fun SearchScreen(
                                             onSubscribe = { onSubscribe(title.titleRef) },
                                         )
                                     }
-                                    if (list.isEmpty()) Text("没有结果", fontSize = 12.sp, color = TextFaint)
+                                    if (list.isEmpty()) Text(MobileStrings.exploreSearchNoResults(), fontSize = 12.sp, color = TextFaint)
                                 }
                             }
                         }
@@ -433,7 +434,7 @@ fun SearchScreen(
                             Column {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = mcCards.pagePadding, vertical = 8.dp)) {
                                     // 只有「人物」一个标题（iOS LibrarySearchResultsView 同款）
-                                    Text("人物", style = McType.headline, color = TextPrimary)
+                                    Text(MobileStrings.exploreSearchPeopleHeading(), style = McType.headline, color = TextPrimary)
                                 }
                                 LazyRow(
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = mcCards.pagePadding),
@@ -461,8 +462,8 @@ fun SearchScreen(
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text("只看 TA 的作品 · ", style = McType.caption, color = TextFaint)
-                                Text("返回全部", style = McType.caption, color = Accent, modifier = Modifier.clickable { vm.exitPerson() })
+                                Text(MobileStrings.exploreSearchPersonFilterHint(), style = McType.caption, color = TextFaint)
+                                Text(MobileStrings.exploreSearchBackToAll(), style = McType.caption, color = Accent, modifier = Modifier.clickable { vm.exitPerson() })
                             }
                         }
                     }
@@ -498,7 +499,7 @@ fun SearchScreen(
                     if (total > 0) {
                         item(key = "library-count") {
                             Text(
-                                "共 $total 条结果 · 按相关度排序",
+                                MobileStrings.exploreSearchRelevanceResultCount(total),
                                 style = McType.sub, color = TextMuted,
                                 modifier = Modifier.padding(horizontal = mcCards.pagePadding, vertical = 8.dp),
                             )
@@ -540,7 +541,7 @@ fun SearchScreen(
                                 // 分页按钮照 iOS/Web：正常「更多结果」、取下一页时「正在加载…」且不可点
                                 val loadingMore = state.searching
                                 Text(
-                                    if (loadingMore) "正在加载…" else "更多结果",
+                                    if (loadingMore) MobileStrings.exploreSearchLoadingMore() else MobileStrings.exploreSearchMoreResults(),
                                     style = McType.sub,
                                     color = if (loadingMore) TextFaint else Accent,
                                     modifier = Modifier
@@ -615,7 +616,7 @@ fun SearchScreen(
 
 /** 种子分类的中文名（记忆确认条上展示「保存到 · <分类>」） */
 private fun categoryLabel(category: String): String =
-    io.movieclaw.android.core.model.TorrentCategory.of(category)?.label ?: "其他"
+    io.movieclaw.android.core.model.TorrentCategory.of(category)?.label ?: MobileStrings.exploreSearchKindOther()
 
 @Composable
 private fun SearchModeSelector(modes: List<SearchMode>, current: SearchMode, onSelect: (SearchMode) -> Unit) {
@@ -643,9 +644,9 @@ private fun SearchModeSelector(modes: List<SearchMode>, current: SearchMode, onS
             ) {
                 Text(
                     when (mode) {
-                        SearchMode.TITLES -> "影视"
-                        SearchMode.TORRENTS -> "资源"
-                        SearchMode.LIBRARY -> "媒体库"
+                        SearchMode.TITLES -> MobileStrings.exploreSearchScopeTitles()
+                        SearchMode.TORRENTS -> MobileStrings.exploreSearchScopeTorrents()
+                        SearchMode.LIBRARY -> MobileStrings.exploreSearchScopeLibrary()
                     },
                     style = McType.subSemibold,
                     color = if (on) TextPrimary else TextMuted,
@@ -670,7 +671,7 @@ private fun CategoryChips(
             FilterChip(
                 selected = selectedCategory == null && selectedTab == null,
                 onClick = { onSelect(null) },
-                label = { Text("全部") },
+                label = { Text(MobileStrings.exploreSearchCategoryAll()) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = AccentSoft,
                     selectedLabelColor = Accent,
@@ -716,9 +717,9 @@ private fun SiteSection(
             Text(block.siteName.ifEmpty { block.siteId }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(8.dp))
             when {
-                block.error != null -> Text("失败:${block.error}", fontSize = 11.sp, color = Danger, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                block.items.isNotEmpty() -> Text("${block.items.size} 条 · ${block.elapsedMs} ms", fontSize = 11.sp, color = TextFaint)
-                else -> Text("搜索中…", fontSize = 11.sp, color = TextFaint)
+                block.error != null -> Text(MobileStrings.exploreSearchSiteFailed(block.error), fontSize = 11.sp, color = Danger, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                block.items.isNotEmpty() -> Text(MobileStrings.exploreSearchSiteCountElapsed(block.items.size, block.elapsedMs), fontSize = 11.sp, color = TextFaint)
+                else -> Text(MobileStrings.exploreSearchSearching(), fontSize = 11.sp, color = TextFaint)
             }
         }
         if (block.error == null && block.items.isEmpty()) {
@@ -771,7 +772,7 @@ private fun TorrentRow(
                 Text("↓${hit.leechers}", fontSize = 11.sp, color = TextFaint)
                 if (hit.free || hit.downloadVolumeFactor == 0f) {
                     Text(
-                        "免费",
+                        MobileStrings.exploreSearchFreeBadge(),
                         fontSize = 10.sp,
                         color = Success,
                         modifier = Modifier
@@ -792,10 +793,10 @@ private fun TorrentRow(
             state == TorrentSubmitState.SUBMITTING || grabState == TorrentSubmitState.SUBMITTING ->
                 CircularProgressIndicator(color = Accent, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
             grabState == TorrentSubmitState.DONE ->
-                Text("已投递", fontSize = 11.sp, color = Info, modifier = Modifier.padding(start = 8.dp))
+                Text(MobileStrings.exploreSearchGrabDone(), fontSize = 11.sp, color = Info, modifier = Modifier.padding(start = 8.dp))
             state == TorrentSubmitState.DONE || state == TorrentSubmitState.EXISTS ->
                 Text(
-                    if (state == TorrentSubmitState.EXISTS) "已在下载器" else "已提交",
+                    if (state == TorrentSubmitState.EXISTS) MobileStrings.exploreSearchSubmitExists() else MobileStrings.exploreSearchSubmitDone(),
                     fontSize = 11.sp,
                     color = Success,
                     modifier = Modifier.padding(start = 8.dp),
@@ -841,10 +842,10 @@ private fun TitleRow(
             }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("查看详情 ›", fontSize = 11.sp, color = TextMuted)
+                Text(MobileStrings.exploreSearchViewDetailArrow(), fontSize = 11.sp, color = TextMuted)
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    "订阅",
+                    MobileStrings.exploreSearchSubscribe(),
                     fontSize = 11.sp,
                     color = Accent,
                     fontWeight = FontWeight.SemiBold,
@@ -901,9 +902,9 @@ private fun LibraryResultCell(
                 val season = item.seasons.first()
                 add(
                     if (item.seasons.size == 1) {
-                        "第 $season 季" + (item.episodeCount?.let { " · $it 集" } ?: "")
+                        MobileStrings.exploreSearchSeasonNumber(season) + (item.episodeCount?.let { " · " + MobileStrings.exploreSearchEpisodeCount(it) } ?: "")
                     } else {
-                        "${item.seasons.size} 季" + (item.episodeCount?.let { " · $it 集" } ?: "")
+                        MobileStrings.exploreSearchSeasonCount(item.seasons.size) + (item.episodeCount?.let { " · " + MobileStrings.exploreSearchEpisodeCount(it) } ?: "")
                     },
                 )
             }
@@ -964,7 +965,7 @@ private fun PersonSearchChip(
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Text(
-            "库内 ${person.itemCount} 部",
+            MobileStrings.exploreSearchPersonInLibraryCount(person.itemCount),
             style = McType.caption, color = TextFaint,
         )
     }
@@ -977,10 +978,10 @@ private fun LibraryEmptyState(onSwitchToMedia: () -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = mcCards.pagePadding, vertical = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("媒体库中没有找到相关影片", style = McType.headline, color = TextPrimary)
+        Text(MobileStrings.exploreSearchLibraryEmptyTitle(), style = McType.headline, color = TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            "已入库条目按标题和原名匹配；库里还没有的片子，去影视条目里找。",
+            MobileStrings.exploreSearchLibraryEmptyBody(),
             style = McType.sub,
             color = TextMuted,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -994,7 +995,7 @@ private fun LibraryEmptyState(onSwitchToMedia: () -> Unit) {
                 .clickable(onClick = onSwitchToMedia)
                 .padding(horizontal = 18.dp, vertical = 9.dp),
         ) {
-            Text("搜索影视条目", style = McType.subSemibold, color = Color(0xFF141821))
+            Text(MobileStrings.exploreSearchSwitchToTitlesAction(), style = McType.subSemibold, color = Color(0xFF141821))
         }
     }
 }
@@ -1007,7 +1008,7 @@ internal fun GlassNotice(text: String) {
 }
 
 private fun placeholderFor(mode: SearchMode): String = when (mode) {
-    SearchMode.TORRENTS -> "片名 / 关键词 / IMDb ID"
-    SearchMode.TITLES -> "搜索影视标题"
-    SearchMode.LIBRARY -> "搜索已入库的影片…"
+    SearchMode.TORRENTS -> MobileStrings.exploreSearchPlaceholderTorrents()
+    SearchMode.TITLES -> MobileStrings.exploreSearchPlaceholderTitles()
+    SearchMode.LIBRARY -> MobileStrings.exploreSearchPlaceholderLibrary()
 }

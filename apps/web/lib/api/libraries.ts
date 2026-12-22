@@ -4,6 +4,7 @@ import type { AppLocale } from "../i18n/negotiate.ts";
 import { publicEnv } from "@/lib/env";
 import { request, resolveRequestUrl } from "@/lib/http";
 import { snapWidth } from "@/lib/image-width";
+import { appendWallBadges } from "@/lib/wall-badges";
 import type { ItemSource, LibraryKind, MediaType } from "@/lib/media-types";
 
 /** 后端统一响应信封（见 movieclaw_api.schemas.response.ApiResponse） */
@@ -394,6 +395,17 @@ export interface LibraryItem {
   } | null;
   /** 在位但尚未探出介质规格的文件数——扫描补探阶段据此把「还在处理」的条目排到墙前面 */
   probe_pending_count: number;
+  // —— 海报角标（lib/poster-badges.ts）的数据，随墙批量返回；老服务端没有这些字段 ——
+  /** 在位文件里最好的动态范围：Dolby Vision / HDR10+ / HDR10 / HLG / HDR；SDR 为 null */
+  dynamic_range?: string | null;
+  /** 有在位文件带杜比全景声音轨；没请求 badges=atmos 时为 null（未知） */
+  has_atmos?: boolean | null;
+  /** 有中文字幕（内封或外挂；剧集任一集有即算）；没请求 badges=zh 时为 null（未知） */
+  has_chinese_subtitle?: boolean | null;
+  /** 当前观看者最近一次看到一半的进度（1~99）；没在看为 null */
+  progress_percent?: number | null;
+  /** 剧集：本墙在位集里当前观看者还没看完的集数；电影为 null */
+  unplayed_count?: number | null;
 }
 
 /** 收敛器判不了时留下的一个候选（点一下即可认领）。 */
@@ -735,6 +747,7 @@ export function listLibraryItems(
   if (params?.limit !== undefined) query.set("limit", String(params.limit));
   if (params?.offset) query.set("offset", String(params.offset));
   filterQuery(params?.filter, query);
+  appendWallBadges(query);
   const suffix = query.size > 0 ? `?${query}` : "";
   return unwrap(request<ApiEnvelope<LibraryItem[]>>(`/libraries/${id}/items${suffix}`));
 }
@@ -770,6 +783,7 @@ export function listKindItems(
   if (params?.limit !== undefined) query.set("limit", String(params.limit));
   if (params?.offset) query.set("offset", String(params.offset));
   filterQuery(params?.filter, query);
+  appendWallBadges(query);
   const suffix = query.size > 0 ? `?${query}` : "";
   return unwrap(request<ApiEnvelope<LibraryItem[]>>(`/libraries/kinds/${kind}/items${suffix}`));
 }
@@ -1464,6 +1478,8 @@ export interface SubtitleStream {
   title: string | null;
   forced: boolean;
   default: boolean;
+  /** 容器头统计已证实为空壳占位字幕轨 */
+  empty?: boolean;
   /** 是否外挂字幕文件 */
   external: boolean;
   /** 外挂字幕的文件名 */
@@ -1697,6 +1713,8 @@ export interface LibraryItemDetail {
    * 只给名字和落点——封面是从成员海报里借的，在这部片的页面上摆它自己的海报没有意义。
    */
   collections: { id: number; name: string }[];
+  /** 剧集播出状态（同海报墙）；电影或状态未知为 null，老服务端没有该字段 */
+  air_status?: "airing" | "ended" | null;
 }
 
 /** 剧集分集区的一集（季集结构 + 本地分集刮削 + TMDB 兜底的合并结果）。 */
@@ -1718,6 +1736,9 @@ export interface LibraryEpisode {
   played: boolean;
   /** 观看进度 1~99；已看完由 played 表达，不给百分比 */
   progress_percent: number | null;
+  /** 该集起点处的站点季号说明（issue #1155）：站点把 TMDB 的一季拆成两季发布时，
+   *  在每块的首集之前渲染一行小字；普通剧与旧服务端为 null/缺省 */
+  site_season_note?: string | null;
 }
 
 /** 一季的分集清单。 */
@@ -1838,6 +1859,8 @@ export interface DeleteCloud {
   bytes: number;
   /** 网盘有回收站：删的是进网盘回收站，还能在网盘里还原 */
   recycle_bin: boolean;
+  /** 文件在只读的后端上：删不了，要到对方那里删（老服务器没有这个字段） */
+  read_only?: boolean | null;
 }
 
 export function getDeletePreview(
@@ -1878,7 +1901,10 @@ export function listSimilarItems(
   mediaItemId: number,
   params?: { excludeSeries?: boolean },
 ): Promise<LibraryItem[]> {
-  const suffix = params?.excludeSeries ? "?exclude_series=true" : "";
+  const query = new URLSearchParams();
+  if (params?.excludeSeries) query.set("exclude_series", "true");
+  appendWallBadges(query);
+  const suffix = query.size > 0 ? `?${query}` : "";
   return unwrap(
     request<ApiEnvelope<LibraryItem[]>>(
       `/libraries/${libraryId}/items/${mediaItemId}/similar${suffix}`,

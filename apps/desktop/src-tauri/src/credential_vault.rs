@@ -15,7 +15,7 @@ pub fn read(key: &str) -> Result<Option<String>, String> {
 
 pub fn write(key: &str, value: &str) -> Result<(), String> {
     if !key.starts_with(PREFIX) || value.is_empty() || value.len() > 2560 {
-        return Err("无效的原生凭证".into());
+        return Err(crate::i18n::tr("vault.invalid_credential").into());
     }
     backend::write(key, value)
 }
@@ -88,7 +88,7 @@ fn dpapi(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
         fn LocalFree(memory: *mut c_void) -> *mut c_void;
     }
     if bytes.len() > u32::MAX as usize {
-        return Err("凭证数据过大".into());
+        return Err(crate::i18n::tr("vault.data_too_large").into());
     }
     let input = Blob {
         size: bytes.len() as u32,
@@ -122,9 +122,9 @@ fn dpapi(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
         }
     };
     if success == 0 {
-        return Err(format!(
-            "Windows 凭证保护失败: {}",
-            std::io::Error::last_os_error()
+        return Err(crate::i18n::tr_arg(
+            "vault.dpapi_failed",
+            std::io::Error::last_os_error(),
         ));
     }
     let data = unsafe { std::slice::from_raw_parts(output.data, output.size as usize).to_vec() };
@@ -154,7 +154,7 @@ pub fn random_id() -> Result<String, String> {
         }
         let mut bytes = [0u8; 16];
         if unsafe { CoCreateGuid(bytes.as_mut_ptr().cast()) } < 0 {
-            return Err("无法生成随机标识".into());
+            return Err(crate::i18n::tr("vault.random_id_failed").into());
         }
         Ok(bytes.iter().map(|v| format!("{v:02x}")).collect())
     }
@@ -204,9 +204,9 @@ mod backend {
         value.encode_utf16().chain(Some(0)).collect()
     }
     fn failure() -> String {
-        format!(
-            "Windows 凭证管理器不可用: {}",
-            std::io::Error::last_os_error()
+        crate::i18n::tr_arg(
+            "vault.manager_unavailable",
+            std::io::Error::last_os_error(),
         )
     }
     pub fn read(key: &str) -> Result<Option<String>, String> {
@@ -222,13 +222,13 @@ mod backend {
         let result = unsafe {
             let item = &*credential;
             if item.blob_size == 0 || item.blob_size > 2560 || item.blob.is_null() {
-                Err("Windows 凭证数据无效".into())
+                Err(crate::i18n::tr("vault.invalid_data").into())
             } else {
                 String::from_utf8(
                     std::slice::from_raw_parts(item.blob, item.blob_size as usize).to_vec(),
                 )
                 .map(Some)
-                .map_err(|_| "Windows 凭证编码无效".into())
+                .map_err(|_| crate::i18n::tr("vault.invalid_encoding").to_owned())
             }
         };
         unsafe { CredFree(credential.cast()) };
@@ -287,7 +287,7 @@ mod backend {
         #[cfg(not(test))]
         {
             let _ = key;
-            Err("原生凭证仅支持 Windows".into())
+            Err(crate::i18n::tr("vault.windows_only").into())
         }
     }
     pub fn write(key: &str, value: &str) -> Result<(), String> {
@@ -302,7 +302,7 @@ mod backend {
         #[cfg(not(test))]
         {
             let _ = (key, value);
-            Err("原生凭证仅支持 Windows".into())
+            Err(crate::i18n::tr("vault.windows_only").into())
         }
     }
     pub fn delete(key: &str) -> Result<(), String> {
@@ -314,7 +314,7 @@ mod backend {
         #[cfg(not(test))]
         {
             let _ = key;
-            Err("原生凭证仅支持 Windows".into())
+            Err(crate::i18n::tr("vault.windows_only").into())
         }
     }
 }

@@ -1,5 +1,6 @@
 package io.movieclaw.android.core.model
 
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -147,19 +148,19 @@ data class DownloadTask(
     val canReplace: Boolean = false,
     /** 关联的媒体条目；null = 未识别（分组时各自独立，不按标题猜） */
     val mediaItemId: Long? = null,
-    /** 这条任务关联的订阅摘要（含逐集覆盖与进度，卡片上的"覆盖 N 集 · 已入库 M"来自它） */
+    /** 这条任务关联的订阅摘要（含逐集覆盖与进度，卡片上的「覆盖 N 集 · 已入库 M」来自它） */
     val subscriptions: List<DownloadTaskSubscription> = emptyList(),
 ) {
     /**
      * 内容核验证明**种子里没有这几集**（声明覆盖与实际文件不符）。这一集已退回重找资源，
-     * 不能再挂"等待下载完成"——网页把它当作「需要处理」的触发信号之一。
+     * 不能再挂「等待下载完成」——网页把它当作「需要处理」的触发信号之一。
      * 形如 `S01E05` / `S01E05 等 3 集`。
      */
     fun contentMissingLabel(): String? {
         val units = subscriptions.firstOrNull()?.units.orEmpty().filter { it.contentMissing }
         val first = units.firstOrNull() ?: return null
         val label = "S%02dE%02d".format(first.seasonNumber, first.episodeNumber)
-        return if (units.size == 1) label else "$label 等 ${units.size} 集"
+        return if (units.size == 1) label else MobileStrings.coreActivityContentMissingMulti(label, units.size)
     }
 
     /** 覆盖与入库进度：网页 `ingestUnitSummary` 的口径（分批入库时也只看得懂逐集状态） */
@@ -177,7 +178,7 @@ data class DownloadTaskSubscription(
     val mediaTitle: String = "",
     val mediaKind: String = "",
     val posterUrl: String? = null,
-    /** download = 补缺下载；upgrade = 洗版（终点是"旧版本被换掉"） */
+    /** download = 补缺下载；upgrade = 洗版（终点是「旧版本被换掉」） */
     val purpose: String = "download",
     val units: List<DownloadTaskUnit> = emptyList(),
 )

@@ -106,6 +106,8 @@
     "noMarkableEpisodes": "No season or episode was found to mark",
     "clearLibraryRequired": "Provide library_id to clear a library’s history",
     "clientDisconnected": "The client disconnected",
+    "externalDiscFolder": "A disc folder (BDMV / VIDEO_TS) has no single file for an external player to open. Play it in the web player or the app.",
+    "externalLinkMembersOnly": "Share guests can’t get external player links",
     "startFailed": "Playback failed to start: {reason}",
     "strmUnavailable": "STRM is unavailable: {reason}",
     "remoteAddress": "Cannot determine the remote transcoding address: the worker connection did not provide a valid Host. Set a dedicated address in App → Remote transcoding.",
@@ -253,8 +255,8 @@
     "sortDuplicate": "The sort order contains duplicate library IDs",
     "sortListChanged": "The sort list must contain every library ID exactly once. The library list may have changed; refresh and try again.",
     "scrapeOverridesInvalid": "Invalid library metadata settings: {detail}",
-    "rootOverlapsWatch": "The root path overlaps an import watch source: {root} ↔ {source}. Adjust Import watch settings first.",
-    "rootOverlapsTarget": "The root path overlaps an import watch custom directory: {root} ↔ {target}. Adjust Import watch settings first.",
+    "rootOverlapsWatch": "The root path overlaps an import watch source: {root} ↔ {source}. Adjust Automatic import settings first.",
+    "rootOverlapsTarget": "The root path overlaps an import watch custom directory: {root} ↔ {target}. Adjust Automatic import settings first.",
     "rootOverlapsLibrary": "The root path overlaps library \"{name}\": {root} ↔ {other}. A directory can belong to only one library. To merge \"{sourceName}\", use Bulk transfer first (mclaw library items transfer '<source-library>' --all --to '<target-library>'), delete the source library after it is empty, then use Merge root paths (mclaw library consolidate-roots '<target-library>' --into '<parent-directory>').",
     "localOrganizeUnsupported": "Library \"{name}\" contains local content. Its files keep their original names, so standard naming does not apply.",
     "kindUnsupported": "Unsupported library type: {kind}",
@@ -474,6 +476,7 @@
     "slugInUse": "The URL identifier \"{slug}\" is used by another endpoint. Choose another.",
     "servicesMissing": "These services do not exist: {services}",
     "servicesRequired": "Select at least one service so this endpoint has tools",
+    "toolsMissing": "These tools do not exist: {tools}",
     "timeoutRange": "The timeout must be between 5 and {maximum} seconds",
     "nameRequired": "Enter an endpoint name"
   },
@@ -539,7 +542,7 @@
     "cursorInvalid": "This cursor is invalid",
     "timezoneRequired": "Times must include a time zone",
     "futureTime": "Times can’t be in the future",
-    "nothingToWrite": "Provide at least one of played, position_ms or is_favorite",
+    "nothingToWrite": "Provide at least one of played, position_ms, is_favorite or dismiss_continue",
     "seasonRequired": "An episode number needs a season number",
     "movieUnits": "Movie season and episode must be 0 or omitted",
     "episodeFromOne": "Episode numbers start at 1",
@@ -732,6 +735,8 @@
     "fileUnavailable": "Cloud storage couldn’t provide this file: {reason}",
     "streamFailed": "Streaming from cloud storage failed: {reason}",
     "deleteFailed": "The file in cloud storage wasn’t deleted: {reason}",
+    "readOnly": "Files on {name} are read-only and can’t be deleted from here. Delete them in {name}; they’ll disappear here after the next sync.",
+    "strmDependent": "A .strm for the same episode may still point to this cloud file. Delete or move that .strm first, then delete the cloud file.",
     "partSizeInvalid": "The provider returned an invalid part size ({size} bytes)",
     "rangeInvalid": "The provider requested an invalid byte range to verify ({range})"
   },
@@ -772,7 +777,18 @@
     "selectionOwnerUnconfirmed": "Couldn’t confirm this task belongs to this smart submission; the existing task is left alone until reconciliation",
     "selectionNotPaused": "File selection isn’t verified and the task isn’t paused; pause it in the downloader and retry",
     "selectionReadbackMismatch": "The downloader’s file selection didn’t read back as set, so the download wasn’t resumed; retry the same task later",
-    "stateUnconfirmed": "The downloader state isn’t confirmed yet; the same task will be retried"
+    "stateUnconfirmed": "The downloader state isn’t confirmed yet; the same task will be retried",
+    "directUrlScheme": "Only magnet:? links and public http:// or https:// torrent URLs are supported",
+    "directMagnetInvalid": "Invalid magnet link: missing a valid v1 BTIH (40-character hex or 32-character base32)",
+    "directUrlInvalid": "Invalid torrent URL (only public http/https URLs without credentials are allowed)",
+    "directPortInvalid": "Torrent URLs may only use standard ports (80 for http, 443 for https)",
+    "directIpForbidden": "Direct IP addresses are not allowed for torrent URLs; use a domain name",
+    "directDnsFailed": "Could not resolve torrent host: {host}",
+    "directPrivateAddress": "Refused to fetch a torrent URL that resolves to a private or reserved address",
+    "directSizeLimit": "Torrent file exceeds the 10 MiB size limit",
+    "directInvalidTorrent": "URL did not return a valid .torrent file (bencode validation failed)",
+    "directTooManyRedirects": "Torrent URL redirected too many times (maximum 3 hops)",
+    "directFetchFailed": "Could not fetch torrent URL: {error}"
   },
   "appUpdate": {
     "manifestMissing": "Release {tag} has no update manifest. It may be an old release or its release process is incomplete. In-app updating is unavailable.",
@@ -804,6 +820,8 @@
     "rollbackVersionMismatch": "The manifest in version directory v{target} declares v{version}; the contents do not match",
     "builtinBackupMissing": "The image’s built-in version has no matching automatic backup to restore during rollback. If needed, restore manually from data/updates/backup afterwards.",
     "backupMissing": "No automatic backup was found from when v{version} was left; data cannot be restored during rollback",
+    "rollbackRequiresBackup": "The target version does not recognize the current database schema. Restore a matching backup or stop the application and restore the pre-upgrade snapshot.",
+    "rollbackDatabaseUnverified": "The current SQLite database or target migration history could not be verified. Stop the application, confirm the version and matching snapshot, and restore it offline.",
     "signatureDownloadFailed": "Could not download the update manifest signature. Try again later."
   },
   "llm": {
@@ -987,6 +1005,8 @@
     "trDelete": "Failed to delete the Transmission task. Check the downloader status.",
     "trRejected": "Transmission rejected the request. The torrent may be invalid or the downloader returned an error.",
     "trUrl": "Invalid Transmission URL. Use a URL such as http://host:9091.",
+    "verifyTimeout": "The connection test timed out after {seconds} seconds.",
+    "verifyInterrupted": "The connection test was interrupted. Run the test again.",
     "verifyUnexpected": "An unexpected error occurred during the connection test ({kind}): {detail}",
     "pluginNotRunning": "Downloader plugin {entry} is not running. It will retry automatically."
   },

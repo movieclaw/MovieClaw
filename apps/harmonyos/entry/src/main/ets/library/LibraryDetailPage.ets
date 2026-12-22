@@ -48,32 +48,9 @@ import { LibraryFormSheet } from './LibraryFormSheet';
 import { OrganizeSheet } from './OrganizeSheet';
 import { SaveAsCollectionSheet } from './SaveAsCollectionSheet';
 import { GalleryDensity, GalleryPrefs, GalleryWall } from './GalleryWall';
-
-/** 单库页路由参数 */
-export class LibraryRouteParams {
-  readonly libraryId: number;
-
-  constructor(libraryId: number) {
-    this.libraryId = libraryId;
-  }
-
-  /**
-   * 从 NavDestination 的路由参数里取出库 id；取不到返回 0。
-   *
-   * **不要用 `param instanceof LibraryRouteParams` 判断**：`pushPathByName` 传过来的参数
-   * 会被序列化，到 `onReady` 时已经是个普通对象（真机/模拟器实测 `{"libraryId":1}`，
-   * `instanceof` 恒为 false）。用它判断的话判断永远不成立、`start()` 永远不跑，
-   * 页面就一直是「正在加载媒体库…」——这正是电影库/剧集库点进去没反应的原因。
-   * 所以按字段取值并校验，不依赖原型链。
-   */
-  static idOf(param: Object | undefined | null): number {
-    if (param === undefined || param === null) {
-      return 0;
-    }
-    const raw: number = (param as LibraryRouteParams).libraryId;
-    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
-  }
-}
+import { LatestRequestGate } from './LatestRequestGate';
+import { LibraryRouteParams } from './LibraryRouteParams';
+import { SpatialMaterial } from '../common/SpatialMaterial';
 
 /** 路由表注册用（router_map.json 的 buildMethod） */
 @Builder
@@ -158,6 +135,8 @@ struct LibraryDetailPage {
   private navStack: NavPathStack = new NavPathStack();
   private permissions: Permissions = Permissions.none();
   private pager: LibraryWallPager = new LibraryWallPager(60);
+  /** A–Z 索引请求守卫：只提交最后一次发起的索引响应 */
+  private indexGate: LatestRequestGate = new LatestRequestGate();
   private scroller: Scroller = new Scroller();
   private pollTimer: number = -1;
   private started: boolean = false;
@@ -363,7 +342,7 @@ struct LibraryDetailPage {
     return api.uiLibraryGallery(this.libraryId, limit, offset, this.effectiveSort(),
       this.order() ?? undefined, filter.qG(), filter.qC(), filter.qD(), filter.watch ?? undefined,
       filter.ratingGte ?? undefined, filter.qRt(), filter.qLang(), filter.qRes(),
-      filter.hdr ?? undefined, filter.qStock(), filter.qSeries());
+      filter.hdr ?? undefined, filter.qStock(), filter.qSeries(), filter.qActor());
   }
 
   private sortOptions(): WallSortOption[] {
@@ -510,6 +489,8 @@ struct LibraryDetailPage {
     }
     const id: number = this.libraryId;
     const manage: boolean = this.canManage();
+    // 轮询记下开始时的查询身份（不作废进行中的查询）；期间切了筛选/排序，这一轮的索引就作废
+    const query: number = this.indexGate.current();
     try {
       // 库列表先 await：它是页面的门槛，回来了就能从「正在加载」进到正文
       const libs: LibraryView[] = await api.libraryList(undefined, 'all');
@@ -540,7 +521,11 @@ struct LibraryDetailPage {
       this.syncWall();
       if (this.effectiveSort() === 'title' || this.effectiveSort() === 'release_date') {
         try {
-          this.index = await fetchWallIndex(api, id, this.filter, this.effectiveSort(), this.order());
+          const entries: LibraryIndexEntryView[] | undefined = await this.indexGate.run(
+            query, () => fetchWallIndex(api, id, this.filter, this.effectiveSort(), this.order()));
+          if (entries !== undefined) {
+            this.index = entries;
+          }
         } catch (error) {
           // 索引拿不到就先不显示 A–Z 条，下一轮轮询再试
         }
@@ -640,11 +625,14 @@ struct LibraryDetailPage {
 
   /** 排序 / 筛选变了：整面墙回到墙首重载，索引条跟着换 */
   private async reloadWall(): Promise<void> {
+    // 新查询的身份必须在任何 await 之前取得：旧查询的墙晚到之后才去取索引时，
+    // 它拿的仍是旧身份，索引请求不会发出，也不会盖掉新索引（换到不带索引的排序同理）
+    const query: number = this.indexGate.begin();
+    this.index = [];
     const api: MovieClawApi | null = AppModel.shared.api;
     if (api === null) {
       return;
     }
-    this.index = [];
     // 换排序 / 筛选：图廊窗口也回墙首（同 iOS onChange(of: wallKey)）
     this.galleryStart = 0;
     const filter: LibraryFilter = this.filter;
@@ -665,9 +653,16 @@ struct LibraryDetailPage {
     this.syncWall();
     if (sort === 'title' || sort === 'release_date') {
       try {
-        this.index = await fetchWallIndex(api, libraryId, filter, sort, order);
+        // 索引只认本次查询：墙回来时查询已被换掉就不再取；取回来（成功或失败）时被换掉也不提交
+        const entries: LibraryIndexEntryView[] | undefined = await this.indexGate.run(
+          query, () => fetchWallIndex(api, libraryId, filter, sort, order));
+        if (entries !== undefined) {
+          this.index = entries;
+        }
       } catch (error) {
-        this.index = [];
+        if (this.indexGate.isCurrent(query)) {
+          this.index = [];
+        }
       }
     }
   }
@@ -833,7 +828,7 @@ struct LibraryDetailPage {
       });
       return;
     }
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: `扫描「${library.name}」？`,
       message: LibraryDetailPage.bullets('本次扫描会检查库文件夹的最新变化：', [
         '找出新增的影片文件，自动识别并加入媒体库',
@@ -894,7 +889,7 @@ struct LibraryDetailPage {
         '不会移动、修改或删除你的视频文件'
       ]);
     const confirmTitle: string = !caps.scraped && caps.playable ? '开始读取' : '开始刷新';
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: title,
       message: message,
       primaryButton: {
@@ -980,6 +975,21 @@ struct LibraryDetailPage {
       const id: number = LibraryRouteParams.idOf(ctx.pathInfo.param as Object | undefined);
       if (id > 0) {
         this.libraryId = id;
+        const params = ctx.pathInfo.param as LibraryRouteParams;
+        if (params.sort !== undefined && params.sort !== null) {
+          this.sort = new WallSortState(params.sort, params.reversed === true);
+        }
+        // 从演员卡进来：首载前就把演员条件放好，墙/索引/计数第一次取数就是筛过的
+        const actor: string | null = LibraryRouteParams.actorOf(ctx.pathInfo.param as Object | undefined);
+        const hasWatch: boolean = params.watch !== undefined && params.watch !== null;
+        if ((hasWatch || actor !== null) && !this.started) {
+          const filter: LibraryFilter = new LibraryFilter();
+          if (hasWatch) {
+            filter.watch = params.watch;
+          }
+          filter.actor = actor;
+          this.filter = filter;
+        }
         this.start();
       }
     })
@@ -988,6 +998,7 @@ struct LibraryDetailPage {
       height: SheetSize.LARGE,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }
@@ -1320,8 +1331,9 @@ struct LibraryDetailPage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    // 顶部让开浮在上面的自绘顶栏（返回 + 库名 + ⋯，高约 44）——不然两个库名会叠在一起
-    .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: 52 })
+    // 顶部让开浮在上面的自绘顶栏（返回 + 库名 + ⋯）：顶栏高 = shellTopInset + 50，
+    // 只让 52 会把「默认」徽标压进标题行里，按状态栏高度一起让位
+    .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: Theme.shellTopInset + 58 })
   }
 
   private lastScanText(scan: LastScanView): string {

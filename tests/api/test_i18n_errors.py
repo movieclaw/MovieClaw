@@ -28,16 +28,26 @@ def test_collection_missing_is_localized_without_changing_the_error_code(collect
 
 
 def test_callers_without_a_language_header_keep_chinese(collections_client):
-    """还没本地化的客户端（Android、桌面、鸿蒙、CLI、插件）不带语言头，回复保持中文；
-    带了头但都不支持（如 fr）才回落英文。"""
+    """不带语言头的调用方（如 CLI / 脚本兼容）保持中文；
+    带了头但都不支持（如 fr / ja）才回落英文；含 de / es 时命中对应语言。"""
     collections_client.headers.pop("Accept-Language")
     for headers, message, language in [
         ({}, "合集不存在（可能已被删除）", "zh-Hans"),
         ({"Accept-Language": ""}, "合集不存在（可能已被删除）", "zh-Hans"),
         (
-            {"Accept-Language": "fr-FR,de;q=0.8"},
+            {"Accept-Language": "fr-FR,ja;q=0.8"},
             "This collection does not exist; it may have been deleted",
             "en",
+        ),
+        (
+            {"Accept-Language": "fr-FR,de;q=0.8"},
+            "Diese Sammlung existiert nicht; sie wurde womöglich gelöscht",
+            "de",
+        ),
+        (
+            {"Accept-Language": "fr-FR,es-419;q=0.8"},
+            "Esta colección no existe; es posible que se haya eliminado",
+            "es",
         ),
     ]:
         reply = collections_client.get("/api/v1/collections/99999", headers=headers)

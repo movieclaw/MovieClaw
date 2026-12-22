@@ -46,10 +46,15 @@ _CN_DIGITS = {
 _NUM_RE = re.compile(r"[0-9]{1,4}|[一二两三四五六七八九十]{1,3}")
 _RANGE_SEP_RE = re.compile(r"[-~至到]")
 _YEAR_RE = re.compile(r"(?<!\d)(18|19|20)\d{2}(?!\d)")
-_CJK_RE = re.compile(r"[一-鿿]")
+_CJK_RE = re.compile(r"[\u3400-\u9fff]")
 
-# span 规范化只作用于号码类字段（片名 span 不能动边界）
+# span 规范化只作用于号码类字段（片名 span 不能动外边界，只合并零间隙跨轴碎裂段）
 _NUMERIC_FIELDS = {"YEAR", "SEASON", "EPISODE", "EPISODE_TOTAL"}
+_TITLE_FIELDS = {"TITLE_ZH", "TITLE_EN"}
+# 片名合并不得跨越的显式分隔符/括号边界
+_TITLE_BOUNDARY_CHARS = frozenset("/|丨｜[]【】()（）")
+# 跨轴零间隙拼接的标点胶水（如 "Re：" + "從零開始的異世界生活"、"86-" + "不存在的战区"）
+_TITLE_GLUE_CHARS = frozenset(":：·・．-－")
 # 同字段相邻 span 之间允许桥接的间隙："S01-S05" 被拆成两段时中间是 "-"/"-S"
 _RANGE_GAP_RE = re.compile(r"[\s\-~至到]{1,2}[SsEePp]{0,2}")
 
@@ -69,14 +74,43 @@ def model_release_tag() -> str | None:
     return tag or None
 
 
-def _normalize_spans(spans: list[tuple], texts: tuple[str, str]) -> list[tuple]:
-    """号码类 span 的规范化：修复模型把一个号码表达切碎的两种形态。
+def _should_merge_title_spans(
+    prev_field: str, prev_text: str, next_field: str, next_text: str
+) -> bool:
+    """判断两个零间隙相邻的片名 span 是否为同一片名被模型切裂的碎片。
 
-    1. **区间桥接**：同来源段、同字段、间隙形如区间分隔（"-"、"-S"、"至"）
+    仅合并「确凿是同一片名碎裂」的情形，避免把无空格贴写的双语别名
+    （如「流浪地球The Wandering Earth」）误拼成一串：
+    - 同轴零间隙紧贴（非法连续 B-）；
+    - 跨轴（TITLE_ZH ↔ TITLE_EN）零间隙紧贴，且 TITLE_EN 侧夹带汉字
+      （torrent-ner-v3 在繁体番剧名上把「魔都精兵的奴隸」切成 TITLE_ZH「魔都」+
+      TITLE_EN「精兵的奴隸」、把「DDDD 惡魔的破壞」切成三段），或接缝处带
+      冒号/中点/连字符胶水（如「Re：」+「從零開始的異世界生活」）。
+    """
+    if not prev_text or not next_text:
+        return False
+    if prev_text[-1] in _TITLE_BOUNDARY_CHARS or next_text[0] in _TITLE_BOUNDARY_CHARS:
+        return False
+    if prev_field == next_field:
+        return True
+    en_text = prev_text if prev_field == "TITLE_EN" else next_text
+    if _CJK_RE.search(en_text):
+        return True
+    return prev_text[-1] in _TITLE_GLUE_CHARS or next_text[0] in _TITLE_GLUE_CHARS
+
+
+def _normalize_spans(spans: list[tuple], texts: tuple[str, str]) -> list[tuple]:
+    """span 规范化：修复模型把号码表达或单个片名切碎的形态。
+
+    1. **区间桥接**（号码类）：同来源段、同字段、间隙形如区间分隔（"-"、"-S"、"至"）
        或间隙为空（分隔符被模型圈进了前一段，如 "S01-"+"S05"）的相邻 span
        合并——"S01-S05" 被拆成两段时，合并后 _parse_numbers 才能看到完整
        区间并展开；合并段置信度取两者较小值（保守）。
-    2. **数字吸附**：边界正好切在数字串中间（界内外都是数字）时向外吸满——
+    2. **零间隙片名碎裂合并**（片名类，不向外扩界到 O token）：同来源段、间隙为空
+       且满足 ``_should_merge_title_spans`` 时合回完整片名，合并后含汉字归
+       TITLE_ZH、否则 TITLE_EN，置信度取两者较小值。必须在 ``refine_title_spans``
+       前执行，避免末尾单字碎片（如「壞」）先被单字滤噪删掉。
+    3. **数字吸附**（号码类）：边界正好切在数字串中间（界内外都是数字）时向外吸满——
        tokenizer 把 "2026" 切成 202+6、模型只标前半时，吸附后才是完整号码。
        边界在字母/量词上绝不吸（"S02E05" 的 E05 左边贴着 02，但 E 不是数字）。
     """
@@ -94,6 +128,24 @@ def _normalize_spans(spans: list[tuple], texts: tuple[str, str]) -> list[tuple]:
                 and (gap == "" or _RANGE_GAP_RE.fullmatch(gap))
             ):
                 last[3] = end
+                last[4] = min(last[4], prob)
+                continue
+            if (
+                last[0] == seq_id
+                and last[1] in _TITLE_FIELDS
+                and field in _TITLE_FIELDS
+                and gap == ""
+                and _should_merge_title_spans(
+                    last[1],
+                    texts[seq_id][last[2] : last[3]],
+                    field,
+                    texts[seq_id][start:end],
+                )
+            ):
+                last[3] = end
+                last[1] = (
+                    "TITLE_ZH" if _CJK_RE.search(texts[seq_id][last[2] : end]) else "TITLE_EN"
+                )
                 last[4] = min(last[4], prob)
                 continue
         merged.append([seq_id, field, start, end, prob])

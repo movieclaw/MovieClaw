@@ -41,7 +41,7 @@ class PlaybackReportStore(private val prefs: PrefsStore, private val dir: File?)
         val crash = crashFile?.takeIf { it.exists() }?.let { file ->
             runCatching { file.readText() }.getOrNull().also { file.delete() }
         }
-        val tail = listOfNotNull(saved.logTail, crash?.let { "—— 崩溃 ——\n$it" }).joinToString("\n").takeLast(MAX_TAIL)
+        val tail = listOfNotNull(saved.logTail, crash?.let { "—— 崩溃 ——\n$it" }).joinToString("\n").takeLast(MAX_TAIL) // i18n-ignore
         return saved.copy(outcome = "abnormal_exit", logTail = tail.ifEmpty { null })
     }
 

@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import logging
 import shutil
+import subprocess
 from pathlib import Path
 
 from movieclaw_api.core.config import get_settings
 from movieclaw_api.i18n import t
 from movieclaw_api.i18n.stored import reference, stored_fields
 from movieclaw_api.services import media_extract
+from movieclaw_api.services.subtitle_gen import source
 from movieclaw_api.services.subtitle_gen.source import SourceCandidate
 from movieclaw_db.models import LibraryFile
 
@@ -175,6 +178,55 @@ def needs_extraction(file: LibraryFile, candidate: SourceCandidate) -> bool:
     except ValueError:
         return False
     return media_extract.needs_extraction(file, index)
+
+
+#: 仅读容器头字幕统计标签的轻量超时；超时或失败按未知放行，不阻断正常路径。
+_HEADER_PROBE_TIMEOUT = 5.0
+
+
+def probe_embedded_subtitle_stats(file: LibraryFile) -> dict[int, source.EmbeddedTrackStats]:
+    """（阻塞）只读本地容器头中的字幕流统计标签（不解码正片），按内封轨序号返回。
+
+    网盘（strm）、光盘目录/镜像、缺失文件或缺少 ffprobe 时直接返回空映射。
+    """
+    if file.is_disc() or media_extract.is_remote(file.file_path):
+        return {}
+    video = Path(file.file_path)
+    if not video.is_file() or shutil.which("ffprobe") is None:
+        return {}
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "s",
+                "-print_format",
+                "json",
+                "-show_entries",
+                "stream=codec_name,nb_frames,duration:stream_disposition=forced:stream_tags",
+                str(video),
+            ],
+            capture_output=True,
+            timeout=_HEADER_PROBE_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if proc.returncode != 0:
+        return {}
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return {}
+    streams = payload.get("streams")
+    if not isinstance(streams, list):
+        return {}
+    return {
+        index: source.parse_embedded_track_stats(stream)
+        for index, stream in enumerate(streams)
+        if isinstance(stream, dict)
+    }
 
 
 def _failed_params(file: LibraryFile, index: int) -> dict:

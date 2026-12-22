@@ -28,14 +28,14 @@ enum FFmpegInstaller {
         let fileManager = FileManager.default
         let archiveSize = try fileSize(at: archiveURL)
         guard archiveSize > 0, archiveSize <= maximumArchiveSize else {
-            throw FFmpegReleaseError.message("Jellyfin-ffmpeg 下载包大小异常")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegArchiveInvalidSize))
         }
         guard archiveSize == release.expectedSize else {
-            throw FFmpegReleaseError.message("Jellyfin-ffmpeg 下载包大小校验失败")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegArchiveSizeMismatch))
         }
         let actualDigest = try sha256(at: archiveURL)
         guard actualDigest == release.sha256.lowercased() else {
-            throw FFmpegReleaseError.message("Jellyfin-ffmpeg SHA-256 校验失败，已拒绝安装")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegArchiveSHA256Mismatch))
         }
 
         let root = try ffmpegDirectory()
@@ -45,7 +45,7 @@ enum FFmpegInstaller {
         defer { try? fileManager.removeItem(at: stagingRoot) }
 
         guard let versionDirectoryName = safeVersionDirectoryName(release.version) else {
-            throw FFmpegReleaseError.message("Jellyfin-ffmpeg 版本号包含不安全字符")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegUnsafeVersion))
         }
         let finalDirectory = versionsDirectory.appendingPathComponent(versionDirectoryName, isDirectory: true)
         if let existing = try existingInstallation(
@@ -67,7 +67,7 @@ enum FFmpegInstaller {
         let stagedFFmpeg = try locateAndValidateFFmpeg(in: stagingDirectory)
         let prefix = stagingDirectory.path.hasSuffix("/") ? stagingDirectory.path : stagingDirectory.path + "/"
         guard stagedFFmpeg.path.hasPrefix(prefix) else {
-            throw FFmpegReleaseError.message("Jellyfin-ffmpeg 安装路径越过了临时目录")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegPathEscapedStaging))
         }
         let relativePath = String(stagedFFmpeg.path.dropFirst(prefix.count))
         let marker = InstallMarker(
@@ -85,7 +85,7 @@ enum FFmpegInstaller {
         let finalFFmpegPath = finalDirectory.appendingPathComponent(relativePath).path
         guard FileManager.default.isExecutableFile(atPath: finalFFmpegPath) else {
             try? fileManager.removeItem(at: finalDirectory)
-            throw FFmpegReleaseError.message("安装后的 Jellyfin-ffmpeg 不可执行")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegInstalledNotExecutable))
         }
         pruneVersions(in: versionsDirectory, keeping: [versionDirectoryName, safeVersionDirectoryName(previousVersion)])
         return FFmpegInstallation(version: release.version, ffmpegPath: finalFFmpegPath)
@@ -117,7 +117,7 @@ enum FFmpegInstaller {
     private static func fileSize(at url: URL) throws -> Int64 {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard let size = attributes[.size] as? NSNumber else {
-            throw FFmpegReleaseError.message("无法读取 Jellyfin-ffmpeg 下载包大小")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegCannotReadArchiveSize))
         }
         return size.int64Value
     }
@@ -136,7 +136,7 @@ enum FFmpegInstaller {
         let output = try runTar(arguments: ["-t", "-J", "-f", archiveURL.path])
         let entries = output.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         guard !entries.isEmpty else {
-            throw FFmpegReleaseError.message("Jellyfin-ffmpeg 压缩包为空")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegArchiveEmpty))
         }
         for entry in entries {
             let components = entry.split(separator: "/", omittingEmptySubsequences: true)
@@ -144,7 +144,7 @@ enum FFmpegInstaller {
                   !entry.contains("\0"),
                   !components.contains("..")
             else {
-                throw FFmpegReleaseError.message("Jellyfin-ffmpeg 压缩包包含不安全路径")
+                throw FFmpegReleaseError.message(I18n.tr(.ffmpegArchiveUnsafePath))
             }
         }
     }
@@ -156,7 +156,7 @@ enum FFmpegInstaller {
     private static func runTar(arguments: [String]) throws -> String {
         let tarPath = "/usr/bin/tar"
         guard FileManager.default.isExecutableFile(atPath: tarPath) else {
-            throw FFmpegReleaseError.message("系统缺少 /usr/bin/tar，无法安装 Jellyfin-ffmpeg")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegMissingTar))
         }
         let process = Process()
         let pipe = Pipe()
@@ -168,7 +168,7 @@ enum FFmpegInstaller {
         process.waitUntilExit()
         let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         guard process.terminationStatus == 0 else {
-            throw FFmpegReleaseError.message("解压 Jellyfin-ffmpeg 失败：\(output.suffix(600))")
+            throw FFmpegReleaseError.message(I18n.ffmpegExtractFailed(output.suffix(600)))
         }
         return output
     }
@@ -182,10 +182,10 @@ enum FFmpegInstaller {
         for case let url as URL in enumerator {
             var info = stat()
             guard lstat(url.path, &info) == 0 else {
-                throw FFmpegReleaseError.message("无法检查 Jellyfin-ffmpeg 安装文件")
+                throw FFmpegReleaseError.message(I18n.tr(.ffmpegCannotInspectInstalledFile))
             }
             if (info.st_mode & S_IFMT) == S_IFLNK {
-                throw FFmpegReleaseError.message("Jellyfin-ffmpeg 压缩包包含不允许的符号链接")
+                throw FFmpegReleaseError.message(I18n.tr(.ffmpegArchiveContainsSymlink))
             }
         }
     }
@@ -198,7 +198,7 @@ enum FFmpegInstaller {
             includingPropertiesForKeys: nil,
             options: []
         ) else {
-            throw FFmpegReleaseError.message("无法读取 Jellyfin-ffmpeg 安装目录")
+            throw FFmpegReleaseError.message(I18n.tr(.ffmpegCannotReadInstallDir))
         }
         for case let url as URL in enumerator {
             let name = url.lastPathComponent.lowercased()
@@ -222,7 +222,7 @@ enum FFmpegInstaller {
                 return candidate
             }
         }
-        throw FFmpegReleaseError.message("安装后的 Jellyfin-ffmpeg 不包含可用的 h264_videotoolbox 能力")
+        throw FFmpegReleaseError.message(I18n.tr(.ffmpegInstalledMissingVideoToolbox))
     }
 
     private static func writeMarker(_ marker: InstallMarker, in directory: URL) throws {

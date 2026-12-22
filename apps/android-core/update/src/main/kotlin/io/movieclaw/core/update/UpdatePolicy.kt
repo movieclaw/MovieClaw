@@ -1,5 +1,7 @@
 package io.movieclaw.core.update
 
+import io.movieclaw.core.i18n.AppLocale
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.ClientReleaseView
 import io.movieclaw.core.network.ApiException
 
@@ -33,8 +35,12 @@ object UpdatePolicy {
      */
     fun summary(changelog: String, maxLines: Int = 4, maxChars: Int = 200): String {
         val lines = changelog.lines()
-        val zh = lines.indexOfFirst { it.trim() == "## 简体中文" }
-        val section = if (zh < 0) lines else lines.drop(zh + 1).takeWhile { it.trim() != "---" }
+        val zh = lines.indexOfFirst { it.trim() == "## 简体中文" } // i18n-ignore
+        val section = when {
+            zh < 0 -> lines
+            AppLocale.current == AppLocale.ZH_HANS -> lines.drop(zh + 1).takeWhile { it.trim() != "---" }
+            else -> lines.take(zh).takeWhile { it.trim() != "---" }.ifEmpty { lines.drop(zh + 1).takeWhile { it.trim() != "---" } }
+        }
         val text = section.asSequence()
             .map { it.trim().trimStart('#', '>', ' ').trim() }
             .filter { it.isNotEmpty() && !it.startsWith("```") }
@@ -46,15 +52,15 @@ object UpdatePolicy {
     /** 检查 / 下载失败给人看的话：官网和服务器都试过时两边原因都说；老服务器没有这个接口（404）时说清楚是要先更新服务器 */
     fun errorText(error: Throwable): String = when (error) {
         is UpdateCheckException -> {
-            val what = if (error.downloading) "下载" else "连接"
-            "${what}官网（GitHub）失败，改走你的服务器也没成：" + serverText(error.server)
+            val serverMsg = serverText(error.server)
+            if (error.downloading) CoreStrings.updateDualDownloadFailed(serverMsg) else CoreStrings.updateDualConnectFailed(serverMsg)
         }
         else -> serverText(error)
     }
 
     private fun serverText(error: Throwable): String = when {
-        error is ApiException && error.status == 404 -> "这台服务器的 MovieClaw 版本还不支持代查 App 更新，请检查网络能否访问 GitHub，或先更新服务器"
-        else -> error.message ?: "检查更新失败"
+        error is ApiException && error.status == 404 -> CoreStrings.updateServerUnsupported404()
+        else -> error.message ?: CoreStrings.updateCheckFailed()
     }
 
     private fun String.normalizedHex() = lowercase().replace(":", "").trim()

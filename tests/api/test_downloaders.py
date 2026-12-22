@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
+from contextlib import contextmanager
 from datetime import timedelta
 
 import pytest
@@ -16,6 +18,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import select
 
 import movieclaw_api.services.downloader_config as downloader_service
+import movieclaw_db.repositories.downloader_repo as downloader_repo
 from movieclaw_api.core.config import get_settings
 from movieclaw_downloader import (
     DownloaderConnectError,
@@ -73,8 +76,8 @@ class _FakeDownloader:
         pass
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
+@contextmanager
+def _downloader_app(tmp_path, monkeypatch):
     # 每个测试用独立临时 SQLite 库与密钥文件，保证隔离
     db_file = tmp_path / "test.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file}")
@@ -98,11 +101,25 @@ def client(tmp_path, monkeypatch):
     app = create_app()
     # 本文件只测下载器配置业务，登录鉴权用依赖覆盖绕过（鉴权本身在 test_auth 覆盖）
     app.dependency_overrides[require_login] = lambda: Principal(kind="admin", name="tester")
-    with TestClient(
-        app, headers={"Accept-Language": "zh-Hans"}
-    ) as c:  # with 块内触发 lifespan：建库、迁移、初始化加密器
+    try:
+        yield app, db_file
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.fixture
+def downloader_app(tmp_path, monkeypatch):
+    with _downloader_app(tmp_path, monkeypatch) as (app, _):
+        yield app
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    with (
+        _downloader_app(tmp_path, monkeypatch) as (app, db_file),
+        TestClient(app, headers={"Accept-Language": "zh-Hans"}) as c,
+    ):
         yield c, db_file
-    get_settings.cache_clear()
 
 
 _PAYLOAD = {
@@ -155,6 +172,259 @@ def test_unreachable_downloader_marked_failed(client) -> None:
     assert detail["status"] == "failed"
     assert detail["usable"] is False
     assert "无法连接" in detail["last_error"]
+
+
+_TRANSMISSION = {
+    "name": "Synthetic Transmission",
+    "client_type": "transmission",
+    "url": "http://downloader.invalid:9091",
+}
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected_status", "expected_error"),
+    [
+        ("factory", "failed", "Cannot initialize the synthetic downloader"),
+        ("connection", "failed", "timed out"),
+        ("paths", "failed", "Synthetic path probe failed"),
+        ("paths_timeout", "failed", "timed out"),
+        ("close", "active", None),
+        ("close_timeout", "active", None),
+    ],
+)
+def test_verification_settles_after_probe_or_cleanup_failure(
+    downloader_app, monkeypatch, stage, expected_status, expected_error
+) -> None:
+    closed = []
+    close_completed = []
+
+    class FaultyDownloader(_FakeDownloader):
+        def __init__(self, config):
+            if stage == "factory":
+                raise DownloaderConnectError("Cannot initialize the synthetic downloader")
+            super().__init__(config)
+
+        async def test_connection(self):
+            if stage == "connection":
+                await asyncio.sleep(0.25)
+            return await super().test_connection()
+
+        async def close(self):
+            closed.append(True)
+            if stage == "close":
+                raise RuntimeError("Synthetic close failed")
+            if stage == "close_timeout":
+                await asyncio.sleep(0.25)
+                close_completed.append(True)
+
+    def fail_path_probe(_):
+        raise OSError("Synthetic path probe failed")
+
+    def slow_path_probe(_):
+        time.sleep(0.25)
+        return []
+
+    monkeypatch.setattr(downloader_service, "create_downloader", FaultyDownloader)
+    if stage in {"connection", "paths_timeout"}:
+        monkeypatch.setattr(downloader_service, "_VERIFY_TIMEOUT", 0.05, raising=False)
+    if stage == "close_timeout":
+        monkeypatch.setattr(downloader_service, "_TEST_TIMEOUT", 0.05)
+    if stage == "paths":
+        monkeypatch.setattr(downloader_service, "probe_mappings", fail_path_probe)
+    if stage == "paths_timeout":
+        monkeypatch.setattr(downloader_service, "probe_mappings", slow_path_probe)
+    with TestClient(
+        downloader_app, raise_server_exceptions=False, headers={"Accept-Language": "en"}
+    ) as c:
+        response = c.post("/api/v1/downloaders", json=_TRANSMISSION)
+        assert response.status_code == 200
+        created = response.json()["data"]
+        assert created["status"] == "verifying"
+        detail = c.get(f"/api/v1/downloaders/{created['id']}").json()["data"]
+    assert detail["status"] == expected_status
+    assert detail["last_checked_at"] is not None
+    if expected_error:
+        assert expected_error in detail["last_error"]
+    else:
+        assert detail["last_error"] is None
+    assert len(closed) == (0 if stage == "factory" else 1)
+    assert not close_completed
+
+
+@pytest.mark.parametrize("stage", ["read", "probe", "close", "write", "committed"])
+def test_cancelled_verification_records_failure(client, monkeypatch, stage) -> None:
+    from movieclaw_api.api.routes import downloaders
+    from movieclaw_db.models.site_credential import ConfigStatus
+
+    c, _ = client
+    started = asyncio.Event()
+    release_close = asyncio.Event()
+    closed = []
+    original_get = downloader_repo.DownloaderRepository.get
+    original_update = downloader_repo.DownloaderRepository.update_status
+
+    async def pause():
+        started.set()
+        await asyncio.Event().wait()
+
+    async def read(self, downloader_id):
+        if stage == "read":
+            await pause()
+        return await original_get(self, downloader_id)
+
+    async def write(self, downloader_id, status, **kwargs):
+        if status == ConfigStatus.ACTIVE and stage == "write":
+            with monkeypatch.context() as patch:
+                patch.setattr(self._session, "commit", pause)
+                return await original_update(self, downloader_id, status, **kwargs)
+        result = await original_update(self, downloader_id, status, **kwargs)
+        if status == ConfigStatus.ACTIVE and stage == "committed":
+            await pause()
+        return result
+
+    class InterruptedDownloader(_FakeDownloader):
+        async def test_connection(self):
+            if stage == "probe":
+                await pause()
+            return await super().test_connection()
+
+        async def close(self):
+            if stage == "close":
+                started.set()
+                await release_close.wait()
+            closed.append(True)
+
+    async def cancel_verification(*args):
+        with monkeypatch.context() as patch:
+            patch.setattr(downloader_repo.DownloaderRepository, "get", read)
+            patch.setattr(downloader_repo.DownloaderRepository, "update_status", write)
+            task = asyncio.create_task(downloader_service.verify_downloader(*args))
+            await asyncio.wait_for(started.wait(), timeout=2)
+            task.cancel()
+            release_close.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    monkeypatch.setattr(downloader_service, "create_downloader", InterruptedDownloader)
+    monkeypatch.setattr(downloaders, "verify_downloader", cancel_verification)
+    response = c.post("/api/v1/downloaders", json=_TRANSMISSION)
+    assert response.status_code == 200
+    downloader_id = response.json()["data"]["id"]
+    detail = c.get(
+        f"/api/v1/downloaders/{downloader_id}", headers={"Accept-Language": "en"}
+    ).json()["data"]
+    if stage == "committed":
+        assert detail["status"] == "active"
+        assert detail["last_error"] is None
+    else:
+        assert detail["status"] == "failed"
+        assert "interrupted" in detail["last_error"]
+    assert closed == ([] if stage == "read" else [True])
+
+
+def test_restart_recovers_interrupted_verification(downloader_app, monkeypatch) -> None:
+    from movieclaw_api.api.routes import downloaders
+
+    with TestClient(downloader_app) as c:
+        with monkeypatch.context() as patch:
+            # Simulate shutdown after the API commits VERIFYING but before the worker runs.
+            patch.setattr(downloaders, "verify_downloader", lambda *_: None)
+            created = c.post("/api/v1/downloaders", json=_TRANSMISSION)
+            assert created.status_code == 200
+            path = f"/api/v1/downloaders/{created.json()['data']['id']}"
+            assert c.get(path).json()["data"]["status"] == "verifying"
+            assert c.post(f"{path}/verify").status_code == 409
+            assert c.put(path, json=_TRANSMISSION).status_code == 409
+            assert c.delete(path).status_code == 409
+            assert c.patch(f"{path}/status", json={"enabled": False}).status_code == 200
+        active = c.post("/api/v1/downloaders", json={**_TRANSMISSION, "name": "Healthy"})
+        active_path = f"/api/v1/downloaders/{active.json()['data']['id']}"
+
+    calls_before_restart = len(_captured_configs)
+    with TestClient(downloader_app, headers={"Accept-Language": "en"}) as c:
+        assert c.get(path).json()["data"]["status"] == "verifying"
+        now = downloader_repo.utcnow
+        monkeypatch.setattr(downloader_repo, "utcnow", lambda: now() + timedelta(minutes=2))
+        detail = c.get(path).json()["data"]
+        assert detail["status"] == "failed"
+        assert "interrupted" in detail["last_error"]
+        assert detail["last_checked_at"] is None
+        assert detail["enabled"] is False
+        assert c.get(active_path).json()["data"]["status"] == "active"
+        assert len(_captured_configs) == calls_before_restart
+        assert c.post(f"{path}/verify").status_code == 200
+        assert c.get(path).json()["data"]["status"] == "active"
+        updated = c.put(path, json={**_TRANSMISSION, "name": "Edited", "enabled": True})
+        assert updated.status_code == 200
+        assert c.get(path).json()["data"]["status"] == "active"
+        assert c.patch(f"{path}/status", json={"enabled": False}).status_code == 200
+        assert c.delete(path).status_code == 200
+        assert c.get(path).status_code == 404
+
+
+def test_late_verification_cannot_overwrite_edited_config(client, monkeypatch) -> None:
+    from movieclaw_api.api.routes import downloaders
+
+    c, _ = client
+    queued = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowDownloader(_FakeDownloader):
+        async def test_connection(self):
+            if self.config.url == _TRANSMISSION["url"]:
+                started.set()
+                await release.wait()
+                return DownloaderInfo(type="transmission", version="old")
+            return DownloaderInfo(type="transmission", version="new")
+
+    async def wait_for_probe():
+        await asyncio.wait_for(started.wait(), timeout=2)
+
+    monkeypatch.setattr(downloader_service, "create_downloader", SlowDownloader)
+    with monkeypatch.context() as patch:
+        patch.setattr(downloaders, "verify_downloader", lambda *args: queued.append(args))
+        created = c.post("/api/v1/downloaders", json=_TRANSMISSION)
+    assert created.status_code == 200
+    path = f"/api/v1/downloaders/{created.json()['data']['id']}"
+    old_task = c.portal.start_task_soon(downloader_service.verify_downloader, *queued[0])
+    try:
+        c.portal.call(wait_for_probe)
+        now = downloader_repo.utcnow
+        monkeypatch.setattr(downloader_repo, "utcnow", lambda: now() + timedelta(minutes=2))
+        with monkeypatch.context() as patch:
+            patch.setattr(downloaders, "verify_downloader", lambda *args: queued.append(args))
+            updated = c.put(path, json={**_TRANSMISSION, "url": "http://new.invalid:9091"})
+        assert updated.status_code == 200
+        assert c.get(path).json()["data"]["status"] == "verifying"
+    finally:
+        c.portal.call(release.set)
+        old_task.result(timeout=2)
+    detail = c.get(path).json()["data"]
+    assert detail["status"] == "verifying"
+    assert detail["version"] is None
+    c.portal.call(downloader_service.verify_downloader, *queued[1])
+    detail = c.get(path).json()["data"]
+    assert detail["status"] == "active"
+    assert detail["version"] == "new"
+
+
+def test_legacy_verification_is_recovered_after_grace_period(client) -> None:
+    c, db_file = client
+    created = c.post("/api/v1/downloaders", json=_TRANSMISSION).json()["data"]
+    downloader_id = created["id"]
+    with sqlite3.connect(db_file) as conn:
+        # 旧版本的 VERIFYING 记录有更新时间，迁移新增列默认为 NULL。
+        conn.execute(
+            "UPDATE downloader_client SET status = 'VERIFYING', "
+            "updated_at = datetime('now', '-5 hours') WHERE id = ?",
+            (downloader_id,),
+        )
+    detail = c.get("/api/v1/downloaders", headers={"Accept-Language": "en"}).json()["data"][0]
+    assert detail["status"] == "failed"
+    assert "interrupted" in detail["last_error"]
+    assert detail["version"] == "v5.0.2"
+    assert detail["last_checked_at"] is not None
 
 
 def test_create_rejects_invalid_url(client) -> None:
@@ -2574,6 +2844,581 @@ def test_season_pack_is_kept_after_local_release_until_every_unit_lands(client) 
     status, note = asyncio.run(attempt_state())
     assert status == DownloadAttemptStatus.CANCELLED
     assert note is not None and "自动清理" in note and "用户" not in note
+
+
+def test_release_sweep_cleans_up_deferred_download_tasks_after_local_release(client) -> None:
+    """腾空那一刻因未干完而保留的任务，之后由 drive_release_sweep 兜底重判清理（issue #1422）。"""
+    from movieclaw_api.services.drives import release as drive_release
+    from movieclaw_db.engine import get_database
+    from movieclaw_db.models import (
+        DownloadAttemptStatus,
+        DownloadFileSource,
+        FileSource,
+        FileState,
+        Library,
+        LibraryFile,
+        MediaItem,
+        RuleSet,
+        Subscription,
+        SubscriptionDownloadAttempt,
+        WantedItem,
+        WantedStatus,
+        utcnow,
+    )
+
+    c, _ = client
+    downloader_id = c.post("/api/v1/downloaders", json=_PAYLOAD).json()["data"]["id"]
+    h_pack = "1" * 40
+    h_hnr = "2" * 40
+    h_local = "3" * 40
+    h_foreign = "4" * 40
+    ids: dict[str, int] = {}
+
+    def make_status(info_hash: str, name: str, progress: float) -> TorrentStatus:
+        return TorrentStatus(
+            info_hash=info_hash,
+            name=name,
+            progress=progress,
+            completed=progress >= 1.0,
+            save_path="/downloads",
+        )
+
+    def make_brief(info_hash: str, name: str, completed: bool) -> TorrentBrief:
+        return TorrentBrief(
+            info_hash=info_hash, name=name, content_name=name, completed=completed
+        )
+
+    async def seed() -> None:
+        async with get_database().session() as session:
+            lib = Library(name="网盘剧集库", kind="tv", root_paths=["/cloud/tv"])
+            media = MediaItem(
+                kind="tv", tmdb_id=14220, title="测试剧", original_title="Sweep Show"
+            )
+            rule = RuleSet(name="默认")
+            session.add_all([lib, media, rule])
+            await session.flush()
+            sub = Subscription(
+                media_item_id=media.id, kind="tv", selected_seasons=[1], rule_set_id=rule.id
+            )
+            session.add(sub)
+            await session.flush()
+
+            # 1. 季包：E01 已腾空，E02 当时还在途（之后才入库）
+            for ep, st in ((1, WantedStatus.IMPORTED), (2, WantedStatus.GRABBED)):
+                session.add(
+                    WantedItem(
+                        subscription_id=sub.id,
+                        media_item_id=media.id,
+                        season_number=1,
+                        episode_number=ep,
+                        status=st,
+                        info_hash=h_pack,
+                    )
+                )
+            a_pack = SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                downloader_id=downloader_id,
+                info_hash=h_pack,
+                units=[[1, 1], [1, 2]],
+                status=DownloadAttemptStatus.ACTIVE,
+                owned_by_movieclaw=True,
+                last_progress_at=utcnow(),
+            )
+            a_hnr = SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                downloader_id=downloader_id,
+                info_hash=h_hnr,
+                units=[[1, 3]],
+                status=DownloadAttemptStatus.IMPORTED,
+                owned_by_movieclaw=True,
+                hit_and_run=True,
+                last_progress_at=utcnow(),
+            )
+            a_local = SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                downloader_id=downloader_id,
+                info_hash=h_local,
+                units=[[1, 4], [1, 5]],
+                status=DownloadAttemptStatus.IMPORTED,
+                owned_by_movieclaw=True,
+                last_progress_at=utcnow(),
+            )
+            a_foreign = SubscriptionDownloadAttempt(
+                subscription_id=sub.id,
+                downloader_id=downloader_id,
+                info_hash=h_foreign,
+                units=[[1, 6]],
+                status=DownloadAttemptStatus.IMPORTED,
+                owned_by_movieclaw=False,
+                last_progress_at=utcnow(),
+            )
+            session.add_all([a_pack, a_hnr, a_local, a_foreign])
+
+            now = utcnow()
+            f_pack = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E01.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            f_hnr = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E03.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            f_local_released = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E04.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            f_local_kept = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E05.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=True,
+                local_released_at=None,
+            )
+            f_foreign = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E06.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            session.add_all([f_pack, f_hnr, f_local_released, f_local_kept, f_foreign])
+            await session.flush()
+            session.add_all(
+                [
+                    DownloadFileSource(
+                        library_file_id=f_pack.id, info_hash=h_pack, downloader_id=downloader_id
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_hnr.id, info_hash=h_hnr, downloader_id=downloader_id
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_local_released.id,
+                        info_hash=h_local,
+                        downloader_id=downloader_id,
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_local_kept.id,
+                        info_hash=h_local,
+                        downloader_id=downloader_id,
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_foreign.id,
+                        info_hash=h_foreign,
+                        downloader_id=downloader_id,
+                    ),
+                ]
+            )
+            await session.commit()
+            ids["sub"] = sub.id
+            ids["attempt_pack"] = a_pack.id
+
+    async def set_e02_status(status: WantedStatus) -> None:
+        async with get_database().session() as session:
+            row = (
+                await session.execute(
+                    select(WantedItem).where(
+                        WantedItem.subscription_id == ids["sub"],
+                        WantedItem.episode_number == 2,
+                    )
+                )
+            ).scalar_one()
+            row.status = status
+            session.add(row)
+            await session.commit()
+
+    asyncio.run(seed())
+
+    # 1. h_pack 还在下载（progress 0.5）：巡检跳过全部任务
+    _fake_torrents[:] = [
+        make_brief(h_pack, "pack", False),
+        make_brief(h_hnr, "hnr", True),
+        make_brief(h_local, "local", True),
+        make_brief(h_foreign, "foreign", True),
+    ]
+    _fake_statuses.update(
+        {
+            h_pack: make_status(h_pack, "pack", 0.5),
+            h_hnr: make_status(h_hnr, "hnr", 1.0),
+            h_local: make_status(h_local, "local", 1.0),
+            h_foreign: make_status(h_foreign, "foreign", 1.0),
+        }
+    )
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == []
+
+    # 2. h_pack 下完了，但 E02 仍未入库（DOWNLOADED）：仍保留
+    _fake_torrents[0] = make_brief(h_pack, "pack", True)
+    _fake_statuses[h_pack] = make_status(h_pack, "pack", 1.0)
+    asyncio.run(set_e02_status(WantedStatus.DOWNLOADED))
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == []
+
+    # 3. E02 入库完成，但开关关闭：仍不删
+    asyncio.run(set_e02_status(WantedStatus.IMPORTED))
+    assert (
+        c.put("/api/v1/drives/settings", json={"remove_download_tasks": False}).status_code == 200
+    )
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == []
+
+    # 4. 开关打开后巡检：仅清理 h_pack，H&R / 仍有本地文件 / 非自有种子全部保留
+    assert (
+        c.put("/api/v1/drives/settings", json={"remove_download_tasks": True}).status_code == 200
+    )
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == [(h_pack, True)]
+    assert {t.info_hash for t in _fake_torrents} == {h_hnr, h_local, h_foreign}
+
+    # 5. 再次巡检幂等：不重复删除
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == [(h_pack, True)]
+
+    async def pack_attempt_status() -> str:
+        async with get_database().session() as session:
+            attempt = await session.get(SubscriptionDownloadAttempt, ids["attempt_pack"])
+            assert attempt is not None
+            return attempt.status
+
+    assert asyncio.run(pack_attempt_status()) == DownloadAttemptStatus.CANCELLED
+
+
+def test_inplace_same_folder_episodes_scan_release_and_sweep_e2e(
+    client, tmp_path, monkeypatch
+) -> None:
+    """端到端复现 #1422：同名目录 3 集单集种子 → 扫描入账 → 逐集腾空 → 巡检兜底全清。"""
+    from pathlib import Path
+
+    import movieclaw_api.services.library.scan as scan_mod
+    from movieclaw_api.services import acquisition_ingest
+    from movieclaw_api.services.drives import release as drive_release
+    from movieclaw_api.services.library.acquisition import TaskFile, TaskFiles
+    from movieclaw_api.services.remove_source import after_local_released
+    from movieclaw_db.engine import get_database
+    from movieclaw_db.models import (
+        DownloadAttemptStatus,
+        DownloadFileSource,
+        Library,
+        LibraryFile,
+        MediaItem,
+        RuleSet,
+        Subscription,
+        SubscriptionDownloadAttempt,
+        utcnow,
+    )
+    from movieclaw_sdk.events import LocalReleased
+
+    c, _ = client
+    monkeypatch.setattr(scan_mod, "NEW_FILE_QUIET_SECONDS", 0)
+    downloader_id = c.post("/api/v1/downloaders", json=_PAYLOAD).json()["data"]["id"]
+
+    root = tmp_path / "cloud_tv"
+    shared_name = "Sentencing.S01.2026.1080p.WEB-DL-TEST"
+    shared_dir = root / shared_name
+    shared_dir.mkdir(parents=True)
+    ep_hashes = {1: "a1" * 20, 2: "b2" * 20, 3: "c3" * 20}
+    for ep in ep_hashes:
+        (shared_dir / f"Sentencing.S01E0{ep}.1080p.mkv").write_bytes(f"video-{ep}".encode())
+
+    async def seed() -> int:
+        async with get_database().session() as session:
+            lib = Library(name="网盘剧集", kind="tv", root_paths=[str(root)])
+            media = MediaItem(
+                kind="tv", tmdb_id=14221, title="示范剧", original_title="Sentencing"
+            )
+            rule = RuleSet(name="默认")
+            session.add_all([lib, media, rule])
+            await session.flush()
+            sub = Subscription(
+                media_item_id=media.id, kind="tv", selected_seasons=[1], rule_set_id=rule.id
+            )
+            session.add(sub)
+            await session.flush()
+            for ep, info_hash in ep_hashes.items():
+                session.add(
+                    SubscriptionDownloadAttempt(
+                        subscription_id=sub.id,
+                        downloader_id=downloader_id,
+                        info_hash=info_hash,
+                        save_path=str(root),
+                        download_name=shared_name,
+                        units=[[1, ep]],
+                        status=DownloadAttemptStatus.IMPORTED,
+                        owned_by_movieclaw=True,
+                        last_progress_at=utcnow(),
+                    )
+                )
+            await session.commit()
+            assert lib.id is not None
+            return lib.id
+
+    lib_id = asyncio.run(seed())
+
+    _fake_torrents[:] = [
+        TorrentBrief(
+            info_hash=h, name=shared_name, content_name=shared_name, completed=True
+        )
+        for h in ep_hashes.values()
+    ]
+    for ep, h in ep_hashes.items():
+        # E03 腾空那一刻模拟尚未完成（后由巡检兜底清理）
+        done = ep != 3
+        _fake_statuses[h] = TorrentStatus(
+            info_hash=h,
+            name=shared_name,
+            progress=1.0 if done else 0.9,
+            completed=done,
+            save_path=str(root),
+        )
+
+    files_by_hash = {
+        h: TaskFiles(
+            info_hash=h,
+            completed=True,
+            files=(
+                TaskFile(
+                    source=shared_dir / f"Sentencing.S01E0{ep}.1080p.mkv",
+                    selected=True,
+                    size_bytes=7,
+                    completed=True,
+                ),
+            ),
+        )
+        for ep, h in ep_hashes.items()
+    }
+
+    async def fake_briefs():
+        return list(_fake_torrents)
+
+    async def fake_task_files(matches):
+        return [files_by_hash[m.info_hash.lower()] for m in matches]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", fake_briefs)
+    monkeypatch.setattr(acquisition_ingest, "task_files", fake_task_files)
+
+    # 1. 原地扫描入账：每集来源 hash 精确落库
+    asyncio.run(scan_mod.scan_library(lib_id))
+
+    async def load_files_and_mark_released() -> dict[int, tuple[int, str]]:
+        async with get_database().session() as session:
+            rows = (await session.execute(select(LibraryFile))).scalars().all()
+            sources = {
+                s.library_file_id: s.info_hash
+                for s in (await session.execute(select(DownloadFileSource))).scalars().all()
+            }
+            out: dict[int, tuple[int, str]] = {}
+            now = utcnow()
+            for row in rows:
+                assert row.id is not None
+                name = Path(row.file_path).name
+                ep = int(name.split("S01E0")[1][0])
+                assert sources[row.id] == ep_hashes[ep]
+                row.local_bytes = False
+                row.local_released_at = now
+                session.add(row)
+                out[ep] = (row.id, sources[row.id])
+            await session.commit()
+            return out
+
+    released_map = asyncio.run(load_files_and_mark_released())
+
+    # 2. 逐集腾空触发 after_local_released：E01/E02 当场删种，E03 当时未完成先保留
+    for ep in (1, 2, 3):
+        file_id, _ = released_map[ep]
+        asyncio.run(
+            after_local_released(
+                LocalReleased(library_id=lib_id, file_id=file_id, bytes=7, hardlinked=False)
+            )
+        )
+    assert [h for h, _ in _delete_calls] == [ep_hashes[1], ep_hashes[2]]
+    assert [t.info_hash for t in _fake_torrents] == [ep_hashes[3]]
+
+    # 3. 之后 E03 种子完成：drive_release_sweep 兜底清掉最后一颗，下载器零残留
+    _fake_statuses[ep_hashes[3]] = TorrentStatus(
+        info_hash=ep_hashes[3],
+        name=shared_name,
+        progress=1.0,
+        completed=True,
+        save_path=str(root),
+    )
+    asyncio.run(drive_release.release_sweep())
+    assert [h for h, _ in _delete_calls] == [ep_hashes[1], ep_hashes[2], ep_hashes[3]]
+    assert _fake_torrents == []
+
+
+def test_release_sweep_skips_unreachable_downloader_and_resolves_notice_on_recovery(
+    client,
+) -> None:
+    """巡检中某台下载器读列表异常跳过不影响其余台；删种失败告警在下次补删成功后自动消退。"""
+    from movieclaw_api.services.drives import release as drive_release
+    from movieclaw_db.engine import get_database
+    from movieclaw_db.models import (
+        DownloadAttemptStatus,
+        DownloaderClient,
+        DownloadFileSource,
+        FileSource,
+        FileState,
+        Library,
+        LibraryFile,
+        MediaItem,
+        NoticeStatus,
+        RuleSet,
+        Subscription,
+        SubscriptionDownloadAttempt,
+        SystemNotice,
+        utcnow,
+    )
+
+    c, _ = client
+    dl_broken_id = c.post(
+        "/api/v1/downloaders",
+        json={**_PAYLOAD, "name": "坏下载器", "url": "http://task-error.local:8080"},
+    ).json()["data"]["id"]
+    dl_ok_id = c.post(
+        "/api/v1/downloaders",
+        json={**_PAYLOAD, "name": "主下载器", "url": "http://delete-error.local:8080"},
+    ).json()["data"]["id"]
+
+    h_broken = "5" * 40
+    h_retry = "6" * 40
+
+    async def seed() -> None:
+        async with get_database().session() as session:
+            lib = Library(name="网盘库", kind="tv", root_paths=["/cloud/tv"])
+            media = MediaItem(
+                kind="tv", tmdb_id=14229, title="告警恢复剧", original_title="Notice Show"
+            )
+            rule = RuleSet(name="默认")
+            session.add_all([lib, media, rule])
+            await session.flush()
+            sub = Subscription(
+                media_item_id=media.id, kind="tv", selected_seasons=[1], rule_set_id=rule.id
+            )
+            session.add(sub)
+            await session.flush()
+            now = utcnow()
+            f_broken = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E01.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            f_retry = LibraryFile(
+                library_id=lib.id,
+                media_item_id=media.id,
+                file_path="/cloud/tv/S01E02.mkv",
+                size_bytes=100,
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=False,
+                local_released_at=now,
+            )
+            session.add_all([f_broken, f_retry])
+            await session.flush()
+            session.add_all(
+                [
+                    SubscriptionDownloadAttempt(
+                        subscription_id=sub.id,
+                        downloader_id=dl_broken_id,
+                        info_hash=h_broken,
+                        units=[[1, 1]],
+                        status=DownloadAttemptStatus.IMPORTED,
+                        owned_by_movieclaw=True,
+                        last_progress_at=now,
+                    ),
+                    SubscriptionDownloadAttempt(
+                        subscription_id=sub.id,
+                        downloader_id=dl_ok_id,
+                        info_hash=h_retry,
+                        units=[[1, 2]],
+                        status=DownloadAttemptStatus.IMPORTED,
+                        owned_by_movieclaw=True,
+                        last_progress_at=now,
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_broken.id,
+                        info_hash=h_broken,
+                        downloader_id=dl_broken_id,
+                    ),
+                    DownloadFileSource(
+                        library_file_id=f_retry.id,
+                        info_hash=h_retry,
+                        downloader_id=dl_ok_id,
+                    ),
+                ]
+            )
+            await session.commit()
+
+    async def notice_status(info_hash: str) -> str | None:
+        key = f"downloads.remove-source:released-sweep:{info_hash}"
+        async with get_database().session() as session:
+            row = (
+                await session.execute(
+                    select(SystemNotice).where(SystemNotice.dedupe_key == key)
+                )
+            ).scalar_one_or_none()
+            return row.status if row is not None else None
+
+    async def heal_ok_downloader() -> None:
+        async with get_database().session() as session:
+            row = await session.get(DownloaderClient, dl_ok_id)
+            assert row is not None
+            row.url = "http://qb.local:8080"
+            session.add(row)
+            await session.commit()
+
+    asyncio.run(seed())
+    _fake_torrents[:] = [
+        TorrentBrief(
+            info_hash=h_broken, name="broken", content_name="broken", completed=True
+        ),
+        TorrentBrief(info_hash=h_retry, name="retry", content_name="retry", completed=True),
+    ]
+    _fake_statuses[h_broken] = TorrentStatus(
+        info_hash=h_broken, name="broken", progress=1.0, completed=True, save_path="/downloads"
+    )
+    _fake_statuses[h_retry] = TorrentStatus(
+        info_hash=h_retry, name="retry", progress=1.0, completed=True, save_path="/downloads"
+    )
+
+    # 1. dl_broken 读列表异常被跳过；dl_ok 尝试删除失败，写入 active 告警
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == []
+    assert asyncio.run(notice_status(h_broken)) is None
+    assert asyncio.run(notice_status(h_retry)) == NoticeStatus.ACTIVE.value
+
+    # 2. dl_ok 恢复后下次巡检补删成功，告警自动消退为 resolved
+    asyncio.run(heal_ok_downloader())
+    asyncio.run(drive_release.release_sweep())
+    assert _delete_calls == [(h_retry, True)]
+    assert asyncio.run(notice_status(h_retry)) == NoticeStatus.RESOLVED.value
 
 
 def test_task_center_rescue_texts_follow_reader_language(client) -> None:

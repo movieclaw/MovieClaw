@@ -398,6 +398,52 @@ def test_original_content_supports_range_resume(client: TestClient, tmp_path: Pa
     assert stale.status_code == 200 and stale.content == expected
 
 
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize("upstream_status", [None, 403, 503])
+def test_original_relay_failure_uses_502(client, tmp_path, monkeypatch, cloud, upstream_status):
+    import httpx
+
+    from movieclaw_api.services.drives import sources
+    from movieclaw_playback import streaming
+
+    _lib, _item, file_id = seed(client, tmp_path, real=False)
+    path = tmp_path / "offline.strm"
+    url = "https://cdn.115.com/movie.mp4?sign=test"
+    path.write_text(url, encoding="utf-8")
+
+    async def update_file():
+        async with get_database().session() as session:
+            file = await session.get(LibraryFile, file_id)
+            file.file_path = str(path)
+            file.local_bytes = not cloud
+            await session.commit()
+
+    async def cloud_target(*_args, **_kwargs):
+        return sources.CloudStream(direct_url=None, relay=streaming.StrmLink(url))
+
+    requests = []
+
+    async def upstream(request):
+        requests.append(str(request.url))
+        if upstream_status is None:
+            raise httpx.ConnectError("connection refused")
+        return httpx.Response(upstream_status, headers={"Retry-After": "2"})
+
+    client.portal.call(update_file)
+    monkeypatch.setattr(sources, "stream_target", cloud_target)
+    monkeypatch.setattr(
+        streaming,
+        "_make_relay_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+    )
+    response = client.get(f"{_API}/offline/files/{file_id}/content")
+    assert response.status_code == 502
+    assert response.json()["code"] == "UPSTREAM_UNAVAILABLE"
+    assert "retry-after" not in response.headers
+    assert "x-export-wait" not in response.headers
+    assert requests == [url] * (2 if upstream_status is None else 1)
+
+
 def test_manifest_hides_files_outside_member_libraries(client: TestClient, tmp_path: Path) -> None:
     library_id, _item, file_id = seed(client, tmp_path, real=False)
     other_library, _other_item, _other_file = seed(client, tmp_path, real=False)
@@ -512,6 +558,19 @@ def test_viewing_completed_marks_played_and_watch_time_is_capped(
     [log] = _logs(client, item_id)
     assert log.completed is True
     assert log.watched_ms <= 3 * 60_000 + 2_000
+
+
+def test_viewing_uses_server_percentage_instead_of_client_completion(client, tmp_path):
+    _lib, item_id, _file = seed(client, tmp_path, real=False)
+    response = client.put(f"{_API}/playback/policy", json={"played_threshold_percent": 99})
+    assert response.status_code == 200
+    position = int(_DURATION_S * 1000 * 0.96)
+    record = _viewing(item_id, position_ms=position, completed=True, ended=True)
+    assert _send_viewings(client, [record]) == {"v-0000-0001": "applied"}
+    state = _state(client, item_id)
+    assert state.played is False and state.position_ms == position
+    [log] = _logs(client, item_id)
+    assert log.completed is False
 
 
 def test_viewing_clock_skew_is_corrected(client: TestClient, tmp_path: Path) -> None:
@@ -650,6 +709,60 @@ def test_export_tail_streams_while_transcoding(client: TestClient, tmp_path: Pat
     assert resp.headers["etag"] == state.etag
     assert "content-length" not in resp.headers
     assert resp.content == b"a" * 1000 + b"b" * 1000 + b"c" * 1000
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        pytest.param(b"b" * 1000 + b"c" * 1000, id="complete"),
+        pytest.param(b"", id="missing"),
+        pytest.param(b"b" * 1000, id="truncated"),
+    ],
+)
+def test_export_tail_completion_between_eof_and_state_check(client, tmp_path, monkeypatch, tail):
+    """读到旧 EOF 后生产者才写完并标 done：须重读，但真截短仍须及时掐断。"""
+    _lib, _item, file_id = seed(client, tmp_path, real=False)
+    manager, state = _fake_state(client, file_id, "eof-race", status=exports.STATUS_RUNNING)
+    out = manager.output_path(state)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(b"a" * 1000)
+    original_open = open
+    reads = []
+
+    class FinishAfterEOF:
+        def __init__(self, handle):
+            self.handle = handle
+            self.finished = False
+
+        def read(self, size):
+            reads.append(1)
+            assert len(reads) <= 4, "completed EOF must not spin"
+            chunk = self.handle.read(size)
+            if not chunk and not self.finished:
+                with out.open("ab") as writer:
+                    writer.write(tail)
+                state.final_bytes = 3000
+                state.status = exports.STATUS_DONE
+                self.finished = True
+            return chunk
+
+        def close(self):
+            self.handle.close()
+
+    def open_tail(path, mode):
+        handle = original_open(path, mode)
+        return FinishAfterEOF(handle) if Path(path) == out and mode == "rb" else handle
+
+    monkeypatch.setattr(exports, "open", open_tail, raising=False)
+    if len(tail) < 2000:
+        with pytest.raises(exports.ExportStreamAborted, match="产物不完整"):
+            client.get(f"{_API}/offline/exports/eof-race/content")
+    else:
+        response = client.get(f"{_API}/offline/exports/eof-race/content")
+        assert response.status_code == 200
+        assert "content-length" not in response.headers
+        assert response.content == b"a" * 1000 + tail
+        assert response.headers["etag"] == state.etag
 
 
 def test_export_tail_aborts_when_regenerated(client: TestClient, tmp_path: Path) -> None:

@@ -1,5 +1,6 @@
 package io.movieclaw.core.update
 
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.ClientReleaseView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -61,10 +62,10 @@ object ApkDownload {
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
             if (actual != release.sha256.lowercase()) {
                 part.delete()
-                throw IOException("下载的安装包校验失败（sha256 不符），已丢弃，请重试")
+                throw IOException(CoreStrings.updateApkChecksumMismatch())
             }
         }
-        if (!part.renameTo(target)) throw IOException("保存安装包失败")
+        if (!part.renameTo(target)) throw IOException(CoreStrings.updateApkSaveFailed())
         target
     }
 
@@ -83,5 +84,5 @@ object ApkDownload {
 
     /** 服务端的中文报错（如「无法连接 GitHub……」）优先 */
     private fun serverMessage(code: Int, body: String): String =
-        Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1) ?: "下载失败（HTTP $code）"
+        Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1) ?: CoreStrings.updateDownloadHttpError(code)
 }

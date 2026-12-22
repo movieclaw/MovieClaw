@@ -3,9 +3,10 @@
  * popup（立即同步 / 自动补同步）与 background（授权后接手、自动同步）共用同一条路径。
  */
 
-import { api, hasBackendPermission } from './api';
-import { type BackendConfig, recordSyncState, setManagedSite } from './config';
-import { readCookieHeader } from './cookies';
+import { api, hasBackendPermission } from './api.ts';
+import { type BackendConfig, recordSyncState, setManagedSite } from './config.ts';
+import { readCookieHeader } from './cookies.ts';
+import { I18nError, resolveLocale, t } from './i18n.ts';
 
 export interface SyncTarget {
   /** 可注册域名（storage 键） */
@@ -24,15 +25,16 @@ export interface SyncOutcome {
   at: number;
 }
 
-/** 成功返回结果；失败把原因记入同步状态后抛出（错误信息即可直接展示给用户）。 */
+/** 成功返回结果；失败把原因（含 errorKey / errorParams）记入同步状态后抛出。 */
 export async function syncSiteCookies(config: BackendConfig, target: SyncTarget): Promise<SyncOutcome> {
+  const locale = resolveLocale(config.language);
   try {
     // 只检查不申请：可能运行在后台或 await 之后，已不是用户手势；后端权限在保存设置时已申请
     if (!(await hasBackendPermission(config.backendUrl))) {
-      throw new Error('未授权访问后端地址，请到设置里重新保存');
+      throw new I18nError('sync.error.noBackendPermission', undefined, locale);
     }
     const { header, count } = await readCookieHeader(target.url, target.cookieStoreId);
-    if (!count) throw new Error('未读到 Cookie（可能尚未登录或已退出登录）');
+    if (!count) throw new I18nError('sync.error.noCookies', undefined, locale);
 
     const result = await api.pushCookies(config, target.host, header);
     // 纳入管理：全局自动同步开着时，后台会随 Cookie 变化保持它最新（沿用同一 cookie store）
@@ -46,13 +48,24 @@ export async function syncSiteCookies(config: BackendConfig, target: SyncTarget)
     await recordSyncState(target.domain, {
       ok: true,
       at,
-      message: `已同步到 ${result.display_name}`,
+      message: t('sync.status.syncedTo', { site: result.display_name }, locale),
       siteName: result.display_name,
     });
     return { displayName: result.display_name, cookieCount: count, at };
   } catch (err) {
+    const i18nErr = err instanceof I18nError ? err : null;
     const message = (err as Error).message || String(err);
-    await recordSyncState(target.domain, { ok: false, at: Date.now(), message });
-    throw new Error(message);
+    await recordSyncState(target.domain, {
+      ok: false,
+      at: Date.now(),
+      message,
+      ...(i18nErr
+        ? {
+            errorKey: i18nErr.key,
+            ...(i18nErr.params ? { errorParams: i18nErr.params } : {}),
+          }
+        : {}),
+    });
+    throw i18nErr ?? new Error(message);
   }
 }

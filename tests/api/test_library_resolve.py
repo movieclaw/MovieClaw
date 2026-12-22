@@ -533,3 +533,69 @@ async def test_local_episodes_mismatch_stays_ambiguous() -> None:
         LocalEvidence(title="风筝", year=2017, season=1, episode=1, local_episodes=20),
     )
     assert picked is None
+
+
+def test_normalize_title_converts_traditional_to_simplified() -> None:
+    """issue #1327：繁体片名与 TMDB 简体主名经归一化后应当相等。"""
+    assert normalize_title("魔都精兵的奴隸") == normalize_title("魔都精兵的奴隶")
+    assert normalize_title("Re：從零開始的異世界生活") == normalize_title(
+        "Re：从零开始的异世界生活"
+    )
+    assert normalize_title("DDDD 惡魔的破壞") == normalize_title("DDDD 恶魔的破坏")
+
+
+async def test_traditional_title_matches_simplified_tmdb_entry() -> None:
+    """TMDB 仅返回简体片名时，繁体查询词直接过标题门槛收敛命中。"""
+    client = _client(
+        {
+            "/3/search/tv": {
+                "results": [_tv(210232, "魔都精兵的奴隶", "魔都精兵のスレイブ", 2024)]
+            },
+            "/3/tv/210232": _tv_detail(210232, seasons=1, episode_counts={1: 12}, animation=True),
+        }
+    )
+    picked = await verify_resolve(
+        client,
+        MediaKind.TV,
+        LocalEvidence(title="魔都精兵的奴隸", season=1, episode=2),
+    )
+    assert picked == 210232
+
+
+async def test_traditional_title_retries_simplified_query_when_primary_misses() -> None:
+    """TMDB 搜索对繁体字形零召回时，降级繁转简重搜仍按同一标题门槛收敛。"""
+    queries: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/search/tv":
+            query = request.url.params.get("query", "")
+            queries.append(query)
+            if query == "Re：从零开始的异世界生活":
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            _tv(
+                                65942,
+                                "Re：从零开始的异世界生活",
+                                "Re:ゼロから始める異世界生活",
+                                2016,
+                            )
+                        ]
+                    },
+                )
+            return httpx.Response(200, json={"results": []})
+        if request.url.path == "/3/tv/65942":
+            return httpx.Response(
+                200, json=_tv_detail(65942, seasons=1, episode_counts={1: 85}, animation=True)
+            )
+        return httpx.Response(404, json={})
+
+    client = TmdbClient(_KEY, transport=httpx.MockTransport(handler))
+    picked = await verify_resolve(
+        client,
+        MediaKind.TV,
+        LocalEvidence(title="Re：從零開始的異世界生活", season=3, episode=2),
+    )
+    assert picked == 65942
+    assert queries == ["Re：從零開始的異世界生活", "Re：从零开始的异世界生活"]

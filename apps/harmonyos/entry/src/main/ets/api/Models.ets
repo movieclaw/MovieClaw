@@ -673,6 +673,10 @@ export interface ClientCapabilityIn {
   local_tracks?: boolean | null
   dolby_vision_profiles?: number[] | null
   dolby_vision_base_layer_profiles?: number[] | null
+  /// 自己能画内封 PGS：选中 PGS 不再触发服务端发烧录（0.48 起生效，老服务器忽略）
+  pgs_overlay?: boolean | null
+  /// 硬件转码时能接 HEVC 输出（fMP4、hvc1、8-bit Main），且播放器实现了回退
+  hevc_transcode?: boolean | null
 }
 
 export interface CloudConnectionView {
@@ -2384,6 +2388,8 @@ export interface HomeRowPref {
   name?: string | null
   /// 只显示没看过的（仅库行与类型行）
   unwatched?: boolean | null
+  /// 只显示没看完的（仅库行与类型行；开启时优先于 unwatched，与 last_played 排序互斥）
+  unfinished?: boolean | null
   /// 隐藏这一行，位置保留
   hidden?: boolean | null
   /// 自加库行的来源库
@@ -2418,6 +2424,8 @@ export interface HomeRowPrefInput {
   name?: string | null
   /// 只显示没看过的（仅库行与类型行）
   unwatched?: boolean | null
+  /// 只显示没看完的（仅库行与类型行；开启时优先于 unwatched，与 last_played 排序互斥）
+  unfinished?: boolean | null
   /// 隐藏这一行，位置保留
   hidden?: boolean | null
   /// 自加库行的来源库
@@ -3065,6 +3073,8 @@ export interface LibraryItemDetailView {
   series_collection_id?: number | null
   /// 这部片所属的合集（不含系列与「我的收藏」）
   collections: ItemCollectionRef[]
+  /// 剧集播出状态：airing=在播 / ended=完结；电影或状态未知为 null
+  air_status?: string | null
 }
 
 /** 海报行「选中展开」要的展示信息（电视首页，同 Netflix 电视版的焦点卡）。 */
@@ -3132,6 +3142,12 @@ export interface LibraryItemView {
   inventory_summary?: LibraryInventorySummaryView | null
   /// 在位但尚未探出介质规格的文件数——扫描补探阶段前端据此把「还在处理」的条目排到海报墙前面并点亮标记
   probe_pending_count: number
+  /// 海报墙按需角标字段（badges 参数请求时回填）
+  dynamic_range?: string | null
+  has_atmos?: boolean | null
+  has_chinese_subtitle?: boolean | null
+  progress_percent?: number | null
+  unplayed_count?: number | null
 }
 
 /** 首页「按类型找电影 / 剧集」的一格：一个 TMDB 类型、跨库部数，以及贴在卡片上的封面。 */
@@ -4853,6 +4869,36 @@ export interface PlaybackMarksView {
   unplayed_count?: number | null
 }
 
+/** 一条外部播放器能直接加载的文本字幕。 */
+export interface PlaybackExternalSubtitleView {
+  track: string
+  label?: string | null
+  language?: string | null
+  format: string
+  url: string
+}
+
+/** 外部播放器签名直链请求。 */
+export interface PlaybackExternalLinkRequest {
+  media_item_id: number
+  season_number?: number
+  episode_number?: number
+  file_id?: number | null
+}
+
+/** 外部播放器签名直链响应（12 小时有效、单文件范围、不建播放会话）。 */
+export interface PlaybackExternalLinkView {
+  file_id: number
+  stream_url: string
+  subtitles: PlaybackExternalSubtitleView[]
+  title: string
+  file_name: string
+  container?: string | null
+  start_ms: number
+  duration_ms?: number | null
+  expires_at: string
+}
+
 /** 一次播放结束时上报的记录。指标口径按 CTA-2066，不自创。 */
 /** 带 ``attempt_id`` 的是 docs/design/playback-qoe.md 口径的收尾上报：按编号合并进服务端在 */
 /** 会话接口建好的那一行，**所有结局都报**（看完、中途退出、出画前退出、失败、异常退出）。 */
@@ -5014,6 +5060,10 @@ export interface PlaybackSourceView {
   bit_rate?: number | null
   frame_rate?: number | null
   size_bytes?: number | null
+  /** 本地没有字节、只在网盘上（= !local_bytes）：取原文件可能被 302 到网盘直链
+   * 或由服务端中继，App 据此放宽 AVP 冻结看门狗盖住服务端换连接续传窗口。
+   * 可空：老服务器没有这个字段。 */
+  on_drive?: boolean | null
 }
 
 /** 一个播放单元在当前成员名下的观看状态。续播与上报共用同一形状。 */

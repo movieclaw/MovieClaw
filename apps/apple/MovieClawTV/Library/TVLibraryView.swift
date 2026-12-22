@@ -12,6 +12,7 @@ struct TVLibraryView: View {
     @Environment(TVLibraryDirectory.self) private var directory
     @State private var pager = LibraryWallPager<API.LibraryItemView>(pageSize: TVWallLayout.pageSize)
     @State private var sort: WallSortState
+    @State private var unfinished: Bool
     @State private var unwatched: Bool
     @State private var picks = TVWallPicks()
     @State private var facets: API.LibraryFacetsView?
@@ -21,10 +22,13 @@ struct TVLibraryView: View {
     /// 电视上提供的排序档
     private static let sorts = ["added_at", "release_date", "rating", "title"]
 
-    init(libraryId: Int) {
+    /// actor：进来时就按这位演员筛好（条目详情的演员卡带进来）；与类型 / 年代 / 画质一样是这一次的意图，可在菜单里摘掉
+    init(libraryId: Int, actor: String? = nil) {
         self.libraryId = libraryId
+        _picks = State(initialValue: TVWallPicks(actor: LibraryFilter.normalizedActor(actor)))
         let key = Self.sortKey(libraryId)
         _sort = State(initialValue: WallSortState.load(key, default: WallSortState(sort: "added_at"), allowed: Self.sorts))
+        _unfinished = State(initialValue: UserDefaults.standard.bool(forKey: key + ".unfinished"))
         _unwatched = State(initialValue: UserDefaults.standard.bool(forKey: key + ".unwatched"))
     }
 
@@ -45,6 +49,7 @@ struct TVLibraryView: View {
             facets = try? await api.libraryFacetsFiltered(libraryId: libraryId, filter: filter, allTiers: true)
         }
         .onChange(of: sort) { _, value in value.save(Self.sortKey(libraryId)) }
+        .onChange(of: unfinished) { _, value in UserDefaults.standard.set(value, forKey: Self.sortKey(libraryId) + ".unfinished") }
         .onChange(of: unwatched) { _, value in UserDefaults.standard.set(value, forKey: Self.sortKey(libraryId) + ".unwatched") }
         .accessibilityIdentifier("tv-library-\(libraryId)")
     }
@@ -76,7 +81,8 @@ struct TVLibraryView: View {
         } else if let resolution = picks.quality {
             filter.resolutions = [resolution]
         }
-        if unwatched { filter.watch = "unwatched" }
+        if unfinished { filter.watch = "unfinished" } else if unwatched { filter.watch = "unwatched" }
+        filter.actor = picks.actor
         return filter
     }
 
@@ -88,7 +94,8 @@ struct TVLibraryView: View {
         }
         if let decade = picks.decade { parts.append(Self.decadeLabel(decade, facets?.decades)) }
         if let quality = picks.quality { parts.append(qualityLabel(quality)) }
-        if unwatched { parts.append(String(localized: .libraryUnwatched)) }
+        if let actor = picks.actor { parts.append(String(localized: .libraryFiltersActorCondition(actor))) }
+        if unfinished { parts.append(String(localized: .libraryFacetsUnfinished)) } else if unwatched { parts.append(String(localized: .libraryUnwatched)) }
         return parts
     }
 
@@ -139,7 +146,14 @@ struct TVLibraryView: View {
                     Text(HomeRows.preset(key).short(false)).tag(key)
                 }
             }
-            Toggle(String(localized: .libraryRowsOnlyUnwatched), isOn: $unwatched)
+            Picker(String(localized: .libraryFiltersWatch), selection: Binding(
+                get: { unfinished ? "unfinished" : unwatched ? "unwatched" : "" },
+                set: { unfinished = $0 == "unfinished"; unwatched = $0 == "unwatched" }
+            )) {
+                Text(String(localized: .commonAll)).tag("")
+                Text(String(localized: .libraryUnwatched)).tag("unwatched")
+                Text(String(localized: .libraryFacetsUnfinished)).tag("unfinished")
+            }
             Section(String(localized: .mediaFiltersFilter)) {
                 facetMenu(String(localized: .mediaDiscoveryType), options: facets?.genres, selected: picks.genre.map(String.init)) { value in
                     picks.genre = value.flatMap { Int($0) }
@@ -147,6 +161,12 @@ struct TVLibraryView: View {
                 facetMenu(String(localized: .libraryFiltersDecades), options: decadeOptions, selected: picks.decade) { picks.decade = $0 }
                 facetMenu(String(localized: .libraryFiltersQuality), options: facets == nil ? nil : qualityOptions, selected: picks.quality,
                           selectedLabel: picks.quality.map(qualityLabel)) { picks.quality = $0 }
+                // 演员没有可选的候选值（只由详情页带进来），只给一个「取消」
+                if let actor = picks.actor {
+                    Button(String(localized: .libraryFiltersRemoveCondition(String(localized: .libraryFiltersActor), actor)), systemImage: "xmark") {
+                        picks.actor = nil
+                    }
+                }
                 if !picks.isEmpty {
                     Button(String(localized: .libraryManageClearFilters), systemImage: "xmark.circle") { picks = TVWallPicks() }
                 }
@@ -198,7 +218,7 @@ struct TVLibraryView: View {
         }
         actions.append(TVWallAction(id: "clear", title: String(localized: .libraryClearAllFilters)) {
             picks = TVWallPicks()
-            unwatched = false
+            unwatched = false; unfinished = false
         })
         return actions
     }
@@ -217,7 +237,7 @@ struct TVLibraryView: View {
         case "genres": picks.genre = nil
         case "decades": picks.decade = nil
         case "resolutions", "hdr": picks.quality = nil
-        case "watch": unwatched = false
+        case "watch": unwatched = false; unfinished = false
         default: break
         }
     }
@@ -256,7 +276,8 @@ struct TVLibraryView: View {
     }
 }
 
-/// 媒体库墙上选的类型 / 年代 / 画质（各单选：电视上一维选一个就够，多选的组合交给网页和 iPhone）
+/// 媒体库墙上选的类型 / 年代 / 画质（各单选：电视上一维选一个就够，多选的组合交给网页和 iPhone），
+/// 外加从条目详情演员卡带进来的演员名
 struct TVWallPicks: Hashable {
     /// 画质里「HDR」的取值（其余取值是分辨率，如 2160p）
     static let hdr = "hdr"
@@ -264,8 +285,9 @@ struct TVWallPicks: Hashable {
     var genre: Int?
     var decade: String?
     var quality: String?
+    var actor: String?
 
-    var isEmpty: Bool { genre == nil && decade == nil && quality == nil }
+    var isEmpty: Bool { genre == nil && decade == nil && quality == nil && actor == nil }
 }
 
 /// 合集：同一套海报墙，条目来自合集接口；排序按合集记在本机，默认是合集自己的顺序

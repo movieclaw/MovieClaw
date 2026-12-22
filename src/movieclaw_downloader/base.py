@@ -74,13 +74,15 @@ class BaseDownloader(abc.ABC):
 
     @abc.abstractmethod
     async def set_file_selection(self, info_hash: str, selected_indices: list[int]) -> None:
-        """按文件索引重设任务的下载选中集合，取消选中其余文件。
+        """按文件索引同步任务的下载选中集合：选中集合内的文件恢复下载，其余文件取消选中。
 
-        订阅选择性下载专用（整季包只补缺口集时，跳过包里不需要的文件）。
-        前置条件：任务刚以暂停态新添加、全部文件默认已选中，因此实现只需
-        写"取消选中"的一侧，选中的文件不做任何写操作。索引对应种子内文件
-        顺序（0 起），与 get_torrent 返回的 files 列表位置一致。不存在的
-        hash 静默忽略（幂等）。
+        同时服务两类场景：
+        1. 整季包首次以暂停态添加时，跳过不需要的文件；
+        2. 已有整包扩选新增集数（``extend_owned_pack``）时，把先前跳过的文件重新启用。
+
+        实现应比对下载器当前选中状态，只对发生变化的文件下发请求（双向收敛、幂等）。
+        索引对应种子内文件顺序（0 起），与 get_torrent 返回的 files 列表位置一致。
+        不存在的 hash 静默忽略（幂等）。
         """
 
     @abc.abstractmethod

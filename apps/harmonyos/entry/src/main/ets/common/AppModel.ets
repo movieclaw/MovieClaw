@@ -16,6 +16,9 @@ import { ServerAddress } from './ServerAddress';
 import { ServerRoutes } from './ServerRoutes';
 import { SavedServer, SavedServers } from './SavedServers';
 import { TokenVault } from './TokenVault';
+import { PerfTelemetry } from './PerfTelemetry';
+import { clearImageCaches } from './RemoteImageCache';
+import { ImageDiskCache } from './ImageDiskCache';
 
 /** 偏好存储键。集中定义避免散落的字符串拼错。 */
 class SessionKeys {
@@ -236,16 +239,26 @@ export class AppModel {
     }
     // 从「单账号」版本升级上来的：把旧的那一枚令牌搬进关键资产，别让用户白重登一次
     if (this.server === null && await this.migrateLegacySession()) {
+      PerfTelemetry.end('session_ready', 'legacy');
       return;
     }
     if (this.server === null) {
       this.phase = AppPhase.needsServer;
+      PerfTelemetry.cancel('session_ready');
       return;
     }
     if (await this.tryRestoreSnapshot()) {
+      // 会话就绪打点：快照恢复路径（PerfTelemetry 只在冷启动首次生效）
+      PerfTelemetry.end('session_ready', 'snapshot');
       return;
     }
     await this.reconnect();
+    // 只有真正进入 ready 才计 session_ready；失败/未登录/不可达时撤消计时，不报假就绪
+    if (this.phase === AppPhase.ready) {
+      PerfTelemetry.end('session_ready', 'reconnect');
+    } else {
+      PerfTelemetry.cancel('session_ready');
+    }
   }
 
   /**
@@ -342,6 +355,28 @@ export class AppModel {
     const probeClient: ApiClient =
       new ApiClient(address.origin, savedToken.length > 0 ? savedToken : null, 5000);
     const probeApi: MovieClawApi = new MovieClawApi(probeClient);
+    // 有已存令牌时直奔 /auth/me，省掉 healthCheck -> authBootstrapStatus 两次多余的串行 TLS 握手
+    if (savedToken.length > 0) {
+      try {
+        const session: SessionView = await probeApi.authMe();
+        this.activate(address, session, savedToken);
+        return;
+      } catch (error) {
+        if (error instanceof ApiError && error.isUnauthorized) {
+          if (username.length > 0) {
+            await TokenVault.delete(address.origin, username);
+          }
+          this.forgetCurrentToken();
+          this.launchError = null;
+          this.expiredUsername = username.length > 0 ? username : null;
+          this.phase = this.otherAccounts().length > 0 ? AppPhase.chooseAccount : AppPhase.needsLogin;
+          return;
+        }
+        this.launchError = this.messageOf(error);
+        this.phase = AppPhase.unreachable;
+        return;
+      }
+    }
     try {
       const health: HealthResponse = await probeApi.healthCheck();
       if (health.status !== 'ok') {
@@ -354,28 +389,11 @@ export class AppModel {
         this.phase = AppPhase.needsSetup;
         return;
       }
-      if (savedToken.length === 0) {
-        // 本机没有这台服务器当前账号的令牌：输一次密码
-        this.launchError = null;
-        this.expiredUsername = username.length > 0 ? username : null;
-        this.phase = AppPhase.needsLogin;
-        return;
-      }
-      const session: SessionView = await probeApi.authMe();
-      this.activate(address, session, savedToken);
+      // 本机没有这台服务器当前账号的令牌：输一次密码
+      this.launchError = null;
+      this.expiredUsername = username.length > 0 ? username : null;
+      this.phase = AppPhase.needsLogin;
     } catch (error) {
-      if (error instanceof ApiError && error.isUnauthorized) {
-        // 当前账号的令牌失效了：预填快照里它的用户名，让用户只输密码
-        if (username.length > 0) {
-          await TokenVault.delete(address.origin, username);
-        }
-        this.forgetCurrentToken();
-        this.launchError = null;
-        this.expiredUsername = username.length > 0 ? username : null;
-        this.phase = this.otherAccounts().length > 0 ? AppPhase.chooseAccount : AppPhase.needsLogin;
-        return;
-      }
-      // 服务器连不上：不当成「要重新登录」——令牌还在，恢复后点重试就能进
       this.launchError = this.messageOf(error);
       this.phase = AppPhase.unreachable;
     }
@@ -578,6 +596,8 @@ export class AppModel {
       await AppModel.revokeDevice(address.origin, saved);
     }
     await TokenVault.delete(address.origin, username);
+    ApiClient.clearSessionCaches(false);
+    ImageDiskCache.clearOwner(`${address.origin}|${username}`);
     let list: SavedServer[] = SavedServers.removingAccount(this.savedServers, username, address);
     list = SavedServers.pruned(list, this.server);
     this.savedServers = list;
@@ -595,11 +615,14 @@ export class AppModel {
     if (address === null || current === null) {
       return;
     }
+    const oldOwner: string = `${address.origin}|${current.username}`;
     if (token !== null) {
       await AppModel.revokeDevice(address.origin, token);
     }
     await TokenVault.delete(address.origin, current.username);
     this.forgetCurrentToken();
+    ApiClient.clearSessionCaches(true);
+    clearImageCaches(oldOwner, false);
     let list: SavedServer[] = SavedServers.removingAccount(this.savedServers, current.username, address);
     this.savedServers = list;
     await SavedServers.save(list);
@@ -626,6 +649,8 @@ export class AppModel {
     }
     await TokenVault.clearAll();
     this.forgetCurrentToken();
+    ApiClient.clearSessionCaches(true);
+    clearImageCaches(null, true);
     const emptied: SavedServer[] = [];
     for (const saved of this.savedServers) {
       emptied.push(new SavedServer(saved.address, [], saved.lastUsed));
@@ -691,12 +716,21 @@ export class AppModel {
 
   /** 进入某台服务器上的某个账号：记下服务器与令牌、更新本机快照（对应 iOS `activate`） */
   private activate(address: ServerAddress, session: SessionView, token: string): void {
-    // 换了账号（含换到另一台服务器）：记下切走的那个，双击头像页签据此切回来
+    // 换了账号（含换到另一台服务器）：记下切走的那个，并清理旧会话的接口/图片内存与在途缓存
     const from: ServerAddress | null = this.server;
     const current: SessionView | null = this.session;
-    if (from !== null && current !== null
-      && (from.origin !== address.origin || current.username !== session.username)) {
-      this.writePrevious(new PreviousAccount(from.origin, current.username));
+    const switchedAccount: boolean = from !== null && current !== null
+      && (from.origin !== address.origin || current.username !== session.username);
+    const switchedServer: boolean = from !== null && from.origin !== address.origin;
+    if (switchedAccount) {
+      this.writePrevious(new PreviousAccount(from!.origin, current!.username));
+    }
+    if (switchedAccount || switchedServer) {
+      if (this.client !== null) {
+        this.client.clearInflight();
+      }
+      ApiClient.clearSessionCaches(false);
+      clearImageCaches(null, false);
     }
     this.server = address;
     this.token = token;
@@ -709,6 +743,9 @@ export class AppModel {
     ServerRoutes.shared().onRouteChange = (origin: string, kind: string): void => {
       if (this.phase !== AppPhase.ready || this.token === null) {
         return;
+      }
+      if (this.client !== null) {
+        this.client.clearInflight();
       }
       this.client = new ApiClient(origin, this.token);
       this.client.routeKind = kind;
@@ -738,6 +775,9 @@ export class AppModel {
   }
 
   private forgetCurrentToken(): void {
+    if (this.client !== null) {
+      this.client.clearInflight();
+    }
     this.token = null;
     this.client = null;
     this.api = null;
@@ -764,11 +804,15 @@ export class AppModel {
     }
     const address: ServerAddress | null = this.server;
     const current: SessionView | null = this.session;
+    const oldOwner: string | null = (address !== null && current !== null)
+      ? `${address.origin}|${current.username}` : null;
     if (address !== null && current !== null) {
       TokenVault.delete(address.origin, current.username);
       this.expiredUsername = current.username;
     }
     this.forgetCurrentToken();
+    ApiClient.clearSessionCaches(true);
+    clearImageCaches(oldOwner, false);
     this.phase = AppPhase.needsLogin;
   }
 

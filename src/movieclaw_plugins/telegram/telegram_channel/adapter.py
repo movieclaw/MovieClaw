@@ -73,9 +73,11 @@ class TelegramAdapter:
     def __init__(self, client: TelegramClient, account_id: str) -> None:
         self._client = client
         self._account_id = account_id
+        self._receive_stop: asyncio.Event | None = None
 
     async def run(self, ctx: ChannelContext) -> None:
         stop = ctx.stop or asyncio.Event()
+        self._receive_stop = stop
         logger.info("Telegram 收消息循环启动 account=%s", self._account_id)
         offset = int(ctx.initial_cursor) if ctx.initial_cursor.isdigit() else None
         failures = 0
@@ -105,14 +107,20 @@ class TelegramAdapter:
 
             for update in updates:
                 update_id = update.get("update_id")
-                if isinstance(update_id, int):
-                    offset = update_id + 1
-                    await ctx.save_cursor(str(offset))
                 msg = self._normalize(update)
                 if msg is not None:
                     await ctx.on_inbound(await self._with_images(update, msg))
+                # 先把消息交给中枢，再确认游标。quiesce 若落在两者之间，
+                # 最多重放一次，不能先确认后被入站门闩丢掉而永久漏消息。
+                if isinstance(update_id, int):
+                    offset = update_id + 1
+                    await ctx.save_cursor(str(offset))
 
         logger.info("Telegram 收消息循环退出 account=%s", self._account_id)
+
+    async def quiesce(self) -> None:
+        if self._receive_stop is not None:
+            self._receive_stop.set()
 
     def _normalize(self, update: dict[str, Any]) -> InboundMessage | None:
         message = update.get("message")

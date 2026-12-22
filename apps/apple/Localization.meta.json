@@ -1717,6 +1717,9 @@
     "player.mac.more": {
       "sourceHash": "ed96666bfa6caf9b86cd806324880f05f1c472fec124ddaec3ab63bb8004a311"
     },
+    "player.mac.resetControlBarPosition": {
+      "sourceHash": "67b13eadb87e19354205c6d5074c1662c0390002227dec89de27f98444e6d5fe"
+    },
     "player.mac.unmuteShortcut": {
       "sourceHash": "f1a599a44532aeda7da13274d48443f6c445b0bcd0fb0b2ad9bab7f067e01b70"
     },
@@ -3136,13 +3139,15 @@
       "sourceHash": "82f582d51e52912391c833bd745b944d94c4f6392f27896817334c5c6d1cb667",
       "parameters": [
         "count"
-      ]
+      ],
+      "pluralParameter": "count"
     },
     "activity.jobs.probed": {
       "sourceHash": "40681d6f0e2d72cb12eb5e90b7acc49f7288dd7ee9fc50e364c63aaa2ed99416",
       "parameters": [
         "count"
-      ]
+      ],
+      "pluralParameter": "count"
     },
     "activity.jobs.unidentified": {
       "sourceHash": "0c1c47811b8127045f91034e2ce8ad46894fc95d97fc66e5b12db54f8ea5a091",
@@ -3154,7 +3159,8 @@
       "sourceHash": "4da1cfef89525592fe28e22bf304ceb8ebcb648935cfed922ae70277dcbbce02",
       "parameters": [
         "count"
-      ]
+      ],
+      "pluralParameter": "count"
     },
     "activity.jobs.issues": {
       "sourceHash": "9b8261b25d494eedaa58a379fd5ad23754a029a5c1c63cf7df66ad1a9a40aa0d",
@@ -20477,6 +20483,9 @@
     "library.item.airSubscribeHint": {
       "sourceHash": "47c0496dd15f01c18153b2e60fcd3424865aa0c43d024b84bd13f5357e98fd74"
     },
+    "library.item.airSubscribeSetup": {
+      "sourceHash": "f50a60191ef80669f3c8624871e05d1ddc6d1f4a1fb936ef1e496e3210b6a703"
+    },
     "library.item.airSource": {
       "sourceHash": "625f5f205513ad5603340a8dd4049940e9e8feb73bb55b5242045beb3eb8ff66"
     },
@@ -20546,6 +20555,116 @@
     },
     "library.home.reelsTipMessage": {
       "sourceHash": "252efeb5ba330cea9f038a40b261b44c712e723995ae0c8900b0c125c1b1eba3"
+    },
+    "library.item.fullOverview": {
+      "sourceHash": "78e5fafa04df313a166b0d6522b1cc6d42ac71d05899f50982b7ea582328571c"
+    },
+    "library.filters.actor": {
+      "sourceHash": "64c9568e6a8420834195f7eba989d4b4197bd21b9db223239cf427f9a7a15de3"
+    },
+    "library.filters.actorCondition": {
+      "sourceHash": "4a9fea8ff300ff438292e6f2df36110f7dc45600ca6add2242be6ebc83d2f001",
+      "parameters": [
+        "name"
+      ]
+    },
+    "media.cards.actorInLibrary": {
+      "sourceHash": "b6b5348898bd7cb13a8a1a044fda359624838131858c043c7086e66ce97b9f79",
+      "parameters": [
+        "name"
+      ]
+    },
+    "library.facets.unfinished": {
+      "sourceHash": "9e08c4b2495596c3008af9868039b1ae91e8f93993a349bd7b114892d0588682"
+    },
+    "library.kindWall.emptyUnfinished": {
+      "sourceHash": "ef0ea2ef45d5512fbe7516c2805253ba03654e4eed16beef4d4247d1cfcbe61c"
+    },
+    "library.kindWall.emptyUnwatched": {
+      "sourceHash": "8bfc7a42ee51e0dd0d2893e0f401eeaf03bb3b3e9ba673afba889a709c3924b6"
+    },
+    "library.kindWall.emptySeen": {
+      "sourceHash": "d039dc0961dd29e0917eb06e509e8352f22283f55bffda46adab905ad3382c7c"
+    },
+    "library.kindWall.emptyWatchHint": {
+      "sourceHash": "eb9e725204eb37861033da235baeef827c66204e615ba6983380cce92a2dbffc"
+    },
+    "library.kindWall.clearWatch": {
+      "sourceHash": "a731c05fdf9115a887db6a133d4013312c8608569806678b5e784d4b6a164272"
+    },
+    "player.controls.episodes": {
+      "sourceHash": "3df9d17412fae0dd5321ff7fe3903dd4261356b535c52c36249e458c8a2afe7a"
+    },
+    "player.controls.deck": {
+      "sourceHash": "d0d07d15316190364eb4449ebefdb5ad594b4817487848ce9522ec154564e148"
+    },
+    "player.mac.episodesShortcut": {
+      "sourceHash": "63185161790e6c190cef13a0c130d2328e487991cfb2a4e822c00d3f1afbf986"
+    },
+    "offline.scopeForSeason": {
+      "sourceHash": "015ca7cdde368499843f061e12d5fd20ff2a939bc94b095eec6c450629612b80",
+      "parameters": [
+        "season"
+      ]
+    },
+    "offline.specialsEpisode": {
+      "sourceHash": "d7ad5d89a8b5eb9849b5f9c75c2895a63595b55f1345ec3af0109ffdc5ce6d12",
+      "parameters": [
+        "episode"
+      ]
+    },
+    "offline.specialsEpisodeRange": {
+      "sourceHash": "6ff47458e24403bf606bf46557d1932aa1acb44dbebb4e7ad9a5b8ae288706c8",
+      "parameters": [
+        "start",
+        "end",
+        "count"
+      ],
+      "pluralParameter": "count"
+    },
+    "offline.seasonEpisodesHere": {
+      "sourceHash": "005630c33bfaabe96e334999301d91c4cc42b72c6990d89e42d11d2e71831a92",
+      "parameters": [
+        "season",
+        "device"
+      ]
+    },
+    "offline.noDownloadableEpisodes": {
+      "sourceHash": "ad836b4b3d93fba82f7467e5e641e8c38ebe9bef3a9aba872cfebd34ef6f6c55"
+    },
+    "offline.noDownloadableEpisodesHint": {
+      "sourceHash": "528f47936a234ec10e5b3aa0fab96054881501250e8fa0a89a57baa3788174ba"
+    },
+    "offline.seasonNoDownloadableEpisodes": {
+      "sourceHash": "9ecf64c634040b5177da1f6f8581deda78e26ec0a0505998afe33053db69090f",
+      "parameters": [
+        "season"
+      ]
+    },
+    "player.subtitles.refresh": {
+      "sourceHash": "043d8210793e5c71c753b49711c46151fdbbcf95f42c074c181dbd99dcf6dfc7"
+    },
+    "player.subtitles.refreshing": {
+      "sourceHash": "a648e04407ea091162fe59dde9baa2fb073e824410bef5f28ae9361e615fd6ea"
+    },
+    "player.subtitles.refreshed": {
+      "sourceHash": "5dccca90a7e52fc5594aa2d40f3c6b047ef270c295aceef1a1bff989c5cfa13f"
+    },
+    "player.subtitles.refreshedCount": {
+      "sourceHash": "dceeb1998a9fe710df6b57d92b04da2dfafcd263ecef6af8e298434b34760a2f",
+      "parameters": [
+        "count"
+      ],
+      "pluralParameter": "count"
+    },
+    "player.subtitles.upToDate": {
+      "sourceHash": "9ec42c8868963fc512c29a476c352e2e1e1f24b2ea2d862fb4f5dcb3649c623b"
+    },
+    "player.subtitles.refreshFailed": {
+      "sourceHash": "4e1c25e7080d2b5b88e4b2c490dcabb0c0708af80270142fbfdd159abdb6c48e"
+    },
+    "offline.syncSubtitles": {
+      "sourceHash": "a60b235b33b56ca367fefe5bc944a8a3f4ae1af278f77ac1ecdeb6e6a9b75c1f"
     }
   },
   "MovieClaw/InfoPlist.xcstrings": {

@@ -1,0 +1,15 @@
+{
+  "center": {
+    "title": "Requiere atención",
+    "ignore": "Descartar",
+    "resolve": "Resolver",
+    "description": "Aquí solo aparecen los problemas en tiempo de ejecución que requieren tu atención. Desaparecen automáticamente al resolverse.",
+    "countTitle": "Requiere atención ({count})",
+    "countShort": "Pendientes ({count})",
+    "pending": "Pendientes"
+  },
+  "update": {
+    "appVersion": "Nueva versión v{version}",
+    "modelVersion": "Nuevo modelo de reconocimiento {version}"
+  }
+}

@@ -272,6 +272,12 @@
   "playback.clientDisconnected": {
     "sourceHash": "f40b340be423bc53d8b0225457d827b6d2cb82fb7c0b46a96ab3904e0aeb64c1"
   },
+  "playback.externalDiscFolder": {
+    "sourceHash": "c407f1b3173af20eb2c8eaf9c28af392788c7bbc15977b769334d5ad7bbf807a"
+  },
+  "playback.externalLinkMembersOnly": {
+    "sourceHash": "67576fd8460a7b6da2d72cfdd2d9dfb0fbef6de4f438664fe9b1cbc15dac7e7d"
+  },
   "subscription.episodeMissing": {
     "sourceHash": "c08b2cfef389e41d8b60af10a12451dc20a813afa957b7f66f1f441a3afc5142"
   },
@@ -937,6 +943,9 @@
   },
   "mcp.servicesRequired": {
     "sourceHash": "46f208a5448b23ff23ab63ef57f2b57e4f929fcfa542ca7ef8456a6fe123ea7b"
+  },
+  "mcp.toolsMissing": {
+    "sourceHash": "cc6cf5b3259e6fb268c7eec62686d7f5cd3672bfa701c0f34eeb5492b191c8b0"
   },
   "mcp.timeoutRange": {
     "sourceHash": "de49e1ac3616fb930eff143059a3ea9308a317baa51499503d451bc48dcfc15e"
@@ -1646,6 +1655,12 @@
   "appUpdate.backupMissing": {
     "sourceHash": "f0233b4a64ea3bbcd6ae9a2080ff0a017b1028bb633b8ef1eaea675c474e6938"
   },
+  "appUpdate.rollbackRequiresBackup": {
+    "sourceHash": "1f294b859d0fdd5f61ac1bf14af1db262e3d83f4393622f681d0a6d0117b8434"
+  },
+  "appUpdate.rollbackDatabaseUnverified": {
+    "sourceHash": "47a7374fdf0f260f16e85ba4d2e5de4fdfe9a5437d0d66fd76eab5a77f0b94e0"
+  },
   "appUpdate.signatureDownloadFailed": {
     "sourceHash": "4312217aa2e88394813d8210eb4e3016d4c21e2d9f178f4c647eac9c01c61d5a"
   },
@@ -1821,10 +1836,10 @@
     "sourceHash": "f5235ee437f6ea5e6ec7bdc1bc2a241b5cd9544971bb090f2c4769c1ae3ac2b9"
   },
   "library.rootOverlapsWatch": {
-    "sourceHash": "a2cf28e10022d997cd487a0b6b5e201da845503e6f07d7eeae759d0e718a76d1"
+    "sourceHash": "7e062d76ccb124d3060c4e6110d1a95e7a6efa43f0a60bbc725319c51a4db240"
   },
   "library.rootOverlapsTarget": {
-    "sourceHash": "f2156d33c76952b76a0ca5482528c03bef78e2ff673eaac4bf9d954810371a83"
+    "sourceHash": "741db0f4eef96e4ab0802df1edbb4034da75174a3d09f0adebe52f9f6cfd3325"
   },
   "library.rootOverlapsLibrary": {
     "sourceHash": "e56bef991589fa2bc42385f90f9dfe5c5813941957fdf41429f284a5b89c4857"
@@ -2387,6 +2402,12 @@
   "downloader.trUrl": {
     "sourceHash": "a1510f905d53ab756930ff98aeddea1ecb8c385b4b33f3ce6f65d6688f0569cd"
   },
+  "downloader.verifyTimeout": {
+    "sourceHash": "5f62508d78f13ed23ee043a52baa835218d4e84c875145d11c6d599aa08ad791"
+  },
+  "downloader.verifyInterrupted": {
+    "sourceHash": "0f0b8cfab073cc7f0a61925d703f23aececfd193abb0b3bd4981d3e81852a90c"
+  },
   "downloader.verifyUnexpected": {
     "sourceHash": "cc4a8b4573b706f91c54bb3657ae824a7b69104606c97c5644962ca135616b19"
   },
@@ -2588,6 +2609,12 @@
   "drives.deleteFailed": {
     "sourceHash": "d7e8a9185269310ba9f84963cab2069b2ba4854c051c219b2cdbdc4cbf6ce659"
   },
+  "drives.readOnly": {
+    "sourceHash": "2660f475e1c1f54b029ba22d9c85c0793932e19982ec02dd55c197781bc9545d"
+  },
+  "drives.strmDependent": {
+    "sourceHash": "6edf971e58e03ed1eb06b11d68ee2f8cb879a79edf1be7588fe35a8366713c48"
+  },
   "drives.partSizeInvalid": {
     "sourceHash": "c052c3e2ce561e46ecd23151ca27ca30a1873b3a9e3ae37bf3944b45d206c50f"
   },
@@ -2763,7 +2790,7 @@
     "sourceHash": "a9c459f67db0936a6d6aadac4a6cc5c2d00eaba669a41c1433db2252d37379e3"
   },
   "playbackSync.nothingToWrite": {
-    "sourceHash": "7a4c964cb68c5658e1568e38ff9a0aac32072f8518a949d55fb460b0e4f697a5"
+    "sourceHash": "ca54d355087930d2b5e19dcd6f9899fc18a51dec0984bb1c10f22629c3409313"
   },
   "playbackSync.seasonRequired": {
     "sourceHash": "1e61602de022c6d36af452c323d265e6eaae132445b4d269881e3d075701d732"
@@ -2806,5 +2833,38 @@
   },
   "llm.modelParamsUnknown": {
     "sourceHash": "6aeb36e833dc50cdb5293cdb936c48fbc746ff159a584ce83589c0c74205ff80"
+  },
+  "torrent.directUrlScheme": {
+    "sourceHash": "b567f10e2f7ffff51069a260b0a17f3f01256365986cef3f9be429f2cc5b48d6"
+  },
+  "torrent.directMagnetInvalid": {
+    "sourceHash": "a4602e1e863179aa7019d32b34051fb7c1b7a1b9d124d3a86b9fdfb6619bfe15"
+  },
+  "torrent.directUrlInvalid": {
+    "sourceHash": "4fb16f63a851ba2116a41a3bf1ad2c12638d826c542a3f651d09b77feb3daad8"
+  },
+  "torrent.directPortInvalid": {
+    "sourceHash": "1a3a294be0d91b584a8a3f7e7f387e235ec75025ceca499f5c7accc1eb8144dc"
+  },
+  "torrent.directIpForbidden": {
+    "sourceHash": "9c1f25c5dc70355f5ec65ca00441a66c174d4d997d45a5955e2c12c0344ddc4a"
+  },
+  "torrent.directDnsFailed": {
+    "sourceHash": "c6c1aaaf8370bca8fb371f6d89f694e461197178dbf31563cef65b8c964cf4b4"
+  },
+  "torrent.directPrivateAddress": {
+    "sourceHash": "78f5c6f2f252a41471eaa999f85d828b1b2be27eeae1e6d7b2663dbbe83bb134"
+  },
+  "torrent.directSizeLimit": {
+    "sourceHash": "8a58efcc8063d4c23d9ace66f6ac875b6c6edda81262aecb8ccfb26d9a1df2ee"
+  },
+  "torrent.directInvalidTorrent": {
+    "sourceHash": "ad46b04c6be106d0e0c6c3bbae6985598d9c2befa66f318e5a41d21aee8ccbfe"
+  },
+  "torrent.directTooManyRedirects": {
+    "sourceHash": "f4e7f71ac2896b9326d60826b2eeb64aa53ea2a877183c34319581afc3896c2a"
+  },
+  "torrent.directFetchFailed": {
+    "sourceHash": "f8c992178aed28831b25ffeb7fa97851a28700001683e286a4e1006914c41df7"
   }
 }

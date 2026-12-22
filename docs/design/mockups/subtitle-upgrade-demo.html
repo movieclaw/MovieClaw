@@ -1,0 +1,934 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>极简方案：零新概念的字幕洗版与单集换源 — MovieClaw (#1366)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #08090d;
+    --panel: #101219;
+    --raised: rgba(28, 31, 40, 0.88);
+    --inset: rgba(255, 255, 255, 0.05);
+    --glass: rgba(255, 255, 255, 0.04);
+    --glass-hover: rgba(255, 255, 255, 0.08);
+    --text: #f3f5f9;
+    --muted: rgba(243, 245, 249, 0.62);
+    --faint: rgba(243, 245, 249, 0.36);
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.15);
+    --accent: #cdd6e6;
+    --accent-strong: #eef2f8;
+    --ok: #4ade80;
+    --info: #7fb0ff;
+    --teal: #2dd4bf;
+    --warn: #f5c451;
+    --mono: ui-monospace, Menlo, "SF Mono", Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #000;
+    color: var(--text);
+    font: 13.5px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; }
+  button:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+
+  /* ====== 顶部导览 ====== */
+  .guide {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(8, 9, 13, 0.92);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line);
+    padding: 10px 18px 12px;
+  }
+  .guide-inner {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .guide-label {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--faint);
+    margin-right: 4px;
+    font-weight: 600;
+  }
+  .step-btn {
+    border: 1px solid var(--line-strong);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 5px 13px;
+    font-size: 12.5px;
+    cursor: pointer;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .step-btn:hover { background: var(--glass-hover); color: var(--text); }
+  .step-btn i { font-style: normal; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+  .step-btn.on { background: var(--accent); color: #090b10; border-color: var(--accent); font-weight: 600; }
+  .step-btn.on i { color: #090b10; font-weight: 700; }
+  .hint-bar {
+    max-width: 1200px;
+    margin: 9px auto 0;
+    padding: 6px 12px;
+    border-left: 2px solid var(--accent);
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .hint-bar b { color: var(--text); font-weight: 600; }
+
+  /* ====== 应用外壳 ====== */
+  .stage {
+    padding: 16px 18px 56px;
+    max-width: 1236px;
+    margin: 0 auto;
+    display: flex;
+    gap: 18px;
+    align-items: flex-start;
+  }
+  .frame {
+    position: relative;
+    flex: 1 1 760px;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 176px 1fr;
+    background: var(--bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 18px;
+    overflow: hidden;
+    min-height: 660px;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+  }
+  .side {
+    border-right: 1px solid var(--line);
+    padding: 16px 10px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01));
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .brand {
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 0.02em;
+    padding: 4px 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: linear-gradient(135deg, #eef2f8, #7d8da6);
+  }
+  .nav-item {
+    padding: 7px 10px;
+    border-radius: 9px;
+    color: var(--muted);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .nav-item.on { background: rgba(255, 255, 255, 0.1); color: var(--text); font-weight: 500; }
+  .main { position: relative; min-width: 0; display: flex; flex-direction: column; }
+
+  /* ====== 基础控件 ====== */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.1); }
+  .btn.white {
+    background: #fff;
+    color: #090b10;
+    border-color: #fff;
+    font-weight: 650;
+    padding: 8px 20px;
+    font-size: 13.5px;
+  }
+  .btn.primary { background: var(--accent); color: #090b10; border-color: var(--accent); font-weight: 600; }
+  .btn.cyan { background: #8fdcff; color: #071018; border-color: #8fdcff; font-weight: 650; }
+  .btn.icon-circle { width: 36px; height: 36px; padding: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.06); }
+  .btn:disabled { opacity: 0.38; cursor: default; pointer-events: none; }
+
+  .ai-btn {
+    display: inline-flex;
+    height: 28px;
+    align-items: center;
+    gap: 5px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: transparent;
+    padding: 0 10px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(243, 245, 249, 0.78);
+    cursor: pointer;
+  }
+  .ai-btn:hover { border-color: rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.08); color: #fff; }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+    line-height: 1.45;
+    padding: 1px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--line-strong);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .badge.ok { color: var(--ok); border-color: rgba(74, 222, 128, 0.32); background: rgba(74, 222, 128, 0.08); }
+  .badge.teal { color: var(--teal); border-color: rgba(45, 212, 191, 0.34); background: rgba(45, 212, 191, 0.1); }
+
+  /* ====== 场景 1：干净的媒体库详情页 ====== */
+  .hero-wrap {
+    padding: 20px 26px 20px;
+    background:
+      radial-gradient(ellipse 70% 60% at 78% 18%, rgba(72, 96, 118, 0.28), transparent 70%),
+      linear-gradient(180deg, rgba(16, 19, 27, 0.55) 0%, var(--bg) 100%);
+    border-bottom: 1px solid var(--line);
+  }
+  .top-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; position: relative; }
+  .crumb { color: var(--muted); font-size: 12.5px; }
+  .dropdown {
+    position: absolute;
+    right: 0;
+    top: 42px;
+    width: 168px;
+    background: rgba(24, 27, 36, 0.96);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    padding: 5px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+    z-index: 25;
+  }
+  .dd-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .dd-item:hover { background: var(--glass-hover); }
+  .dd-sep { height: 1px; background: var(--line); margin: 4px 0; }
+
+  .hero-grid { display: grid; grid-template-columns: 122px minmax(0, 1fr); gap: 22px; align-items: start; }
+  .poster-box {
+    width: 122px;
+    height: 182px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    background:
+      linear-gradient(180deg, rgba(12, 15, 20, 0.1), rgba(8, 10, 14, 0.88)),
+      linear-gradient(140deg, #2b3948 0%, #1a242f 52%, #352b22 100%);
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+  }
+  .poster-box .en { font-size: 9.5px; letter-spacing: 0.14em; color: rgba(255,255,255,0.6); text-transform: uppercase; }
+  .poster-box .zh { font-size: 18px; font-weight: 750; margin-top: 2px; }
+  .poster-box .s6 { font-size: 10px; color: rgba(255,255,255,0.55); margin-top: 2px; }
+
+  .title-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .title-row h1 { margin: 0; font-size: 22px; font-weight: 700; }
+  .title-row .orig { color: var(--muted); font-size: 13.5px; }
+  .facts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; color: var(--muted); font-size: 12px; }
+  .spec-pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.07);
+    color: rgba(243, 245, 249, 0.86);
+  }
+  .synopsis { margin: 9px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; max-width: 660px; }
+
+  .track-rows { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; max-width: 720px; }
+  .track-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 28px; }
+  .track-label { width: 34px; font-size: 12px; color: var(--faint); flex: none; }
+  .lang-chip {
+    display: inline-flex;
+    height: 28px;
+    align-items: center;
+    gap: 5px;
+    padding: 0 10px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.065);
+    font-size: 12px;
+    color: rgba(243, 245, 249, 0.9);
+  }
+  .lang-chip .play-tri { font-size: 9px; color: var(--accent); }
+  .lang-chip .cnt { color: var(--faint); font-size: 11px; font-family: var(--mono); }
+  .empty-sub { font-size: 12.5px; color: var(--faint); margin-right: 4px; }
+  .audio-spec-end {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(243, 245, 249, 0.8);
+  }
+  .play-bar { margin-top: 15px; display: flex; align-items: center; gap: 10px; }
+
+  .content-body { padding: 18px 26px 26px; display: flex; flex-direction: column; gap: 20px; }
+  .sec-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 9px; }
+  .sec-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+  .sec-head span { font-size: 12px; color: var(--faint); }
+
+  /* 干净无黄标的分集卡 */
+  .ep-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 9px; }
+  .ep-card {
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.025);
+    border-radius: 11px;
+    padding: 9px 10px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ep-card:hover { background: rgba(255, 255, 255, 0.055); }
+  .ep-card.on {
+    border-color: var(--accent);
+    background: rgba(205, 214, 230, 0.09);
+  }
+  .ep-num { font-family: var(--mono); font-size: 11.5px; font-weight: 650; color: var(--text); }
+  .ep-name { font-size: 12px; color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ep-meta { font-size: 11px; color: var(--faint); margin-top: 2px; font-family: var(--mono); }
+
+  /* 底部文件列表：唯一的低频单集「换源」落点 */
+  .file-box { border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.018); overflow: hidden; }
+  .file-row { border-bottom: 1px solid rgba(255, 255, 255, 0.045); }
+  .file-row:last-child { border-bottom: 0; }
+  .file-line { display: flex; align-items: center; gap: 10px; padding: 9px 14px; }
+  .file-line:hover { background: rgba(255, 255, 255, 0.028); }
+  .file-expand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+  }
+  .file-expand .fname { font-family: var(--mono); font-size: 12px; color: rgba(243, 245, 249, 0.84); }
+  .file-ops { display: flex; align-items: center; gap: 4px; }
+  .ghost-op {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .ghost-op:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+  .file-dl {
+    display: grid;
+    grid-template-columns: 74px 1fr;
+    gap: 5px 16px;
+    margin: 0;
+    padding: 10px 16px 12px 34px;
+    background: rgba(0, 0, 0, 0.22);
+    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    font-size: 12px;
+  }
+  .file-dl dt { color: var(--faint); }
+  .file-dl dd { margin: 0; color: var(--muted); }
+
+  /* ====== 场景 2：搜索页单集替换 ====== */
+  .search-banner {
+    margin: 16px 22px 0;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(127, 176, 255, 0.3);
+    background: rgba(127, 176, 255, 0.11);
+    color: #cfe0ff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .search-banner b { color: #fff; }
+  .search-main { padding: 16px 22px 26px; }
+  .t-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+    align-items: center;
+    padding: 12px 15px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.022);
+    margin-bottom: 8px;
+  }
+  .t-row.dim { opacity: 0.44; }
+  .t-title { font-family: var(--mono); font-size: 12.5px; color: var(--text); word-break: break-all; }
+  .t-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .t-meta { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; margin-top: 7px; font-size: 11.5px; color: var(--faint); }
+
+  /* ====== 场景 3：零新增开关的洗版弹窗 + 体检报告并排 ====== */
+  .dual-cards {
+    padding: 24px;
+    display: grid;
+    grid-template-columns: 1fr 1.12fr;
+    gap: 18px;
+    align-items: start;
+  }
+  .modal-card {
+    background: #141720;
+    border: 1px solid var(--line-strong);
+    border-radius: 16px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+  }
+  .m-header { padding: 16px 20px 13px; border-bottom: 1px solid var(--line); }
+  .m-header h2 { margin: 0; font-size: 16px; font-weight: 700; }
+  .m-header p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+  .m-body { padding: 15px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .m-footer { padding: 12px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+  .smart-card {
+    border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 13px;
+    padding: 13px 15px;
+  }
+  .rep-list { border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+  .rep-row {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    font-size: 12px;
+  }
+  .rep-row:last-child { border-bottom: 0; }
+
+  /* ====== 场景 4：订阅详情页（零新状态词） ====== */
+  .sub-hero { padding: 22px 26px 18px; border-bottom: 1px solid var(--line); }
+  .sub-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+  .sub-fact { padding: 10px 13px; border-radius: 11px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.022); }
+  .sub-fact .k { font-size: 11px; color: var(--faint); }
+  .sub-fact .v { font-size: 13px; font-weight: 600; margin-top: 2px; }
+  .wanted-row {
+    display: grid;
+    grid-template-columns: 64px 88px minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12.5px;
+  }
+  .wanted-row:last-child { border-bottom: 0; }
+  .act-item { display: flex; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .act-item:last-child { border-bottom: 0; }
+  .act-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 6px; flex: none; }
+</style>
+</head>
+<body>
+
+<div class="guide">
+  <div class="guide-inner">
+    <span class="guide-label">极简版链路（零新概念）</span>
+    <button class="step-btn on" data-scene="1"><i>1</i>媒体库详情 · 主屏零新按钮、诚实报无字幕</button>
+    <button class="step-btn" data-scene="2"><i>2</i>文件行点「换源」· 锁定单集替换</button>
+    <button class="step-btn" data-scene="3"><i>3</i>点「洗版」· 零新增开关直接识别缺字幕</button>
+    <button class="step-btn" data-scene="4"><i>4</i>订阅详情 · 复用既有「洗版中」自动闭环</button>
+  </div>
+  <div class="hint-bar" id="hint-bar"></div>
+</div>
+
+<div class="stage" id="stage"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const EPISODES = [
+    { ep: 1, code: "S06E01", name: "寒鸦归巢", size: "7.86 GB", subState: "empty_all", tracks: [] },
+    { ep: 2, code: "S06E02", name: "死信箱", size: "7.54 GB", subState: "empty_all", tracks: [] },
+    { ep: 3, code: "S06E03", name: "斯劳屋的客人", size: "8.02 GB", subState: "en_only", tracks: [{ lang: "英语", count: 2, def: true }] },
+    { ep: 4, code: "S06E04", name: "泰晤士迷雾", size: "7.91 GB", subState: "ok", tracks: [{ lang: "简体中文", def: true }, { lang: "繁体中文" }, { lang: "粤语" }, { lang: "英语", count: 2 }] },
+    { ep: 5, code: "S06E05", name: "旧账", size: "7.68 GB", subState: "ok", tracks: [{ lang: "简体中文", def: true }, { lang: "繁体中文" }, { lang: "英语", count: 2 }] },
+    { ep: 6, code: "S06E06", name: "伦敦规则", size: "8.35 GB", subState: "ok", tracks: [{ lang: "简体中文", def: true }, { lang: "繁体中文" }, { lang: "英语", count: 2 }] }
+  ];
+
+  const params = new URLSearchParams(window.location.search);
+  const state = {
+    scene: Number(params.get("scene")) || 1,
+    selectedEp: Number(params.get("ep")) || 1,
+    menuOpen: false,
+    expandedFile: 1,
+    targetEp: 1
+  };
+
+  const HINTS = {
+    1: "<b>减法 1（媒体库详情页）：</b>砍掉所有黄色「空轨」芯片、分集警告角标和主屏「换版本」按钮。空壳轨直接剔除，<b>E01</b> 老老实实显示既有的 <b>「无字幕」+「🪄 AI 生成字幕」</b>（点 E03 显示只有英语、点 E04 显示简繁英）。需要手动换单集时，只在底部<b>「文件」列表行</b>（删除按钮旁）提供轻量的<b>「换源」</b>。",
+    2: "<b>减法 2（单集「换源」）：</b>直接跳现有搜索页并锁定 <b>S06E01</b>。点完结整季包自动只勾选下载 E01 一集（7.9 GB），下载完实测有可用字幕才把旧文件移进回收站。",
+    3: "<b>减法 3（点「洗版」零新增开关）：</b>弹窗里<b>不加任何「字幕修复」勾选框</b>。存量片点洗版直接复用现成的智能选择卡片（默认记住外语片要中文字幕）；体检报告直接复用既有的<b>「可洗版 / 已达目标」</b>——无中字或空壳的 E01–E03 自然判为未达标，允许同档位换源。",
+    4: "<b>减法 4（订阅自动闭环零新状态词）：</b>不造「待换字幕源 / 证伪已排除」等新词。缺可用中字的分集就像「虚标 4K」一样，自然留在既有的<b>「洗版中」</b>，等站上出 REPACK 或完结包自动抽单集替换，换完变<b>「已入库」</b>。"
+  };
+
+  function sidebar(active) {
+    return `
+      <aside class="side">
+        <div class="brand"><span class="brand-dot"></span>movieclaw</div>
+        <div class="nav-item">首页</div>
+        <div class="nav-item ${active === "library" ? "on" : ""}">媒体库</div>
+        <div class="nav-item ${active === "subscriptions" ? "on" : ""}">订阅</div>
+        <div class="nav-item ${active === "search" ? "on" : ""}">搜索</div>
+        <div class="nav-item">任务中心</div>
+        <div class="nav-item">设置</div>
+      </aside>
+    `;
+  }
+
+  function renderScene1() {
+    const cur = EPISODES.find((e) => e.ep === state.selectedEp) || EPISODES[0];
+    return `
+      <div class="frame">
+        ${sidebar("library")}
+        <div class="main">
+          <div class="hero-wrap">
+            <div class="top-nav">
+              <div class="crumb">‹ 欧美剧集 &nbsp;/&nbsp; <span style="color:var(--text)">流人</span></div>
+              <div>
+                <button class="btn icon-circle" data-act="menu">⋯</button>
+                ${
+                  state.menuOpen
+                    ? `
+                  <div class="dropdown">
+                    <button class="dd-item" data-act="replace" data-ep="${cur.ep}">搜索资源</button>
+                    <button class="dd-item">加入合集</button>
+                    <button class="dd-item" data-act="goto" data-s="3">洗版</button>
+                    <div class="dd-sep"></div>
+                    <button class="dd-item">刷新元数据</button>
+                  </div>`
+                    : ""
+                }
+              </div>
+            </div>
+
+            <div class="hero-grid">
+              <div class="poster-box">
+                <div class="en">Apple TV+</div>
+                <div class="zh">流 人</div>
+                <div class="s6">Slow Horses</div>
+              </div>
+
+              <div>
+                <div class="title-row">
+                  <h1>流人</h1>
+                  <span class="orig">Slow Horses (2022) · 第 6 季</span>
+                </div>
+                <div class="facts">
+                  <span>★ 9.1</span><span>·</span><span>剧情 / 惊悚</span><span>·</span>
+                  <span class="spec-pill">4K</span>
+                  <span class="spec-pill">Dolby Vision</span>
+                  <span class="spec-pill">HEVC</span>
+                </div>
+                <p class="synopsis">
+                  当前选中 <b>${cur.code}《${cur.name}》</b>（点击下方 E01 / E03 / E04 对比：空壳轨被静默剔除后，界面没有任何多余概念，只陈述「有没有字幕」的真实事实）。
+                </p>
+
+                <div class="track-rows">
+                  <div class="track-row">
+                    <span class="track-label">音轨</span>
+                    <span class="lang-chip"><span class="play-tri">▶</span> 英语</span>
+                    <span class="audio-spec-end">Dolby Atmos 5.1</span>
+                  </div>
+                  <div class="track-row">
+                    <span class="track-label">字幕</span>
+                    ${
+                      cur.tracks.length === 0
+                        ? `<span class="empty-sub">无字幕</span>`
+                        : cur.tracks
+                            .map(
+                              (t) =>
+                                `<span class="lang-chip">${t.def ? '<span class="play-tri">▶</span> ' : ""}${t.lang}${t.count ? ` <span class="cnt">×${t.count}</span>` : ""}</span>`
+                            )
+                            .join("")
+                    }
+                    <button class="ai-btn">🪄 AI 生成字幕</button>
+                  </div>
+                </div>
+
+                <div class="play-bar">
+                  <button class="btn white">▶ 播放 ${cur.code}</button>
+                  <button class="btn icon-circle">♡</button>
+                  <button class="btn icon-circle">✓</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="content-body">
+            <section>
+              <div class="sec-head">
+                <h2>第 6 季</h2>
+                <span>共 6 集</span>
+              </div>
+              <div class="ep-grid">
+                ${EPISODES.map(
+                  (e) => `
+                  <button class="ep-card ${e.ep === cur.ep ? "on" : ""}" data-act="ep" data-ep="${e.ep}">
+                    <div class="ep-num">E0${e.ep}</div>
+                    <div class="ep-name">${e.name}</div>
+                    <div class="ep-meta">4K · ${e.size}</div>
+                  </button>`
+                ).join("")}
+              </div>
+            </section>
+
+            <section>
+              <div class="sec-head">
+                <h2>文件</h2>
+                <span>唯一新增的低频手动入口：文件行右侧「换源」（与删除同级）</span>
+              </div>
+              <div class="file-box">
+                ${EPISODES.slice(0, 4)
+                  .map((e) => {
+                    const open = state.expandedFile === e.ep;
+                    return `
+                    <div class="file-row">
+                      <div class="file-line">
+                        <button class="file-expand" data-act="exp" data-ep="${e.ep}">
+                          <span style="color:var(--faint);font-size:11px">${open ? "▾" : "▸"}</span>
+                          <span class="fname">Slow Horses - ${e.code} - 2160p.mkv</span>
+                        </button>
+                        <div class="file-ops">
+                          <button class="ghost-op" data-act="replace" data-ep="${e.ep}">换源</button>
+                          <button class="ghost-op" title="删除文件">🗑</button>
+                        </div>
+                      </div>
+                      ${
+                        open
+                          ? `
+                        <dl class="file-dl">
+                          <dt>来源</dt>
+                          <dd>订阅《流人》自动投递 · M-Team (2160p ATVP WEB-DL)</dd>
+                          <dt>视频规格</dt>
+                          <dd>4K · Dolby Vision · HEVC 10-bit · ${e.size}</dd>
+                          <dt>字幕</dt>
+                          <dd>${
+                            e.subState === "empty_all"
+                              ? "无可用字幕（已自动忽略 5 条空字幕轨）"
+                              : e.subState === "en_only"
+                                ? "英语 ×2"
+                                : "简体中文、繁体中文、粤语、英语 ×2"
+                          }</dd>
+                        </dl>`
+                          : ""
+                      }
+                    </div>`;
+                  })
+                  .join("")}
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderScene2() {
+    const code = `S06E0${state.targetEp}`;
+    return `
+      <div class="frame">
+        ${sidebar("search")}
+        <div class="main">
+          <div class="search-banner">
+            <span>正在替换 <b>《流人》${code}</b>（选整季包将只下载这一集；新文件校验通过后旧文件移入回收站保留 7 天）</span>
+            <button class="btn" data-act="goto" data-s="1" style="padding:4px 11px;font-size:12px">‹ 返回详情</button>
+          </div>
+          <div class="search-main">
+            <h1 style="margin:0 0 4px;font-size:20px">“流人” <span style="font-size:13px;font-weight:400;color:var(--muted)">同时搜索 Slow Horses · 剧集</span></h1>
+            <p style="margin:0 0 14px;font-size:12px;color:var(--faint)">5 个站点 · 28 条覆盖 ${code} 的资源</p>
+
+            <div class="t-row">
+              <div>
+                <div class="t-title">Slow.Horses.S06.Complete.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.H.265-GRP2</div>
+                <div class="t-sub">流人 第六季 全6集 | 官方内封简繁粤英字幕</div>
+                <div class="t-meta">
+                  <span class="badge ok">Free</span>
+                  <span class="badge">M-Team</span>
+                  <span>仅下载 ${code}（约 7.9 GB / 整包 47.4 GB）</span>
+                  <span>· ↑ 94</span>
+                </div>
+              </div>
+              <button class="btn primary">选择</button>
+            </div>
+
+            <div class="t-row">
+              <div>
+                <div class="t-title">Slow.Horses.${code}.REPACK.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.H.265-FLUX</div>
+                <div class="t-sub">流人 ${code} | REPACK 修正版 | 简繁英</div>
+                <div class="t-meta">
+                  <span class="badge">HDSky</span>
+                  <span>7.91 GB</span>
+                  <span>· ↑ 42</span>
+                </div>
+              </div>
+              <button class="btn">选择</button>
+            </div>
+
+            <div class="t-row dim">
+              <div>
+                <div class="t-title">Slow.Horses.${code}.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.H.265-FLUX</div>
+                <div class="t-sub">流人 ${code} | 首播日发布</div>
+                <div class="t-meta"><span class="badge">当前在库版本</span><span>7.86 GB</span></div>
+              </div>
+              <button class="btn" disabled>当前版本</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderScene3() {
+    return `
+      <div class="frame">
+        ${sidebar("library")}
+        <div class="main">
+          <div class="dual-cards">
+            <!-- 左：触发弹窗（零新增开关，直接复用智能选择卡片） -->
+            <div class="modal-card">
+              <div class="m-header">
+                <h2>洗版 · 《流人》</h2>
+                <p>零新增勾选框：直接复用订阅同款「智能选择」，缺中字自然算未达标。</p>
+              </div>
+              <div class="m-body">
+                <div class="smart-card">
+                  <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
+                    <span>智能选择</span>
+                    <span style="color:var(--accent)">调整画质</span>
+                  </div>
+                  <div style="font-size:16px;font-weight:700;margin:4px 0 2px">优先 4K WEB-DL</div>
+                  <div style="font-size:12px;color:var(--muted)">达标并完成入库核验后停止洗版</div>
+                  <div style="margin-top:11px;padding-top:10px;border-top:1px solid var(--line);display:flex;justify-content:space-between;font-size:12.5px">
+                    <span>英语 · 只下带中文字幕的</span>
+                    <span style="color:var(--accent)">修改</span>
+                  </div>
+                </div>
+
+                <div class="smart-card" style="padding:11px 15px">
+                  <div style="font-size:12px;color:var(--muted)">洗版范围</div>
+                  <div style="font-size:13px;font-weight:600;margin-top:2px">第 6 季（库内已有 6 集）</div>
+                </div>
+              </div>
+              <div class="m-footer">
+                <button class="btn">取消</button>
+                <button class="btn cyan">开始洗版</button>
+              </div>
+            </div>
+
+            <!-- 右：体检结果（只用既有「可洗版 / 已达目标」两态） -->
+            <div class="modal-card">
+              <div class="m-header">
+                <h2>体检结果 · 《流人》</h2>
+                <p>3 集可洗版已排入搜索，3 集已达目标。</p>
+              </div>
+              <div class="m-body">
+                <div class="rep-list">
+                  <div class="rep-row">
+                    <span style="font-family:var(--mono);font-weight:600">S06E01</span>
+                    <span style="color:var(--muted)">4K WEB-DL（无中文字幕）→ 4K WEB-DL</span>
+                    <span class="badge teal">可洗版</span>
+                  </div>
+                  <div class="rep-row">
+                    <span style="font-family:var(--mono);font-weight:600">S06E02</span>
+                    <span style="color:var(--muted)">4K WEB-DL（无中文字幕）→ 4K WEB-DL</span>
+                    <span class="badge teal">可洗版</span>
+                  </div>
+                  <div class="rep-row">
+                    <span style="font-family:var(--mono);font-weight:600">S06E03</span>
+                    <span style="color:var(--muted)">4K WEB-DL（无中文字幕）→ 4K WEB-DL</span>
+                    <span class="badge teal">可洗版</span>
+                  </div>
+                  <div class="rep-row">
+                    <span style="font-family:var(--mono);font-weight:600">S06E04</span>
+                    <span style="color:var(--muted)">4K WEB-DL</span>
+                    <span class="badge ok">已达目标</span>
+                  </div>
+                  <div class="rep-row">
+                    <span style="font-family:var(--mono);font-weight:600">S06E05</span>
+                    <span style="color:var(--muted)">4K WEB-DL</span>
+                    <span class="badge ok">已达目标</span>
+                  </div>
+                  <div class="rep-row">
+                    <span style="font-family:var(--mono);font-weight:600">S06E06</span>
+                    <span style="color:var(--muted)">4K WEB-DL</span>
+                    <span class="badge ok">已达目标</span>
+                  </div>
+                </div>
+              </div>
+              <div class="m-footer">
+                <button class="btn primary" data-act="goto" data-s="4">完成</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderScene4() {
+    return `
+      <div class="frame">
+        ${sidebar("subscriptions")}
+        <div class="main">
+          <div class="sub-hero">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+              <div style="display:flex;align-items:center;gap:10px">
+                <h1 style="margin:0;font-size:21px">流人 · 第 6 季</h1>
+                <span class="badge teal">已收齐 · 洗版中</span>
+              </div>
+              <div style="display:flex;gap:8px">
+                <button class="btn" data-act="replace" data-ep="2">🔍 手动选种</button>
+                <button class="btn icon-circle">⋯</button>
+              </div>
+            </div>
+            <div class="sub-facts">
+              <div class="sub-fact"><div class="k">目标画质</div><div class="v">优先 4K WEB-DL</div></div>
+              <div class="sub-fact"><div class="k">语言要求</div><div class="v">英语 · 只下带中文字幕的</div></div>
+              <div class="sub-fact"><div class="k">后续洗版</div><div class="v">核验达标后停止（4 / 6 已达标）</div></div>
+            </div>
+          </div>
+
+          <div class="content-body">
+            <section>
+              <div class="sec-head">
+                <h2>追踪明细（仅用既有的「已入库」与「洗版中」两个状态）</h2>
+              </div>
+              <div class="file-box">
+                <div class="wanted-row">
+                  <span style="font-family:var(--mono);font-weight:650">S06E01</span>
+                  <span><span class="badge ok">已入库</span></span>
+                  <span style="color:var(--muted)">已达标，已停止洗版 · 4K WEB-DL</span>
+                </div>
+                <div class="wanted-row">
+                  <span style="font-family:var(--mono);font-weight:650">S06E02</span>
+                  <span><span class="badge teal">洗版中</span></span>
+                  <span style="color:var(--muted)">当前 4K WEB-DL（缺中文字幕）→ 继续等待带中文字幕的 4K WEB-DL</span>
+                </div>
+                <div class="wanted-row">
+                  <span style="font-family:var(--mono);font-weight:650">S06E03</span>
+                  <span><span class="badge teal">洗版中</span></span>
+                  <span style="color:var(--muted)">当前 4K WEB-DL（缺中文字幕）→ 继续等待带中文字幕的 4K WEB-DL</span>
+                </div>
+                <div class="wanted-row">
+                  <span style="font-family:var(--mono);font-weight:650">S06E04</span>
+                  <span><span class="badge ok">已入库</span></span>
+                  <span style="color:var(--muted)">已达标，已停止洗版 · 4K WEB-DL</span>
+                </div>
+              </div>
+            </section>
+
+            <section>
+              <div class="sec-head"><h2>动态</h2></div>
+              <div class="file-box">
+                <div class="act-item">
+                  <span class="act-dot" style="background:var(--ok)"></span>
+                  <div><b>S06E01 已洗版</b>：已替换为带中文字幕的 4K WEB-DL（整季包仅下载本集），旧版本已移入回收站。</div>
+                </div>
+                <div class="act-item">
+                  <span class="act-dot" style="background:var(--warn)"></span>
+                  <div><b>S06E03 洗版候选未达标</b>：新下载文件实测仍无可用中文字幕，已跳过该资源并保留原文件。</div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function render() {
+    document.querySelectorAll(".step-btn").forEach((b) => {
+      b.classList.toggle("on", Number(b.dataset.scene) === state.scene);
+    });
+    document.getElementById("hint-bar").innerHTML = HINTS[state.scene] || "";
+    const el = document.getElementById("stage");
+    if (state.scene === 1) el.innerHTML = renderScene1();
+    else if (state.scene === 2) el.innerHTML = renderScene2();
+    else if (state.scene === 3) el.innerHTML = renderScene3();
+    else el.innerHTML = renderScene4();
+  }
+
+  document.addEventListener("click", (e) => {
+    const sb = e.target.closest(".step-btn");
+    if (sb) {
+      state.scene = Number(sb.dataset.scene);
+      state.menuOpen = false;
+      render();
+      return;
+    }
+    const actEl = e.target.closest("[data-act]");
+    if (!actEl) return;
+    const act = actEl.dataset.act;
+    if (act === "ep") {
+      state.selectedEp = Number(actEl.dataset.ep);
+      state.expandedFile = state.selectedEp;
+      render();
+    } else if (act === "menu") {
+      state.menuOpen = !state.menuOpen;
+      render();
+    } else if (act === "exp") {
+      const ep = Number(actEl.dataset.ep);
+      state.expandedFile = state.expandedFile === ep ? 0 : ep;
+      render();
+    } else if (act === "replace") {
+      state.targetEp = Number(actEl.dataset.ep) || 1;
+      state.scene = 2;
+      render();
+    } else if (act === "goto") {
+      state.scene = Number(actEl.dataset.s);
+      state.menuOpen = false;
+      render();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

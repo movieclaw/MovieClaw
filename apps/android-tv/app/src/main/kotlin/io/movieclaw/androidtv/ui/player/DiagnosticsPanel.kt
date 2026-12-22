@@ -15,6 +15,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.ui.theme.McType
 import io.movieclaw.androidtv.ui.theme.pt
@@ -38,7 +39,7 @@ fun TvDiagnosticsPanel(sections: List<DiagSection>, modifier: Modifier = Modifie
             .padding(horizontal = 28.pt, vertical = 22.pt),
         verticalArrangement = Arrangement.spacedBy(10.pt),
     ) {
-        Text("播放诊断", style = McType.size(22, FontWeight.SemiBold), color = Color.White.copy(alpha = 0.9f))
+        Text(TvStrings.playerDiagnosticsTitle(), style = McType.size(22, FontWeight.SemiBold), color = Color.White.copy(alpha = 0.9f))
         for (section in sections) {
             Column(verticalArrangement = Arrangement.spacedBy(2.pt)) {
                 section.title?.let {

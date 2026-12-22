@@ -1,5 +1,6 @@
 package io.movieclaw.android.core.model
 
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.serialization.Serializable
 
 /**
@@ -39,6 +40,6 @@ data class FavoritesPageView(
  */
 fun favoriteLevelLabel(kind: String, season: Int?, episode: Int?): String? {
     if (kind != "tv" || season == null) return null
-    if (episode != null) return "收藏了 S%02dE%02d".format(season, episode)
-    return if (season == 0) "收藏了特别篇" else "收藏了第 $season 季"
+    if (episode != null) return MobileStrings.coreFavEpisode("S%02dE%02d".format(season, episode))
+    return if (season == 0) MobileStrings.coreFavSpecials() else MobileStrings.coreFavSeason(season)
 }

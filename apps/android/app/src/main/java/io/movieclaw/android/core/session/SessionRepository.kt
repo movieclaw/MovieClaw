@@ -17,6 +17,7 @@ import io.movieclaw.android.core.network.SetupRequiredException
 import io.movieclaw.android.core.network.ServerAddress
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.newDeviceClientInfo
+import io.movieclaw.android.i18n.MobileStrings
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -89,7 +90,7 @@ class SessionRepository @Inject constructor(
 
     /**
      * 「Agent 会话列表变了」信号：新建会话成功、对话页拉到新轨迹时 +1。
-     * 「我的」页的最近会话订阅它立即重拉——替代之前的 5 秒轮询（实机反馈"新建完要等一会"）。
+     * 「我的」页的最近会话订阅它立即重拉——替代之前的 5 秒轮询（实机反馈「新建完要等一会」）。
      * iOS 那边是靠一个共享 store（AgentConversationStore）天然做到这一点，这里用信号达成同样效果。
      */
     private val _agentSessionsVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -133,6 +134,9 @@ class SessionRepository @Inject constructor(
             }
             server.apiBase?.let { apiFactory.registerApiBase(server.origin, it) }
             vault.activate(server.origin, account.username, token)
+            // 先按本机持久化地址簿挂好预选入口（纯本地 DataStore，不发网络请求），
+            // 让首屏与 revalidate 的第一批请求直接走可用入口（例如蜂窝冷启动直连外网）。
+            addressBook.get().prepareForColdStart(server.origin)
             _ui.value = SessionUi(
                 phase = SessionPhase.READY,
                 origin = server.origin,
@@ -142,9 +146,10 @@ class SessionRepository @Inject constructor(
             server.origin
         }
         restored?.let {
-            revalidate(it)
-            // 内外双地址自动选连：冷启动恢复会话后选一次入口（§4.5 事件驱动，之后靠网络回调）
+            // 先启动选路竞速（核实预选或探测未预选的 http 外网），再做后台会话校验，
+            // 避免 revalidate 在不可达的内网登录地址上先卡满超时才开始选路。
             addressBook.get().selectAndApply(it)
+            revalidate(it)
         }
     }
 
@@ -204,14 +209,15 @@ class SessionRepository @Inject constructor(
         } catch (e: HttpException) {
             val detail = httpDetail(e)
             throw when (e.code()) {
-                401 -> ApiException("BAD_CREDENTIALS", "用户名或密码错误", 401)
-                429 -> ApiException("RATE_LIMITED", "尝试过于频繁,请稍后再试", 429)
-                404, 405 -> ApiException("SERVER_TOO_OLD", "服务器版本过旧,请先升级 MovieClaw", e.code())
+                401 -> ApiException("BAD_CREDENTIALS", detail ?: MobileStrings.coreSessionBadCredentials(), 401)
+                429 -> ApiException("RATE_LIMITED", detail ?: MobileStrings.coreSessionRateLimited(), 429)
+                404, 405 -> ApiException("SERVER_TOO_OLD", MobileStrings.coreSessionServerTooOldShort(), e.code())
                 else -> ApiException(
                     "HTTP_${e.code()}",
-                    buildString {
-                        append("登录失败(HTTP ${e.code()})")
-                        if (!detail.isNullOrEmpty()) append(":$detail")
+                    if (!detail.isNullOrEmpty()) {
+                        MobileStrings.coreSessionLoginFailedDetail(e.code(), detail)
+                    } else {
+                        MobileStrings.coreSessionLoginFailed(e.code())
                     },
                     e.code(),
                 )
@@ -269,6 +275,7 @@ class SessionRepository @Inject constructor(
         vault.deactivateActive()
         // 账号切换/退出：路由可信地址不能跨账号沿用（否则新账号的令牌会发到上一个账号验证过的入口）
         io.movieclaw.android.core.network.ServerTrust.clear()
+        runCatching { addressBook.get().clear() }
         cacheCleaner.clear()
         _ui.value = SessionUi(phase = SessionPhase.NEEDS_LOGIN)
     }
@@ -276,6 +283,7 @@ class SessionRepository @Inject constructor(
     /** 切换账号:令牌不在(被移除/失效)就标记失效并回落登录 */
     suspend fun switchAccount(origin: String, username: String) {
         val selected = sessionMutex.withLock {
+            val previousOrigin = _ui.value.origin
             val token = vault.token(origin, username)
             if (token == null) {
                 vault.clearActive()
@@ -287,16 +295,24 @@ class SessionRepository @Inject constructor(
                 )
                 return@withLock false
             }
+            if (previousOrigin != null && previousOrigin != origin) {
+                io.movieclaw.android.core.network.ServerTrust.clear()
+                runCatching { addressBook.get().clear() }
+            }
             _servers.value.firstOrNull { it.origin == origin }?.apiBase?.let { apiFactory.registerApiBase(origin, it) }
             vault.activate(origin, username, token)
             markActive(origin, username)
+            runCatching { addressBook.get().prepareForColdStart(origin) }
             val snapshot = _servers.value
                 .firstOrNull { it.origin == origin }?.accounts
                 ?.firstOrNull { it.username == username }?.session
             _ui.value = SessionUi(phase = SessionPhase.READY, origin = origin, session = snapshot, cached = true)
             true
         }
-        if (selected) revalidate(origin)
+        if (selected) {
+            runCatching { addressBook.get().selectAndApply(origin) }
+            revalidate(origin)
+        }
     }
 
     /** 登出本设备:尽力撤销服务端凭证,清除本地令牌 */
@@ -313,6 +329,7 @@ class SessionRepository @Inject constructor(
         }
         vault.deactivateActive()
         io.movieclaw.android.core.network.ServerTrust.clear()
+        runCatching { addressBook.get().clear() }
         cacheCleaner.clear()
         _ui.value = SessionUi(phase = SessionPhase.NEEDS_LOGIN, presetUsername = preset)
     }
@@ -329,7 +346,7 @@ class SessionRepository @Inject constructor(
             val isMovieClaw = r.isSuccessful &&
                 (body.contains("movieclaw", ignoreCase = true) || body.contains("spec_hash"))
             if (!isMovieClaw) {
-                throw ApiException("NOT_MOVIECLAW", "不是 MovieClaw 服务器或接口不可用(HTTP ${r.code})")
+                throw ApiException("NOT_MOVIECLAW", MobileStrings.coreSessionNotMovieClaw(r.code))
             }
             // App 独立发版后，兼容性只能靠运行时判断；v0.30.0 及更早没有 version 字段，交给登录接口的 404 兜底
             val version = runCatching {
@@ -338,17 +355,18 @@ class SessionRepository @Inject constructor(
             if (version != null && !serverVersionAtLeast(version, MIN_SERVER_VERSION)) {
                 throw ApiException(
                     "SERVER_TOO_OLD",
-                    "服务器版本 v$version 太旧,App 需要 v$MIN_SERVER_VERSION 或更新版本。请先在网页「设置 → 更新与维护」里把服务器升级到最新版",
+                    MobileStrings.coreSessionServerVersionTooOld(version, MIN_SERVER_VERSION),
                 )
             }
             val finalUrl = r.request.url
             val apiBase = finalUrl.toString().removeSuffix("/health").trimEnd('/')
             val isDefaultPort = (finalUrl.scheme == "http" && finalUrl.port == 80) ||
                 (finalUrl.scheme == "https" && finalUrl.port == 443)
+            val host = if (':' in finalUrl.host) "[${finalUrl.host}]" else finalUrl.host
             val origin = if (isDefaultPort) {
-                "${finalUrl.scheme}://${finalUrl.host}"
+                "${finalUrl.scheme}://$host"
             } else {
-                "${finalUrl.scheme}://${finalUrl.host}:${finalUrl.port}"
+                "${finalUrl.scheme}://$host:${finalUrl.port}"
             }
             apiFactory.registerApiBase(origin, apiBase)
             ServerAddress.Normalized(
@@ -362,11 +380,11 @@ class SessionRepository @Inject constructor(
 
     private fun requireNormalized(serverInput: String): ServerAddress.Normalized {
         val address = ServerAddress.normalize(serverInput)
-            ?: throw ApiException("INVALID_SERVER", "服务器地址无法解析,请检查格式")
+            ?: throw ApiException("INVALID_SERVER", MobileStrings.coreSessionInvalidServerUrl())
         // 显式输入反向代理子路径时直接探测该目录；origin 仍保持严格的凭证边界。
         val text = serverInput.trim()
         val url = (if (text.startsWith("http", ignoreCase = true)) text else "http://$text").toHttpUrlOrNull()
-            ?: throw ApiException("INVALID_SERVER", "服务器地址无法解析,请检查格式")
+            ?: throw ApiException("INVALID_SERVER", MobileStrings.coreSessionInvalidServerUrl())
         val path = url.encodedPath.trimEnd('/')
         val apiPath = if (path.endsWith("/api/v1")) path else "$path/api/v1"
         return address.copy(apiBase = address.origin + apiPath)
@@ -487,16 +505,22 @@ class SessionRepository @Inject constructor(
         persistServers(servers)
     }
 
-    /** 透传 FastAPI 422 的校验详情(缺哪个字段/哪条规则没过),避免只报状态码 */
+    /** 透传服务端本地化错误消息或 FastAPI 422 的校验详情(缺哪个字段/哪条规则没过),避免只报状态码 */
     private fun httpDetail(e: HttpException): String? = runCatching {
-        val body = e.response()?.errorBody()?.string().orEmpty()
+        val body = e.response()?.errorBody()?.let { b ->
+            runCatching { b.source().peek().readUtf8() }.getOrNull() ?: b.string()
+        }.orEmpty()
         if (body.isEmpty()) return@runCatching null
         when (val root = json.parseToJsonElement(body)) {
-            is kotlinx.serialization.json.JsonObject -> when (val detail = root["detail"]) {
-                is kotlinx.serialization.json.JsonArray ->
-                    detail.firstOrNull()?.jsonObject?.get("msg")?.jsonPrimitive?.content
-                is kotlinx.serialization.json.JsonPrimitive -> detail.content
-                else -> null
+            is kotlinx.serialization.json.JsonObject -> {
+                val msg = (root["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                if (msg != null) return@runCatching msg
+                when (val detail = root["detail"]) {
+                    is kotlinx.serialization.json.JsonArray ->
+                        detail.firstOrNull()?.jsonObject?.get("msg")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                    is kotlinx.serialization.json.JsonPrimitive -> detail.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+                    else -> null
+                }
             }
             else -> null
         }

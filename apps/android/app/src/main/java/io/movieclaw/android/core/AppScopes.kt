@@ -19,7 +19,7 @@ object AppScopes {
     private fun handler(name: String) = CoroutineExceptionHandler { _, e ->
         android.util.Log.e(
             "McCrash",
-            "未捕获异常（已兜住，进程保留）[$name] ${e::class.java.simpleName}: ${e.message}",
+            "未捕获异常（已兜住，进程保留）[$name] ${e::class.java.simpleName}: ${e.message}", // i18n-ignore: developer log
             e,
         )
     }

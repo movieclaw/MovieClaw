@@ -22,6 +22,19 @@ class WallLogicTest {
     }
 
     @Test
+    fun unfinishedFlowsIntoLibraryAndKindQueries() {
+        assertEquals("unfinished", WallLogic.watchParam("rating", false, true))
+        assertEquals("seen", WallLogic.watchParam("last_played", false, true))
+        val source = WallSource.Library(1, "rating", true, false, unfinished = true)
+        assertEquals("unfinished", WallLogic.rowQuery(source).w)
+        assertEquals("asc", WallLogic.rowQuery(source).order)
+        assertNull(WallLogic.rowCount(source, 100))
+        assertEquals("unfinished", WallLogic.rowQuery(WallSource.MediaKind("tv", "title", false, false, true)).w)
+        assertEquals("unfinished", WallFilters.of(WallPicks(), false, true).w)
+        assertEquals(listOf("未看完"), WallFilters.conditions(WallPicks(), false, null, true))
+    }
+
+    @Test
     fun watchParam() {
         assertEquals("seen", WallLogic.watchParam("last_played", false))
         assertEquals("seen", WallLogic.watchParam("last_played", true))
@@ -48,6 +61,16 @@ class WallLogicTest {
             WallQuery(WallQuery.Endpoint.Library, id = 3, sort = "rating", hdr = true),
             WallLogic.libraryQuery(3, WallSort("rating"), WallFilters.of(WallPicks(quality = WallPicks.HDR), unwatched = false)),
         )
+        // 演员（详情页演员卡带进来）：去首尾空白、与其他条件 AND；空白等于没给
+        assertEquals(
+            WallQuery(WallQuery.Endpoint.Library, id = 3, sort = "added_at", g = "18", actor = "张三"),
+            WallLogic.libraryQuery(3, WallSort("added_at"), WallFilters.of(WallPicks(genre = 18), unwatched = false, actor = " 张三 ")),
+        )
+        assertEquals(
+            WallQuery(WallQuery.Endpoint.Library, id = 3, sort = "added_at"),
+            WallLogic.libraryQuery(3, WallSort("added_at"), WallFilters.of(WallPicks(), unwatched = false, actor = "  ")),
+        )
+        assertEquals(false, WallFilters.of(WallPicks(), unwatched = false, actor = "张三").isEmpty)
     }
 
     @Test

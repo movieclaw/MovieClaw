@@ -47,6 +47,7 @@ import io.movieclaw.android.core.model.LlmPresetView
 import io.movieclaw.android.core.model.LlmProviderPayload
 import io.movieclaw.android.core.model.LlmProviderView
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 接入 / 编辑模型供应商（iOS `SettingsBLLMProviderForm` / Web `llm-config-section` 同构）。
@@ -88,13 +89,13 @@ internal fun LlmProviderFormSheet(
         baseUrl.trim().trimEnd('/').ifEmpty { null } != existing.baseUrl
 
     fun validate(): String? = when {
-        name.contains("/") -> "实例名不能包含斜杠 /。"
+        name.contains("/") -> MobileStrings.setbLlmFormNameInvalid()
         apiKeyRequired && apiKey.isBlank() ->
-            if (existing == null) "请填写 API Key。" else "更换了供应商或 API 端点，请重新填写 API Key。"
+            if (existing == null) MobileStrings.setbLlmFormKeyRequired() else MobileStrings.setbLlmFormKeyChanged()
         customEndpoint && !(baseUrl.startsWith("http://") || baseUrl.startsWith("https://")) ->
-            "请填写以 http:// 或 https:// 开头的完整 API 端点。"
-        customEndpoint && customModels.isEmpty() -> "请至少添加一个模型（接入后才有模型可用）。"
-        userAgent.any { it.code < 32 || it.code > 126 } -> "User-Agent 包含不支持的字符，请检查高级设置。"
+            MobileStrings.setbLlmFormEndpointInvalid()
+        customEndpoint && customModels.isEmpty() -> MobileStrings.setbLlmFormNeedModel()
+        userAgent.any { it.code < 32 || it.code > 126 } -> MobileStrings.setbLlmFormUaInvalid()
         else -> null
     }
 
@@ -112,11 +113,11 @@ internal fun LlmProviderFormSheet(
                     Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "取消", tint = TextMuted, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = MobileStrings.setbCommonCancel(), tint = TextMuted, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    existing?.let { "编辑「${it.name}」" } ?: "接入模型供应商",
+                    existing?.let { MobileStrings.setbLlmFormEditTitle(it.name) } ?: MobileStrings.setbLlmFormAddTitle(),
                     style = McType.bodySemibold, color = TextPrimary,
                 )
             }
@@ -134,11 +135,11 @@ internal fun LlmProviderFormSheet(
                 }
 
                 // ── 供应商 ──
-                FieldLabel("供应商")
+                FieldLabel(MobileStrings.setbLlmFormProvider())
                 var presetOpen by remember { mutableStateOf(false) }
-                PickerValue(preset?.displayName ?: "请选择") { presetOpen = true }
+                PickerValue(preset?.displayName ?: MobileStrings.setbLlmFormChoose()) { presetOpen = true }
                 if (presetOpen) {
-                    OptionDialog("供应商", presets.map { it.id to it.displayName }) { picked ->
+                    OptionDialog(MobileStrings.setbLlmFormProvider(), presets.map { it.id to it.displayName }) { picked ->
                         presetId = picked
                         // 换供应商：端点 / UA / 高级设置 / 自定义模型全清空（iOS 同款）
                         baseUrl = ""
@@ -152,42 +153,42 @@ internal fun LlmProviderFormSheet(
                 preset?.let { p ->
                     Text(providerHint(p), style = McType.caption, color = TextFaint)
                 }
-                Text("保存后系统会自动测试连接。", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setbLlmFormAutoTest(), style = McType.caption, color = TextFaint)
 
                 // ── 实例名 ──
                 FormField(
-                    label = "实例名（可选）",
+                    label = MobileStrings.setbLlmFormInstanceName(),
                     value = name,
-                    placeholder = preset?.displayName ?: "如：官方 OpenAI / 家里的 vLLM",
+                    placeholder = preset?.displayName ?: MobileStrings.setbLlmFormInstancePlaceholder(),
                     onChange = { name = it },
                 )
                 Text(
-                    "接入多家时用来区分：同一模型在多家都有时，对话框会以「模型（实例名）」标注。留空按供应商名保存。",
+                    MobileStrings.setbLlmFormInstanceHint(),
                     style = McType.caption, color = TextFaint,
                 )
 
                 // ── API 端点（自定义端点才要）──
                 if (customEndpoint) {
                     FormField(
-                        label = "API 端点 *",
+                        label = MobileStrings.setbLlmFormEndpointRequired(),
                         value = baseUrl,
                         placeholder = "http://192.168.1.5:8000/v1",
                         onChange = { baseUrl = it },
                     )
                 } else {
-                    Text("API 端点（可选）：留空使用官方端点；使用代理或镜像时填写完整地址。", style = McType.caption, color = TextFaint)
-                    FormField(label = "API 端点（代理 / 镜像）", value = baseUrl, placeholder = "官方默认端点", onChange = { baseUrl = it })
+                    Text(MobileStrings.setbLlmFormEndpointOptionalHint(), style = McType.caption, color = TextFaint)
+                    FormField(label = MobileStrings.setbLlmFormEndpointProxyLabel(), value = baseUrl, placeholder = MobileStrings.setbLlmFormOfficialEndpoint(), onChange = { baseUrl = it })
                 }
 
                 // ── API Key ──
                 FormField(
                     label = if (apiKeyRequired) "API Key *" else "API Key",
                     value = apiKey,
-                    placeholder = if (apiKeyRequired) "sk-…" else "留空保持原密钥不变",
+                    placeholder = if (apiKeyRequired) "sk-…" else MobileStrings.setbLlmFormKeepKey(),
                     onChange = { apiKey = it },
                     trailing = {
                         Text(
-                            if (showKey) "显示" else "隐藏",
+                            if (showKey) MobileStrings.setbLlmFormShow() else MobileStrings.setbLlmFormHide(),
                             style = McType.caption, color = Accent,
                             modifier = Modifier.clickable { showKey = !showKey },
                         )
@@ -195,7 +196,7 @@ internal fun LlmProviderFormSheet(
                 )
                 if (existing != null) {
                     Text(
-                        if (apiKeyRequired) "更换了供应商或 API 端点，需要重新填写密钥。" else "已保存的密钥不会回显；留空则继续使用原密钥。",
+                        if (apiKeyRequired) MobileStrings.setbLlmFormKeyChangedHint() else MobileStrings.setbLlmFormKeyPrivacy(),
                         style = McType.caption, color = TextFaint,
                     )
                 }
@@ -203,20 +204,20 @@ internal fun LlmProviderFormSheet(
                 // ── 高级设置：API 协议 / User-Agent ──
                 if (customEndpoint) {
                     Text(
-                        if (advancedOpen) "▾ 高级设置" else "▸ 高级设置",
+                        if (advancedOpen) MobileStrings.setbLlmFormAdvancedOpen() else MobileStrings.setbLlmFormAdvancedClosed(),
                         style = McType.subSemibold, color = TextMuted,
                         modifier = Modifier.clickable { advancedOpen = !advancedOpen },
                     )
                     if (advancedOpen && canChooseProtocol) {
-                        FieldLabel("API 协议")
+                        FieldLabel(MobileStrings.setbLlmFormProtocol())
                         var protocolOpen by remember { mutableStateOf(false) }
                         val shown = apiProtocol.ifEmpty { preset?.protocol ?: protocolOptions.first() }
                         PickerValue(protocolLabel(shown)) { protocolOpen = true }
                         if (protocolOpen) {
                             OptionDialog(
-                                "API 协议",
+                                MobileStrings.setbLlmFormProtocol(),
                                 protocolOptions.map { id ->
-                                    id to protocolLabel(id) + if (id == preset?.protocol) "（默认）" else ""
+                                    id to if (id == preset?.protocol) MobileStrings.setbLlmFormProtocolDefault(protocolLabel(id)) else protocolLabel(id)
                                 },
                             ) { picked ->
                                 apiProtocol = picked
@@ -224,54 +225,54 @@ internal fun LlmProviderFormSheet(
                             }
                         }
                         Text(
-                            "GPT-5.6 等推理模型要在调用工具时调节思维链强度，需选 Responses API；端点不支持 /v1/responses 时选 Chat Completions。",
+                            MobileStrings.setbLlmFormProtocolHint(),
                             style = McType.caption, color = TextFaint,
                         )
                     }
                     if (advancedOpen) {
                         FormField(
-                            label = "User-Agent（可选）",
+                            label = MobileStrings.setbLlmFormUserAgentOptional(),
                             value = userAgent,
                             placeholder = preset?.defaultUserAgent.orEmpty(),
                             onChange = { userAgent = it },
                         )
                         Text(
-                            "仅当网关或 WAF 对请求标识有要求时填写，留空使用上方显示的 SDK 默认值。",
+                            MobileStrings.setbLlmFormUserAgentHint(),
                             style = McType.caption, color = TextFaint,
                         )
                     }
                 }
 
                 // ── 模型目录 ──
-                FieldLabel("模型目录")
+                FieldLabel(MobileStrings.setbLlmFormCatalog())
                 if (customEndpoint) {
                     customModels.forEach { model ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(model.id, style = McType.sub, color = TextPrimary, modifier = Modifier.weight(1f))
                             Text(
-                                "移除", style = McType.caption, color = Color(0xFFFF9F9F),
+                                MobileStrings.setbCommonRemove(), style = McType.caption, color = Color(0xFFFF9F9F),
                                 modifier = Modifier.clickable { customModels = customModels - model },
                             )
                         }
                     }
                     Text(
-                        "添加模型…", style = McType.subSemibold, color = Accent,
+                        MobileStrings.setbLlmFormAddModel(), style = McType.subSemibold, color = Accent,
                         modifier = Modifier.clickable { addModelOpen = true },
                     )
                     Text(
-                        "兼容端点没有内置目录，请把端点上部署的模型添加进来（含参数）。接入后这些模型可在 AI 设定与对话框里选用；连接测试用第一个。",
+                        MobileStrings.setbLlmFormCustomCatalogHint(),
                         style = McType.caption, color = TextFaint,
                     )
                 } else {
                     Text(
-                        "模型目录以「${preset?.displayName ?: ""}」预设为准，共 ${preset?.models?.size ?: 0} 个模型，接入后可在 AI 设定与对话框里选用；连接测试用目录里第一个。",
+                        MobileStrings.setbLlmFormPresetCatalogHint(preset?.displayName.orEmpty(), preset?.models?.size ?: 0),
                         style = McType.caption, color = TextFaint,
                     )
                 }
 
                 // ── 保存 ──
                 Text(
-                    if (saving) "保存中…" else "保存并测试连接",
+                    if (saving) MobileStrings.setbCommonSaving() else MobileStrings.setbLlmFormSaveAndTest(),
                     style = McType.subSemibold,
                     color = if (saving) TextFaint else Color(0xFF0A0E12),
                     modifier = Modifier
@@ -324,9 +325,9 @@ internal fun protocolLabel(id: String): String = when (id) {
 
 /** 预设提示卡（iOS `providerHint` 逐字） */
 private fun providerHint(preset: LlmPresetView): String = when (preset.id) {
-    "bailian" -> "聚合 Qwen / DeepSeek / Kimi / GLM"
-    "openai" -> "官方端点，可配代理"
-    else -> if (preset.baseUrl == null) "自建 vLLM / Ollama / 任意网关" else preset.baseUrl
+    "bailian" -> MobileStrings.setbLlmFormBailianHint()
+    "openai" -> MobileStrings.setbLlmFormOpenaiHint()
+    else -> if (preset.baseUrl == null) MobileStrings.setbLlmFormCompatHint() else preset.baseUrl
 }
 
 /** 自定义模型：必填项 + 4 个开关（iOS 子表单的必填部分） */
@@ -344,18 +345,18 @@ private fun CustomModelDialog(onDismiss: () -> Unit, onAdd: (LlmModelInfo) -> Un
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("自定义模型（填写参数）", style = McType.bodySemibold) },
+        title = { Text(MobileStrings.setbLlmFormCustomModelTitle(), style = McType.bodySemibold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 error?.let { Text(it, style = McType.sub, color = Color(0xFFFF9F9F)); Spacer(Modifier.height(8.dp)) }
-                FormField("模型 id *", id, "如：qwen3-max", { id = it })
-                FormField("上下文长度 *", context, "如：131072", { context = it })
-                FormField("最大输出 *", maxOutput, "如：8192", { maxOutput = it })
-                FormField("思考预算上限 *", budget, "思维链可用的最大 token 数（thinking_budget 上限），超配供应商会直接报错。", { budget = it })
-                SwitchLine("支持工具调用", tools) { tools = it }
-                SwitchLine("支持并发工具调用", parallelTools) { parallelTools = it }
-                SwitchLine("输出思考内容", thinking) { thinking = it }
-                SwitchLine("支持图片输入", vision) { vision = it }
+                FormField(MobileStrings.setbLlmFormModelId(), id, MobileStrings.setbLlmFormModelIdPlaceholder(), { id = it })
+                FormField(MobileStrings.setbLlmFormContextWindow(), context, MobileStrings.setbLlmFormContextPlaceholder(), { context = it })
+                FormField(MobileStrings.setbLlmFormMaxOutput(), maxOutput, MobileStrings.setbLlmFormMaxOutputPlaceholder(), { maxOutput = it })
+                FormField(MobileStrings.setbLlmFormThinkingBudget(), budget, MobileStrings.setbLlmFormThinkingBudgetHint(), { budget = it })
+                SwitchLine(MobileStrings.setbLlmFormSupportsTools(), tools) { tools = it }
+                SwitchLine(MobileStrings.setbLlmFormSupportsParallelTools(), parallelTools) { parallelTools = it }
+                SwitchLine(MobileStrings.setbLlmFormOutputsThinking(), thinking) { thinking = it }
+                SwitchLine(MobileStrings.setbLlmFormSupportsVision(), vision) { vision = it }
             }
         },
         confirmButton = {
@@ -364,7 +365,7 @@ private fun CustomModelDialog(onDismiss: () -> Unit, onAdd: (LlmModelInfo) -> Un
                 val out = maxOutput.toIntOrNull()
                 val b = budget.toIntOrNull()
                 error = when {
-                    id.isBlank() || ctx == null || out == null || b == null -> "请补全新模型参数中标有 * 的项目。"
+                    id.isBlank() || ctx == null || out == null || b == null -> MobileStrings.setbLlmFormDraftRequired()
                     else -> null
                 }
                 if (error == null) {
@@ -381,9 +382,9 @@ private fun CustomModelDialog(onDismiss: () -> Unit, onAdd: (LlmModelInfo) -> Un
                         ),
                     )
                 }
-            }) { Text("添加到目录", color = Accent) }
+            }) { Text(MobileStrings.setbLlmFormAddToCatalog(), color = Accent) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(MobileStrings.setbCommonCancel(), color = TextMuted) } },
     )
 }
 

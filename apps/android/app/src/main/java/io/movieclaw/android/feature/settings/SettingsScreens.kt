@@ -136,13 +136,11 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import io.movieclaw.android.core.designsystem.mcCards
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
 
 /* ---------------- 设置索引 ---------------- */
 
 enum class SettingsSection(
-    val label: String,
-    val subtitle: String,
-    val group: String,
     /**
      * 成员可见的分区。同 Web `MEMBER_SECTION_IDS`（profile / devices / appearance）与
      * iOS `memberVisible`（profile / devices）：成员只剩「个人信息」与自己的设备，
@@ -150,29 +148,87 @@ enum class SettingsSection(
      */
     val memberVisible: Boolean = false,
 ) {
-    PROFILE("个人信息", "头像、昵称与登录密码", "账号", memberVisible = true),
-    NOTIFY("通知", "自己收哪些通知，哪些设备能收到", "账号", memberVisible = true),
-    DEVICES("设备", "登录着你的账号的浏览器、App、命令行与转码器", "账号", memberVisible = true),
-    MEMBERS("成员", "家庭成员账号、能力开关与可见范围", "账号"),
-    PLAYBACK("播放", "远程转码与播放体验", "播放"),
-    SUBSCRIPTION_WEB("订阅规则", "分辨率、片源、编码与洗版条件；订阅按它筛选结果", "播放"),
-    SITES_WEB("资源站点", "接入种子站、登录态与刷流保护", "播放"),
-    DOWNLOADERS_WEB("下载器", "接入 qBittorrent 等下载器，查看连接与限速", "播放"),
-    IMPORT_WATCH_WEB("自动入库", "监听下载目录，下载完成自动整理进媒体库", "播放"),
-    OVERVIEW_WEB("概览", "配置状态一览：缺什么、有什么问题、下一步做什么", "服务器"),
+    PROFILE(memberVisible = true),
+    NOTIFY(memberVisible = true),
+    DEVICES(memberVisible = true),
+    MEMBERS,
+    PLAYBACK,
+    SUBSCRIPTION_WEB,
+    SITES_WEB,
+    DOWNLOADERS_WEB,
+    IMPORT_WATCH_WEB,
+    OVERVIEW_WEB,
     // iOS 有、Android 原先没有独立入口的分区：现在都有原生页（概览仍走网页端兜底）
-    SCRAPE_WEB("刮削与整理", "海报、简介、命名与目录整理的全局默认", "播放"),
-    APP_PUSH_WEB("App 推送", "官方通道与自建推送中继的状态和开关", "服务器"),
-    IM_PUSH_WEB("IM 推送", "微信 / Telegram / Discord / 飞书推送的内容开关", "服务器"),
-    WEBHOOK_WEB("Webhook", "端点、测试发送与投递记录", "服务器"),
-    MCP_WEB("MCP 服务", "总开关、接入地址与端点清单", "服务器"),
-    AI_WEB("AI 设定", "智能体与字幕处理的默认模型", "服务器"),
-    CLOUD_WEB("MovieClaw Cloud", "查看连接状态、续期与统计上报", "账号"),
+    SCRAPE_WEB,
+    APP_PUSH_WEB,
+    IM_PUSH_WEB,
+    WEBHOOK_WEB,
+    MCP_WEB,
+    AI_WEB,
+    CLOUD_WEB,
     /** 模型供应商接入（iOS `.settingsSection(.llm)`「模型接入」）：AI 字幕生成等能力的落点 */
-    LLM("模型接入", "接入 OpenAI、百炼等模型供应商，查看服务器已有接入", "服务器"),
-    MAINTENANCE("更新与维护", "服务器更新、存储清理、重启", "服务器"),
-    NETWORK("网络", "代理、镜像与外部访问地址，解决 TMDB 等不可达", "服务器"),
-    LOGS("系统日志", "后端运行日志，按天存档", "服务器"),
+    LLM,
+    MAINTENANCE,
+    NETWORK,
+    LOGS,
+    ;
+
+    val label: String
+        get() = when (this) {
+            PROFILE -> MobileStrings.setbSecProfileTitle()
+            NOTIFY -> MobileStrings.setbSecNotifyTitle()
+            DEVICES -> MobileStrings.setbSecDevicesTitle()
+            MEMBERS -> MobileStrings.setbSecMembersTitle()
+            PLAYBACK -> MobileStrings.setbSecPlaybackTitle()
+            SUBSCRIPTION_WEB -> MobileStrings.setbSecSubscriptionTitle()
+            SITES_WEB -> MobileStrings.setbSecSitesTitle()
+            DOWNLOADERS_WEB -> MobileStrings.setbSecDownloadersTitle()
+            IMPORT_WATCH_WEB -> MobileStrings.setbSecImportWatchTitle()
+            OVERVIEW_WEB -> MobileStrings.setbSecOverviewTitle()
+            SCRAPE_WEB -> MobileStrings.setbSecScrapeTitle()
+            APP_PUSH_WEB -> MobileStrings.setbSecAppPushTitle()
+            IM_PUSH_WEB -> MobileStrings.setbSecImPushTitle()
+            WEBHOOK_WEB -> "Webhook"
+            MCP_WEB -> MobileStrings.setbSecMcpTitle()
+            AI_WEB -> MobileStrings.setbSecAiTitle()
+            CLOUD_WEB -> "MovieClaw Cloud"
+            LLM -> MobileStrings.setbSecLlmTitle()
+            MAINTENANCE -> MobileStrings.setbSecMaintenanceTitle()
+            NETWORK -> MobileStrings.setbSecNetworkTitle()
+            LOGS -> MobileStrings.setbSecLogsTitle()
+        }
+
+    val subtitle: String
+        get() = when (this) {
+            PROFILE -> MobileStrings.setbSecProfileSub()
+            NOTIFY -> MobileStrings.setbSecNotifySub()
+            DEVICES -> MobileStrings.setbSecDevicesSub()
+            MEMBERS -> MobileStrings.setbSecMembersSub()
+            PLAYBACK -> MobileStrings.setbSecPlaybackSub()
+            SUBSCRIPTION_WEB -> MobileStrings.setbSecSubscriptionSub()
+            SITES_WEB -> MobileStrings.setbSecSitesSub()
+            DOWNLOADERS_WEB -> MobileStrings.setbSecDownloadersSub()
+            IMPORT_WATCH_WEB -> MobileStrings.setbSecImportWatchSub()
+            OVERVIEW_WEB -> MobileStrings.setbSecOverviewSub()
+            SCRAPE_WEB -> MobileStrings.setbSecScrapeSub()
+            APP_PUSH_WEB -> MobileStrings.setbSecAppPushSub()
+            IM_PUSH_WEB -> MobileStrings.setbSecImPushSub()
+            WEBHOOK_WEB -> MobileStrings.setbSecWebhookSub()
+            MCP_WEB -> MobileStrings.setbSecMcpSub()
+            AI_WEB -> MobileStrings.setbSecAiSub()
+            CLOUD_WEB -> MobileStrings.setbSecCloudSub()
+            LLM -> MobileStrings.setbSecLlmSub()
+            MAINTENANCE -> MobileStrings.setbSecMaintenanceSub()
+            NETWORK -> MobileStrings.setbSecNetworkSub()
+            LOGS -> MobileStrings.setbSecLogsSub()
+        }
+
+    val group: String
+        get() = when (this) {
+            PROFILE, NOTIFY, DEVICES, MEMBERS, CLOUD_WEB -> MobileStrings.setbGroupAccount()
+            PLAYBACK, SUBSCRIPTION_WEB, SITES_WEB, DOWNLOADERS_WEB, IMPORT_WATCH_WEB, SCRAPE_WEB -> MobileStrings.setbGroupPlayback()
+            OVERVIEW_WEB, APP_PUSH_WEB, IM_PUSH_WEB, WEBHOOK_WEB, MCP_WEB, AI_WEB, LLM, MAINTENANCE, NETWORK, LOGS -> MobileStrings.setbGroupServer()
+        }
 }
 
 @HiltViewModel
@@ -229,7 +285,7 @@ fun SettingsIndexScreen(
         }
         McTopBar(
             variant = McTopBarVariant.Sub,
-            title = "服务器设置",
+            title = MobileStrings.setbIndexServerSettings(),
             onBack = if (showBack) onBack else null,
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -325,10 +381,10 @@ fun WebManagedSectionScreen(section: SettingsSection, onBack: () -> Unit, vm: Se
         SettingsTopBar(title = section.label, onBack = onBack)
         Column(Modifier.padding(16.dp)) {
             GlassCard(Modifier.fillMaxWidth()) {
-                Text("这一项在网页端管理", style = McType.subheadlineSemibold)
+                Text(MobileStrings.setbIndexWebManagedTitle(), style = McType.subheadlineSemibold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "「${section.label}」涉及表格、拖拽排序等复杂交互,请在网页端的「设置 → ${section.label}」里完成。",
+                    MobileStrings.setbIndexWebManagedHint(section.label),
                     style = McType.footnote,
                     color = TextMuted,
                     lineHeight = 20.sp,
@@ -343,7 +399,7 @@ fun WebManagedSectionScreen(section: SettingsSection, onBack: () -> Unit, vm: Se
                 }) {
                     Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("在浏览器中打开", style = McType.subheadlineSemibold, color = Accent)
+                    Text(MobileStrings.setbIndexOpenInBrowser(), style = McType.subheadlineSemibold, color = Accent)
                 }
             }
         }
@@ -406,7 +462,7 @@ class ProfileSettingsViewModel @Inject constructor(
                     .changePassword(ChangePasswordRequest(oldPassword, newPassword, signOutPaired))
                     .dataOrThrow()
             }
-                .onSuccess { onDone("密码已更新") }
+                .onSuccess { onDone(MobileStrings.setbProfilePasswordUpdated()) }
                 .onFailure { e -> onDone(friendlyMessage(e)) }
             _busy.value = false
         }
@@ -426,7 +482,7 @@ class ProfileSettingsViewModel @Inject constructor(
             }
                 .onSuccess {
                     repository.revalidate(origin)
-                    onDone("头像已更新")
+                    onDone(MobileStrings.setbProfileAvatarUpdated())
                 }
                 .onFailure { e -> onDone(friendlyMessage(e)) }
         }
@@ -449,15 +505,21 @@ fun ProfileSettingsScreen(
     var newPassword by remember { mutableStateOf("") }
     var signOutPaired by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
+    var statusOk by remember { mutableStateOf(false) }
     val busy by vm.busy.collectAsStateWithLifecycle()
     var askLogout by remember { mutableStateOf(false) }
 
     val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { vm.uploadAvatar(it) { msg -> status = msg } }
+        uri?.let {
+            vm.uploadAvatar(it) { msg ->
+                status = msg
+                statusOk = msg == MobileStrings.setbProfileAvatarUpdated()
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
-        SettingsTopBar(title = "个人信息", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setbSecProfileTitle(), onBack = onBack)
         Column(
             Modifier
                 .fillMaxSize()
@@ -479,18 +541,18 @@ fun ProfileSettingsScreen(
                 Column(Modifier.weight(1f)) {
                     Text(session?.nickname ?: "", style = McType.subheadlineSemibold)
                     Text(
-                        "@${session?.username.orEmpty()} · ${if (session?.role == "admin") "超级管理员" else "成员"}",
+                        "@${session?.username.orEmpty()} · ${if (session?.role == "admin") MobileStrings.setbProfileRoleSuperAdmin() else MobileStrings.setbProfileRoleMember()}",
                         style = McType.caption,
                         color = TextMuted,
                     )
                 }
                 TextButton(onClick = {
                     pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Text("换头像", style = McType.caption, color = Accent) }
+                }) { Text(MobileStrings.setbProfileChangeAvatar(), style = McType.caption, color = Accent) }
             }
 
             Spacer(Modifier.height(20.dp))
-            Text("昵称", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbProfileNickname(), style = McType.caption, color = TextFaint)
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = nickname,
@@ -502,20 +564,25 @@ fun ProfileSettingsScreen(
             )
             Spacer(Modifier.height(8.dp))
             SettingsPrimaryButton(
-                text = if (busy) "保存中…" else "保存昵称",
+                text = if (busy) MobileStrings.setbCommonSaving() else MobileStrings.setbProfileSaveNickname(),
                 enabled = !busy && nickname.isNotBlank() && nickname != session?.nickname,
-            ) { vm.updateNickname(nickname) { status = "昵称已更新" } }
+            ) {
+                vm.updateNickname(nickname) {
+                    status = MobileStrings.setbProfileNicknameUpdated()
+                    statusOk = true
+                }
+            }
 
             Spacer(Modifier.height(26.dp))
-            Text("修改密码", style = McType.title3)
+            Text(MobileStrings.setbProfileChangePassword(), style = McType.title3)
             Spacer(Modifier.height(4.dp))
-            Text("改密后其他设备需要重新登录;至少 8 位。", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbProfileChangePasswordHint(), style = McType.caption, color = TextFaint)
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = oldPassword,
                 onValueChange = { oldPassword = it },
                 singleLine = true,
-                placeholder = { Text("当前密码", style = McType.footnote, color = TextFaint) },
+                placeholder = { Text(MobileStrings.setbProfileCurrentPassword(), style = McType.footnote, color = TextFaint) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 colors = settingsFieldColors(),
@@ -527,7 +594,7 @@ fun ProfileSettingsScreen(
                 value = newPassword,
                 onValueChange = { newPassword = it },
                 singleLine = true,
-                placeholder = { Text("新密码(至少 8 位)", style = McType.footnote, color = TextFaint) },
+                placeholder = { Text(MobileStrings.setbProfileNewPasswordPlaceholder(), style = McType.footnote, color = TextFaint) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 colors = settingsFieldColors(),
@@ -543,25 +610,29 @@ fun ProfileSettingsScreen(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column {
-                    Text("同时下线配对设备", style = McType.subheadline)
-                    Text("命令行与转码 worker 的令牌也会失效", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setbProfileSignOutPaired(), style = McType.subheadline)
+                    Text(MobileStrings.setbProfileSignOutPairedHint(), style = McType.caption, color = TextFaint)
                 }
             }
             Spacer(Modifier.height(8.dp))
             SettingsPrimaryButton(
-                text = if (busy) "提交中…" else "更新密码",
+                text = if (busy) MobileStrings.setbProfileSubmitting() else MobileStrings.setbProfileUpdatePassword(),
                 enabled = !busy && oldPassword.isNotBlank() && newPassword.length >= 8,
-            ) { vm.changePassword(oldPassword, newPassword, signOutPaired) { msg ->
-                status = msg
-                if (msg == "密码已更新") {
-                    oldPassword = ""
-                    newPassword = ""
+            ) {
+                vm.changePassword(oldPassword, newPassword, signOutPaired) { msg ->
+                    val ok = msg == MobileStrings.setbProfilePasswordUpdated()
+                    status = msg
+                    statusOk = ok
+                    if (ok) {
+                        oldPassword = ""
+                        newPassword = ""
+                    }
                 }
-            } }
+            }
 
             status?.let {
                 Spacer(Modifier.height(14.dp))
-                Text(it, style = McType.footnote, color = if (it.contains("已")) Success else Danger)
+                Text(it, style = McType.footnote, color = if (statusOk) Success else Danger)
             }
 
             // ── 切换账号（同 iOS：账户详情页最底部，看得见的兜底入口）──
@@ -569,7 +640,7 @@ fun ProfileSettingsScreen(
             Spacer(Modifier.height(1.dp).fillMaxWidth().background(LineSoft))
             Spacer(Modifier.height(10.dp))
             FlatRow(
-                title = "切换账号",
+                title = MobileStrings.setbProfileSwitchAccount(),
                 icon = Icons.Rounded.SwitchAccount,
                 onClick = onOpenAccounts,
             )
@@ -587,7 +658,7 @@ fun ProfileSettingsScreen(
                     .padding(vertical = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("退出登录", style = McType.bodyMedium, color = Danger)
+                Text(MobileStrings.setbProfileSignOut(), style = McType.bodyMedium, color = Danger)
             }
             // 退出前问一句要不要连本机下载一起删（不删就留着，同一账号重新登录还在）
             if (askLogout) {
@@ -681,7 +752,7 @@ class DevicesSettingsViewModel @Inject constructor(
     /** 真跑清理：成功给注销台数；失败给错误提示 */
     fun cleanup(days: Int, onDone: (Int?, String?) -> Unit) {
         viewModelScope.launch {
-            val origin = origin ?: return@launch onDone(null, "还没有连上服务器")
+            val origin = origin ?: return@launch onDone(null, MobileStrings.setbCommonNotConnected())
             val body = io.movieclaw.android.core.model.DeviceCleanupRequest(
                 inactiveDays = days,
                 all = _all.value,
@@ -710,7 +781,7 @@ class DevicesSettingsViewModel @Inject constructor(
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).renameDevice(device.id, DeviceRenameRequest(name)) }
                 .onSuccess {
-                    onDone("已改名")
+                    onDone(MobileStrings.setbDevicesRenamed())
                     load()
                 }
                 .onFailure { e -> onDone(friendlyMessage(e)) }
@@ -722,7 +793,7 @@ class DevicesSettingsViewModel @Inject constructor(
             val origin = origin ?: return@launch
             runCatching { apiFactory.forOrigin(origin).revokeDevice(device.id).dataOrThrow() }
                 .onSuccess {
-                    onDone("已注销「${device.name}」")
+                    onDone(MobileStrings.setbDevicesRevokedName(device.name))
                     load()
                 }
                 .onFailure { e -> onDone(friendlyMessage(e)) }
@@ -746,7 +817,7 @@ fun DevicesSettingsScreen(
     val feedback = LocalFeedback.current
 
     Column(Modifier.fillMaxSize()) {
-        SettingsTopBar(title = "设备", onBack = onBack) { }
+        SettingsTopBar(title = MobileStrings.setbSecDevicesTitle(), onBack = onBack) { }
         // 批准设备登录入口（Apple TV / 转码器在别的设备上显示配对码，拿这里批准）
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -760,8 +831,8 @@ fun DevicesSettingsScreen(
                 .padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text("批准设备登录", style = McType.subheadline)
-                Text("输入设备上的配对码，批准或拒绝接入", style = McType.caption, color = TextFaint)
+                Text(MobileStrings.setbDevicesApproveTitle(), style = McType.subheadline)
+                Text(MobileStrings.setbDevicesApproveSub(), style = McType.caption, color = TextFaint)
             }
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -776,8 +847,8 @@ fun DevicesSettingsScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("显示所有成员的设备", style = McType.subheadline)
-                    Text("默认只看自己的登录设备与播放器", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setbDevicesShowAllTitle(), style = McType.subheadline)
+                    Text(MobileStrings.setbDevicesShowAllSub(), style = McType.caption, color = TextFaint)
                 }
                 Switch(
                     checked = all,
@@ -827,7 +898,7 @@ fun DevicesSettingsScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                if (all) "清理全部成员长期没用的设备" else "清理长期没用的设备",
+                                if (all) MobileStrings.setbDevicesCleanupAllEntry() else MobileStrings.setbDevicesCleanupEntry(),
                                 style = McType.subheadline, color = TextPrimary,
                                 modifier = Modifier.weight(1f),
                             )
@@ -845,7 +916,7 @@ fun DevicesSettingsScreen(
     renaming?.let { device ->
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text("重命名设备") },
+            title = { Text(MobileStrings.setbDevicesRenameTitle()) },
             text = {
                 OutlinedTextField(
                     value = nameDraft,
@@ -856,27 +927,27 @@ fun DevicesSettingsScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { vm.rename(device, nameDraft) { _ -> renaming = null } }) { Text("保存", color = Accent) }
+                TextButton(onClick = { vm.rename(device, nameDraft) { _ -> renaming = null } }) { Text(MobileStrings.setbCommonSave(), color = Accent) }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text(MobileStrings.setbCommonCancel()) } },
         )
     }
 
     revoking?.let { device ->
         AlertDialog(
             onDismissRequest = { revoking = null },
-            title = { Text("注销「${device.name}」?") },
+            title = { Text(MobileStrings.setbDevicesRevokeTitle(device.name)) },
             text = {
                 Text(
-                    "该设备的令牌会立刻失效,它需要重新登录才能继续使用。",
+                    MobileStrings.setbDevicesRevokeHint(),
                     style = McType.footnote,
                     lineHeight = 20.sp,
                 )
             },
             confirmButton = {
-                TextButton(onClick = { vm.revoke(device) { _ -> }; revoking = null }) { Text("注销", color = Danger) }
+                TextButton(onClick = { vm.revoke(device) { _ -> }; revoking = null }) { Text(MobileStrings.setbDevicesRevoke(), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { revoking = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { revoking = null }) { Text(MobileStrings.setbCommonCancel()) } },
         )
     }
 
@@ -886,7 +957,7 @@ fun DevicesSettingsScreen(
             onPreview = { days, cb -> vm.cleanupPreview(days, cb) },
             onConfirm = { days, done ->
                 vm.cleanup(days) { count, error ->
-                    if (count != null) feedback.success("已注销 $count 台设备")
+                    if (count != null) feedback.success(MobileStrings.setbDevicesRevokedCount(count))
                     done(count != null, error)
                 }
             },
@@ -916,7 +987,7 @@ private fun DeviceCleanupSheet(
     LaunchedEffect(days) {
         items = null
         onPreview(days) { result ->
-            if (result == null) error = "读取失败，请稍后再试" else items = result
+            if (result == null) error = MobileStrings.setbDevicesPreviewFailed() else items = result
         }
     }
     androidx.compose.material3.ModalBottomSheet(
@@ -925,9 +996,9 @@ private fun DeviceCleanupSheet(
         contentColor = Color.White,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Text("清理设备", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(MobileStrings.setbDevicesCleanupTitle(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
-            Text("多久没用过", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setbDevicesInactiveFor(), style = McType.caption, color = TextFaint)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(7, 30, 90).forEach { option ->
@@ -944,16 +1015,16 @@ private fun DeviceCleanupSheet(
                             .clickable { days = option }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
-                        Text("$option 天", style = McType.sub, color = if (on) TextPrimary else TextMuted)
+                        Text(MobileStrings.setbDevicesDaysOption(option), style = McType.sub, color = if (on) TextPrimary else TextMuted)
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
             Text(
                 if (showAll) {
-                    "清理全部成员的设备。被注销的要重新登录或配对才能再用；正在用的这台、连着的转码器不会被清理。"
+                    MobileStrings.setbDevicesCleanupAllHint()
                 } else {
-                    "被注销的要重新登录或配对才能再用；正在用的这台、连着的转码器不会被清理。"
+                    MobileStrings.setbDevicesCleanupSelfHint()
                 },
                 style = McType.caption, color = TextFaint, lineHeight = 17.sp,
             )
@@ -963,11 +1034,11 @@ private fun DeviceCleanupSheet(
                 items == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = TextMuted, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("正在统计…", style = McType.footnote, color = TextMuted)
+                    Text(MobileStrings.setbDevicesCounting(), style = McType.footnote, color = TextMuted)
                 }
-                items!!.isEmpty() -> Text("没有超过 $days 天没用过的设备", style = McType.footnote, color = TextMuted)
+                items!!.isEmpty() -> Text(MobileStrings.setbDevicesNoneInactive(days), style = McType.footnote, color = TextMuted)
                 else -> Column(Modifier.heightIn(max = 220.dp).formSheetScroll().verticalScroll(rememberScrollState())) {
-                    Text("将注销 ${items!!.size} 台", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setbDevicesWillRevokeCount(items!!.size), style = McType.caption, color = TextFaint)
                     Spacer(Modifier.height(6.dp))
                     items!!.forEach { item ->
                         Text(
@@ -993,16 +1064,16 @@ private fun DeviceCleanupSheet(
                         error = null
                         onConfirm(days) { ok, message ->
                             busy = false
-                            if (ok) onDismiss() else error = message ?: "清理失败，请稍后再试"
+                            if (ok) onDismiss() else error = message ?: MobileStrings.setbDevicesCleanupFailed()
                         }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     when {
-                        busy -> "正在注销…"
-                        count > 0 -> "注销 $count 台"
-                        else -> "注销"
+                        busy -> MobileStrings.setbDevicesRevoking()
+                        count > 0 -> MobileStrings.setbDevicesRevokeCount(count)
+                        else -> MobileStrings.setbDevicesRevoke()
                     },
                     style = McType.bodySemibold,
                     color = if (enabled) Color.White else TextMuted,
@@ -1032,7 +1103,7 @@ private fun DeviceCard(
                     if (device.current) {
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "当前",
+                            MobileStrings.setbDevicesCurrentBadge(),
                             style = McType.caption2Semibold,
                             color = Accent,
                             modifier = Modifier
@@ -1043,7 +1114,7 @@ private fun DeviceCard(
                     }
                     if (device.scope == "transcode") {
                         Spacer(Modifier.width(6.dp))
-                        Text("转码专用", style = McType.caption2, color = Info)
+                        Text(MobileStrings.setbDevicesTranscodeBadge(), style = McType.caption2, color = Info)
                     }
                 }
                 Spacer(Modifier.height(3.dp))
@@ -1052,7 +1123,7 @@ private fun DeviceCard(
                         device.kindLabel,
                         device.platform,
                         device.clientVersion,
-                        if (device.connected) "在线" else null,
+                        if (device.connected) MobileStrings.setbDevicesOnline() else null,
                         if (showOwner) device.ownerNickname.ifEmpty { device.ownerUsername } else null,
                     ).joinToString(" · "),
                     style = McType.caption,
@@ -1061,19 +1132,19 @@ private fun DeviceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
+                val rel = McFormat.relative(device.lastSeenAt).ifEmpty { "—" }
                 Text(
-                    "最近使用 ${McFormat.relative(device.lastSeenAt).ifEmpty { "—" }}" +
-                        if (McFormat.isLive(device.lastSeenAt)) "(活跃)" else "",
+                    if (McFormat.isLive(device.lastSeenAt)) MobileStrings.setbDevicesLastUsedLive(rel) else MobileStrings.setbDevicesLastUsed(rel),
                     style = McType.caption,
                     color = TextFaint,
                 )
             }
             if (device.renamable) {
-                TextButton(onClick = onRename) { Text("改名", style = McType.caption, color = Accent) }
+                TextButton(onClick = onRename) { Text(MobileStrings.setbDevicesRenameAction(), style = McType.caption, color = Accent) }
             }
             if (!device.current) {
                 IconButton(onClick = onRevoke) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "注销", tint = Danger, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = MobileStrings.setbDevicesRevoke(), tint = Danger, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -1147,7 +1218,7 @@ fun PlaybackSettingsScreen(onBack: () -> Unit, vm: PlaybackSettingsViewModel = h
     var status by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        SettingsTopBar(title = "播放", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setbSecPlaybackTitle(), onBack = onBack)
         when (val s = state) {
             Loadable.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TextMuted)
@@ -1162,8 +1233,8 @@ fun PlaybackSettingsScreen(onBack: () -> Unit, vm: PlaybackSettingsViewModel = h
                         .padding(16.dp),
                 ) {
                     SettingsToggleRow(
-                        title = "允许软件转码",
-                        detail = "客户端解不了的文件由服务器 CPU 转换后播放;关掉后这类文件将无法播放",
+                        title = MobileStrings.setbPlaybackSoftwareTranscode(),
+                        detail = MobileStrings.setbPlaybackSoftwareTranscodeHint(),
                         checked = policy.softwareTranscodeEnabled,
                         enabled = !busy,
                     ) { next ->
@@ -1174,8 +1245,8 @@ fun PlaybackSettingsScreen(onBack: () -> Unit, vm: PlaybackSettingsViewModel = h
                     }
                     Spacer(Modifier.height(10.dp))
                     SettingsToggleRow(
-                        title = "生成进度条预览图",
-                        detail = "进度条拖动时的缩略图;关闭可省服务器算力",
+                        title = MobileStrings.setbPlaybackTrickplay(),
+                        detail = MobileStrings.setbPlaybackTrickplayHint(),
                         checked = policy.trickplayEnabled,
                         enabled = !busy,
                     ) { next ->
@@ -1186,8 +1257,8 @@ fun PlaybackSettingsScreen(onBack: () -> Unit, vm: PlaybackSettingsViewModel = h
                     }
                     Spacer(Modifier.height(10.dp))
                     SettingsToggleRow(
-                        title = "保留转码产物",
-                        detail = "续播/重看时复用,省算力但占空间;关闭即会话结束就删",
+                        title = MobileStrings.setbPlaybackKeepCache(),
+                        detail = MobileStrings.setbPlaybackKeepCacheHint(),
                         checked = policy.transcodeCacheEnabled,
                         enabled = !busy,
                     ) { next ->
@@ -1199,13 +1270,15 @@ fun PlaybackSettingsScreen(onBack: () -> Unit, vm: PlaybackSettingsViewModel = h
 
                     Spacer(Modifier.height(18.dp))
                     GlassCard(Modifier.fillMaxWidth()) {
-                        Text("硬件能力(实测)", style = McType.subheadlineSemibold)
+                        Text(MobileStrings.setbPlaybackHwCapability(), style = McType.subheadlineSemibold)
                         Spacer(Modifier.height(6.dp))
                         Text(
                             if (policy.hardwareAvailable) {
-                                "服务器可用硬件加速:${policy.hwBackends.joinToString("、").ifEmpty { "已启用" }}"
+                                MobileStrings.setbPlaybackHwAvailable(
+                                    policy.hwBackends.joinToString(MobileStrings.setbListSeparator()).ifEmpty { MobileStrings.setbCommonEnabled() },
+                                )
                             } else {
-                                "服务器未检测到可用硬件加速,转码将走 CPU(较慢且吃资源)"
+                                MobileStrings.setbPlaybackHwUnavailable()
                             },
                             style = McType.footnote,
                             color = if (policy.hardwareAvailable) Success else TextMuted,

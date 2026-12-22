@@ -3,6 +3,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode } from '@kit.UIDesignKit';
 import { Theme } from '../theme/AppTheme';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
+import { NativeDialog } from '../common/NativeDialog';
 import { AppNavBar } from '../common/AppNavBar';
 import { AppModel } from '../common/AppModel';
 import { Permissions } from '../common/Permissions';
@@ -29,9 +30,12 @@ import { AppMaintenanceSection } from './AppMaintenanceSection';
 import { McpSection } from './McpSection';
 import { ScrapeSection } from './ScrapeSection';
 import { PlaybackSection } from './PlaybackSection';
+import { PluginsSection } from '../plugins/PluginsSection';
 import { DeviceApprovalDialog } from './DeviceApprovalDialog';
+import { PairingScanner, ScanOutcome, ScanOutcomeKind } from '../common/PairingScanner';
 import { DetailParams, DeviceGroupDef, GroupListParams } from './DeviceGroupPages';
 import { SettingsSegmentChip, SettingsSwitchRow, SettingsTwoStateSegment } from '../common/SettingsControls';
+import { SpatialMaterial } from '../common/SpatialMaterial';
 
 /** 路由表注册用（router_map.json 的 buildMethod） */
 @Builder
@@ -222,6 +226,17 @@ export struct SettingsSectionPage {
           AiDefaultsSection({ scroller: this.scroller })
         } else if (this.sectionId === 'members') {
           MembersSection({ scroller: this.scroller })
+        } else if (this.sectionId === 'plugins') {
+          Scroll(this.scroller) {
+            Column() {
+              PluginsSection({ navStack: this.navStack })
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 8, bottom: Theme.tabBarInset + 16 })
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .scrollBar(BarState.Off)
         } else if (this.sectionId === 'logs') {
           // 日志查看器自成一屏（工具栏 + 窗口 + 说明），不需要外面再包一层滚动
           LogsSection()
@@ -236,6 +251,7 @@ export struct SettingsSectionPage {
         height: SheetSize.FIT_CONTENT,
         dragBar: true,
         showClose: false,
+        systemMaterial: SpatialMaterial.sheet(),
         backgroundColor: Theme.bg
       })
       // 批准设备登录不再挂在页面上：它是**原生命令式弹窗**（`openApproval()` 拉起，
@@ -757,23 +773,45 @@ export struct SettingsSectionPage {
     .alignItems(HorizontalAlign.Start)
   }
 
-  /** 拉起原生弹窗：底部对齐（卡片贴底）、宽度随屏幕、输入法避让、点遮罩可关 */
+  private approvalInitialCode: string = '';
+  private approvalInitialHint: string = '';
+
+  /** 拉起原生弹窗：居中系统式（定宽、圆角 24）、输入法避让、点遮罩可关 */
   private openApproval(): void {
-    // 宽度自适应：占满屏宽、左右各留 16vp（同 iOS 卡片 12pt 外边距的手感），不写死数字
+    this.approvalInitialCode = '';
+    this.approvalInitialHint = '';
+    this.openApprovalDialog();
+  }
+
+  private async scanForApproval(reopenOnCancel: boolean): Promise<void> {
+    const outcome: ScanOutcome = await PairingScanner.scan(this.getUIContext().getHostContext());
+    if (outcome.kind === ScanOutcomeKind.cancelled) {
+      if (reopenOnCancel) {
+        this.approvalInitialCode = '';
+        this.approvalInitialHint = '';
+        this.openApprovalDialog();
+      }
+      return;
+    }
+    if (outcome.kind === ScanOutcomeKind.recognized) {
+      this.approvalInitialCode = outcome.text;
+      this.approvalInitialHint = '';
+    } else if (outcome.kind === ScanOutcomeKind.unrecognized) {
+      this.approvalInitialCode = '';
+      this.approvalInitialHint = '这不是 MovieClaw 的登录二维码，换一张试试';
+    } else {
+      this.approvalInitialCode = '';
+      this.approvalInitialHint = '这台设备上用不了相机扫码，请改为手动输入配对码';
+    }
+    this.openApprovalDialog();
+  }
+
+  private openApprovalDialog(): void {
     const screenWidthVp: number = this.getUIContext().px2vp(display.getDefaultDisplaySync().width);
-    const options: promptAction.CustomDialogOptions = {
-      builder: (): void => {
+    const options: promptAction.CustomDialogOptions =
+      NativeDialog.options((): void => {
         this.ApprovalCard();
-      },
-      width: Math.round(screenWidthVp - 32),
-      alignment: DialogAlignment.Bottom,
-      // 弹窗自带的输入法避让（全局枚举只有 DEFAULT / NONE；DEFAULT = 跟着键盘让位）
-      keyboardAvoidMode: KeyboardAvoidMode.DEFAULT,
-      autoCancel: true,
-      maskColor: 'rgba(0,0,0,0.6)',
-      backgroundColor: Theme.surfaceRaised,
-      cornerRadius: Theme.cardRadius
-    };
+      }, screenWidthVp);
     this.getUIContext().getPromptAction().openCustomDialog(options)
       .then((id: number): void => {
         this.approvalDialogId = id;
@@ -796,6 +834,12 @@ export struct SettingsSectionPage {
   @Builder
   ApprovalCard() {
     DeviceApprovalDialog({
+      initialCode: this.approvalInitialCode,
+      initialHint: this.approvalInitialHint,
+      onRescan: (): void => {
+        this.closeApproval();
+        this.scanForApproval(true);
+      },
       onClose: (): void => {
         this.closeApproval();
       }

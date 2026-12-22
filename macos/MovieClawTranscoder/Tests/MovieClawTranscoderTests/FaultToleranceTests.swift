@@ -6,6 +6,16 @@ import XCTest
 final class FaultToleranceTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
 
+    override func setUp() {
+        super.setUp()
+        I18n.overrideLocale = .zhHans
+    }
+
+    override func tearDown() {
+        I18n.overrideLocale = nil
+        super.tearDown()
+    }
+
     // MARK: 内核崩溃重启
 
     func testCrashRestartsBackOffThenGiveUpWithinTenMinutes() {
@@ -168,6 +178,16 @@ final class FaultToleranceTests: XCTestCase {
 @MainActor
 final class ProblemNoticeTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
+
+    override func setUp() {
+        super.setUp()
+        I18n.overrideLocale = .zhHans
+    }
+
+    override func tearDown() {
+        I18n.overrideLocale = nil
+        super.tearDown()
+    }
 
     private func notice(_ problem: WorkerProblem, state: WorkerConnectionState = .error,
                         message: String = "说明") -> PanelModel.Notice? {

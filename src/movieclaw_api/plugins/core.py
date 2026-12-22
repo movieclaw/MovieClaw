@@ -24,6 +24,7 @@ logger = logging.getLogger("movieclaw_api.plugins.core")
 @plugin("core.database", title="数据库", provides=(DB,), critical=True)
 async def database(ctx: Context) -> None:
     """打开应用数据库，启动时自动升级表结构；几乎所有功能都依赖它。"""
+    from movieclaw_api.services.downloader_config import recover_stale_downloader_verifications
     from movieclaw_db.engine import dispose_db, init_db, refresh_query_statistics
 
     settings = ctx.settings
@@ -42,6 +43,8 @@ async def database(ctx: Context) -> None:
     # Alembic 的 fileConfig 会按 alembic.ini 重置 root logger（级别、Handler 全换掉），
     # 迁移一跑完就重新应用一次应用日志配置，否则迁移之后的日志全部不落盘
     configure_logging(settings.log_level, settings.log_dir, settings.log_retention_days)
+    async with db.session() as session:
+        await recover_stale_downloader_verifications(session)
     ctx.provide(DB, db)
 
 

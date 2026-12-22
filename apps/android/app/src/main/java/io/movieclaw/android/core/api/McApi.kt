@@ -498,6 +498,7 @@ interface McApi {
         @Query("res") resolutions: String? = null,
         @Query("hdr") hdr: Boolean? = null,
         @Query("stock") stock: String? = null,
+        @Query("actor") actor: String? = null,
     ): McEnvelope<List<LibraryItemView>>
 
     /**
@@ -548,6 +549,7 @@ interface McApi {
         @Query("res") resolutions: String? = null,
         @Query("hdr") hdr: Boolean? = null,
         @Query("stock") stock: String? = null,
+        @Query("actor") actor: String? = null,
     ): McEnvelope<LibraryFacets>
 
     /** 海报墙跳转索引(sort/order 必须与 /items 一致,offset 才对得上) */
@@ -566,6 +568,7 @@ interface McApi {
         @Query("res") resolutions: String? = null,
         @Query("hdr") hdr: Boolean? = null,
         @Query("stock") stock: String? = null,
+        @Query("actor") actor: String? = null,
     ): McEnvelope<List<LibraryIndexEntry>>
 
     @GET("libraries/{libraryId}/items/{itemId}")
@@ -901,7 +904,7 @@ interface McApi {
         @Query("filename") filename: String,
     ): McEnvelope<JsonElement>
 
-    /** 观看统计（管理员）：当前周期与上一周期成对返回，还有逐日与"星期×小时"矩阵 */
+    /** 观看统计（管理员）：当前周期与上一周期成对返回，还有逐日与「星期×小时」矩阵 */
     /** 立即换种：为这条停滞的下载找同品质替代源（旧任务保留到新源产生真实进度） */
     @POST("downloaders/{downloaderId}/torrents/{infoHash}/replace")
     suspend fun replaceDownloadTask(
@@ -1298,7 +1301,7 @@ interface McApi {
     /**
      * 部分更新：不传的字段保持不变。**用 JsonObject 而不是数据类**——全局 Json 开了
      * encodeDefaults，数据类会把没设的字段一并序列化成 null，而 `library_id: null`
-     * 在服务端是"清除指定库、回到默认路由"的意思（不是"不变"），会误伤。
+     * 在服务端是「清除指定库、回到默认路由」的意思（不是「不变」），会误伤。
      */
     @PATCH("subscriptions/{subscriptionId}")
     suspend fun updateSubscription(
@@ -1306,7 +1309,7 @@ interface McApi {
         @Body body: kotlinx.serialization.json.JsonObject,
     ): McEnvelope<kotlinx.serialization.json.JsonElement>
 
-    /** 投递路由预检（管理员）：选库/选规则组时即时提示"下载会落到哪、能否自动入库" */
+    /** 投递路由预检（管理员）：选库/选规则组时即时提示「下载会落到哪、能否自动入库」 */
     @GET("subscriptions/download-routing-preview")
     suspend fun downloadRoutingPreview(
         @Query("kind") kind: String,

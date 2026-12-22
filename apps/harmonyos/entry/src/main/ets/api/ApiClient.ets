@@ -1,6 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { ImageLruPolicy } from '../common/ImageLruPolicy';
 
 /**
  * MovieClaw 业务接口统一错误（对应 iOS 端 Core/Networking/APIClient.swift 的 APIError）。
@@ -157,6 +158,27 @@ export interface ApiMessageResult<T> {
 }
 
 /**
+ * ETag 协商缓存条目：200 响应的原始 JSON 文本 + 服务端 ETag。
+ * 下次同键 GET 带 `If-None-Match`；服务端 304 时直接复用这份文本——
+ * 内容没变（ETag 相同才 304），**不存在陈旧风险**，省的是带宽与重复 JSON 生成。
+ */
+class EtagEntry {
+  readonly etag: string;
+  readonly body: string;
+
+  constructor(etag: string, body: string) {
+    this.etag = etag;
+    this.body = body;
+  }
+}
+
+/** 在途 GET 槽：绑定发起时的失效代次，写操作结束后同实例或跨实例的新读绝不并入写前在途读。 */
+interface InflightGet {
+  readonly epoch: number;
+  readonly promise: Promise<string>;
+}
+
+/**
  * MovieClaw 业务接口客户端（对应 iOS 端 APIClient）。
  *
  * 认证用设备令牌（docs/design/login-devices.md）：`POST /auth/device/login` 换一枚长期
@@ -181,6 +203,19 @@ export class ApiClient {
   private static cookies: StoredCookie[] = [];
 
   /**
+   * ETag 协商缓存（GET 响应文本，按 `origin + token + routeKind + cookie + path` 隔离）。
+   * 预算 4MB 文本；条目只在 304 时被复用，200 时整体换新；带 `Cache-Control: no-store` 不落缓存。
+   */
+  private static readonly ETAG_BUDGET_CHARS: number = 4 * 1024 * 1024;
+  private static readonly etagEntries: Map<string, EtagEntry> = new Map<string, EtagEntry>();
+  private static readonly etagPolicy: ImageLruPolicy = new ImageLruPolicy();
+  /** 失效代次：写请求或账号切换/注销时递增，防止在途旧 GET 晚归后把旧条目写回缓存。 */
+  private static etagEpoch: number = 0;
+
+  /** 在途 GET 共享：同键并发请求只发一次网络，跟随者各自解析（同文本不同对象，互不串改）。 */
+  private readonly inflightGets: Map<string, InflightGet> = new Map<string, InflightGet>();
+
+  /**
    * RequestMethod 枚举未收录 PATCH（底层 curl 支持；字符串枚举按值比较，
    * 运行期与手写枚举等价）。经 JSON.parse 构造以避免类型断言。
    */
@@ -203,7 +238,27 @@ export class ApiClient {
   }
 
   setToken(token: string | null): void {
-    this.token = token;
+    if (this.token !== token) {
+      this.token = token;
+      this.inflightGets.clear();
+      ApiClient.invalidateEtags();
+    }
+  }
+
+  /** 清空本实例的在途 GET 槽（路由切换/会话退出时避免新请求并入旧在途请求）。 */
+  clearInflight(): void {
+    this.inflightGets.clear();
+  }
+
+  /**
+   * 会话隔离清理（切账号/切服务器/注销/401 过期调用）：
+   * 立即清空 ETag 协商缓存并推进代次，按需一并清掉访客 cookie 罐。
+   */
+  static clearSessionCaches(clearCookies: boolean = false): void {
+    ApiClient.invalidateEtags();
+    if (clearCookies) {
+      ApiClient.cookies = [];
+    }
   }
 
   /**
@@ -281,9 +336,9 @@ export class ApiClient {
     return this.token;
   }
 
-  /** 拆信封的 GET */
+  /** 拆信封的 GET（在途合并 + ETag 协商缓存，见 sharedGetText / fetchText）。 */
   get<T>(path: string): Promise<T> {
-    return this.send<T>(http.RequestMethod.GET, path, null);
+    return this.parseEnvelopeText<T>(this.sharedGetText(path));
   }
 
   post<T>(path: string, bodyText: string | null): Promise<T> {
@@ -304,7 +359,7 @@ export class ApiClient {
 
   /** 不关心 data 的接口（对应 iOS 端 `let _: API.JSONValue? = try await send(...)`） */
   getVoid(path: string): Promise<void> {
-    return this.sendVoid(http.RequestMethod.GET, path, null);
+    return this.parseEnvelopeText<null>(this.sharedGetText(path)).then((): void => {});
   }
 
   postVoid(path: string, bodyText?: string | null): Promise<void> {
@@ -324,12 +379,17 @@ export class ApiClient {
    * 返回的 (result, message) 元组）：清空观看记录这类接口的成功反馈文案在信封 message 里。
    */
   async delWithMessage<T>(path: string, bodyText: string | null): Promise<ApiMessageResult<T>> {
-    const envelope: ApiEnvelope<T> | null =
-      await this.perform<ApiEnvelope<T>>(http.RequestMethod.DELETE, path, bodyText, false, undefined);
-    if (envelope === null) {
-      throw ApiError.decoding('响应不是有效的 JSON');
+    this.invalidateForWrite();
+    try {
+      const envelope: ApiEnvelope<T> | null =
+        await this.perform<ApiEnvelope<T>>(http.RequestMethod.DELETE, path, bodyText, false, undefined, false);
+      if (envelope === null) {
+        throw ApiError.decoding('响应不是有效的 JSON');
+      }
+      return { data: envelope.data, message: envelope.message ?? '' };
+    } finally {
+      this.invalidateForWrite();
     }
-    return { data: envelope.data, message: envelope.message ?? '' };
   }
 
   patchVoid(path: string, bodyText?: string | null): Promise<void> {
@@ -339,22 +399,112 @@ export class ApiClient {
   /**
    * 不拆信封的 GET（少数接口如 `/health` 直接返回对象，对应 iOS 端 `raw()`）。
    * timeoutMs 供连接测试等场景用短超时，避免填错局域网地址时干等。
+   * 探测类请求不参与 ETag 缓存，避免连接探针命中旧缓存或污染协商表。
    */
   rawGet<T>(path: string, timeoutMs?: number): Promise<T> {
-    return this.perform<T>(http.RequestMethod.GET, path, null, false, timeoutMs);
+    return this.perform<T>(http.RequestMethod.GET, path, null, false, timeoutMs, false);
   }
 
-  /** 统一入口：发请求 → 非 2xx 抛业务错误 → 2xx 拆信封取 data（对应 iOS 端 send）。 */
+  /** 写前/写后统一失效：清空本实例在途 GET 并推进全局代次，保证写后刷新绝不复用写前或写中发起的在途读。 */
+  private invalidateForWrite(): void {
+    this.inflightGets.clear();
+    ApiClient.invalidateEtags();
+  }
+
+  /** 统一入口（写请求）：写前后均清在途 GET 并失效协商缓存，再发请求 → 非 2xx 抛业务错误 → 2xx 拆信封取 data。 */
   private async send<T>(method: http.RequestMethod, path: string, bodyText: string | null): Promise<T> {
-    return this.perform<T>(method, path, bodyText, true, undefined);
+    this.invalidateForWrite();
+    try {
+      return await this.perform<T>(method, path, bodyText, true, undefined, false);
+    } finally {
+      this.invalidateForWrite();
+    }
   }
 
   private async sendVoid(method: http.RequestMethod, path: string, bodyText: string | null): Promise<void> {
-    await this.perform<null>(method, path, bodyText, true, undefined);
+    this.invalidateForWrite();
+    try {
+      await this.perform<null>(method, path, bodyText, true, undefined, false);
+    } finally {
+      this.invalidateForWrite();
+    }
   }
 
+  /** 发请求 → 拿原始 JSON 文本（304 复用协商缓存；非 2xx 抛业务错误）。解析在 perform / parseEnvelopeText。 */
   private async perform<T>(method: http.RequestMethod, path: string, bodyText: string | null,
-    unwrapEnvelope: boolean, timeoutMs?: number): Promise<T> {
+    unwrapEnvelope: boolean, timeoutMs?: number, allowEtag: boolean = true): Promise<T> {
+    const text: string = await this.fetchText(method, path, bodyText, timeoutMs, allowEtag);
+    if (text.length === 0) {
+      return null as T;
+    }
+    if (!unwrapEnvelope) {
+      try {
+        return JSON.parse(text) as T;
+      } catch (error) {
+        throw ApiError.decoding('响应不是有效的 JSON');
+      }
+    }
+    let envelope: ApiEnvelope<T>;
+    try {
+      envelope = JSON.parse(text) as ApiEnvelope<T>;
+    } catch (error) {
+      throw ApiError.decoding('响应不是有效的 JSON');
+    }
+    return envelope.data;
+  }
+
+  /**
+   * 在途 GET 合并：同键（origin + 令牌 + 路由 + cookie + 路径）且同失效代次的并发请求只发一次网络。
+   * 跟随者拿到同一份原始文本**各自解析**——对象图不共享，调用方改自己的副本互不影响。
+   * 请求结束（无论成败）仅清自己这一槽，避免写前/写中旧请求晚归误删写后新槽。
+   */
+  private sharedGetText(path: string): Promise<string> {
+    const fullUrl: string = `${this.origin}/api/v1${path}`;
+    const cookie: string = ApiClient.cookieHeaderFor(fullUrl);
+    const key: string = this.getCacheKey(path, cookie);
+    const epoch: number = ApiClient.etagEpoch;
+    const existing: InflightGet | undefined = this.inflightGets.get(key);
+    if (existing !== undefined && existing.epoch === epoch) {
+      return existing.promise;
+    }
+    const text: Promise<string> = this.fetchText(http.RequestMethod.GET, path, null, undefined, true);
+    const slot: InflightGet = { epoch: epoch, promise: text };
+    this.inflightGets.set(key, slot);
+    const cleanup = (): void => {
+      if (this.inflightGets.get(key) === slot) {
+        this.inflightGets.delete(key);
+      }
+    };
+    text.then(cleanup, cleanup);
+    return text;
+  }
+
+  /** 共享文本 → 拆信封（与 perform 的信封分支同一套语义）。 */
+  private async parseEnvelopeText<T>(textPromise: Promise<string>): Promise<T> {
+    const text: string = await textPromise;
+    if (text.length === 0) {
+      return null as T;
+    }
+    let envelope: ApiEnvelope<T>;
+    try {
+      envelope = JSON.parse(text) as ApiEnvelope<T>;
+    } catch (error) {
+      throw ApiError.decoding('响应不是有效的 JSON');
+    }
+    return envelope.data;
+  }
+
+  /** 协商缓存 / 在途合并共用的键：服务器 + 账号令牌 + 路由 + 访客 cookie + 路径。 */
+  private getCacheKey(path: string, cookie: string): string {
+    return `${this.origin}\u0000${this.token ?? ''}\u0000${this.routeKind}\u0000${cookie}\u0000${path}`;
+  }
+
+  /**
+   * 取响应文本：构建请求头（鉴权/路由/cookie/If-None-Match）→ 发送 → 304 复用协商缓存
+   * → 非 2xx 抛业务错误 → 2xx（GET 且带 ETag 且非 no-store）落协商缓存 → 返回原始 JSON 文本。
+   */
+  private async fetchText(method: http.RequestMethod, path: string, bodyText: string | null,
+    timeoutMs?: number, allowEtag: boolean = true): Promise<string> {
     const fullUrl = `${this.origin}/api/v1${path}`;
     const httpRequest = http.createHttp();
     try {
@@ -376,6 +526,14 @@ export class ApiClient {
       if (cookie.length > 0) {
         header['Cookie'] = cookie;
       }
+      // ETag 协商：GET 有缓存条目就带上 If-None-Match；服务端内容未变会回 304
+      const isEtagGet: boolean = allowEtag && method === http.RequestMethod.GET;
+      const cacheKey: string = this.getCacheKey(path, cookie);
+      const startEpoch: number = ApiClient.etagEpoch;
+      const etagHit: EtagEntry | undefined = isEtagGet ? ApiClient.etagEntries.get(cacheKey) : undefined;
+      if (etagHit !== undefined) {
+        header['If-None-Match'] = etagHit.etag;
+      }
       const options: http.HttpRequestOptions = {
         method: method,
         header: header,
@@ -389,6 +547,24 @@ export class ApiClient {
       const resp = await httpRequest.request(fullUrl, options);
       const text = resp.result as string;
       ApiClient.captureCookies(this.origin, resp.header);
+
+      const cacheControl: string = ApiClient.readHeader(resp.header, 'cache-control');
+      const noStore: boolean = ApiClient.hasCacheDirective(cacheControl, 'no-store');
+
+      // 304 Not Modified：内容已与服务端当面确认未变，直接复用缓存文本并续命 LRU
+      if (resp.responseCode === 304 && etagHit !== undefined) {
+        if (noStore) {
+          ApiClient.removeEtag(cacheKey);
+        } else if (ApiClient.etagEpoch === startEpoch) {
+          const updatedEtag: string = ApiClient.readHeader(resp.header, 'etag');
+          if (updatedEtag.length > 0 && updatedEtag !== etagHit.etag) {
+            ApiClient.storeEtag(cacheKey, updatedEtag, etagHit.body);
+          } else {
+            ApiClient.etagPolicy.touch(cacheKey);
+          }
+        }
+        return etagHit.body;
+      }
 
       // 非 2xx：解析错误体，透出后端的可读中文
       if (resp.responseCode < 200 || resp.responseCode >= 300) {
@@ -427,24 +603,20 @@ export class ApiClient {
         throw ApiError.http(resp.responseCode, message, code);
       }
 
-      // 2xx：拆信封或直接返回对象
-      if (text.length === 0) {
-        return null as T;
-      }
-      if (!unwrapEnvelope) {
-        try {
-          return JSON.parse(text) as T;
-        } catch (error) {
-          throw ApiError.decoding('响应不是有效的 JSON');
+      // 2xx + GET：遵循 Cache-Control: no-store 与代次守卫；无 ETag 或超预算时移除旧条目
+      if (isEtagGet) {
+        if (noStore) {
+          ApiClient.removeEtag(cacheKey);
+        } else if (ApiClient.etagEpoch === startEpoch) {
+          const etag: string = ApiClient.readHeader(resp.header, 'etag');
+          if (etag.length > 0 && text.length <= ApiClient.ETAG_BUDGET_CHARS) {
+            ApiClient.storeEtag(cacheKey, etag, text);
+          } else {
+            ApiClient.removeEtag(cacheKey);
+          }
         }
       }
-      let envelope: ApiEnvelope<T>;
-      try {
-        envelope = JSON.parse(text) as ApiEnvelope<T>;
-      } catch (error) {
-        throw ApiError.decoding('响应不是有效的 JSON');
-      }
-      return envelope.data;
+      return text;
     } catch (error) {
       if (error instanceof ApiError) {
         throw error;
@@ -453,6 +625,75 @@ export class ApiClient {
     } finally {
       httpRequest.destroy();
     }
+  }
+
+  /** 写请求/切换账号让协商缓存整仓失效并推进代次：确定性不命中，防在途旧响应回写。 */
+  private static invalidateEtags(): void {
+    ApiClient.etagEpoch++;
+    ApiClient.etagEntries.clear();
+    ApiClient.etagPolicy.clearAll();
+  }
+
+  private static removeEtag(key: string): void {
+    ApiClient.etagEntries.delete(key);
+    ApiClient.etagPolicy.remove(key);
+  }
+
+  private static storeEtag(key: string, etag: string, body: string): void {
+    if (body.length > ApiClient.ETAG_BUDGET_CHARS) {
+      ApiClient.removeEtag(key);
+      return;
+    }
+    ApiClient.etagEntries.set(key, new EtagEntry(etag, body));
+    ApiClient.etagPolicy.insert(key, body.length);
+    const evicted: string[] = ApiClient.etagPolicy.evictOverBudget(ApiClient.ETAG_BUDGET_CHARS);
+    for (const evictedKey of evicted) {
+      ApiClient.etagEntries.delete(evictedKey);
+    }
+  }
+
+  /** 大小写无关读响应头（支持字符串与字符串数组；不存在返回空串）。 */
+  private static readHeader(header: Object | undefined | null, lowerName: string): string {
+    if (header === undefined || header === null) {
+      return '';
+    }
+    const record: Record<string, Object> = header as Record<string, Object>;
+    const keys: string[] = Object.keys(record);
+    for (let index = 0; index < keys.length; index++) {
+      const key: string = keys[index];
+      if (key.toLowerCase() !== lowerName) {
+        continue;
+      }
+      const raw: Object | undefined = record[key];
+      if (raw === undefined || raw === null) {
+        return '';
+      }
+      if (Array.isArray(raw)) {
+        const parts: string[] = [];
+        const list: Object[] = raw as Object[];
+        for (let i = 0; i < list.length; i++) {
+          parts.push(`${list[i]}`);
+        }
+        return parts.join(', ').trim();
+      }
+      return `${raw}`.trim();
+    }
+    return '';
+  }
+
+  /** 判断 Cache-Control 是否含指定指令（如 no-store）。 */
+  private static hasCacheDirective(cacheControl: string, directive: string): boolean {
+    if (cacheControl.length === 0) {
+      return false;
+    }
+    const parts: string[] = cacheControl.toLowerCase().split(',');
+    for (let index = 0; index < parts.length; index++) {
+      const token: string = parts[index].trim();
+      if (token === directive || token.startsWith(`${directive}=`)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

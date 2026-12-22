@@ -4,7 +4,9 @@ import { Theme } from '../theme/AppTheme';
 import { TabBarCollapse } from '../common/TabBarCollapse';
 import { AccountSwitcherSheet } from '../common/AccountSwitcherSheet';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
+import { NativeDialog } from '../common/NativeDialog';
 import { DeviceApprovalDialog } from '../settings/DeviceApprovalDialog';
+import { PairingScanner, ScanOutcome, ScanOutcomeKind } from '../common/PairingScanner';
 import { AppModel, AppPhase, SavedAccount } from '../common/AppModel';
 import { ServerRoutes } from '../common/ServerRoutes';
 import { Permissions } from '../common/Permissions';
@@ -18,6 +20,7 @@ import { MovieClawApi } from '../api/Endpoints';
 import { SessionSummary, SessionTranscriptView } from '../api/Models';
 import { ChatParams } from '../agent/ChatParams';
 import { AgentSessionsSignal } from '../agent/AgentSessionsSignal';
+import { PluginsSection } from '../plugins/PluginsSection';
 import { OfflineStore } from '../offline/OfflineStore';
 import {
   OfflineCapacityCard,
@@ -26,6 +29,7 @@ import {
   OfflineOtherOwnersSection,
   OfflineWatchedCard
 } from '../offline/OfflineStoragePage';
+import { SpatialMaterial } from '../common/SpatialMaterial';
 
 /**
  * 「我的」页（对应 iOS 端 MorePage 重构版）：居中个人信息 + 会话 / 下载 / 服务器胶囊切换。
@@ -42,6 +46,7 @@ import {
 enum MoreSection {
   conversations,
   downloads,
+  plugins,
   server
 }
 
@@ -415,6 +420,9 @@ export struct MorePage {
     if (permissions.canDownloadVideo || this.store.items.size > 0) {
       out.push(MoreSection.downloads);
     }
+    if (permissions.isAdmin && online) {
+      out.push(MoreSection.plugins);
+    }
     if (online) {
       out.push(MoreSection.server);
     }
@@ -439,6 +447,9 @@ export struct MorePage {
     if (section === MoreSection.downloads) {
       return '下载';
     }
+    if (section === MoreSection.plugins) {
+      return '插件';
+    }
     return '服务器';
   }
 
@@ -448,6 +459,9 @@ export struct MorePage {
     }
     if (section === MoreSection.downloads) {
       return $r('sys.symbol.arrow_down_to_line');
+    }
+    if (section === MoreSection.plugins) {
+      return $r('sys.symbol.square_grid_2x2');
     }
     return $r('sys.symbol.externaldrive');
   }
@@ -516,27 +530,45 @@ export struct MorePage {
 
   // MARK: 扫码批准（宿主工具栏的扫码钮）
 
+  private approvalInitialCode: string = '';
+  private approvalInitialHint: string = '';
+
   @Monitor('scanSignal')
   onScanSignal(): void {
     if (this.scanSignal > 0) {
-      this.openScanApproval();
+      this.scanForApproval(false);
     }
+  }
+
+  private async scanForApproval(reopenOnCancel: boolean): Promise<void> {
+    const outcome: ScanOutcome = await PairingScanner.scan(this.getUIContext().getHostContext());
+    if (outcome.kind === ScanOutcomeKind.cancelled) {
+      if (reopenOnCancel) {
+        this.approvalInitialCode = '';
+        this.approvalInitialHint = '';
+        this.openScanApproval();
+      }
+      return;
+    }
+    if (outcome.kind === ScanOutcomeKind.recognized) {
+      this.approvalInitialCode = outcome.text;
+      this.approvalInitialHint = '';
+    } else if (outcome.kind === ScanOutcomeKind.unrecognized) {
+      this.approvalInitialCode = '';
+      this.approvalInitialHint = '这不是 MovieClaw 的登录二维码，换一张试试';
+    } else {
+      this.approvalInitialCode = '';
+      this.approvalInitialHint = '这台设备上用不了相机扫码，请改为手动输入配对码';
+    }
+    this.openScanApproval();
   }
 
   private openScanApproval(): void {
     const screenWidthVp: number = this.getUIContext().px2vp(display.getDefaultDisplaySync().width);
-    const options: promptAction.CustomDialogOptions = {
-      builder: (): void => {
+    const options: promptAction.CustomDialogOptions =
+      NativeDialog.options((): void => {
         this.ApprovalCard();
-      },
-      width: Math.round(screenWidthVp - 32),
-      alignment: DialogAlignment.Bottom,
-      keyboardAvoidMode: KeyboardAvoidMode.DEFAULT,
-      autoCancel: true,
-      maskColor: 'rgba(0, 0, 0, 0.6)',
-      backgroundColor: Theme.surfaceRaised,
-      cornerRadius: Theme.cardRadius
-    };
+      }, screenWidthVp);
     this.getUIContext().getPromptAction().openCustomDialog(options)
       .then((id: number): void => {
         this.approvalDialogId = id;
@@ -554,21 +586,13 @@ export struct MorePage {
     this.approvalDialogId = -1;
   }
 
-  /** 打开「切换账号」：系统原生自定义弹窗（同一套贴底圆角卡片），内容见 `AccountSwitcherSheet` */
+  /** 打开「切换账号」：系统原生自定义弹窗（同一套居中圆角卡片），内容见 `AccountSwitcherSheet` */
   private openAccountSwitcher(): void {
     const screenWidthVp: number = this.getUIContext().px2vp(display.getDefaultDisplaySync().width);
-    const options: promptAction.CustomDialogOptions = {
-      builder: (): void => {
+    const options: promptAction.CustomDialogOptions =
+      NativeDialog.options((): void => {
         this.AccountSwitcherCard();
-      },
-      width: Math.round(screenWidthVp - 32),
-      alignment: DialogAlignment.Bottom,
-      keyboardAvoidMode: KeyboardAvoidMode.DEFAULT,
-      autoCancel: true,
-      maskColor: 'rgba(0,0,0,0.6)',
-      backgroundColor: Theme.surfaceRaised,
-      cornerRadius: Theme.cardRadius
-    };
+      }, screenWidthVp);
     this.getUIContext().getPromptAction().openCustomDialog(options)
       .then((id: number): void => {
         this.accountDialogId = id;
@@ -600,7 +624,12 @@ export struct MorePage {
   @Builder
   ApprovalCard() {
     DeviceApprovalDialog({
-      scanFirst: true,
+      initialCode: this.approvalInitialCode,
+      initialHint: this.approvalInitialHint,
+      onRescan: (): void => {
+        this.closeApproval();
+        this.scanForApproval(true);
+      },
       onClose: (): void => {
         this.closeApproval();
       }
@@ -640,6 +669,10 @@ export struct MorePage {
           OfflineWatchedCard()
           OfflineDownloadedSection({ navStack: this.navStack })
           OfflineOtherOwnersSection()
+        } else if (this.visibleSection() === MoreSection.plugins) {
+          ListItem() {
+            PluginsSection({ navStack: this.navStack })
+          }
         } else {
           this.ServerSectionItem()
         }
@@ -649,7 +682,7 @@ export struct MorePage {
       .scrollBar(BarState.Off)
       // 向下滚累计到阈值：底栏收成圆形按钮（往回滑立刻放回）
       .onDidScroll((xOffset: number, yOffset: number) => {
-        TabBarCollapse.shared().onScroll(this.scroller.currentOffset().yOffset);
+        TabBarCollapse.shared().onScroll(this.scroller.currentOffset().yOffset, this.scroller.isAtEnd());
       })
       // 内容不够一屏时也给点回弹反馈（不然会觉得「不能滑」）
       .edgeEffect(EdgeEffect.Spring)
@@ -678,6 +711,7 @@ export struct MorePage {
       height: SheetSize.FIT_CONTENT,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }

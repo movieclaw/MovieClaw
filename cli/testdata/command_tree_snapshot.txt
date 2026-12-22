@@ -102,6 +102,7 @@ dl resolve-target
 dl show
 dl status set
 dl submit
+dl submit-url
 dl target-prefs forget
 dl target-prefs list
 dl tasks
@@ -184,6 +185,7 @@ library items reidentify
 library items relations
 library items relax
 library items restore-file
+library items segments
 library items share create
 library items share get
 library items share revoke

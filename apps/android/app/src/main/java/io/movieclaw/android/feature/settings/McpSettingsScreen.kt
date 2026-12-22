@@ -39,6 +39,7 @@ import io.movieclaw.android.core.model.McpToggleRequest
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,12 +74,12 @@ class McpSettingsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(loading = true, error = null)
             val origin = repository.ui.value.origin
             if (origin == null) {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setaCommonNotConnectedToServer())
                 return@launch
             }
             runCatching { apiFactory.forOrigin(origin).mcpStatus().dataOrThrow() }
                 .onSuccess { s -> _ui.value = _ui.value.copy(loading = false, status = s) }
-                .onFailure { e -> _ui.value = _ui.value.copy(loading = false, error = e.message ?: "读取失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(loading = false, error = e.message ?: MobileStrings.setaCommonReadFailed()) }
         }
     }
 
@@ -90,7 +91,7 @@ class McpSettingsViewModel @Inject constructor(
                 apiFactory.forOrigin(origin).mcpToggle(McpToggleRequest(on)).dataOrThrow()
             }
                 .onSuccess { s -> _ui.value = _ui.value.copy(saving = false, status = s) }
-                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: "保存失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: MobileStrings.setaCommonSaveFailed()) }
         }
     }
 }
@@ -101,7 +102,7 @@ fun McpSettingsScreen(onBack: () -> Unit, vm: McpSettingsViewModel = hiltViewMod
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.load() }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
-        SettingsTopBar(title = "MCP 服务", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setaMcpTitle(), onBack = onBack)
         when {
             ui.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TextMuted)
@@ -115,11 +116,11 @@ fun McpSettingsScreen(onBack: () -> Unit, vm: McpSettingsViewModel = hiltViewMod
                 GlassCard(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("MCP 总开关", style = McType.subheadlineSemibold)
+                            Text(MobileStrings.setaMcpMasterSwitch(), style = McType.subheadlineSemibold)
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                if (ui.status.externalUrlConfigured) "已配置外部访问地址，公网可用"
-                                else "未配置外部访问地址，仅局域网可用",
+                                if (ui.status.externalUrlConfigured) MobileStrings.setaMcpExternalConfiguredHint()
+                                else MobileStrings.setaMcpExternalMissingHint(),
                                 style = McType.caption,
                                 color = TextFaint,
                                 lineHeight = 15.sp,
@@ -137,7 +138,7 @@ fun McpSettingsScreen(onBack: () -> Unit, vm: McpSettingsViewModel = hiltViewMod
                 if (ui.status.baseUrl.isNotBlank()) {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("接入地址前缀", style = McType.subheadlineSemibold)
+                            Text(MobileStrings.setaMcpBaseUrlPrefix(), style = McType.subheadlineSemibold)
                             Spacer(Modifier.height(4.dp))
                             Text(ui.status.baseUrl, style = McType.caption, color = TextMuted)
                         }
@@ -147,7 +148,7 @@ fun McpSettingsScreen(onBack: () -> Unit, vm: McpSettingsViewModel = hiltViewMod
                 if (ui.status.endpoints.isNotEmpty()) {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("端点（${ui.status.endpoints.size}）", style = McType.subheadlineSemibold)
+                            Text(MobileStrings.setaMcpEndpointsCount(ui.status.endpoints.size), style = McType.subheadlineSemibold)
                             Spacer(Modifier.height(8.dp))
                             ui.status.endpoints.forEach { ep ->
                                 Row(Modifier.padding(vertical = 6.dp)) {
@@ -160,14 +161,14 @@ fun McpSettingsScreen(onBack: () -> Unit, vm: McpSettingsViewModel = hiltViewMod
                                         Text(
                                             listOfNotNull(
                                                 ep.services.joinToString(" / ").takeIf { it.isNotBlank() },
-                                                "${ep.toolCount} 个工具",
+                                                MobileStrings.setaMcpToolsCount(ep.toolCount),
                                             ).joinToString(" · "),
                                             style = McType.caption,
                                             color = TextFaint,
                                         )
                                     }
                                     Text(
-                                        if (ep.enabled) "已启用" else "未启用",
+                                        if (ep.enabled) MobileStrings.setaMcpEnabled() else MobileStrings.setaMcpNotEnabled(),
                                         style = McType.caption,
                                         color = if (ep.enabled) Accent else TextFaint,
                                     )
@@ -176,11 +177,11 @@ fun McpSettingsScreen(onBack: () -> Unit, vm: McpSettingsViewModel = hiltViewMod
                         }
                     }
                 } else {
-                    Text("还没有配置 MCP 端点", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setaMcpNoEndpoints(), style = McType.caption, color = TextFaint)
                 }
 
                 Text(
-                    "端点的增删改与工具授权仍然在网页端「设置 → MCP 服务」里完成。",
+                    MobileStrings.setaMcpWebManageHint(),
                     style = McType.caption,
                     color = TextFaint,
                     lineHeight = 16.sp,

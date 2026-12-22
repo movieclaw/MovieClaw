@@ -41,6 +41,7 @@ import io.movieclaw.android.core.model.CloudStatusView
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -77,12 +78,12 @@ class CloudSettingsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(loading = true, error = null)
             val api = api()
             if (api == null) {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setaCommonNotConnectedToServer())
                 return@launch
             }
             runCatching { api.cloudStatus().dataOrThrow() }
                 .onSuccess { s -> _ui.value = _ui.value.copy(loading = false, status = s) }
-                .onFailure { e -> _ui.value = _ui.value.copy(loading = false, error = e.message ?: "读取失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(loading = false, error = e.message ?: MobileStrings.setaCommonReadFailed()) }
         }
     }
 
@@ -92,7 +93,7 @@ class CloudSettingsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(busy = true, error = null)
             runCatching { api.cloudRenew().dataOrThrow() }
                 .onSuccess { s -> _ui.value = _ui.value.copy(busy = false, status = s) }
-                .onFailure { e -> _ui.value = _ui.value.copy(busy = false, error = e.message ?: "续期失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(busy = false, error = e.message ?: MobileStrings.setaCloudRenewFailed()) }
         }
     }
 
@@ -102,7 +103,7 @@ class CloudSettingsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(busy = true, error = null)
             runCatching { api.cloudSettingsSet(CloudSettingsRequest(on)).dataOrThrow() }
                 .onSuccess { s -> _ui.value = _ui.value.copy(busy = false, status = s) }
-                .onFailure { e -> _ui.value = _ui.value.copy(busy = false, error = e.message ?: "保存失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(busy = false, error = e.message ?: MobileStrings.setaCommonSaveFailed()) }
         }
     }
 }
@@ -142,10 +143,10 @@ fun CloudSettingsScreen(onBack: () -> Unit, vm: CloudSettingsViewModel = hiltVie
                 GlassCard(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("上报使用统计", style = McType.subheadlineSemibold)
+                            Text(MobileStrings.setaCloudReportStats(), style = McType.subheadlineSemibold)
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                s.lastReportAt?.let { "上次上报：$it" } ?: "尚未上报",
+                                s.lastReportAt?.let { MobileStrings.setaCloudLastReportAt(it) } ?: MobileStrings.setaCloudNotReportedYet(),
                                 style = McType.caption,
                                 color = TextFaint,
                             )
@@ -161,7 +162,7 @@ fun CloudSettingsScreen(onBack: () -> Unit, vm: CloudSettingsViewModel = hiltVie
 
                 if (s.state == "connected") {
                     Text(
-                        if (ui.busy) "续期中…" else "续期连接",
+                        if (ui.busy) MobileStrings.setaCloudRenewing() else MobileStrings.setaCloudRenewConnection(),
                         style = McType.caption,
                         color = if (ui.busy) TextFaint else Accent,
                         modifier = Modifier
@@ -173,7 +174,7 @@ fun CloudSettingsScreen(onBack: () -> Unit, vm: CloudSettingsViewModel = hiltVie
                 }
 
                 Text(
-                    "配对、断开连接与通知开关仍然在网页端「设置 → MovieClaw Cloud」里完成。",
+                    MobileStrings.setaCloudWebManageHint(),
                     style = McType.caption,
                     color = TextFaint,
                     lineHeight = 16.sp,
@@ -184,7 +185,7 @@ fun CloudSettingsScreen(onBack: () -> Unit, vm: CloudSettingsViewModel = hiltVie
 }
 
 private fun stateLabel(state: String): String = when (state) {
-    "connected" -> "已连接 MovieClaw Cloud"
-    "pairing" -> "正在配对…"
-    else -> "未连接"
+    "connected" -> MobileStrings.setaCloudStateConnected()
+    "pairing" -> MobileStrings.setaCloudStatePairing()
+    else -> MobileStrings.setaCommonNotConnected()
 }

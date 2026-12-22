@@ -941,6 +941,42 @@ class LibraryItemView(BaseModel):
         description="在位但尚未探出介质规格的文件数——扫描补探阶段前端据此"
         "把「还在处理」的条目排到海报墙前面并点亮标记",
     )
+    # 海报角标（用户在「自定义首页」里按需打开，默认全关）的数据：随墙批量算好，前端
+    # 不再为每格单独拉详情 / 观看标记。每一项都要客户端用 ``badges`` 参数点名才算
+    # （见 services/library/items.py 的 WALL_BADGE_GROUPS），没点名、老服务端没有、
+    # 或不知道是谁在看时一律 null（= 未知），不画角标的客户端因此不为它们付费
+    dynamic_range: str | None = Field(
+        default=None,
+        description=(
+            "在位文件里最好的动态范围：Dolby Vision / HDR10+ / HDR10 / HLG / HDR；"
+            "SDR 或没请求 badges=hdr 时为 null"
+        ),
+    )
+    has_atmos: bool | None = Field(
+        default=None,
+        description="有在位文件带杜比全景声（Atmos）音轨；没请求 badges=atmos 时为 null（未知）",
+    )
+    has_chinese_subtitle: bool | None = Field(
+        default=None,
+        description=(
+            "有中文字幕（内封轨或外挂文件；剧集任一集有即算）；"
+            "没请求 badges=zh 时为 null（未知）"
+        ),
+    )
+    progress_percent: int | None = Field(
+        default=None,
+        description=(
+            "当前观看者最近一次看到一半的进度（1~99）；没在看、没请求 badges=progress "
+            "或不认人的调用为 null"
+        ),
+    )
+    unplayed_count: int | None = Field(
+        default=None,
+        description=(
+            "剧集：本墙在位集里当前观看者还没看完的集数；电影、没请求 badges=unwatched "
+            "或不认人的调用为 null"
+        ),
+    )
 
     @field_serializer("added_at")
     def _serialize_utc(self, value: datetime | None) -> str | None:
@@ -975,6 +1011,7 @@ class SubtitleStreamView(BaseModel):
     title: str | None = None
     forced: bool = False
     default: bool = False
+    empty: bool = Field(default=False, description="容器头统计已证实为空壳占位字幕轨")
     external: bool = Field(default=False, description="是否外挂字幕文件")
     file_name: str | None = Field(default=None, description="外挂字幕的文件名")
 
@@ -1286,6 +1323,10 @@ class LibraryItemDetailView(BaseModel):
     collections: list[ItemCollectionRef] = Field(
         default_factory=list, description="这部片所属的合集（不含系列与「我的收藏」）"
     )
+    air_status: Literal["airing", "ended"] | None = Field(
+        default=None,
+        description="剧集播出状态（同海报墙）：airing=在播 / ended=完结；电影或状态未知为 null",
+    )
 
 
 class ItemCollectionRef(BaseModel):
@@ -1319,6 +1360,13 @@ class EpisodeView(BaseModel):
     played: bool = Field(default=False, description="当前观看者已看完该集")
     progress_percent: int | None = Field(
         default=None, description="观看进度 1~99；已看完由 played 表达，不给百分比"
+    )
+    site_season_note: str | None = Field(
+        default=None,
+        description=(
+            "该集起点处的站点季号说明（issue #1155）：站点把 TMDB 的一季拆成两季"
+            "发布时，在这一集之前渲染一行小字解释；只有每块的首集有值，普通剧恒为 null"
+        ),
     )
 
 
@@ -1746,6 +1794,9 @@ class DeleteCloudView(BaseModel):
     files: int = Field(description="要删的网盘文件数")
     bytes: int = Field(description="这些文件的大小")
     recycle_bin: bool = Field(description="网盘有回收站：删的是进网盘回收站，还能在网盘里还原")
+    read_only: bool | None = Field(
+        default=None, description="文件在只读的后端上：这次删除会被拒绝，要到对方那里删"
+    )
 
 
 class ItemDeletePreviewView(BaseModel):

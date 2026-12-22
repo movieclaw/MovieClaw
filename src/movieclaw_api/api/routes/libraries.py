@@ -25,13 +25,14 @@ from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from movieclaw_api.api.deps import require_admin, require_login
+from movieclaw_api.api.deps import require_admin, require_login, wall_badges
 from movieclaw_api.api.routes.images import WIDTH_QUERY, requested_width, sized_file
 from movieclaw_api.exceptions import (
     BadRequestException,
     ConflictException,
     NotFoundException,
     UpstreamServiceException,
+    exception_fields,
 )
 from movieclaw_api.i18n import t
 from movieclaw_api.i18n.content import chinese_title, display_title, in_reader_language
@@ -131,8 +132,10 @@ from movieclaw_api.schemas.library import (
     UnidentifiedClearPayload,
     UnidentifiedFileView,
     UnidentifiedGroupView,
+    derive_air_status,
 )
 from movieclaw_api.schemas.library_search import LibrarySearchView
+from movieclaw_api.schemas.playback import ItemFileSegmentsView, PlaybackSegmentView
 from movieclaw_api.schemas.response import ApiResponse, ok
 from movieclaw_api.services import jobs, media_scrape
 from movieclaw_api.services.auth import Principal
@@ -587,6 +590,7 @@ async def _delete_cloud_view(session: AsyncSession, file_ids: list[int]) -> Dele
     available = backends()
     titles: list[str] = []
     recycle = True
+    read_only = False
     for account_id in {r.account_id for r in live}:
         account = accounts.get(account_id)
         backend = available.get(account.backend) if account is not None else None
@@ -598,11 +602,14 @@ async def _delete_cloud_view(session: AsyncSession, file_ids: list[int]) -> Dele
         if title not in titles:
             titles.append(title)
         recycle = recycle and bool(backend is not None and backend.capabilities.recycle_bin)
+        # 插件不在时确认不了写能力，预览也按只读：对话框不要走永久删除
+        read_only = read_only or backend is None or not backend.capabilities.writable
     return DeleteCloudView(
         backend_title="、".join(titles),
         files=len(live),
         bytes=sum(r.size_bytes or 0 for r in live),
         recycle_bin=recycle,
+        read_only=read_only,
     )
 
 
@@ -1383,7 +1390,7 @@ async def create_library(
                 session, None, _folder_specs(payload.cloud_folders)
             )
         except ValueError as exc:
-            raise BadRequestException(str(exc)) from exc
+            raise BadRequestException(**exception_fields(exc)) from exc
     row = await service.create(
         name=payload.name,
         kind=payload.kind,
@@ -1573,7 +1580,7 @@ async def update_library(
                 session, before, _folder_specs(payload.cloud_folders)
             )
         except ValueError as exc:
-            raise BadRequestException(str(exc)) from exc
+            raise BadRequestException(**exception_fields(exc)) from exc
         if folder_specs and not profile_for(before.kind, before.source).playable:
             raise BadRequestException(message_key="errors.library.cloudUnsupported")
         current = {
@@ -2468,6 +2475,15 @@ def _filter_params(
             )
         ),
     ] = None,
+    actor: Annotated[
+        str | None,
+        Query(
+            description=(
+                "演员名：只留演员表里有此人的条目（去首尾空白后整名相等，ASCII 不分大小写）。"
+                "本地/NFO 库没有影人页，详情页点演员落到这里"
+            )
+        ),
+    ] = None,
 ) -> LibraryFilter:
     """筛选参数 → LibraryFilter。
 
@@ -2494,6 +2510,7 @@ def _filter_params(
         hdr=hdr,
         stock=tuple(_split(stock)),
         series_keys=tuple(_split(series_keys)),
+        actor=(actor or "").strip() or None,
     )
 
 
@@ -2640,6 +2657,7 @@ async def list_library_items(
     filters: Annotated[LibraryFilter, Depends(_filter_params)] = None,  # type: ignore[assignment]
     session: AsyncSession = Depends(get_session),
     principal: Principal = Depends(require_library_visible),
+    badges: Annotated[frozenset[str], Depends(wall_badges)] = frozenset(),
 ) -> ApiResponse[list[LibraryItemView]]:
 
     await LibraryConfigService(session).get(library_id)  # 404 检查
@@ -2657,6 +2675,7 @@ async def list_library_items(
             filters=filters,
             content_limit=await content_limit_for(session, principal),
             order=order,
+            badges=badges,
         )
     )
 
@@ -2976,6 +2995,7 @@ def _file_view(
             title=stream.get("title"),
             forced=bool(stream.get("forced")),
             default=bool(stream.get("default")),
+            empty=bool(stream.get("empty")),
         )
         for stream in (row.subtitle_streams or [])
     ]
@@ -3303,6 +3323,7 @@ async def get_library_item(
             collections=[
                 ItemCollectionRef(id=row.id or 0, name=row.name) for row in in_collections
             ],
+            air_status=derive_air_status(item.status) if item.kind == "tv" else None,
         )
     )
 
@@ -3371,6 +3392,7 @@ async def list_similar_items(
     ] = False,
     session: AsyncSession = Depends(get_session),
     principal: Principal = Depends(require_login),
+    badges: Annotated[frozenset[str], Depends(wall_badges)] = frozenset(),
 ) -> ApiResponse[list[LibraryItemView]]:
     """范围与首页「全部电影/剧集」同一口径（可见、同类型、没被排除出首页的库），
     再并上当前这个库——儿童库这类被排除出首页的库，进去看片时相似推荐仍从库里出。
@@ -3391,6 +3413,7 @@ async def list_similar_items(
             content_limit=await content_limit_for(session, principal),
             limit=limit,
             exclude_series=exclude_series,
+            badges=badges,
         )
     )
 
@@ -3748,6 +3771,40 @@ async def preview_library_delete(
             ],
         )
     )
+
+
+@router.get(
+    "/{library_id}/items/{media_item_id}/segments",
+    response_model=ApiResponse[list[ItemFileSegmentsView]],
+    summary="条目每个在位文件的片头片尾（给要把结果同步到别处的插件；内容与播放器拿到的相同）",
+    operation_id="library.items.segments",
+    dependencies=[Depends(require_admin)],
+)
+async def item_segments(
+    library_id: int,
+    media_item_id: int,
+    season: Annotated[int | None, Query(ge=0, description="只看这一季")] = None,
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[list[ItemFileSegmentsView]]:
+    _, rows = await _item_rows(session, library_id, media_item_id)
+    views: list[ItemFileSegmentsView] = []
+    for row in rows:
+        if row.state != FileState.IN_PLACE or season not in (None, row.season_number):
+            continue
+        assert row.id is not None
+        views.append(
+            ItemFileSegmentsView(
+                file_id=row.id,
+                season=row.season_number,
+                episode=row.episode_number,
+                duration_seconds=row.duration_seconds,
+                segments=[
+                    PlaybackSegmentView(**segment)
+                    for segment in await skip_segments_mod.segments_for_file(session, row)
+                ],
+            )
+        )
+    return ok(views)
 
 
 @router.delete(
@@ -5173,6 +5230,7 @@ async def list_library_kind_items(
     filters: Annotated[LibraryFilter, Depends(_filter_params)] = None,  # type: ignore[assignment]
     session: AsyncSession = Depends(get_session),
     principal: Principal = Depends(require_login),
+    badges: Annotated[frozenset[str], Depends(wall_badges)] = frozenset(),
 ) -> ApiResponse[list[LibraryItemView]]:
     """首页「最近添加的电影」这类行、以及点「查看全部」进去的那面墙。
 
@@ -5193,6 +5251,7 @@ async def list_library_kind_items(
             filters=filters,
             content_limit=content_limit,
             order=order,
+            badges=badges,
         )
     )
 

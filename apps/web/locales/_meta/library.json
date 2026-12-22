@@ -755,6 +755,12 @@
   "form.makePrimary": {
     "sourceHash": "c669996c4c78b8f84969e74c588ac3bb6c4ad31f2194a6a9a1a963058c6b7b93"
   },
+  "form.cloudReadOnly": {
+    "sourceHash": "3b5ec3533b0e44856a0266eff1dcdc2886fa48be4a8c34aaf43c4bec211383e3"
+  },
+  "form.cloudReadOnlyHint": {
+    "sourceHash": "964e780bddb30ab3c5b737ca26e50afa092d8a6bd2eb11c9d5b6d8f48e5da560"
+  },
   "form.needStaging": {
     "sourceHash": "2627b56b346c3d192545896918d51f8bb9f564aa4e8132a6d85836cbd58484f4"
   },
@@ -1540,6 +1546,9 @@
   },
   "filters.stock": {
     "sourceHash": "780c5fd5b10533dc553830d88d33b17ef95698d05bad978ccc582467adb19b4c"
+  },
+  "filters.actor": {
+    "sourceHash": "64c9568e6a8420834195f7eba989d4b4197bd21b9db223239cf427f9a7a15de3"
   },
   "filters.and": {
     "sourceHash": "9f00f6770f8cfe0b1ec666b0af2ac6798bff6e9b98d51b3fe59a481c96d898cf"
@@ -2471,6 +2480,9 @@
   "item.restore": {
     "sourceHash": "e0534b8a4e46a0cb5601d4da01910450a4ef2ffd6eacdc29c7312dcf7cfe0930"
   },
+  "item.replaceSource": {
+    "sourceHash": "1dc45507c3a9b80617cb85fa773ac7a102bde751412e126e9440a779c6eb92f2"
+  },
   "item.deleteFileLabel": {
     "sourceHash": "116085a90c3bd27a472a66794ab25d15da2be5fd580e342a51a2aa1532c626e4"
   },
@@ -2794,6 +2806,9 @@
   },
   "deletion.cloudWarning": {
     "sourceHash": "7b4a8601e1e38ef91b369804182ec51d200c5d557e15eebec999ba8a81577569"
+  },
+  "deletion.cloudReadOnly": {
+    "sourceHash": "24c446f661fc87d522c86bacdd6ea29244b089c259d9d6a5b548ce99b11d70d6"
   },
   "deletion.hardlinks": {
     "sourceHash": "9b4acaed069ca6a8821f55c3badacd10d3fc7c6b06c3f7c10e738bf3b586d433"
@@ -4939,5 +4954,152 @@
   },
   "watchFilter.empty": {
     "sourceHash": "b159dae8954467e1a1d576c11aff638ae9798c7c4bed729b2b2a102024a2b8e3"
+  },
+  "posterBadges.title": {
+    "sourceHash": "a3a8680803e4d6abe7b4119fe9015cae2e01e80e56915b51ac4315a4e3f31bd0"
+  },
+  "posterBadges.hint": {
+    "sourceHash": "2695942778acfea0505981af66070daa034b5ff8e1b16e03ae7e33c3b985594a"
+  },
+  "posterBadges.toggleRating": {
+    "sourceHash": "96fff2e26c8d1027df97d60d71f6002bfe509c7adced87a38d2fb92f7700e06c"
+  },
+  "posterBadges.toggleYear": {
+    "sourceHash": "bff0b9e4a39310eeb470b8608699c89597b052cb817f5286d1b065480572812b"
+  },
+  "posterBadges.toggleResolution": {
+    "sourceHash": "9897bfaa7afc337b280633c68e50e13c46e24881f18bfc7a05d9def2635379a8"
+  },
+  "posterBadges.toggleFormat": {
+    "sourceHash": "96d218cd4fbb80fe328f4cc1b1f5f3cda9c8ea07dc43acb4513d7f82914c663d"
+  },
+  "posterBadges.toggleEnded": {
+    "sourceHash": "c3ae3b8a2eef9f9d2048091854e11b2ec74bb03429e703c8c118ee880171bbde"
+  },
+  "posterBadges.toggleAiring": {
+    "sourceHash": "9c8054356548bef2c8068c6611b204b17d9c77d0d98fb5511c89a5cac4ddc8e4"
+  },
+  "posterBadges.toggleChineseSubtitle": {
+    "sourceHash": "f807f714d4f94195157f01d71b78f07f38d2f5c54f7cc01436769f1baf6c0d0d"
+  },
+  "posterBadges.toggleUnwatched": {
+    "sourceHash": "b6010f2fbf236a1c11087330d85790f724344f1c729991b10d3a02424485e42e"
+  },
+  "posterBadges.toggleProgress": {
+    "sourceHash": "a67af13227e7252c52da594d12365db243117a9ca80359ba75bf0765cb80ca1d"
+  },
+  "posterBadges.displayMode": {
+    "sourceHash": "a2baaaef2f1464854c5996bd4ed840aa28d6d13dc8690c40efc0f6776459decf"
+  },
+  "posterBadges.modeAlways": {
+    "sourceHash": "b46fd59d9a84bc9dca9e12408431fa15f502dfd114480006feb743798dc6d672"
+  },
+  "posterBadges.modeHover": {
+    "sourceHash": "14a5e44c26c76658ea8d9a3ef29c3266545fc0958152fd6b8b8d192ade1ff493"
+  },
+  "posterBadges.minRating": {
+    "sourceHash": "dc68726b06c2c1b8b9807fba1d711461060b225282b182bddaf9ca5dfd3d2d34"
+  },
+  "posterBadges.minRatingHint": {
+    "sourceHash": "36c785c3bcc4ad0887f8e2825037487d99b378bb16c96e0a0a5e7a2c3a1c4303"
+  },
+  "posterBadges.minRatingAny": {
+    "sourceHash": "f203d577d14268cd853ce37418cb14f8e268c2bce88220ae131c761e2255954a"
+  },
+  "posterBadges.ended": {
+    "sourceHash": "be41eb1c65fb2b863e81de45daf355116dad2f27134916a81960cfb8c141b2e2"
+  },
+  "posterBadges.airing": {
+    "sourceHash": "aa06c367f0d85408e85702f722c39e719bf872bdc83dada6444eb5efb19514e9"
+  },
+  "posterBadges.chineseSubtitleMark": {
+    "sourceHash": "a567bdaa11367f260f0708391f4d10766b5962f565d9e432f17981a3584fe1e2"
+  },
+  "posterBadges.chineseSubtitle": {
+    "sourceHash": "6c692b76c9a2c4cc48f6d1e24f2e8e04d81f5c3e6fbc1697846a271c6ad7d86b"
+  },
+  "posterBadges.unwatched": {
+    "sourceHash": "fe4d4515b2f4e07fc39a9f6d9d416ff1d355da1919e019f93428c1832edc3989"
+  },
+  "posterBadges.progress": {
+    "sourceHash": "f8472f6b4ca079be921aadc075d06c9cf3f0a424befd16332918faf07ca1cec5"
+  },
+  "posterBadges.rating": {
+    "sourceHash": "63a32a0a4dd37087214b2f8129b1e8cbcd8c57fd30193958f954cf652f831931"
+  },
+  "posterBadges.detailStatus": {
+    "sourceHash": "ecb3d15eea46c755715713797029961165904e9351f0df63fb757c5b7f77857f"
+  },
+  "externalPlayer.openWith": {
+    "sourceHash": "767923ce1fad8c87a0434f3d28c9385479e21cd4d56b3e3aa9c2078d62a44c49"
+  },
+  "externalPlayer.choose": {
+    "sourceHash": "f768405c904af8a4abe5f358ec7e072e78a428f81cbc2a637622c6f55793dabb"
+  },
+  "externalPlayer.episodeMenu": {
+    "sourceHash": "7a0a6b37295889bb8c0fa10fbc410ae97d628fa519243ee28c90ee5d1fe9ad8d"
+  },
+  "externalPlayer.copyLink": {
+    "sourceHash": "8e86f9b1d54f2c5125b0deb2617517c0b0601399dca6917c7527fc1b72ebda7f"
+  },
+  "externalPlayer.copySubtitle": {
+    "sourceHash": "eaaf19d1cc4cfa25f11ce3d9bd00bfb6eebe4881c72f38e60eebcbd401bbe33b"
+  },
+  "externalPlayer.copied": {
+    "sourceHash": "90c19a314d59647ca8c79d63644a0d117aaccd2fc981088ea1572f71f88cbc8f"
+  },
+  "externalPlayer.copyFailed": {
+    "sourceHash": "8430d7ecbb31182c52d9ab3ee4c7ff19ce4a91e79d006bc7602d4ea200956f04"
+  },
+  "externalPlayer.manualCopyHint": {
+    "sourceHash": "2e126891dd0817adf1b6b99253f159af4757b59a78c273beb95a161ed1c611ce"
+  },
+  "externalPlayer.panelTitle": {
+    "sourceHash": "8ec0df7f8573a6df01ea679bd7d1c52ab3d424133815af18c1550b203ff43ca2"
+  },
+  "externalPlayer.copyTitle": {
+    "sourceHash": "8d1b23b67015617487e2d6e569dac3e6da03dd2b2a868dbb06ea75b31cfae970"
+  },
+  "externalPlayer.launched": {
+    "sourceHash": "eb7204e82bef7da2714776962ca424afce57dc5335c4aad64bce84643731c465"
+  },
+  "externalPlayer.tapToOpen": {
+    "sourceHash": "9d21d194337309ec9e433d7ab1242f43c738f5969144fc2e166b59ae036f3b6f"
+  },
+  "externalPlayer.openButton": {
+    "sourceHash": "eaa1e4ee097effe5df8a2baa252ce6bfd37555bd5a53d237ac138eb4cf5cab11"
+  },
+  "externalPlayer.retry": {
+    "sourceHash": "4cc167a8c40b2f7b0c94c672fd8d642a69e52862e80227b3732b84e04fe20e47"
+  },
+  "externalPlayer.streamLink": {
+    "sourceHash": "97f18dbc40be70df5199f3fb5dc8c193fe9e60d157fd6ce6782152457e2ead0c"
+  },
+  "externalPlayer.subtitles": {
+    "sourceHash": "60033a3bf561e656bd4d70070fba680e0fc1ecd08117e38656e14dad3a1b0a60"
+  },
+  "externalPlayer.noSubtitleParam": {
+    "sourceHash": "0dc9e8cdd96a51d8d5dddc91f576975729c39a417d45631f45defdad3a4a2153"
+  },
+  "externalPlayer.noStartParam": {
+    "sourceHash": "c8a0cc1295ee41616fabb88c509d4d1e3473a7260be19c2618464f0101609945"
+  },
+  "externalPlayer.needsHandler": {
+    "sourceHash": "05f548a1ad0840fb7ac78af17ac78825db4640aafd74e5bbade7d3c12549d0eb"
+  },
+  "externalPlayer.expiry": {
+    "sourceHash": "b32488308868db13f9ee868f7349c812cc3ed6fece63fa37018c1fe422a79110"
+  },
+  "externalPlayer.noProgress": {
+    "sourceHash": "ea5a08d0b8cccf70b58cc35f9c16cf9331ee5c6ac68b954db6f06afa62fe2e10"
+  },
+  "externalPlayer.jellyfinHint": {
+    "sourceHash": "dd23cede3cfbe6f93ef4c1c6782ff81fb6fd232691540a7e0a72007cbb2b9e83"
+  },
+  "externalPlayer.invalidLink": {
+    "sourceHash": "d3215a75a8568167f0592e4436cdd5a1e0cbac213cc4bcce8714fade69ce4ec1"
+  },
+  "externalPlayer.failed": {
+    "sourceHash": "81232f83a7b78b456f6fa8d0e0e06a10dfc0405d7173efea0de6f1b4a4cc48bd"
   }
 }

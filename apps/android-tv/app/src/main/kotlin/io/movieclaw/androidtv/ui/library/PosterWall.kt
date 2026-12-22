@@ -80,6 +80,7 @@ import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Size
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.CaptionMode
 import io.movieclaw.androidtv.ui.components.LocalServer
 import io.movieclaw.androidtv.ui.components.McIcons
@@ -131,7 +132,7 @@ internal fun FavoriteItemView.toWall() = WallItem(mediaItemId, libraryId, title,
 /** 按 [WallQuery] 取一页 */
 internal suspend fun McApi.fetchWall(q: WallQuery, offset: Long, limit: Long): List<WallItem> = when (q.endpoint) {
     WallQuery.Endpoint.Library -> libraryItemsList(
-        q.id ?: 0, sort = q.sort, order = q.order, limit = limit, offset = offset, g = q.g, d = q.d, w = q.w, res = q.res, hdr = q.hdr,
+        q.id ?: 0, sort = q.sort, order = q.order, limit = limit, offset = offset, g = q.g, d = q.d, w = q.w, res = q.res, hdr = q.hdr, actor = q.actor,
     ).map { it.toWall() }
     WallQuery.Endpoint.MediaKind ->
         uiLibraryKindItems(q.kind.orEmpty(), sort = q.sort, order = q.order, limit = limit, offset = offset, g = q.g, w = q.w).map { it.toWall() }
@@ -207,7 +208,7 @@ internal class WallPager(val pageSize: Int = PAGE_SIZE) {
             if (gen != generation) return
             if (items == null) {
                 items = emptyList()
-                failed = e.message ?: "网络请求失败"
+                failed = e.message ?: TvStrings.wallNetworkFailed()
             }
         } finally {
             if (gen == generation) loading = false
@@ -325,7 +326,7 @@ internal fun PosterWall(
     index: List<WallIndexEntry> = emptyList(),
     /** 没有索引条时，位置提示的大字写什么（按添加时间排序写「2026 年 8 月」）；null = 不提示 */
     positionTitle: ((WallItem) -> String?)? = null,
-    emptyTitle: String = "这里还没有内容",
+    emptyTitle: String = TvStrings.wallEmptyDefault(),
     emptyMessage: String? = null,
     /** 筛空时的出路（放宽建议、清除条件）；空 = 普通的空态 */
     emptyActions: List<WallAction> = emptyList(),
@@ -399,7 +400,8 @@ internal fun PosterWall(
         req(list.first().id).tryFocus()
     }
 
-    fun positionDetail(offset: Int) = if (total != null) "第 ${offset + 1} 部 / 共 $total 部" else "第 ${offset + 1} 部"
+    fun positionDetail(offset: Int) =
+        if (total != null) TvStrings.wallPositionWithTotal(offset + 1, total) else TvStrings.wallPositionOnly(offset + 1)
 
     /** 往上补一页：网格按首个可见条目的 key 保持位置；只有标题行还露着时（它是首个可见项）要自己把补进来的几排高度滚掉 */
     suspend fun loadPrevious() {
@@ -520,10 +522,10 @@ internal fun PosterWall(
                         items == null -> Box(Modifier.fillMaxWidth().padding(top = 120.pt), contentAlignment = Alignment.Center) { Spinner() }
                         failed != null -> StateView(
                             McIcons.WifiError,
-                            "加载失败",
+                            TvStrings.wallLoadFailed(),
                             Modifier.focusRequester(stateFocus).focusGroup(),
                             message = failed,
-                            action = "重试",
+                            action = TvStrings.commonRetry(),
                             height = 500.pt,
                         ) { scope.launch { retry() } }
                         items.isEmpty() && emptyActions.isNotEmpty() -> EmptyActions(emptyTitle, emptyMessage, emptyActions, Modifier.focusRequester(stateFocus))
@@ -730,7 +732,7 @@ private fun RailBubble(entry: WallIndexEntry, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.pt, Alignment.CenterVertically),
     ) {
         Text(entry.title, style = McType.size(if (entry.title.length > 2) 52 else 88, FontWeight.Bold), color = Color.White, maxLines = 1)
-        Text("${entry.count} 部", style = McType.size(24), color = McColors.Secondary)
+        Text(TvStrings.commonItemCount(entry.count), style = McType.size(24), color = McColors.Secondary)
     }
 }
 

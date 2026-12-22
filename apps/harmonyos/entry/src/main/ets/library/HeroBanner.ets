@@ -74,7 +74,11 @@ export struct HeroBanner {
       Swiper() {
         ForEach(this.pages(), (item: UpNextItemView) => {
           this.BannerPage(item)
-        }, (item: UpNextItemView) => `${item.media_item_id}`)
+        }, (item: UpNextItemView) =>
+          // 键必须带上驱动卡片视觉的字段：ArkUI 的 ForEach 键相同就不重建，
+          // 快照→新鲜数据只是换了对象，续播进度变了卡片却冻结在旧文案
+          // （SwiftUI/React 同键会用新值重渲染，唯独 ArkUI 不会）
+          `${item.media_item_id}:${item.position_ms}:${item.progress_percent ?? -1}:${item.unwatched_ahead_count}`)
       }
       .autoPlay(this.pages().length > 1)
       .interval(5000)
@@ -114,7 +118,7 @@ export struct HeroBanner {
     Stack({ alignContent: Alignment.BottomStart }) {
       RemoteImage({
         url: this.artUrl(item),
-        placeholderSymbol: $r('sys.symbol.play_square')
+        placeholderSymbol: $r('sys.symbol.film')
       })
         .width('100%')
         .height('100%')
@@ -181,10 +185,15 @@ export struct HeroBanner {
         }
         Row({ space: 10 }) {
           Button() {
-            Text(this.progressLabel(item))
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#000000')
+            Row({ space: 5 }) {
+              SymbolGlyph($r('sys.symbol.play_fill'))
+                .fontSize(13)
+                .fontColor(['#000000'])
+              Text(this.progressLabel(item))
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#000000')
+            }
           }
           .attributeModifier(new GlassButtonModifier(GlassTone.Primary))
           .padding({ left: 16, right: 16, top: 8, bottom: 8 })
@@ -194,9 +203,9 @@ export struct HeroBanner {
           })
           Button() {
             Row({ space: 5 }) {
-              SymbolGlyph($r('sys.symbol.play_square'))
+              SymbolGlyph($r('sys.symbol.film'))
                 .fontSize(13)
-                .fontColor(['#000000'])
+                .fontColor([Theme.text])
               Text('详情')
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)

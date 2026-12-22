@@ -30,9 +30,9 @@ enum MenuBarIcon {
         }
         image.isTemplate = true
         switch badge {
-        case .none: image.accessibilityDescription = "MovieClaw 转码器"
-        case .busy: image.accessibilityDescription = "MovieClaw 转码器：转码中"
-        case .attention: image.accessibilityDescription = "MovieClaw 转码器：需要注意"
+        case .none: image.accessibilityDescription = I18n.tr(.appName)
+        case .busy: image.accessibilityDescription = I18n.tr(.menuBarAccessibilityBusy)
+        case .attention: image.accessibilityDescription = I18n.tr(.menuBarAccessibilityAttention)
         }
         return image
     }

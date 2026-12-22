@@ -2,13 +2,22 @@ package io.movieclaw.androidtv.ui.theme
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
+import io.movieclaw.androidtv.i18n.TvStrings
+import io.movieclaw.core.i18n.AppLocale
+
+/** Reactive application locale (`"zh-Hans" | "en" | "de" | "es"`) provided at the root of [McTheme]. */
+val LocalAppLocale = compositionLocalOf { AppLocale.current }
 
 @Composable
 fun McTheme(content: @Composable () -> Unit) {
+    val locale by AppLocale.flow.collectAsState()
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Color.White,
@@ -19,7 +28,11 @@ fun McTheme(content: @Composable () -> Unit) {
             border = Color.White,
         ),
     ) {
-        CompositionLocalProvider(LocalContentColor provides McColors.Text, content = content)
+        CompositionLocalProvider(
+            LocalContentColor provides McColors.Text,
+            LocalAppLocale provides locale,
+            content = content,
+        )
     }
 }
 
@@ -42,9 +55,9 @@ object Formatters {
         val h = minutes / 60
         val m = minutes % 60
         return when {
-            h == 0 -> "$m 分钟"
-            m == 0 -> "$h 小时"
-            else -> "$h 小时 $m 分"
+            h == 0 -> TvStrings.formatMinutesOnly(m)
+            m == 0 -> TvStrings.formatHoursOnly(h)
+            else -> TvStrings.formatHoursAndShortMinutes(h, m)
         }
     }
 
@@ -53,9 +66,9 @@ object Formatters {
         val h = minutes / 60
         val m = minutes % 60
         return when {
-            h == 0 -> "$m 分钟"
-            m == 0 -> "$h 小时"
-            else -> "$h 小时 $m 分钟"
+            h == 0 -> TvStrings.formatMinutesOnly(m)
+            m == 0 -> TvStrings.formatHoursOnly(h)
+            else -> TvStrings.formatHoursAndMinutes(h, m)
         }
     }
 }

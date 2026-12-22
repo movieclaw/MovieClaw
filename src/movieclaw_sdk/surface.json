@@ -661,7 +661,13 @@
     },
     "kind": "registry",
     "stability": "experimental",
-    "version": "1.6"
+    "version": "1.8"
+  },
+  "drive-path-cache": {
+    "doc": "网盘插件自己的目录路径缓存",
+    "kind": "service",
+    "stability": "experimental",
+    "version": "1.0"
   },
   "host-ops": {
     "doc": "宿主操作：插件以自己的身份调用本进程的 OpenAPI 操作（按操作授权）",
@@ -679,6 +685,7 @@
         "flow_input": "(self, flow_id: 'str', value: 'str') -> 'FlowState'",
         "flow_state": "(self, flow_id: 'str') -> 'FlowState'",
         "push_target": "(self, account: 'Account') -> 'ReplyContext | None'",
+        "quiesce": "(self, account: 'Account') -> 'None'",
         "run": "(self, account: 'Account') -> 'None'",
         "send": "(self, account: 'Account', reply: 'ReplyContext', text: 'str') -> 'None'",
         "send_photo": "(self, account: 'Account', reply: 'ReplyContext', photo: 'bytes', caption: 'str') -> 'None'",
@@ -689,7 +696,7 @@
     },
     "kind": "registry",
     "stability": "experimental",
-    "version": "1.2"
+    "version": "1.4"
   },
   "ingest-steps": {
     "doc": "入库流水线槽位的步骤：暂存完成后为每个步骤建一个挂在入库任务下的持久化任务",
@@ -730,12 +737,13 @@
       "fields": {
         "definition_versions": "frozenset[int]",
         "handler": "JobHandler",
+        "max_parallel": "int | None",
         "title": "str | None"
       }
     },
     "kind": "registry",
     "stability": "experimental",
-    "version": "1.2"
+    "version": "1.3"
   },
   "kernel/durable-events": {
     "doc": "可靠事件的存储与投递：事务内写入、提交后投递、至少一次",
@@ -2766,6 +2774,109 @@
       "required": [
         "library_id",
         "items"
+      ],
+      "type": "object"
+    },
+    "result": null,
+    "stability": "experimental",
+    "version": "1.0"
+  },
+  "library.segments.updated": {
+    "doc": "片头片尾的识别结果更新了",
+    "durable": true,
+    "kind": "event",
+    "mode": "emit",
+    "payload": {
+      "$defs": {
+        "MediaRef": {
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "imdb_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "kind": {
+              "type": "string"
+            },
+            "original_title": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "title": {
+              "type": "string"
+            },
+            "tmdb_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "year": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "file_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "library_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "media": {
+          "$ref": "#/$defs/MediaRef"
+        },
+        "season": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "media",
+        "season",
+        "library_ids",
+        "file_ids"
       ],
       "type": "object"
     },

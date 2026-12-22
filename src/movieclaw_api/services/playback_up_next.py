@@ -35,6 +35,13 @@ Jellyfin 只负责把播放事实写进 ``playback_state``；首页直接读领�
 标识）取：只认这台设备播过的作品、按它在这台设备上最近一次播放排序。展示
 单元与进度仍读 ``playback_state``——别的设备把这一集看完了，这里照样接下一集，
 进度是人的事实，不是设备的。媒体库首页那一行不传，照旧跨设备。
+
+**从这一行拿掉**（``continue_dismissed``）：清理插件 / 用户说「这部别再摆在这儿」。
+判定是**作品级**的：这部作品任一行带着它，整部作品就不出卡——不当成已看、不往后
+跳下一集，按设备收窄时也一样（隐藏是人的意愿，不是设备的）。标记只能写在作品
+当前的跨设备锚点上（:func:`continue_anchor`，写入时在事务里校验，否则冲突），
+比隐藏时间新的真实播放事实会清掉整部作品的标记（``movieclaw_playback.state.
+note_playback``），卡片自然回来；早于隐藏的旧事实晚到不会。
 """
 
 from __future__ import annotations
@@ -53,6 +60,7 @@ from movieclaw_api.i18n.content import (
     in_reader_language,
 )
 from movieclaw_api.schemas.playback import UpNextItemView
+from movieclaw_api.services import playback_progress
 from movieclaw_api.services.library.thumbs import primary_aspect
 from movieclaw_api.services.media_scrape import asset_version
 from movieclaw_api.services.tmdb_images import tmdb_image_url
@@ -90,25 +98,6 @@ class _Anchor:
     last_played_at: datetime
 
 
-def _runtime_ms(
-    file_duration_seconds: int | None,
-    episode_runtime_minutes: int | None,
-    item_runtime_minutes: int | None,
-) -> int | None:
-    """时长优先取真实文件，其次分集档案，最后退回条目常规片长。"""
-    if file_duration_seconds and file_duration_seconds > 0:
-        return file_duration_seconds * 1000
-    runtime_minutes = episode_runtime_minutes or item_runtime_minutes
-    return runtime_minutes * 60_000 if runtime_minutes and runtime_minutes > 0 else None
-
-
-def _progress_percent(position_ms: int, duration_ms: int | None) -> int | None:
-    """生成卡片进度；保留 1%~99%——0 与 100 都不是"接着看"的状态。"""
-    if position_ms <= 0 or not duration_ms:
-        return None
-    return max(1, min(99, round(position_ms * 100 / duration_ms)))
-
-
 async def _anchors(
     session: AsyncSession, member_id: int, device_id: str | None = None
 ) -> list[_Anchor]:
@@ -120,27 +109,7 @@ async def _anchors(
     """
     if device_id is not None:
         return await _device_anchors(session, member_id, device_id)
-    ranked = (
-        select(
-            PlaybackState.media_item_id.label("media_item_id"),  # type: ignore[attr-defined]
-            PlaybackState.season_number.label("season_number"),
-            PlaybackState.episode_number.label("episode_number"),
-            PlaybackState.last_played_at.label("last_played_at"),
-            func.row_number()
-            .over(
-                partition_by=PlaybackState.media_item_id,
-                order_by=(PlaybackState.last_played_at.desc(), PlaybackState.id.desc()),
-            )
-            .label("item_rank"),
-        )
-        .where(
-            PlaybackState.member_id == member_id,
-            PlaybackState.last_played_at.is_not(None),  # type: ignore[union-attr]
-            PlaybackState.season_number >= 0,
-            PlaybackState.episode_number >= 0,
-        )
-        .subquery()
-    )
+    ranked = _ranked_states(member_id)
     rows = (
         await session.execute(
             select(
@@ -159,6 +128,49 @@ async def _anchors(
         for item_id, season, episode, played_at in rows
         if played_at is not None
     ]
+
+
+def _ranked_states(member_id: int, media_item_id: int | None = None):
+    """锚点的唯一口径：按作品给状态行排名，``item_rank == 1`` 即锚点。
+
+    ``last_played_at`` 倒序、id 倒序；从没播过的行与哨兵单元（整剧 / 整季收藏行）
+    不是播放事实，排除在外。首页出卡与「接下来继续」隐藏的写入校验共用它，免得两处漂移。
+    """
+    statement = select(
+        PlaybackState.media_item_id.label("media_item_id"),  # type: ignore[attr-defined]
+        PlaybackState.season_number.label("season_number"),
+        PlaybackState.episode_number.label("episode_number"),
+        PlaybackState.last_played_at.label("last_played_at"),
+        func.row_number()
+        .over(
+            partition_by=PlaybackState.media_item_id,
+            order_by=(PlaybackState.last_played_at.desc(), PlaybackState.id.desc()),
+        )
+        .label("item_rank"),
+    ).where(
+        PlaybackState.member_id == member_id,
+        PlaybackState.last_played_at.is_not(None),  # type: ignore[union-attr]
+        PlaybackState.season_number >= 0,
+        PlaybackState.episode_number >= 0,
+    )
+    if media_item_id is not None:
+        statement = statement.where(PlaybackState.media_item_id == media_item_id)
+    return statement.subquery()
+
+
+async def continue_anchor(session: AsyncSession, member_id: int, media_item_id: int) -> Unit | None:
+    """这部作品当前的跨设备锚点单元 (季, 集)；从没播过为 None。
+
+    「接下来继续」隐藏是作品级意图，只能落在这一行上：别的设备在预览之后播了下一集，
+    锚点就变了，按旧那一集写的隐藏应当冲突而不是"成功但卡片还在"（playback_sync）。
+    """
+    ranked = _ranked_states(member_id, media_item_id)
+    row = (
+        await session.execute(
+            select(ranked.c.season_number, ranked.c.episode_number).where(ranked.c.item_rank == 1)
+        )
+    ).first()
+    return (int(row[0]), int(row[1])) if row else None
 
 
 async def _device_anchors(session: AsyncSession, member_id: int, device_id: str) -> list[_Anchor]:
@@ -273,6 +285,27 @@ async def _states(
     }
 
 
+async def _dismissed(session: AsyncSession, member_id: int, item_ids: list[int]) -> set[int]:
+    """这批作品里被从「接下来继续」拿掉的：任一行带着 ``continue_dismissed``。
+
+    作品级判定，跨设备与按设备收窄同一口径。标记只会写在当时的锚点上，比隐藏新的
+    播放事实会清掉整部作品的标记，所以"还带着标记"就是"隐藏之后没有新的播放"——
+    迟到的旧事实把较早那一集顶成锚点时，隐藏照样成立。
+    """
+    if not item_ids:
+        return set()
+    rows = await session.execute(
+        select(PlaybackState.media_item_id)
+        .where(
+            PlaybackState.member_id == member_id,
+            PlaybackState.media_item_id.in_(item_ids),  # type: ignore[attr-defined]
+            PlaybackState.continue_dismissed.is_(True),  # type: ignore[attr-defined]
+        )
+        .distinct()
+    )
+    return {int(item_id) for (item_id,) in rows.all()}
+
+
 def _unfinished(state: tuple[bool, int] | None) -> bool:
     """没看完，或看完后重看到一半（有续播点，已看标记保留）——都还能接着看。"""
     return state is None or not state[0] or state[1] > 0
@@ -309,9 +342,11 @@ async def up_next_items(
         item_ids = [a.media_item_id for a in batch]
         units_by_item = await _in_place_units(session, item_ids, visible_library_ids)
         states.update(await _states(session, member_id, item_ids))
+        dismissed = await _dismissed(session, member_id, item_ids)
         for anchor in batch:
             available = units_by_item.get(anchor.media_item_id)
-            if not available:
+            # 拿掉的是整部作品：不往后找下一集
+            if not available or anchor.media_item_id in dismissed:
                 continue
             pending = sorted(
                 unit
@@ -484,7 +519,7 @@ async def _hydrate(
                 episode_still_original_url = episode_still_url
             elif still_path:
                 episode_still_original_url = tmdb_image_url(still_path, "still")
-        duration_ms = _runtime_ms(
+        duration_ms = playback_progress.runtime_ms(
             durations.get((item.id, unit)),
             episode_runtime if is_tv else None,
             item_runtime,
@@ -513,7 +548,7 @@ async def _hydrate(
                 unwatched_ahead_count=ahead if is_tv else 0,
                 position_ms=position_ms,
                 duration_ms=duration_ms,
-                progress_percent=_progress_percent(position_ms, duration_ms),
+                progress_percent=playback_progress.progress_percent(position_ms, duration_ms),
                 advanced=unit != anchor.unit,
                 last_played_at=anchor.last_played_at,
             )
@@ -521,4 +556,4 @@ async def _hydrate(
     return result
 
 
-__all__ = ["_progress_percent", "_runtime_ms", "up_next_items"]
+__all__ = ["continue_anchor", "up_next_items"]

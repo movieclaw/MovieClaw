@@ -464,6 +464,9 @@
   "quality.unrecognized": {
     "sourceHash": "4cacba0d8a0ddfe1dde2bea64d4be3c4f49b8506d6530395d8ddbdf364a9217b"
   },
+  "quality.missingSubtitles": {
+    "sourceHash": "22196b7055d0c292380e00614654b4b029c7eb39ef98189697ab1da48c073a6c"
+  },
   "videoKinds.trailer": {
     "sourceHash": "361d25c6b812d4c6b1f699ed70762d048ebfdc398ddf8b1439eb94fb2fbac227"
   },

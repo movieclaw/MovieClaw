@@ -1,0 +1,17 @@
+{
+  "auth": {
+    "wrongPassword": "Nombre de usuario o contraseña incorrectos"
+  },
+  "siteDiagnostic": {
+    "auth": "Error de autenticación: {error}",
+    "network": "No se puede conectar con el sitio. Comprueba tu red, el proxy y si el sitio está disponible.",
+    "loginRedirect": "El sitio redirigió a su página de inicio de sesión. Tus cookies han caducado o están incompletas. Inicia sesión en el sitio desde el navegador y vuelve a sincronizar las cookies.",
+    "parse": "Respuesta inesperada del sitio. Es posible que el sitio haya cambiado o que unas credenciales caducadas hayan devuelto la página de inicio de sesión.",
+    "challenge": "Bloqueado por una verificación de Cloudflare (estado {code}). cf_clearance está vinculado al User-Agent del navegador y a la dirección IP pública. Sincronizar solo las cookies no suele bastar para resolverlo.",
+    "forbidden": "El sitio denegó el acceso (estado {code}). Es posible que las credenciales hayan caducado. Verifícalas o actualízalas.",
+    "rateLimited": "El sitio ha limitado la frecuencia de solicitudes (estado {code}). Las solicitudes se ralentizarán automáticamente.",
+    "unavailable": "El servidor del sitio no está disponible temporalmente (estado {code}). Suele deberse a un fallo del propio sitio. Espera a que se recupere.",
+    "http": "El sitio devolvió un código de estado inesperado: {code}. Inténtalo de nuevo más tarde o comprueba las credenciales.",
+    "unknown": "Error inesperado durante la verificación ({kind}): {error}"
+  }
+}

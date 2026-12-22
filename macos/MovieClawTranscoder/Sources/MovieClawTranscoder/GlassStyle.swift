@@ -40,29 +40,29 @@ struct WorkerStatePresentation: Equatable {
         switch state {
         case .none:
             return configured
-                ? WorkerStatePresentation(title: "未连接", color: .systemGray)
-                : WorkerStatePresentation(title: "未配对", color: .systemGray)
+                ? WorkerStatePresentation(title: I18n.tr(.stateUnconnected), color: .systemGray)
+                : WorkerStatePresentation(title: I18n.tr(.stateUnpaired), color: .systemGray)
         case .unconfigured:
-            return WorkerStatePresentation(title: "未配对", color: .systemGray)
+            return WorkerStatePresentation(title: I18n.tr(.stateUnpaired), color: .systemGray)
         case .starting:
-            return WorkerStatePresentation(title: "启动中", color: .systemOrange)
+            return WorkerStatePresentation(title: I18n.tr(.stateStarting), color: .systemOrange)
         case .connecting:
-            return WorkerStatePresentation(title: "连接中", color: .systemOrange)
+            return WorkerStatePresentation(title: I18n.tr(.stateConnecting), color: .systemOrange)
         case .reconnecting:
-            return WorkerStatePresentation(title: "等待重连", color: .systemOrange)
+            return WorkerStatePresentation(title: I18n.tr(.stateReconnecting), color: .systemOrange)
         case .ready:
-            return WorkerStatePresentation(title: "空闲", color: .systemGreen)
+            return WorkerStatePresentation(title: I18n.tr(.stateIdle), color: .systemGreen)
         case .busy:
-            return WorkerStatePresentation(title: "转码中", color: .systemBlue)
+            return WorkerStatePresentation(title: I18n.tr(.stateTranscoding), color: .systemBlue)
         case .paused:
             // NAS 让任务歇着是因为转码已经领先播放足够多，对用户来说仍是「在转码」
-            return WorkerStatePresentation(title: "转码中", color: .systemBlue)
+            return WorkerStatePresentation(title: I18n.tr(.stateTranscoding), color: .systemBlue)
         case .draining:
-            return WorkerStatePresentation(title: "暂停接单", color: .systemYellow)
+            return WorkerStatePresentation(title: I18n.tr(.stateDraining), color: .systemYellow)
         case .stopped:
-            return WorkerStatePresentation(title: "已停止", color: .systemGray)
+            return WorkerStatePresentation(title: I18n.tr(.stateStopped), color: .systemGray)
         case .error:
-            return WorkerStatePresentation(title: "出错", color: .systemRed)
+            return WorkerStatePresentation(title: I18n.tr(.stateError), color: .systemRed)
         }
     }
 }
@@ -162,7 +162,7 @@ final class StatusPill: NSView {
 
     func apply(_ presentation: WorkerStatePresentation) {
         label.stringValue = presentation.title
-        setAccessibilityLabel("状态：\(presentation.title)")
+        setAccessibilityLabel(I18n.statusAccessibility(presentation.title))
         tint = presentation.color
         needsDisplay = true
     }

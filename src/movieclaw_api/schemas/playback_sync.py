@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, ConfigDict, Field, field_validator, model_validator
 
 from movieclaw_api.i18n import t
 from movieclaw_api.schemas.base import BaseModel
@@ -25,10 +25,12 @@ class SyncSeasonFavorite(SyncFavorite):
 
 class SyncMedia(BaseModel):
     id: int
-    kind: Literal["movie", "tv"]
+    kind: Literal["movie", "tv", "video"]
     title: str
     tmdb_id: int | None
     imdb_id: str | None
+    # 不可复用身份令牌（= media_item.external_id）。本地无 tmdb/imdb 写回必须回传。
+    identity: str
     # 只有剧集有；null 表示整剧没有状态行（写回时 expected_updated_at 传 null）。
     favorite: SyncFavorite | None = None
     season_favorites: list[SyncSeasonFavorite] = []
@@ -51,6 +53,8 @@ class SyncUnit(BaseModel):
     is_favorite: bool
     updated_at: datetime | None
     last_played_at: datetime | None
+    # 这一行是否已从「接下来继续」隐藏（作品任一行带着即整部隐藏）；写回用 dismiss_continue。
+    continue_dismissed: bool
     watches: list[SyncWatch]
 
 
@@ -70,9 +74,10 @@ def _aware_past(value: datetime | None) -> datetime | None:
 class SyncRecordIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     media_item_id: int = Field(ge=1)
-    kind: Literal["movie", "tv"]
+    kind: Literal["movie", "tv", "video"]
     tmdb_id: int | None = Field(default=None, ge=1)
     imdb_id: str | None = None
+    identity: str | None = Field(default=None, min_length=1)
     season: int = Field(default=0, ge=0)
     episode: int = Field(default=0, ge=0)
     source_id: str = Field(min_length=1, max_length=128)
@@ -88,6 +93,10 @@ class SyncRecordIn(BaseModel):
 class SyncImportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     member_id: int = Field(default=0, ge=0)
+    expected_member_created_at: AwareDatetime | None = Field(
+        default=None,
+        description="绑定时的 members.show created_at；身份变化时整批返回 conflict",
+    )
     records: list[SyncRecordIn] = Field(min_length=1, max_length=100)
 
 
@@ -101,22 +110,25 @@ class SyncImportResult(BaseModel):
 
 
 class SyncChangeIn(BaseModel):
-    """一个单元的状态写回；played / position_ms / is_favorite 省略即不改。
+    """一个单元的状态写回；played / position_ms / is_favorite / dismiss_continue 省略即不改。
 
     单集 / 电影可写全部字段；剧集省略集号（整季）或季集都省略（整剧）时只能写收藏。
     """
 
     model_config = ConfigDict(extra="forbid")
     media_item_id: int = Field(ge=1)
-    kind: Literal["movie", "tv"]
+    kind: Literal["movie", "tv", "video"]
     tmdb_id: int | None = Field(default=None, ge=1)
     imdb_id: str | None = None
+    identity: str | None = Field(default=None, min_length=1)
     season: int | None = Field(default=None, ge=0)
     episode: int | None = Field(default=None, ge=0)
     expected_updated_at: datetime | None  # 必填；null 表示预览时没有该状态行。
     played: bool | None = None
     position_ms: int | None = Field(default=None, ge=0)
     is_favorite: bool | None = None
+    # 从「接下来继续」隐藏 / 取消隐藏这一单元；不改已看、播放次数与最近播放时间。
+    dismiss_continue: bool | None = None
     last_played_at: datetime | None = None
 
     @field_validator("expected_updated_at", "last_played_at")
@@ -126,17 +138,25 @@ class SyncChangeIn(BaseModel):
 
     @model_validator(mode="after")
     def shape(self):
-        if self.played is None and self.position_ms is None and self.is_favorite is None:
+        if (
+            self.played is None
+            and self.position_ms is None
+            and self.is_favorite is None
+            and self.dismiss_continue is None
+        ):
             raise ValueError(t("errors.playbackSync.nothingToWrite"))
         if self.season is None and self.episode is not None:
             raise ValueError(t("errors.playbackSync.seasonRequired"))
-        if self.kind == "movie" and (self.season or self.episode):
+        if self.kind != "tv" and (self.season or self.episode):
             raise ValueError(t("errors.playbackSync.movieUnits"))
         if self.kind == "tv" and self.episode == 0:
             raise ValueError(t("errors.playbackSync.episodeFromOne"))
         folder = self.kind == "tv" and self.episode is None
         if folder and (
-            self.played is not None or self.position_ms is not None or self.last_played_at
+            self.played is not None
+            or self.position_ms is not None
+            or self.dismiss_continue is not None
+            or self.last_played_at
         ):
             raise ValueError(t("errors.playbackSync.favoriteOnly"))
         if self.played and self.position_ms:

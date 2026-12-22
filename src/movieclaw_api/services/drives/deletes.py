@@ -6,6 +6,10 @@
 
 先删网盘再删台账：网盘没删掉就整件事不做（调用方据此保留台账行），不留「账没了、网盘上的
 文件成了孤儿」。
+
+只读后端（``writable=False``）绝不调写方法：要删的文件在它上面就拒绝
+（docs/design/media-server-plugins.md §4）。一次删除里混着可写网盘时先整批看过，
+发现只读或确认不了写能力的账号就直接拒绝，可写那边也不会先删。
 """
 
 from __future__ import annotations
@@ -13,13 +17,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from movieclaw_api.i18n import t
 from movieclaw_api.i18n.stored import render_value
 from movieclaw_api.services.drives import gateway
 from movieclaw_api.services.drives.messages import error_reference
+from movieclaw_api.services.drives.registry import backends
 from movieclaw_db.engine import get_database
+from movieclaw_db.models.library_file import LibraryFile
 from movieclaw_db.models.library_file_replica import (
     REPLICA_DELETING,
     REPLICA_FAILED,
@@ -27,6 +34,7 @@ from movieclaw_db.models.library_file_replica import (
     REPLICA_UPLOADING,
     LibraryFileReplica,
 )
+from movieclaw_db.repositories.drive_account_repo import DriveAccountRepository
 from movieclaw_db.repositories.library_cloud_repo import LibraryCloudRepository
 from movieclaw_sdk import drives as dv
 
@@ -57,6 +65,100 @@ async def replicas_of(file_ids: Iterable[int]) -> list[LibraryFileReplica]:
         )
 
 
+async def _write_access(session: AsyncSession, account_id: int) -> tuple[str, str]:
+    """这个账号能不能写：（``writable`` / ``read_only`` / ``unavailable``，给人看的名字）。
+
+    插件不在注册表里是 ``unavailable``：确认不了能力，不能当成能写。
+    """
+    account = await DriveAccountRepository(session).get(account_id)
+    if account is None:
+        return "unavailable", ""
+    backend = backends().get(account.backend)
+    if backend is None:
+        return "unavailable", account.backend
+    if backend.capabilities.writable:
+        return "writable", backend.title
+    return "read_only", backend.title
+
+
+def _write_refusal(kind: str, label: str) -> str:
+    if kind == "read_only":
+        return t("errors.drives.readOnly", name=label)
+    return t("errors.driveLogin.backendUnavailable", type=label or "?")
+
+
+async def on_read_only_backend(session: AsyncSession, file_id: int) -> bool:
+    """这个库文件的副本不能写：只读，或插件不在、确认不了能不能写。
+
+    自动清理不能动它。插件停用期间也不当成能写。
+    """
+    account_id = (
+        await session.execute(
+            select(LibraryFileReplica.account_id).where(
+                LibraryFileReplica.library_file_id == file_id
+            )
+        )
+    ).scalar_one_or_none()
+    if account_id is None:
+        return False
+    kind, _label = await _write_access(session, account_id)
+    return kind != "writable"
+
+
+async def _unwritable_reason(
+    by_account: dict[int, list[LibraryFileReplica]],
+) -> str | None:
+    """这些副本里有只读或确认不了写能力、并且网盘上可能还有文件的账号：返回拒绝原因。"""
+    async with get_database().session() as session:
+        for account_id, group in by_account.items():
+            if not any(needs_remote_call(replica) for replica in group):
+                continue
+            kind, label = await _write_access(session, account_id)
+            if kind != "writable":
+                return _write_refusal(kind, label)
+    return None
+
+
+async def _strm_dependent_reason(replicas: list[LibraryFileReplica], ids: set[int]) -> str | None:
+    """同一集还有不在这次删除里的 .strm：返回拒绝原因（#1320）。
+
+    宿主核实不了 strm 指向谁（115 一类直链按提取码，台账里没有），而外部工具常为网盘
+    文件生成 strm 放进同一个库。证明不了它不依赖这份网盘文件，就不删：已经在回收站里的
+    旧记录、小批量的到期清理都一样。strm 一起删（或那一集根本没有 strm）照常删。
+    """
+    live = {r.library_file_id for r in replicas if needs_remote_call(r)}
+    if not live:
+        return None
+    async with get_database().session() as session:
+        units = (
+            await session.execute(
+                select(
+                    LibraryFile.media_item_id, LibraryFile.season_number, LibraryFile.episode_number
+                ).where(
+                    LibraryFile.id.in_(live),  # type: ignore[union-attr]
+                    LibraryFile.media_item_id.is_not(None),  # type: ignore[union-attr]
+                )
+            )
+        ).all()
+        for media_item_id, season, episode in set(units):
+            pointer = (
+                await session.execute(
+                    select(LibraryFile.id)
+                    .where(
+                        LibraryFile.media_item_id == media_item_id,
+                        LibraryFile.season_number == season,
+                        LibraryFile.episode_number == episode,
+                        LibraryFile.strm_path(),
+                        LibraryFile.id.not_in(ids),  # type: ignore[union-attr]
+                    )
+                    .limit(1)
+                )
+            ).first()
+            if pointer is not None:
+                return t("errors.drives.strmDependent")
+    return None
+
+
 def needs_remote_call(replica: LibraryFileReplica) -> bool:
     """网盘上可能还有这个文件（要真的去删）。"""
     if not replica.remote_id:
@@ -74,7 +176,8 @@ async def delete_cloud_copies(file_ids: Iterable[int]) -> str | None:
     """删掉这些库文件在网盘上的副本，并删副本记录。全部成功返回 None，否则返回原因（给用户看）。
 
     出错时网盘上可能已经删了一部分：删掉的那些副本记录照常清掉，没删的保持原样，调用方保留全部台账行，
-    重试会把剩下的删完（已经不在的文件插件按删成功处理）。
+    重试会把剩下的删完（已经不在的文件插件按删成功处理）。只读或插件不在是例外：任何远端删除和
+    状态修改之前就整批拒绝，一行都不改。
     """
     from movieclaw_api.services.drives import sources
 
@@ -85,6 +188,9 @@ async def delete_cloud_copies(file_ids: Iterable[int]) -> str | None:
     by_account: dict[int, list[LibraryFileReplica]] = {}
     for replica in replicas:
         by_account.setdefault(replica.account_id, []).append(replica)
+    blocked = await _unwritable_reason(by_account) or await _strm_dependent_reason(replicas, ids)
+    if blocked is not None:
+        return blocked
     done: list[LibraryFileReplica] = []
     error: str | None = None
     for account_id, group in by_account.items():

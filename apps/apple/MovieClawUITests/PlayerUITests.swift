@@ -351,6 +351,222 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["player-screen"].waitForNonExistence(timeout: 10), "播放器没有关闭")
     }
 
+    /// 选集面板端到端：底栏「选集」打开 → 面板停在正在播的那一集、控制层收起 → 点画面收起 →
+    /// 再打开点另一集，换过去并从头放 → 「下一集」键直接换 → 横屏画面让位到面板左边 →
+    /// 换季（服务端给了季列表且别的季有片源时）点那一季的一集，跨季换过去。
+    @MainActor
+    func testEpisodeDrawerSwitchesEpisodeAndSeason() throws {
+        continueAfterFailure = false
+        let (show, first, second, third) = try XCTUnwrap(try findDrawerEpisodes(), "服务器上没有找到第一季连着三集都在位的剧集")
+        let otherSeason = try findOtherSeasonEpisode(show)
+        var saved: [(Int, Int, [String: Any])] = []
+        for (season, episode) in [(1, first), (1, second), (1, third)] + (otherSeason.map { [$0] } ?? []) {
+            saved.append((season, episode, try resumeState(show, season, episode)))
+        }
+        defer { for (season, episode, state) in saved { try? restoreEpisode(show, episode, state, season: season) } }
+
+        startSeconds = 20
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-mcServer", server, "-mcUser", username, "-mcPass", password,
+            "-mcRoute", String(format: "/play/%d/s01e%02d?t=%d", show, first, startSeconds),
+            "-mcPlayerPinChrome", "YES",
+        ]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["player-screen"].waitForExistence(timeout: 30), "播放器没有打开")
+        XCTAssertTrue(waitForPosition(app, atLeast: startSeconds + 2, timeout: 90), "进度没有前进")
+
+        // 打开：面板停在正在播的那一集，控制层收起，画面挪到面板上方
+        let drawer = app.descendants(matching: .any)["player-episodes"]
+        let window = app.windows.firstMatch
+        tapControl(app, "player-episodes-button")
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5), "选集面板没有打开")
+        XCTAssertTrue(app.buttons["episode-current"].waitForExistence(timeout: 5), "面板没有停在正在播的那一集")
+        XCTAssertTrue(app.buttons["episode-current"].isHittable, "正在播的那一集不在可见范围里")
+        XCTAssertTrue(app.buttons["player-play-pause"].waitForNonExistence(timeout: 3), "面板开着时控制层应收起")
+        sleep(1)
+        XCTAssertGreaterThan(drawer.frame.minY, window.frame.height * 0.25, "竖屏面板应在画面下方")
+        shot(app, "episodes-portrait")
+
+        // 点画面（面板以外）收起，回到控制层
+        tapEmptyArea(app, dx: 0.5, dy: 0.18)
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "点画面应收起选集面板")
+        XCTAssertTrue(app.buttons["player-play-pause"].waitForExistence(timeout: 5), "收起面板后控制层应回来")
+
+        // 点另一集：换过去、面板收起、从头放（没看过，续播点是 0）
+        tapControl(app, "player-episodes-button")
+        let target = app.buttons["episode-\(second)"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5), "面板里没有第 \(second) 集")
+        target.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "选了一集后面板应收起")
+        assertPlaying(app, season: 1, episode: second)
+
+        // 「下一集」键直接换
+        tapControl(app, "player-next-episode")
+        assertPlaying(app, season: 1, episode: third)
+
+        // 横屏：面板靠右，让位后的画面在它左边
+        tapControl(app, "player-横屏")
+        let rotated = NSPredicate { _, _ in window.frame.width > window.frame.height }
+        wait(for: [expectation(for: rotated, evaluatedWith: nil)], timeout: 10)
+        tapControl(app, "player-episodes-button")
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5), "横屏选集面板没有打开")
+        XCTAssertTrue(app.buttons["episode-current"].waitForExistence(timeout: 5), "横屏面板没有停在正在播的那一集")
+        sleep(1)
+        XCTAssertGreaterThan(drawer.frame.minX, window.frame.width * 0.5, "横屏面板应靠右")
+        shot(app, "episodes-landscape")
+
+        // 换季：只换列表，不动正在播的；点那一季的一集才跨季换过去
+        if let (season, episode) = otherSeason {
+            let seasonMenu = app.buttons["episodes-season"]
+            XCTAssertTrue(seasonMenu.waitForExistence(timeout: 5), "多季的剧应能换季")
+            seasonMenu.tap()
+            let entry = menuItem(app, "第 \(season) 季")
+            XCTAssertTrue(entry.waitForExistence(timeout: 5), "季菜单里没有第 \(season) 季")
+            entry.tap()
+            let other = app.buttons["episode-\(episode)"]
+            XCTAssertTrue(other.waitForExistence(timeout: 10), "没有列出第 \(season) 季的分集")
+            XCTAssertFalse(app.buttons["episode-current"].exists, "看别的季时不该有「正在播放」那张卡")
+            shot(app, "episodes-other-season")
+            other.tap()
+            XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "选了一集后面板应收起")
+            assertPlaying(app, season: season, episode: episode)
+        } else {
+            tapEmptyArea(app, dx: 0.3, dy: 0.4)
+            XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "点画面应收起选集面板")
+        }
+
+        tapControl(app, "player-close") // 横屏时是「退出横屏」
+        let portrait = NSPredicate { _, _ in window.frame.width < window.frame.height }
+        wait(for: [expectation(for: portrait, evaluatedWith: nil)], timeout: 10)
+        tapControl(app, "player-close")
+        XCTAssertTrue(app.descendants(matching: .any)["player-screen"].waitForNonExistence(timeout: 10), "播放器没有关闭")
+    }
+
+    /// iPhone Duo 桌面模式（`-mcSimulateFold tabletop`：窗口正中一道横向折痕）：控制台最底一行是选集胶囊，
+    /// 点开后面板换掉控制台、占满折痕以下，画面不动 →「控制台」回去 → 点一集换过去并回到控制台 → 两端小键换下一集 / 上一集。
+    /// 控制台要内屏那么高才放得下：窗口不到 900 点高（合上的外屏、普通 iPhone）就跳过
+    @MainActor
+    func testTabletopEpisodeBar() throws {
+        continueAfterFailure = false
+        let (show, first, second, third) = try XCTUnwrap(try findDrawerEpisodes(), "服务器上没有找到第一季连着三集都在位的剧集")
+        var saved: [(Int, [String: Any])] = []
+        for episode in [first, second, third] { saved.append((episode, try resumeState(show, 1, episode))) }
+        defer { for (episode, state) in saved { try? restoreEpisode(show, episode, state, season: 1) } }
+
+        // 桌面模式是竖拿着折的：iPad 当内屏用时先转成竖屏
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchFolded(show: show, episode: first, fold: "tabletop")
+        // 窗口高度用播放器根视图量：iPad 上 app.windows.firstMatch 取到的是一个零尺寸的窗口
+        let window = app.descendants(matching: .any)["player-screen"]
+        try XCTSkipIf(window.frame.height < 900, "桌面模式要在 iPhone Duo 内屏（展开竖拿）这样的高窗口上测（现在窗口 \(window.frame)）")
+
+        let bar = app.buttons["deck-episodes"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10), "控制台里没有选集胶囊")
+        // 控制台顶栏（退出键）紧贴折痕下沿：拿它当折痕的位置（播放器根视图在 iPad 上不从屏幕顶端算起，用它的中线不准）
+        let deckTop = app.buttons["player-close"].frame.minY
+        XCTAssertGreaterThan(bar.frame.minY, deckTop, "选集胶囊应在控制台里")
+        // 控制台一行的宽（左右各留 16 点）：面板打开后应同样占满下半屏的宽
+        let deckWidth = app.buttons["deck-next"].frame.maxX - app.buttons["deck-previous"].frame.minX
+        XCTAssertTrue(app.buttons["deck-previous"].exists && app.buttons["deck-next"].exists, "胶囊两端应有上一集 / 下一集")
+        shot(app, "tabletop-deck")
+
+        // 打开：面板占满折痕以下、停在正在播的那一集，控制台让出位置
+        let drawer = app.descendants(matching: .any)["player-episodes"]
+        bar.tap()
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5), "选集面板没有打开")
+        XCTAssertTrue(app.buttons["episode-current"].waitForExistence(timeout: 5), "面板没有停在正在播的那一集")
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 3), "面板开着时控制台应让开")
+        sleep(1)
+        XCTAssertGreaterThanOrEqual(drawer.frame.minY, deckTop - 24, "面板应在折痕以下（控制台原来的位置）")
+        XCTAssertLessThanOrEqual(drawer.frame.minY, deckTop + 24, "面板应从折痕下沿起、占满下半屏")
+        XCTAssertGreaterThan(drawer.frame.width, deckWidth, "面板应占满下半屏的宽")
+        XCTAssertTrue(app.buttons["episode-current"].isHittable, "正在播的那一集不在可见范围里")
+        shot(app, "tabletop-episodes")
+
+        //「控制台」回去
+        tapControl(app, "episodes-close")
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "点「控制台」应收起面板")
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "收起面板后控制台应回来")
+
+        // 点另一集：换过去，回到控制台
+        bar.tap()
+        let target = app.buttons["episode-\(second)"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5), "面板里没有第 \(second) 集")
+        target.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "选了一集后面板应收起")
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "换集后应回到控制台")
+        assertPlaying(app, season: 1, episode: second)
+
+        // 两端小键
+        tapControl(app, "deck-next")
+        assertPlaying(app, season: 1, episode: third)
+        tapControl(app, "deck-previous")
+        assertPlaying(app, season: 1, episode: second)
+    }
+
+    /// iPhone Duo 书本半折（`-mcSimulateFold book`：窗口正中一道竖向折痕）：选集面板按折痕分页——
+    /// 面板整块在右页，左页是缩小的画面；点一集换过去。竖屏的手机先转成横屏（真机只有横拿的内屏能书本半折）
+    @MainActor
+    func testBookFoldEpisodeDrawer() throws {
+        continueAfterFailure = false
+        let (show, first, second, _) = try XCTUnwrap(try findDrawerEpisodes(), "服务器上没有找到第一季连着三集都在位的剧集")
+        var saved: [(Int, [String: Any])] = []
+        for episode in [first, second] { saved.append((episode, try resumeState(show, 1, episode))) }
+        defer { for (episode, state) in saved { try? restoreEpisode(show, episode, state, season: 1) } }
+
+        let app = launchFolded(show: show, episode: first, fold: "book")
+        let window = app.windows.firstMatch
+        if window.frame.width < window.frame.height {
+            tapControl(app, "player-横屏")
+            let rotated = NSPredicate { _, _ in window.frame.width > window.frame.height }
+            wait(for: [expectation(for: rotated, evaluatedWith: nil)], timeout: 10)
+        }
+
+        let drawer = app.descendants(matching: .any)["player-episodes"]
+        tapControl(app, "player-episodes-button")
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5), "选集面板没有打开")
+        XCTAssertTrue(app.buttons["episode-current"].waitForExistence(timeout: 5), "面板没有停在正在播的那一集")
+        sleep(1)
+        shot(app, "book-episodes")
+        // 折痕在正中：面板整块在右页
+        let video = app.descendants(matching: .any)["player-video"].frame
+        XCTAssertGreaterThan(drawer.frame.minX, window.frame.midX, "面板应整块在折痕右边")
+        XCTAssertLessThan(video.maxX, window.frame.midX, "让位后的画面应整块在折痕左边")
+
+        let target = app.buttons["episode-\(second)"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5), "面板里没有第 \(second) 集")
+        target.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "选了一集后面板应收起")
+        assertPlaying(app, season: 1, episode: second)
+    }
+
+    /// 带模拟折痕打开某一集，等进度前进
+    @MainActor
+    private func launchFolded(show: Int, episode: Int, fold: String) -> XCUIApplication {
+        startSeconds = 20
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-mcServer", server, "-mcUser", username, "-mcPass", password,
+            "-mcRoute", String(format: "/play/%d/s01e%02d?t=%d", show, episode, startSeconds),
+            "-mcPlayerPinChrome", "YES", "-mcSimulateFold", fold,
+        ]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["player-screen"].waitForExistence(timeout: 30), "播放器没有打开")
+        XCTAssertTrue(waitForPosition(app, atLeast: startSeconds + 2, timeout: 90), "进度没有前进")
+        return app
+    }
+
+    /// 顶栏写着这一集，且在播放（播放头从这一集的开头往前走）
+    @MainActor
+    private func assertPlaying(_ app: XCUIApplication, season: Int, episode: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let code = String(format: "S%02dE%02d", season, episode)
+        revealChrome(app)
+        let label = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", code)).firstMatch
+        XCTAssertTrue(label.waitForExistence(timeout: 20), "顶栏没有显示 \(code)", file: file, line: line)
+        XCTAssertTrue(waitForPosition(app, atLeast: 2, timeout: 90), "\(code) 没有开始播放", file: file, line: line)
+    }
+
     @MainActor
     private func launch(item: Int, diagnostics: Bool) -> XCUIApplication {
         let app = XCUIApplication()
@@ -572,15 +788,53 @@ final class PlayerUITests: XCTestCase {
         try call("GET", "/playback/resume?media_item_id=\(item)&season_number=\(season)&episode_number=\(episode)") as? [String: Any] ?? [:]
     }
 
-    private func restoreEpisode(_ show: Int, _ episode: Int, _ state: [String: Any]) throws {
+    private func restoreEpisode(_ show: Int, _ episode: Int, _ state: [String: Any], season: Int = 1) throws {
         _ = try call("POST", "/playback/progress", body: [
-            "media_item_id": show, "season_number": 1, "episode_number": episode,
+            "media_item_id": show, "season_number": season, "episode_number": episode,
             "event": "stop", "position_ms": state["position_ms"] as? Int ?? 0, "device_id": "ui-test",
         ])
         _ = try call("POST", "/playback/marks", body: [
-            "media_item_id": show, "season_number": 1, "episode_number": episode,
+            "media_item_id": show, "season_number": season, "episode_number": episode,
             "played": state["played"] as? Bool ?? false, "device_id": "ui-test",
         ])
+    }
+
+    /// 选集面板用例的片源：第一季连着三集都在位的剧（条目, 第一集, 第二集, 第三集）。
+    /// 走播放页的分集接口，不开条目详情（服务端开详情会读片子做起播预热）；MC_TEST_EPISODE_SHOW 可直接指定
+    private func findDrawerEpisodes() throws -> (Int, Int, Int, Int)? {
+        var shows: [Int] = []
+        if let pinned = env["MC_TEST_EPISODE_SHOW"].flatMap(Int.init) {
+            shows = [pinned]
+        } else {
+            let libraries = try call("GET", "/libraries") as? [[String: Any]] ?? []
+            for library in libraries where library["kind"] as? String == "tv" {
+                guard let id = library["id"] as? Int else { continue }
+                let items = try call("GET", "/libraries/\(id)/items?limit=30") as? [[String: Any]] ?? []
+                shows += items.compactMap { $0["media_item_id"] as? Int }
+            }
+        }
+        for show in shows {
+            let owned = try ownedEpisodes(show, season: 1)
+            if let first = owned.first(where: { owned.contains($0 + 1) && owned.contains($0 + 2) }) {
+                return (show, first, first + 1, first + 2)
+            }
+        }
+        return nil
+    }
+
+    /// 这部剧第一季以外、有片源的一集（季, 集）；服务端没给季列表（旧版）或别的季都没片源为 nil
+    private func findOtherSeasonEpisode(_ show: Int) throws -> (Int, Int)? {
+        let info = try call("GET", "/playback/items/\(show)") as? [String: Any]
+        for season in info?["seasons"] as? [Int] ?? [] where season != 1 {
+            if let episode = try ownedEpisodes(show, season: season).first { return (season, episode) }
+        }
+        return nil
+    }
+
+    private func ownedEpisodes(_ show: Int, season: Int) throws -> [Int] {
+        let data = try call("GET", "/playback/items/\(show)/episodes?season_number=\(season)") as? [String: Any]
+        let episodes = data?["episodes"] as? [[String: Any]] ?? []
+        return episodes.filter { $0["owned"] as? Bool == true }.compactMap { $0["episode_number"] as? Int }.sorted()
     }
 
     /// 找一部第一季前两集都在位、且都是 1080p 以下 SDR 的剧集：返回 (条目, 本集, 下一集, 本集片长毫秒)。

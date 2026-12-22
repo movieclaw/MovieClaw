@@ -41,6 +41,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import io.movieclaw.androidtv.LocalGraph
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.DeviceAuthorizeRequest
 import io.movieclaw.core.model.generated.DeviceAuthorizeView
 import io.movieclaw.core.network.ClientIdentity
@@ -110,10 +111,9 @@ fun PairingLogin(server: ServerAddress, onUsePassword: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.width(820.pt), verticalArrangement = Arrangement.spacedBy(30.pt)) {
-            Text("用手机扫码登录", style = welcomeSerif(52))
+            Text(TvStrings.signInQrTitle(), style = welcomeSerif(52))
             Text(
-                "用手机相机，或 iPhone 上 MovieClaw「我的」页右上角的扫码，扫右边的二维码后批准。" +
-                    "不方便扫码的话，在任何已登录的电脑或手机浏览器里打开下面的地址，输入配对码。谁批准，这台电视就登录成谁。",
+                TvStrings.signInQrInstructions(),
                 style = McType.Callout,
                 color = McColors.Secondary,
             )
@@ -126,14 +126,14 @@ fun PairingLogin(server: ServerAddress, onUsePassword: () -> Unit) {
                 )
             }
             when (val s = status) {
-                PairingStatus.Requesting -> StatusLine("正在向服务器申请配对码…")
-                PairingStatus.Waiting -> StatusLine("等待批准…（配对码 5 分钟内有效）")
-                PairingStatus.SigningIn -> StatusLine("已批准，正在登录…")
+                PairingStatus.Requesting -> StatusLine(TvStrings.signInRequestingCode())
+                PairingStatus.Waiting -> StatusLine(TvStrings.signInWaitingApproval())
+                PairingStatus.SigningIn -> StatusLine(TvStrings.signInApprovedSigningIn())
                 is PairingStatus.Failed -> ErrorLabel(s.message)
             }
             Row(Modifier.padding(top = 10.pt), horizontalArrangement = Arrangement.spacedBy(24.pt)) {
-                if (status is PairingStatus.Failed) WelcomeButton("换一个码", onClick = { attempt++ })
-                WelcomeButton("改用账号密码登录", onClick = onUsePassword, modifier = Modifier.focusRequester(usePasswordFocus))
+                if (status is PairingStatus.Failed) WelcomeButton(TvStrings.signInNewCode(), onClick = { attempt++ })
+                WelcomeButton(TvStrings.signInUsePassword(), onClick = onUsePassword, modifier = Modifier.focusRequester(usePasswordFocus))
             }
         }
         QrCodeBox(challenge?.verificationUriComplete)
@@ -202,12 +202,12 @@ fun SignInForm(
         scope.launch {
             try {
                 if (model.signIn(server, username.trim(), password) == AppModel.SignInResult.NeedsSetup) {
-                    error = "这台服务器还没初始化：请先在浏览器里打开 ${server.fullDisplay} 创建管理员账号。"
+                    error = TvStrings.pairingServerNeedsSetup(server.fullDisplay)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "登录失败"
+                error = e.message ?: TvStrings.sessionLoginFailed()
             } finally {
                 busy = false
             }
@@ -218,26 +218,26 @@ fun SignInForm(
     InitialFocus(if (username.isEmpty()) usernameFocus else passwordFocus)
 
     WelcomeCard(1100, 30, Modifier.focusGroup()) {
-        Text(if (expired) "重新登录" else "登录 MovieClaw", style = welcomeSerif(52))
+        Text(if (expired) TvStrings.signInReloginTitle() else TvStrings.signInFormTitle(), style = welcomeSerif(52))
         Row(horizontalArrangement = Arrangement.spacedBy(20.pt), verticalAlignment = Alignment.CenterVertically) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.pt), verticalAlignment = Alignment.CenterVertically) {
                 Icon(McIcons.Server, null, tint = McColors.Secondary, modifier = Modifier.size(36.pt))
                 Text(server.fullDisplay, style = McType.Body, color = McColors.Secondary)
             }
-            WelcomeButton("更换", onClick = onChangeServer)
+            WelcomeButton(TvStrings.signInChangeServerShort(), onClick = onChangeServer)
         }
         if (expired && prefilledUsername != null) {
-            Text("「$prefilledUsername」的登录已失效，请重新输入密码。", style = McType.Callout, color = McColors.Warning)
+            Text(TvStrings.signInExpiredPrompt(prefilledUsername), style = McType.Callout, color = McColors.Warning)
         }
         TvTextField(
-            username, { username = it }, "用户名",
+            username, { username = it }, TvStrings.signInUsername(),
             Modifier.fillMaxWidth(),
             focusRequester = usernameFocus,
             imeAction = ImeAction.Next,
             onSubmit = { editPassword++ },
         )
         TvTextField(
-            password, { password = it }, "密码",
+            password, { password = it }, TvStrings.signInPassword(),
             Modifier.fillMaxWidth(),
             focusRequester = passwordFocus,
             password = true,
@@ -248,12 +248,12 @@ fun SignInForm(
         error?.let { ErrorLabel(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(24.pt)) {
             WelcomeButton(
-                if (busy) "正在连接…" else "登录",
+                if (busy) TvStrings.signInConnecting() else TvStrings.welcomeSignIn(),
                 onClick = ::submit,
                 enabled = !busy && username.isNotEmpty() && password.isNotEmpty(),
                 leading = if (busy) ({ Spinner(sizePt = 36) }) else null,
             )
-            WelcomeButton("改用扫码登录", onClick = onUseQrCode)
+            WelcomeButton(TvStrings.signInUseQrCode(), onClick = onUseQrCode)
         }
     }
 }

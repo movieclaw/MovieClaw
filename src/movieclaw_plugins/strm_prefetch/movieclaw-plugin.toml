@@ -1,13 +1,13 @@
 [plugin]
 id = "strm-prefetch"
 title = "网盘规格预探"
-title_localized = { en = "Cloud media specification checks" }
-version = "1.0.1"
+title_localized = { en = "Cloud media specification checks", de = "Cloud-Medienspezifikationen vorab prüfen", es = "Comprobación anticipada de especificaciones en la nube" }
+version = "1.2.1"
 entry = "strm_prefetch"
 runtime = "process"
 sdk = "^1.0"
 description = "提前在后台探好网盘（strm）条目的格式与音轨字幕：首播不用现等，详情页直接有规格；看到下一集、收藏、打开详情时优先探"
-description_localized = { en = "Check cloud (STRM) media formats, audio tracks and subtitles in the background so they are ready before first playback. Prioritize the next episode, favorites and opened detail pages." }
+description_localized = { en = "Check cloud (STRM) media formats, audio tracks and subtitles in the background so they are ready before first playback. Prioritize the next episode, favorites and opened detail pages.", de = "Prüft Formate, Audiospuren und Untertitel von Cloud-Medien (STRM) vorab im Hintergrund, damit sie vor der ersten Wiedergabe bereitstehen. Priorisiert die nächste Folge, Favoriten und geöffnete Detailseiten.", es = "Comprueba en segundo plano los formatos, pistas de audio y subtítulos de elementos en la nube (STRM) para que estén listos antes de la primera reproducción. Prioriza el siguiente episodio, favoritos y páginas de detalles abiertas." }
 
 [requires]
 "job-handlers" = "^1.1"

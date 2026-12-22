@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.BandwidthMeter
@@ -35,6 +36,28 @@ object UnifiedExo {
         Standby,
     }
 
+    internal fun createAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+        passthroughGate: PassthroughGate? = null,
+    ): AudioSink = if (passthroughGate != null) {
+        // DefaultAudioSink 只要传了 Context 就会注册广播监听并把手动 AudioCapabilities 覆盖回 PCM；
+        // 不传 Context 才能固定透传编码，再由 PassthroughGate 承接单格式失败回退 PCM（见 #1370）
+        @Suppress("DEPRECATION")
+        val forced = DefaultAudioSink.Builder()
+            .setAudioCapabilities(passthroughGate.capabilities())
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+            .build()
+        passthroughGate.wrap(forced)
+    } else {
+        DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+            .build()
+    }
+
     fun build(
         context: Context,
         dataSource: DataSource.Factory,
@@ -43,11 +66,13 @@ object UnifiedExo {
         ass: AssHandler?,
         bandwidth: BandwidthMeter? = null,
         buffer: Buffer = Buffer.Main,
+        /** 旧固件手动开启强制 HDMI 透传时传入；null 时照旧走系统默认能力探测 */
+        passthroughGate: PassthroughGate? = null,
     ): ExoPlayer {
         val labStall = LabFaults.audioStall()
         val renderers = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
-                super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)?.let { labStall?.wrap(it) ?: it }
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                createAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams, passthroughGate).let { labStall?.wrap(it) ?: it }
         }
             // 扩展（FFmpeg 音频软解）排在系统解码器之后：系统能解、或能透传给电视 / 功放的（AC3 / E-AC-3 全景声 /
             // TrueHD）照旧走系统，FFmpeg 只兜底两者都不行的。PREFER 会让 FFmpeg 抢先解成 PCM，透传就没了

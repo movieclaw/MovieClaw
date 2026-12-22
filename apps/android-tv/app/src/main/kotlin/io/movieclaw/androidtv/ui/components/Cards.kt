@@ -43,6 +43,7 @@ import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.theme.McColors
 import io.movieclaw.androidtv.ui.theme.McMetrics
 import io.movieclaw.androidtv.ui.theme.McType
@@ -297,8 +298,8 @@ fun SeeAllCard(count: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, 
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(McIcons.Grid, null, tint = Color.White, modifier = Modifier.size(48.pt))
-            Text("查看全部", style = McType.size(28, FontWeight.SemiBold), color = Color.White)
-            count?.let { Text("$it 部", style = McType.size(22), color = Color.White.copy(alpha = 0.7f)) }
+            Text(TvStrings.cardsSeeAll(), style = McType.size(28, FontWeight.SemiBold), color = Color.White)
+            count?.let { Text(TvStrings.commonItemCount(it), style = McType.size(22), color = Color.White.copy(alpha = 0.7f)) }
         }
     }
 }

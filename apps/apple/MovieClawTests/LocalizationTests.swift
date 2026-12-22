@@ -7,7 +7,22 @@ nonisolated final class LocalizationTests: XCTestCase {
         XCTAssertEqual(AppLanguage.normalize("zh-Hant"), "zh-Hans")
         XCTAssertEqual(AppLanguage.normalize("zh-TW"), "zh-Hans")
         XCTAssertEqual(AppLanguage.normalize("en-GB"), "en")
+        XCTAssertEqual(AppLanguage.normalize("de"), "de")
+        XCTAssertEqual(AppLanguage.normalize("de-AT"), "de")
+        XCTAssertEqual(AppLanguage.normalize("DE_de"), "de")
+        XCTAssertEqual(AppLanguage.normalize("es"), "es")
+        XCTAssertEqual(AppLanguage.normalize("es-419"), "es")
+        XCTAssertEqual(AppLanguage.normalize("ES_es"), "es")
         XCTAssertEqual(AppLanguage.normalize("ja"), "en")
+    }
+
+    func testGermanAndSpanishFormatting() {
+        let de = Locale(identifier: "de_DE")
+        let es = Locale(identifier: "es_ES")
+        XCTAssertEqual(AppFormatting.number(12345, locale: de), "12.345")
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        XCTAssertTrue(AppFormatting.relative(now.addingTimeInterval(-180), now: now, locale: de).contains("3"))
+        XCTAssertTrue(AppFormatting.relative(now.addingTimeInterval(-180), now: now, locale: es).contains("3"))
     }
 
     func testEnglishFormatting() {
@@ -16,6 +31,27 @@ nonisolated final class LocalizationTests: XCTestCase {
         XCTAssertTrue(AppFormatting.duration(seconds: 4980, locale: locale).contains("hr"))
         let now = Date(timeIntervalSince1970: 1_790_000_000)
         XCTAssertEqual(AppFormatting.relative(now.addingTimeInterval(-180), now: now, locale: locale), "3 minutes ago")
+    }
+
+    func testGermanFormatting() {
+        let locale = Locale(identifier: AppLanguage.normalize("de-AT"))
+        XCTAssertEqual(AppFormatting.number(12345, locale: locale), "12.345")
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        XCTAssertEqual(AppFormatting.relative(now.addingTimeInterval(-180), now: now, locale: locale), "vor 3 Minuten")
+        XCTAssertTrue(AppFormatting.dateTime(now, locale: locale).contains("2026"))
+        XCTAssertTrue(AppFormatting.dateTime(now, locale: locale).contains(".09."))
+    }
+
+    @MainActor func testSettingsUnixTimestampUsesGermanFormatAndPreservesLegacyLanguages() {
+        let seconds = 1_790_000_000
+        let date = Date(timeIntervalSince1970: TimeInterval(seconds))
+        let legacy = date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute().locale(Locale(identifier: "zh_CN")))
+        let german = SettingsTime.unix(seconds, language: "de")
+
+        XCTAssertEqual(SettingsTime.unix(seconds, language: "en"), legacy)
+        XCTAssertEqual(SettingsTime.unix(seconds, language: "zh-Hans"), legacy)
+        XCTAssertEqual(german, AppFormatting.dateTime(date, locale: Locale(identifier: "de")))
+        XCTAssertNotEqual(german, legacy)
     }
 
     @MainActor func testEnglishTaskCenterLabelsAndSummaries() throws {
@@ -288,6 +324,11 @@ nonisolated final class LocalizationTests: XCTestCase {
         XCTAssertEqual(OfflineDownloader.transcodeWaitNote(wait: "queue", ahead: 2), "Waiting to transcode; 2 ahead")
         XCTAssertEqual(OfflineDownloader.transcodeWaitNote(wait: "transcoder", ahead: 0), "Waiting for a free transcoder")
         XCTAssertEqual(TorrentSearchLogic.elapsedText(1234), "1.2 s")
+        XCTAssertEqual(String(localized: .playerSubtitlesRefresh), "Refresh subtitles")
+        XCTAssertEqual(String(localized: .playerSubtitlesRefreshedCount(1)), "Updated 1 subtitle")
+        XCTAssertEqual(String(localized: .playerSubtitlesRefreshedCount(2)), "Updated 2 subtitles")
+        XCTAssertEqual(String(localized: .playerSubtitlesUpToDate), "Subtitles are up to date")
+        XCTAssertEqual(String(localized: .offlineSyncSubtitles), "Sync subtitles")
     }
 
 }

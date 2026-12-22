@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .config import ffmpeg_env
+from .i18n import join_list, t
 from .telemetry import memory_status
 
 #: 子进程不弹控制台窗：pythonw / 开机自启时没有可继承的控制台，不加这个每次起 ffmpeg 都会自建黑窗。
@@ -281,43 +282,32 @@ def probe(
     try:
         version_out = runner([ffmpeg, "-hide_banner", "-version"], 15.0)
     except FileNotFoundError:
-        raise FfmpegProblem(
-            f"找不到 ffmpeg：{ffmpeg}。请用 --ffmpeg 指定 ffmpeg.exe 的路径（推荐 jellyfin-ffmpeg）"
-        ) from None
+        raise FfmpegProblem(t("probe.error.not_found", ffmpeg=ffmpeg)) from None
     except (OSError, subprocess.SubprocessError) as exc:
-        raise FfmpegProblem(f"ffmpeg 无法运行：{exc}（{ffmpeg}）") from exc
+        raise FfmpegProblem(t("probe.error.cannot_run", error=exc, ffmpeg=ffmpeg)) from exc
     if version_out.returncode != 0:
-        raise FfmpegProblem(f"ffmpeg 无法运行（退出码 {version_out.returncode}）：{ffmpeg}")
+        raise FfmpegProblem(
+            t("probe.error.exit_code", code=version_out.returncode, ffmpeg=ffmpeg)
+        )
 
     encoders = parse_encoders(runner([ffmpeg, "-hide_banner", "-encoders"], 30.0).stdout)
     if "h264_nvenc" not in encoders:
-        raise FfmpegProblem(
-            "这份 ffmpeg 没有 h264_nvenc 编码器，不能登记为硬件转码 Worker。"
-            "请换一份带 NVENC 的构建（推荐 jellyfin-ffmpeg 的 Windows 版）"
-        )
+        raise FfmpegProblem(t("probe.error.missing_nvenc"))
     filters = parse_filters(runner([ffmpeg, "-hide_banner", "-filters"], 30.0).stdout)
     missing = [name for name in ("scale_cuda", "tonemapx") if name not in filters]
     if missing:
-        raise FfmpegProblem(
-            f"这份 ffmpeg 缺少滤镜 {'、'.join(missing)}：NAS 的 NVENC 命令链与 HDR 色调映射要用到，"
-            "请换 jellyfin-ffmpeg（上游 ffmpeg 没有这些）"
-        )
+        raise FfmpegProblem(t("probe.error.missing_filters", filters=join_list(missing)))
     help_scale = runner([ffmpeg, "-hide_banner", "-h", "filter=scale_cuda"], 30.0).stdout
     if not filter_has_option(help_scale, "format"):
-        raise FfmpegProblem(
-            "这份 ffmpeg 的 scale_cuda 不认 format 选项，NAS 的命令链跑不起来，请换 jellyfin-ffmpeg"
-        )
+        raise FfmpegProblem(t("probe.error.scale_cuda_no_format"))
 
     with _scratch(work_dir) as scratch:
-        log("自检 NVENC 命令链…")
+        log("自检 NVENC 命令链…")  # i18n-ignore
         chain = _self_test_chain(ffmpeg, runner)
         if chain.returncode != 0:
             tail = " ".join((chain.stderr or "").strip().splitlines()[-3:])[-400:]
-            raise FfmpegProblem(
-                "NVENC 自检失败，这台机器现在转不了码："
-                + (tail or f"ffmpeg 退出码 {chain.returncode}")
-                + "。请确认已安装 NVIDIA 驱动、显卡支持 NVENC，且没有被别的程序占满编码会话"
-            )
+            detail = tail or t("job.error.ffmpeg_exit_code", code=chain.returncode)
+            raise FfmpegProblem(t("probe.error.nvenc_self_test_failed", detail=detail))
 
         encoder_set = set(encoders)
         hw_decoders: list[str] = []
@@ -325,12 +315,12 @@ def probe(
             sample = _make_sample(ffmpeg, runner, encoder_set, codec, scratch)
             if sample is not None and _decodes_on_gpu(ffmpeg, runner, sample):
                 hw_decoders.append(codec)
-        log("显卡能硬解的编码：" + ("、".join(hw_decoders) or "无"))
+        log("显卡能硬解的编码：" + ("、".join(hw_decoders) or "无"))  # i18n-ignore
 
         reported = [name for name in REPORTED_FILTERS if name in filters]
         if "tonemap_cuda" in reported and not _tonemap_cuda_works(ffmpeg, runner, scratch):
             reported.remove("tonemap_cuda")
-            log("tonemap_cuda 自检没通过：HDR 片会走 CPU 色调映射（慢，但能播）")
+            log("tonemap_cuda 自检没通过：HDR 片会走 CPU 色调映射（慢，但能播）")  # i18n-ignore
 
     help_full = runner([ffmpeg, "-hide_banner", "-h", "full"], 60.0).stdout
     declared = parse_option_names(help_full)

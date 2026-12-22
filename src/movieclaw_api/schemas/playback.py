@@ -403,6 +403,9 @@ class ClientCapabilityIn(BaseModel):
     #: 不把硬件档记成失败（#1008）。服务端还要 ``video`` 里有 HEVC、高度够、显卡能编，才出 HEVC
     #: （决策的 ``video.codec`` 写 ``hevc``）。老客户端不带 = 一律 H.264
     hevc_transcode: bool = False
+    #: 自己能画内封 PGS（服务端抽 .sup、播放器叠在画面上）：选中 PGS 不再触发烧录，只有带
+    #: ``burn_requested`` 才烧。老客户端不带 = 选中 PGS 就烧录
+    pgs_overlay: bool = False
 
 
 class PlaybackDecideRequest(BaseModel):
@@ -420,10 +423,15 @@ class PlaybackDecideRequest(BaseModel):
     #: 自动换轨。**选了非默认轨会把档 0 顶成档 1**——直出时浏览器只放默认轨，
     #: 必须重封装才能把选中的那条带上。
     audio_track: str | None = None
-    #: 用户选中的字幕轨（中性引用）。只在指向**内封 PGS 轨**时改变决策：
-    #: 视频转码 + 字幕烧录进画面（Emby 语义，硬边界 1 的唯一例外）。
+    #: 用户选中的字幕轨（中性引用）。只在指向**内封 PGS 轨**时可能改变决策：
+    #: 视频转码 + 字幕烧录进画面（硬边界 1 的唯一例外）。申报了 ``pgs_overlay`` 的客户端
+    #: 自己画，要带 ``burn_requested`` 才烧。
     #: None = 用观看状态里记住的轨；"off" 与文本轨都不影响视频策略。
     subtitle_track: str | None = None
+    #: 用户显式要求把 ``subtitle_track`` 压制进画面（字幕菜单里的操作）：只对申报了
+    #: ``pgs_overlay`` 的客户端有意义，老客户端选中 PGS 本来就烧。这次要不要压制不进观看记忆，
+    #: 下次打开还是播放器自己画。压制执行不了时服务端撤掉烧录，计划里 ``burn_subtitle`` 为空
+    burn_requested: bool = False
     #: 用户选的画质上限（如 720）。语义是上限而非目标：源不超就照常直通，
     #: 超了才转码降下去。None = 自动。弱网救急用（§10「手动选清晰度」）。
     max_height: int | None = Field(default=None, ge=240, le=2160)
@@ -648,6 +656,16 @@ class PlaybackSegmentView(BaseModel):
     to_end: bool = False
 
 
+class ItemFileSegmentsView(BaseModel):
+    """一个在位文件的片头片尾（``library.items.segments``，内容与播放器拿到的相同）。"""
+
+    file_id: int
+    season: int = Field(description="季号；电影为 0")
+    episode: int = Field(description="集号；电影为 0")
+    duration_seconds: int | None = Field(default=None, description="文件时长；没探过规格为 null")
+    segments: list[PlaybackSegmentView] = Field(description="库没开识别、还没识别出来时为空")
+
+
 class PlaybackAutoSkipView(BaseModel):
     """这个人的自动跳过设定（docs/design/skip-intro.md §5），跟账号走。
 
@@ -807,6 +825,51 @@ class PlaybackSessionRequest(PlaybackDecideRequest):
     client: str | None = Field(default=None, max_length=16)
 
 
+class PlaybackExternalLinkRequest(BaseModel):
+    """要一条交给外部播放器的原文件地址（docs/design/external-player.md §2）。
+
+    播放单元的表达与 ``/progress``、``/resume`` 相同：电影是 ``(0, 0)`` 哨兵单元。
+    """
+
+    media_item_id: int
+    season_number: int = 0
+    episode_number: int = 0
+    #: 指定版本；必须是这个播放单元的在位文件，否则 404。不给按起播的规则挑默认版本
+    file_id: int | None = None
+
+
+class PlaybackExternalSubtitleView(BaseModel):
+    """一条外部播放器能直接加载的文本字幕（位图轨不给）。"""
+
+    #: 中性轨引用（external:<文件名> / embedded:<序号>）
+    track: str
+    #: 给人看的轨名：台账里的标题，没有就是语言
+    label: str | None = None
+    language: str | None = None
+    #: 地址给出的格式：srt / ass / ssa
+    format: str
+    #: 带签名 token 的绝对地址
+    url: str
+
+
+class PlaybackExternalLinkView(BaseModel):
+    """外部播放器链接：绝对地址、自带签名 token，不建播放会话。"""
+
+    file_id: int
+    #: 原文件直出的绝对地址；路径末段是文件名，只给播放器显示用，不参与寻址
+    stream_url: str
+    subtitles: list[PlaybackExternalSubtitleView] = Field(default_factory=list)
+    #: 「片名 (年份)」或「剧名 S01E02」，给播放器做标题
+    title: str
+    file_name: str
+    container: str | None = None
+    #: 续播点（与开会话同一规则：有续播点就接着播，否则 0）
+    start_ms: int = 0
+    duration_ms: int | None = None
+    #: 地址里 token 的到期时刻
+    expires_at: datetime
+
+
 class PlaybackItemView(BaseModel):
     """播放页要的条目信息，只有播放器用得上的那几样。
 
@@ -823,6 +886,9 @@ class PlaybackItemView(BaseModel):
     year: int | None = None
     #: 海报（本地刮削资产优先、TMDB 兜底），起播前的占位画面用
     poster_url: str | None = None
+    #: 季号列表（与条目详情同口径：元数据里的正片季 ∪ 库里实有的季，特别季 0 只在
+    #: 库里真有文件时出现），播放器的选集面板换季用；电影为 null
+    seasons: list[int] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -906,6 +972,9 @@ class PlaybackPolicyView(BaseModel):
     """
 
     software_transcode_enabled: bool
+    # 可空，兼容新生成的客户端连接尚未提供这些字段的旧服务器。
+    played_threshold_percent: float | None = Field(default=90, ge=80, le=100)
+    played_use_outro: bool | None = False
     #: 进度条预览缩略图的生成开关（设置页「播放」分区）。已生成的预览不受它
     #: 影响——关掉只是不再生成新的。
     trickplay_enabled: bool = True
@@ -932,6 +1001,8 @@ class PlaybackPolicyPayload(BaseModel):
     software_transcode_enabled 一个开关。"""
 
     software_transcode_enabled: bool | None = None
+    played_threshold_percent: float | None = Field(default=None, ge=80, le=100)
+    played_use_outro: bool | None = None
     trickplay_enabled: bool | None = None
     transcode_cache_enabled: bool | None = None
     reel_clips_enabled: bool | None = None

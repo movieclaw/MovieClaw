@@ -104,7 +104,7 @@ async def test_fulfillment_snapshot_probe_overrides_name(db):
         wanted = await session.get(WantedItem, wanted_id)
         # 落库一律全键（§16.2）：{} 因此在结构上专属于"无法识别"哨兵
         assert wanted.quality == {
-            "v": 3,  # 结构版本，驱动新增维度后的存量重算（§16.3）
+            "v": SNAPSHOT_VERSION,  # 结构版本，驱动新增维度后的存量重算（§16.3）
             "resolution": "1080p",  # 实测覆盖名称的 2160p 虚标
             "media_source": "WEB-DL",  # 出处采信名称
             "remux": False,
@@ -113,6 +113,11 @@ async def test_fulfillment_snapshot_probe_overrides_name(db):
             "video_codec": None,  # 名称与 probe 都没给
             "platforms": [],
             "bit_rate": 8_000_000,
+            "subtitle_probed": False,
+            "subtitle_languages": [],
+            "subtitle_carriers": [],
+            "audio_languages": [],
+            "subtitle_broken": False,
         }
 
 

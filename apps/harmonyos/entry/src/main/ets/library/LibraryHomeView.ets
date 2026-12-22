@@ -1,12 +1,23 @@
 import { connection } from '@kit.NetworkKit';
+import { accessibility } from '@kit.AccessibilityKit';
+import { curves } from '@kit.ArkUI';
 import { AppNavBar } from '../common/AppNavBar';
+import { TipsStore } from '../common/TipsStore';
+import {
+  REELS_FLOOR_REFRESH_AT,
+  ReelsFloorDim,
+  ReelsFloorGap,
+  ReelsFloorState,
+  ReelsFloorTipCard
+} from './ReelsFloor';
 import { Theme } from '../theme/AppTheme';
 import { TabBarCollapse } from '../common/TabBarCollapse';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
 import { AppModel } from '../common/AppModel';
 import { Permissions } from '../common/Permissions';
 import { ApiClient, ApiError, ApiQuery, QueryPair } from '../api/ApiClient';
-import { RemoteImage } from '../common/RemoteImage';
+import { MovieClawApi } from '../api/Endpoints';
+import { RemoteImage, RemoteImagePrefetch } from '../common/RemoteImage';
 import { ImageUrls, ImageVariant } from '../common/ImageUrls';
 import { AppFooter } from '../common/AppFooter';
 import { Formatters } from '../common/Formatters';
@@ -14,13 +25,16 @@ import {
   FavoriteItemView,
   HomeRowPref,
   LibraryItemView,
+  LibraryKindGenreView,
   LibraryView,
   PlaybackHistoryClearView,
-  UpNextItemView
+  UpNextItemView,
+  UpNextView
 } from '../api/Models';
 import { LibraryHomePrefs, LibraryHomeStore } from './LibraryHomeStore';
-import { LibraryCustomizeSheet } from './LibraryCustomizeSheet';
-import { LibraryRouteParams } from './LibraryDetailPage';
+import { LibraryCustomizeSheet, LibraryHomePrefsHolder } from './LibraryCustomizeSheet';
+import { LibraryRouteParams } from './LibraryRouteParams';
+import { KindWallParams } from './LibraryKindWallPage';
 import { CollectionRouteParams } from './CollectionDetailPage';
 import { PlayerParams } from '../player/PlayerParams';
 import { ChatParams } from '../agent/ChatParams';
@@ -33,10 +47,12 @@ import { ItemRouteParams } from './LibraryItemDetailPage';
 import {
   CollectionRowKind,
   FavoritesKind,
+  GenresKind,
   HomeRow,
   HomeRows,
   LibrariesKind,
   LibraryRowKind,
+  MediaKindRowKind,
   UpNextKind
 } from './HomeRows';
 import {
@@ -50,9 +66,10 @@ import {
   episodeCode,
   favoriteLevelLabel,
   formatRecentAddition,
-  libraryFromNow,
-  libraryStatsSummary
+  libraryBytes,
+  libraryFromNow
 } from './LibraryShared';
+import { SpatialMaterial } from '../common/SpatialMaterial';
 
 /** UpNextCard 的空默认值（ArkTS 组件属性必须有初值；父组件一定会覆盖） */
 const EMPTY_UP_NEXT: UpNextItemView = {
@@ -87,9 +104,11 @@ class PosterRowItem {
   readonly aspect: number;
   /** 长按信息（最近添加的季集范围、入库时间、收藏层级） */
   readonly info: string[];
+  /** 海报左下角金色徽章（杜比视界 / HDR / Atmos 规格） */
+  readonly goldBadge: string | null;
 
   constructor(id: number, libraryId: number, title: string, year: number | null,
-    url: string | null, aspect: number, info: string[]) {
+    url: string | null, aspect: number, info: string[], goldBadge: string | null = null) {
     this.id = id;
     this.libraryId = libraryId;
     this.title = title;
@@ -97,6 +116,26 @@ class PosterRowItem {
     this.url = url;
     this.aspect = aspect;
     this.info = info;
+    this.goldBadge = goldBadge;
+  }
+
+  private static badgeFromSpec(dynamicRange?: string | null, hasAtmos?: boolean | null): string | null {
+    const dr: string = dynamicRange ?? '';
+    if (dr === 'Dolby Vision') {
+      return hasAtmos === true ? 'DV · Atmos' : '杜比视界';
+    }
+    if (dr === 'HDR10+' || dr === 'HDR Vivid') {
+      return dr;
+    }
+    if (hasAtmos === true) {
+      return 'Atmos';
+    }
+    return null;
+  }
+
+  /** LazyForEach 渲染键：条目元数据或封面变化时键随内容变，避免同 id 复用旧显示。 */
+  renderKey(): string {
+    return `${this.id}|${this.title}|${this.year ?? ''}|${this.url ?? ''}|${this.aspect}|${this.goldBadge ?? ''}|${this.info.join('\u0001')}`;
   }
 
   static fromItem(item: LibraryItemView, fallbackLibrary: number, origin: string): PosterRowItem {
@@ -110,9 +149,11 @@ class PosterRowItem {
     if (item.added_at !== null && item.added_at !== undefined) {
       info.push(`${libraryFromNow(item.added_at)}入库`);
     }
+    const badge: string | null = PosterRowItem.badgeFromSpec(
+      item.dynamic_range ?? null, item.has_atmos ?? null);
     return new PosterRowItem(item.media_item_id, item.library_id ?? fallbackLibrary, item.title,
       item.year ?? null, ImageUrls.resolve(origin, item.poster_url, ImageVariant.posterCard),
-      item.primary_aspect, info);
+      item.primary_aspect, info, badge);
   }
 
   static fromFavorite(item: FavoriteItemView, origin: string): PosterRowItem {
@@ -120,7 +161,7 @@ class PosterRowItem {
       item.favorite_season_number ?? null, item.favorite_episode_number ?? null);
     const info: string[] = level !== null ? [level] : [];
     return new PosterRowItem(item.media_item_id, item.library_id, item.title, item.year ?? null,
-      ImageUrls.resolve(origin, item.poster_url, ImageVariant.posterCard), item.primary_aspect, info);
+      ImageUrls.resolve(origin, item.poster_url, ImageVariant.posterCard), item.primary_aspect, info, null);
   }
 }
 
@@ -166,6 +207,125 @@ class HomeRowSource implements IDataSource {
     this.rows = rows;
     for (const listener of this.listeners) {
       listener.onDataReloaded();
+    }
+  }
+}
+
+/**
+ * 横滚海报行的数据源（行内 LazyForEach 用）：一行的海报只建视区附近的格子，
+ * 百部片子的库行不再整行全量建 100 个组件。
+ */
+class PosterRowSource implements IDataSource {
+  private items: PosterRowItem[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): PosterRowItem {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const at: number = this.listeners.indexOf(listener);
+    if (at >= 0) {
+      this.listeners.splice(at, 1);
+    }
+  }
+
+  setItems(items: PosterRowItem[]): void {
+    this.items = items;
+    for (const listener of this.listeners) {
+      listener.onDataReloaded();
+    }
+  }
+}
+
+/**
+ * 横滚海报行组件（收藏行 / 库行 / 合集行统一形态）。
+ *
+ * 之前是 `Scroll + Row + ForEach`：一行 100 部就一次建 100 个海报格，行进入视区那一帧
+ * 集中建树直接掉帧。改成横向 `List + LazyForEach + cachedCount`：只建视区 ±4 格，
+ * 滚动复用走格子的 @Reusable 池（LibraryPosterCell）。
+ */
+@Component
+struct PosterRowView {
+  @Prop rowId: string = '';
+  @Prop title: string = '';
+  @Prop moreTitle: string = '';
+  @Prop hasMore: boolean = true;
+  @Prop @Watch('onItemsChanged') items: PosterRowItem[] = [];
+  onMore: (rowId: string) => void = (_rowId: string): void => {
+  };
+  onOpenItem: (item: PosterRowItem) => void = (_item: PosterRowItem): void => {
+  };
+
+  private source: PosterRowSource = new PosterRowSource();
+
+  aboutToAppear(): void {
+    this.source.setItems(this.items);
+  }
+
+  private onItemsChanged(): void {
+    this.source.setItems(this.items);
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      LibrarySectionHeader({
+        title: this.title,
+        trailingText: this.hasMore ? this.moreTitle : '',
+        onTrailing: this.hasMore ? (): void => {
+          this.onMore(this.rowId);
+        } : null
+      })
+      List({ space: 12 }) {
+        LazyForEach(this.source, (item: PosterRowItem) => {
+          ListItem() {
+            Column() {
+              LibraryPosterCell({
+                title: item.title,
+                year: item.year,
+                url: item.url ?? '',
+                imageAspect: item.aspect,
+                frameAspect: Theme.posterAspect,
+                goldBadge: item.goldBadge,
+                geometryId: `mc-item-${item.id}`
+              })
+            }
+            .width(124)
+            .onClick(() => {
+              this.onOpenItem(item);
+            })
+            .bindContextMenu(this.PosterInfoMenu(item), ResponseType.LongPress)
+          }
+        }, (item: PosterRowItem) => item.renderKey())
+      }
+      .listDirection(Axis.Horizontal)
+      .scrollBar(BarState.Off)
+      .cachedCount(4)
+      .padding({ left: Theme.pagePadding, right: Theme.pagePadding })
+      .width('100%')
+    }
+    .padding({ top: 24 })
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 长按海报：最近添加的季集范围、入库时间、收藏层级 */
+  @Builder
+  PosterInfoMenu(item: PosterRowItem) {
+    Menu() {
+      ForEach(item.info, (line: string) => {
+        MenuItem({ content: line })
+      }, (line: string) => line)
     }
   }
 }
@@ -427,6 +587,8 @@ export struct LibraryHomeView {
   navStack: NavPathStack = new NavPathStack();
   /** 菜单里点「自定义首页」时宿主把它加一；这里接住并弹层 */
   @Prop @Watch('onCustomizeSignal') customizeSignal: number = 0;
+  /** 退回根页（宿主导航栏重新可见）时加一；接住后轻刷「接下来继续」——刚看完的那条立即上/下卡 */
+  @Prop @Watch('onHomeShown') homeShownSignal: number = 0;
   private permissions: Permissions = Permissions.none();
   /** 整页数据在跟着账号走的共享对象里；这里只持 @State 副本，reload 后整体重赋值 */
   @State private libraries: LibraryView[] | null = null;
@@ -436,6 +598,8 @@ export struct LibraryHomeView {
   @State private favoritesItems: PosterRowItem[] = [];
   @State private favoritesTotal: number = 0;
   @State private rowItems: Record<string, LibraryItemView[]> = {};
+  /** 「按类型找」行各自的类型格子（Store 里跟着行条目同一道闸刷新，这里只是渲染副本） */
+  @State private genresByKind: Record<string, LibraryKindGenreView[]> = {};
   @State private rows: HomeRow[] = [];
   @State private failed: boolean = false;
   /** 扫描/整理结束后的 12 秒快轮询窗口还没过（同 Web recentlyBusy） */
@@ -446,14 +610,30 @@ export struct LibraryHomeView {
   @State private clearingBusy: boolean = false;
   /** 轮询定时器句柄；-1 = 没在轮询 */
   private pollTimer: number = -1;
-  /** 竖向列表的滚动器（外层 Scroll 换成 List 后保留，口径不变） */
   /** 首页 List 的滚动器（宿主 bindToScrollable 要用同一个实例驱动标题栏显隐） */
   scroller: Scroller = new Scroller();
   /** 首页行清单的懒加载数据源（LazyForEach 只建可视区附近的行） */
   private rowSource: HomeRowSource = new HomeRowSource();
 
+  // —— 下拉二楼（35mm 胶片放映门 + Rich Haptics）——
+  @State private floor: ReelsFloorState = new ReelsFloorState();
+  @State private floorStills: string[] = [];
+  private floorSeed: number = Math.floor(Math.random() * 2147483647);
+  private floorEntering: boolean = false;
+  private static readonly FLOOR_TIP: string = 'library.reels-floor';
+  @State private floorTipLoaded: boolean = false;
+  @State private floorTipVisible: boolean = false;
+  private floorTipRecorded: boolean = false;
+  private floorTipDismissed: boolean = false;
+
   aboutToAppear(): void {
     this.permissions = Permissions.fromSession(AppModel.shared.session);
+    LibraryHomePrefsHolder.register((updatedRows: HomeRowPref[]): void => {
+      LibraryHomePrefs.shared.rows = updatedRows;
+      this.syncFromStore();
+      this.reload();
+    });
+    this.loadFloorTip();
     this.reload();
   }
 
@@ -504,7 +684,103 @@ export struct LibraryHomeView {
       record[key] = items;
     });
     this.rowItems = record;
+    this.genresByKind = store.genresByKind;
     this.rowSource.setRows(this.rows);
+    this.floorStills = this.computeFloorStills();
+    this.maybeShowFloorTip();
+    // 首屏海报先灌磁盘缓存：滚到时只剩内存命中 + 解码，零网络等待
+    this.prefetchUpcomingRows(0);
+  }
+
+  private computeFloorStills(): string[] {
+    const paths: string[] = [];
+    for (const item of this.upNext) {
+      if (item.backdrop_url !== null && item.backdrop_url !== undefined && item.backdrop_url.length > 0) {
+        paths.push(item.backdrop_url);
+      }
+    }
+    for (const key of Object.keys(this.rowItems)) {
+      for (const item of this.rowItems[key]) {
+        if (item.backdrop_url !== null && item.backdrop_url !== undefined && item.backdrop_url.length > 0) {
+          paths.push(item.backdrop_url);
+        }
+      }
+    }
+    const seen: Set<string> = new Set<string>();
+    const distinct: string[] = [];
+    for (const path of paths) {
+      if (!seen.has(path)) {
+        seen.add(path);
+        distinct.push(path);
+      }
+    }
+    const seed: number = this.floorSeed;
+    distinct.sort((a: string, b: string): number => {
+      return ((LibraryHomeView.hashString(a) + seed) % 1000003) - ((LibraryHomeView.hashString(b) + seed) % 1000003);
+    });
+    const origin: string = AppModel.origin();
+    const out: string[] = [];
+    for (const path of distinct.slice(0, 8)) {
+      const url: string | null = ImageUrls.resolve(origin, path, ImageVariant.reelStill);
+      if (url !== null) {
+        out.push(url);
+      }
+    }
+    return out;
+  }
+
+  private static hashString(value: string): number {
+    let hash: number = 2166136261;
+    for (let i: number = 0; i < value.length; i++) {
+      hash = hash ^ value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
+  /**
+   * 预取「即将进入视区的行」的前若干张海报进磁盘缓存：
+   * onScrollIndex 的 last 是最后可见行，把 last+1..last+3 的行首批 URL 丢给预取门面；
+   * 管线内部对在途/已缓存的 URL 幂等跳过，重复触发无副作用。
+   */
+  private prefetchUpcomingRows(lastIndex: number): void {
+    const rowTotal: number = this.rowSource.totalCount();
+    const urls: (string | null)[] = [];
+    for (let index = Math.max(0, lastIndex - 1); index <= lastIndex + 3 && index < rowTotal; index++) {
+      const items: PosterRowItem[] = this.rowPosterItems(this.rowSource.getData(index));
+      const take: number = Math.min(10, items.length);
+      for (let slot = 0; slot < take; slot++) {
+        urls.push(items[slot].url);
+      }
+    }
+    if (urls.length > 0) {
+      RemoteImagePrefetch.posterUrls(urls);
+    }
+  }
+
+  // MARK: 「按类型找」行
+
+  /** 这一行要显示的类型格（服务端按部数排好；TMDB id 解析不出的不显示，同 iOS Int(genre.value)） */
+  private genreTiles(kind: string): LibraryKindGenreView[] {
+    const list: LibraryKindGenreView[] = this.genresByKind[kind] ?? [];
+    return list.filter((genre: LibraryKindGenreView): boolean => {
+      return Number.isFinite(Number.parseInt(genre.value, 10));
+    });
+  }
+
+  private genreId(genre: LibraryKindGenreView): number {
+    const parsed: number = Number.parseInt(genre.value, 10);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  /** 「N 部电影 / N 部剧集」（iOS GenreCardFace 的计数文案） */
+  private genreCountLabel(kind: string, count: number): string {
+    return kind === 'tv' ? `${count} 部剧集` : `${count} 部电影`;
+  }
+
+  private genreCoverUrl(genre: LibraryKindGenreView): string {
+    return ImageUrls.resolve(AppModel.origin(), genre.cover_url ?? null,
+      ImageVariant.landscapeCard) ?? '';
   }
 
   private stopPolling(): void {
@@ -566,6 +842,28 @@ export struct LibraryHomeView {
     }
   }
 
+  /** 退回根页：只重取「接下来继续」，整页数据仍交给轮询的 reload */
+  onHomeShown(): void {
+    if (this.homeShownSignal > 0) {
+      this.refreshUpNext();
+    }
+  }
+
+  /** 轻刷「接下来继续」：播放器退回首页后，看完的那条进度立即更新（HeroBanner 卡片），不用等 30 秒轮询 */
+  private refreshUpNext(): void {
+    const api: MovieClawApi | null = AppModel.shared.api;
+    if (api === null) {
+      return;
+    }
+    api.playbackUpNext(LibraryHomeStore.rowCount)
+      .then((view: UpNextView): void => {
+        LibraryHomeStore.shared.upNext = view.items;
+        this.upNext = view.items;
+      })
+      .catch((): void => {
+      });
+  }
+
   /** 唯一的弹层内容：按 sheetKind 切换 */
   @Builder
   SheetContent() {
@@ -595,11 +893,30 @@ export struct LibraryHomeView {
     return this.permissions.canManageLibraries;
   }
 
-  private statsText(): string {
-    if (this.failed && this.libraries === null) {
-      return '暂时无法获取媒体库统计，正在自动重试';
+  /** 某类型的条目总数（底部统计按钮的计数） */
+  private kindCount(kind: string): number {
+    let total: number = 0;
+    for (const library of this.visibleLibraries) {
+      if (library.kind === kind) {
+        total += library.stats.item_count;
+      }
     }
-    return libraryStatsSummary(this.libraries === null ? null : this.visibleLibraries);
+    return total;
+  }
+
+  /** 统计按钮的数值：类型条目数 / 库数 / 存储占用 */
+  private statValue(stat: string): string {
+    if (stat === 'libraries') {
+      return `${this.visibleLibraries.length}`;
+    }
+    if (stat === 'storage') {
+      let bytes: number = 0;
+      for (const library of this.visibleLibraries) {
+        bytes += library.stats.total_size_bytes;
+      }
+      return libraryBytes(bytes);
+    }
+    return `${this.kindCount(stat)}`;
   }
 
   /** 库行 / 合集行各自的条目（已换成海报格要的形态） */
@@ -785,7 +1102,97 @@ export struct LibraryHomeView {
     }
   }
 
-  // MARK: 片段入口
+  // MARK: 下拉二楼与片段入口
+
+  private async loadFloorTip(): Promise<void> {
+    await TipsStore.shared.ensureLoaded();
+    if (AppModel.shared.api === null) {
+      return;
+    }
+    this.floorTipLoaded = true;
+    this.maybeShowFloorTip();
+  }
+
+  private maybeShowFloorTip(): void {
+    if (!this.floorTipLoaded || this.floorTipVisible || this.floorTipDismissed) {
+      return;
+    }
+    if (this.visibleLibraries.length === 0) {
+      return;
+    }
+    if (this.screenReaderOpen()) {
+      return;
+    }
+    if (!TipsStore.shared.eligible(LibraryHomeView.FLOOR_TIP)) {
+      return;
+    }
+    this.floorTipVisible = true;
+    if (!this.floorTipRecorded) {
+      this.floorTipRecorded = true;
+      TipsStore.shared.recordDisplay(LibraryHomeView.FLOOR_TIP);
+    }
+  }
+
+  private screenReaderOpen(): boolean {
+    try {
+      return accessibility.isScreenReaderOpenSync();
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  private closeFloorTip(): void {
+    this.floorTipDismissed = true;
+    this.floorTipVisible = false;
+    TipsStore.shared.invalidate(LibraryHomeView.FLOOR_TIP, 'closed');
+  }
+
+  private onFloorStateChange(status: RefreshStatus): void {
+    if (status === RefreshStatus.Drag) {
+      this.floor.begin();
+      return;
+    }
+    if (status === RefreshStatus.Refresh) {
+      if (this.floor.release()) {
+        this.enterReelsByFloor();
+      } else {
+        this.floor.reset();
+      }
+      return;
+    }
+    if (status === RefreshStatus.Inactive || status === RefreshStatus.Done) {
+      this.floor.release();
+      this.floor.reset();
+    }
+  }
+
+  private onFloorOffset(offset: number): void {
+    if (!this.floor.dragging) {
+      return;
+    }
+    this.floor.drag(offset);
+  }
+
+  private enterReelsByFloor(): void {
+    if (this.floorEntering) {
+      return;
+    }
+    this.floorEntering = true;
+    this.floorTipDismissed = true;
+    this.floorTipVisible = false;
+    TipsStore.shared.invalidate(LibraryHomeView.FLOOR_TIP, 'action_performed');
+    this.floor.reset();
+    this.refreshing = false;
+    setTimeout((): void => {
+      try {
+        this.scroller.scrollToIndex(0);
+      } catch (_error) {
+      }
+      this.openReels();
+      this.refreshing = false;
+      this.floorEntering = false;
+    }, 0);
+  }
 
   /** 片段直接播原片，蜂窝/计费网络先确认一次（一期鸿蒙只识别蜂窝） */
   private openReels(): void {
@@ -829,71 +1236,171 @@ export struct LibraryHomeView {
 
   // MARK: 布局
 
-  build() {
-    Column() {
-      Refresh({ refreshing: $$this.refreshing }) {
-        // 用 List 而不是 Scroll + Column：只有 List / Grid / Swiper / WaterFlow 这类容器
-        // 才让 LazyForEach 按可视区建组件。首页每一行分节是一个 ListItem（见 Content）。
-        List({ scroller: this.scroller }) {
-          // 内容从 y=0 铺到标题栏下面：首屏空出标题栏高度（滚动时这段跟着走）
-          ListItem() {
-            Column()
-              .width('100%')
-              .height(AppNavBar.contentTop)
-          }
-          ListItem() {
-            this.StatsHeader()
-          }
-          this.Content()
-          ListItem() {
-            AppFooter()
-          }
-        }
-        .scrollBar(BarState.Off)
-        .width('100%')
-        .height('100%')
-        .edgeEffect(EdgeEffect.None)
-        // 可视区上下各多缓存几行，快速滑动时少建少销毁
-        // 向下滚累计到阈值：底栏收成圆形按钮（往回滑立刻放回）
-        .onDidScroll((xOffset: number, yOffset: number) => {
-          TabBarCollapse.shared().onScroll(this.scroller.currentOffset().yOffset);
-        })
-        .cachedCount(4)
-        // 底部让位用 contentEndOffset：内容能滚到页签胶囊/手势条下面，胶囊背后不再是黑底
-        .id('app-library-list')
-        .contentEndOffset(Theme.tabBarInset)
-      }
-      .onRefreshing(() => {
-        this.reload().then((): void => {
-          this.refreshing = false;
-        });
-      })
-      .layoutWeight(1)
+  @Builder
+  EmptyFloorIndicator() {
+    Column()
       .width('100%')
+      .height(0)
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        Refresh({
+          refreshing: $$this.refreshing,
+          builder: this.EmptyFloorIndicator()
+        }) {
+          List({ scroller: this.scroller }) {
+            ListItem() {
+              Column()
+                .width('100%')
+                .height(AppNavBar.contentTop - 24)
+            }
+            if (this.floorTipVisible) {
+              ListItem() {
+                ReelsFloorTipCard({
+                  onClose: (): void => {
+                    this.closeFloorTip();
+                  }
+                })
+                  .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: 28 })
+              }
+            }
+            this.Content()
+            ListItem() {
+              this.StatsFooter()
+            }
+            ListItem() {
+              AppFooter()
+            }
+          }
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+          .edgeEffect(EdgeEffect.None, { alwaysEnabled: true })
+          .onDidScroll((xOffset: number, yOffset: number) => {
+            TabBarCollapse.shared().onScroll(this.scroller.currentOffset().yOffset, this.scroller.isAtEnd());
+          })
+          .onScrollIndex((_first: number, last: number) => {
+            this.prefetchUpcomingRows(last);
+          })
+          .cachedCount(4)
+          .id('app-library-list')
+          .contentEndOffset(Theme.tabBarInset)
+        }
+        .onOffsetChange((offset: number): void => {
+          this.onFloorOffset(offset);
+        })
+        .onStateChange((status: RefreshStatus): void => {
+          this.onFloorStateChange(status);
+        })
+        .refreshOffset(REELS_FLOOR_REFRESH_AT)
+        .pullDownRatio(1)
+        .maxPullDownDistance(320)
+        .onRefreshing(() => {
+          if (this.floorEntering) {
+            this.refreshing = false;
+            return;
+          }
+          if (this.floor.armed) {
+            this.enterReelsByFloor();
+            return;
+          }
+          this.floor.reset();
+          this.reload().then((): void => {
+            this.refreshing = false;
+          });
+        })
+        .layoutWeight(1)
+        .width('100%')
+      }
+      .width('100%')
+      .height('100%')
+
+      // 暗层做 Stack 普通子节点而不是挂 .overlay()：overlay 的包装层是 Default，
+      // 会整层挡住 List 里兄弟条目（卡片）的点击；ReelsFloorDim 根节点自带 None，不挡兄弟
+      ReelsFloorDim({ floor: this.floor })
+
+      ReelsFloorGap({
+        floor: this.floor,
+        stills: this.floorStills,
+        topInset: AppNavBar.contentTop
+      })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(Theme.bg)
-    // **一个组件只能绑一个 bindSheet**（后绑的覆盖前面的），所以合成单槽位 + 内容切换
     .bindSheet($$this.showSheet, this.SheetContent(), {
       height: SheetSize.MEDIUM,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }
 
 
-  /** 统计行 */
+  /** 底部统计区：电影 / 剧集 / 其他视频点按直达跨库墙，媒体库与存储占用只做展示 */
   @Builder
-  StatsHeader() {
-    Text(this.statsText())
-      .fontSize(15)
-      .fontColor(Theme.textMuted)
-      .maxLines(2)
-      .textOverflow({ overflow: TextOverflow.Ellipsis })
+  StatsFooter() {
+    if (this.libraries === null) {
+      Text(this.failed ? '暂时无法获取媒体库统计，正在自动重试' : '正在汇总媒体库统计…')
+        .fontSize(13)
+        .fontColor(Theme.textMuted)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: 16 })
+    } else if (this.visibleLibraries.length === 0) {
+      Text('还没有媒体库，创建后会在这里显示库存统计')
+        .fontSize(13)
+        .fontColor(Theme.textMuted)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: 16 })
+    } else {
+      // 外屏宽度有限，放不下时换行（Flex 换行），不挤压按钮文字
+      Flex({
+        wrap: FlexWrap.Wrap,
+        justifyContent: FlexAlign.Center
+      }) {
+        this.StatsButton('电影', 'movie')
+        this.StatsButton('剧集', 'tv')
+        if (this.kindCount('video') > 0) {
+          this.StatsButton('其他视频', 'video')
+        }
+        this.StatsButton('媒体库', 'libraries')
+        this.StatsButton('存储空间', 'storage')
+      }
       .width('100%')
-      .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: 4 })
+      .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: 20 })
+    }
+  }
+
+  /** 统计按钮：数值在上（大）、名称在下（小）；类型三项点按进跨库墙，数值直读状态、轮询刷新会跟着更新 */
+  @Builder
+  StatsButton(label: string, stat: string) {
+    Button() {
+      Column({ space: 2 }) {
+        Text(this.statValue(stat))
+          .fontSize(18)
+          .fontWeight(600)
+          .fontColor(Theme.accentStrong)
+          .maxLines(1)
+        Text(label)
+          .fontSize(10)
+          .fontColor(Theme.textMuted)
+          .maxLines(1)
+      }
+    }
+    .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+    .padding({ left: 16, right: 16, top: 10, bottom: 8 })
+    .borderRadius(18)
+    .margin({ left: 5, right: 5, bottom: 10 })
+    .onClick(() => {
+      if (stat === 'movie' || stat === 'tv' || stat === 'video') {
+        this.navStack.pushPathByName('libraryKindWall', new KindWallParams(stat, null, null));
+      }
+    })
   }
 
   @Builder
@@ -986,7 +1493,8 @@ export struct LibraryHomeView {
         .borderRadius(12)
         .border({ width: 1, color: 'rgba(251, 191, 36, 0.25)' })
     }
-    .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: 16 })
+    // 顶部留白跟着 spacer 的 -24 补齐：提示条别钻进标题栏底下
+    .padding({ left: Theme.pagePadding, right: Theme.pagePadding, top: 24 })
     .width('100%')
   }
 
@@ -1035,7 +1543,7 @@ export struct LibraryHomeView {
    */
   private moreForLibrary(kind: LibraryRowKind): () => void {
     return (): void => {
-      this.navStack.pushPathByName('libraryDetail', new LibraryRouteParams(kind.library.id));
+      this.navStack.pushPathByName('libraryDetail', new LibraryRouteParams(kind.library.id, kind.sort === 'last_played' ? 'seen' : kind.unfinished ? 'unfinished' : kind.unwatched ? 'unwatched' : null, kind.sort, kind.reversed));
     };
   }
 
@@ -1044,6 +1552,33 @@ export struct LibraryHomeView {
       this.navStack.pushPathByName('collectionDetail',
         new CollectionRouteParams(kind.collection.id, kind.collection.library_id ?? 0));
     };
+  }
+
+  /** 「全部电影 / 全部剧集」行的「查看全部」→ 跨库墙（不带类型筛选） */
+  private moreForMediaKind(kind: MediaKindRowKind): () => void {
+    return (): void => {
+      this.navStack.pushPathByName('libraryKindWall', new KindWallParams(kind.kind, null, null));
+    };
+  }
+
+  /** 按最新行配置打开「查看全部」，避免外层 LazyForEach 复用 PosterRowView 后持有旧行闭包。 */
+  private openMoreForRow(rowId: string): void {
+    for (let index = 0; index < this.rows.length; index++) {
+      const row: HomeRow = this.rows[index];
+      if (row.id !== rowId) {
+        continue;
+      }
+      if (row.kind instanceof FavoritesKind) {
+        this.navStack.pushPathByName('favorites', null);
+      } else if (row.kind instanceof LibraryRowKind) {
+        this.moreForLibrary(row.kind as LibraryRowKind)();
+      } else if (row.kind instanceof CollectionRowKind) {
+        this.moreForCollection(row.kind as CollectionRowKind)();
+      } else if (row.kind instanceof MediaKindRowKind) {
+        this.moreForMediaKind(row.kind as MediaKindRowKind)();
+      }
+      return;
+    }
   }
 
   @Builder
@@ -1056,11 +1591,16 @@ export struct LibraryHomeView {
       this.LibrariesRow(row)
     } else if (row.kind instanceof LibraryRowKind) {
       // @Builder 里不能写 const，直接内联
-      this.PosterRow(row.title(), '查看全部', this.rowPosterItems(row),
-        this.moreForLibrary(row.kind as LibraryRowKind))
+      this.PosterRow(row.id, row.title(), '查看全部', this.rowPosterItems(row))
     } else if (row.kind instanceof CollectionRowKind) {
-      this.PosterRow(row.title(), '查看全部', this.rowPosterItems(row),
-        this.moreForCollection(row.kind as CollectionRowKind))
+      this.PosterRow(row.id, row.title(), '查看全部', this.rowPosterItems(row))
+    } else if (row.kind instanceof MediaKindRowKind) {
+      // 没条目不占一行（同 iOS：items 为空整行不出现）
+      if (this.rowPosterItems(row).length > 0) {
+        this.PosterRow(row.id, row.title(), '查看全部', this.rowPosterItems(row))
+      }
+    } else if (row.kind instanceof GenresKind) {
+      this.GenresRow(row.kind as GenresKind)
     }
   }
 
@@ -1095,7 +1635,7 @@ export struct LibraryHomeView {
   UpNextHeader(title: string) {
     Row() {
       Text(title)
-        .fontSize(20)
+        .fontSize(17)
         .fontWeight(600)
         .fontColor(Theme.text)
         .maxLines(1)
@@ -1144,9 +1684,7 @@ export struct LibraryHomeView {
   @Builder
   FavoritesRow(row: HomeRow) {
     if (this.favoritesItems.length > 0) {
-      this.PosterRow(row.title(), `查看全部 ${this.favoritesTotal} 部`, this.favoritesItems, (): void => {
-        this.navStack.pushPathByName('favorites', null);
-      })
+      this.PosterRow(row.id, row.title(), `查看全部 ${this.favoritesTotal} 部`, this.favoritesItems)
     }
   }
 
@@ -1185,6 +1723,86 @@ export struct LibraryHomeView {
       .width('100%')
       .alignItems(HorizontalAlign.Start)
     }
+  }
+
+  /** 「按类型找电影 / 剧集」：横排类型色块（对应 iOS case .genres；一格都没有时整段隐藏） */
+  @Builder
+  GenresRow(kind: GenresKind) {
+    if (this.genreTiles(kind.kind).length > 0) {
+      Column({ space: 12 }) {
+        LibrarySectionHeader({ title: kind.kind === 'tv' ? '按类型找剧集' : '按类型找电影' })
+        Scroll() {
+          Row({ space: 14 }) {
+            ForEach(this.genreTiles(kind.kind), (genre: LibraryKindGenreView) => {
+              this.GenreTile(kind.kind, genre)
+            }, (genre: LibraryKindGenreView) => `${kind.kind}:${genre.value}`)
+          }
+          .padding({ left: Theme.pagePadding, right: Theme.pagePadding })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+      }
+      .padding({ top: 24 })
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  /** 类型色块（对应 iOS GenreCardFace）：横版剧照铺满、左下压暗写类型名与部数；点进跨库墙 */
+  @Builder
+  GenreTile(kind: string, genre: LibraryKindGenreView) {
+    Stack({ alignContent: Alignment.BottomStart }) {
+      if (this.genreCoverUrl(genre).length > 0) {
+        RemoteImage({ url: this.genreCoverUrl(genre) })
+          .width('100%')
+          .height('100%')
+      } else {
+        Stack({ alignContent: Alignment.TopEnd }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({ angle: 135, colors: [['rgba(72, 72, 82, 1)', 0], ['rgba(30, 30, 38, 1)', 1]] })
+          SymbolGlyph($r('sys.symbol.film'))
+            .fontSize(36)
+            .fontColor(['rgba(255, 255, 255, 0.13)'])
+            .margin(12)
+        }
+        .width('100%')
+        .height('100%')
+      }
+      // 文字保护：左下压一层由深到浅的暗渐变（缓落、无可见边界），右上保持剧照原本的亮度
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 270,
+          colors: [['rgba(0, 0, 0, 0.55)', 0], ['rgba(0, 0, 0, 0.3)', 0.4], ['rgba(0, 0, 0, 0)', 0.72]]
+        })
+      Column({ space: 3 }) {
+        Text(genre.label)
+          .fontSize(20)
+          .fontWeight(600)
+          .fontColor('#FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.genreCountLabel(kind, genre.count))
+          .fontSize(11)
+          .fontColor('rgba(255, 255, 255, 0.72)')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 14, right: 14, bottom: 13 })
+    }
+    // 手机端 196pt 宽的横版卡（iOS cards.genreTile；高按 GenreCardFace 236:150 的比例）
+    .width(196)
+    .aspectRatio(236 / 150)
+    .borderRadius(12)
+    .clip(true)
+    .border({ width: 1, color: 'rgba(255, 255, 255, 0.1)' })
+    .onClick(() => {
+      this.navStack.pushPathByName('libraryKindWall',
+        new KindWallParams(kind, this.genreId(genre), genre.label));
+    })
   }
 
   /** 库卡片：服务端拼贴封面 + 库名 +「默认」；扫描/整理/刷元数据时封面归进度环 */
@@ -1286,55 +1904,24 @@ export struct LibraryHomeView {
     .alignItems(HorizontalAlign.Start)
   }
 
-  /** 横滚海报行（收藏行 / 库行 / 合集行统一形态） */
+  /** 横滚海报行（收藏行 / 高分行 / 库行 / 合集行统一形态）：行内只建视区附近的格子（见 PosterRowView） */
   @Builder
-  PosterRow(title: string, moreTitle: string, items: PosterRowItem[], onMore: () => void) {
-    Column({ space: 12 }) {
-      LibrarySectionHeader({
-        title: title,
-        trailingText: moreTitle,
-        onTrailing: (): void => {
-          onMore();
-        }
-      })
-      Scroll() {
-        Row({ space: 12 }) {
-          ForEach(items, (item: PosterRowItem) => {
-            Column() {
-              LibraryPosterCell({
-                title: item.title,
-                year: item.year,
-                url: item.url ?? '',
-                imageAspect: item.aspect,
-                frameAspect: Theme.posterAspect
-              })
-            }
-            .width(124)
-            .onClick(() => {
-              this.navStack.pushPathByName('libraryItem', new ItemRouteParams(item.libraryId, item.id));
-            })
-            .bindContextMenu(this.PosterInfoMenu(item), ResponseType.LongPress)
-          }, (item: PosterRowItem) => `${item.id}`)
-        }
-        .padding({ left: Theme.pagePadding, right: Theme.pagePadding })
+  PosterRow(rowId: string, title: string, moreTitle: string, items: PosterRowItem[], hasMore: boolean = true) {
+    PosterRowView({
+      rowId: rowId,
+      title: title,
+      moreTitle: moreTitle,
+      hasMore: hasMore,
+      items: items,
+      onMore: (id: string): void => {
+        this.openMoreForRow(id);
+      },
+      onOpenItem: (item: PosterRowItem): void => {
+        this.getUIContext().animateTo({ curve: curves.springMotion(0.42, 0.82) }, (): void => {
+          this.navStack.pushPathByName('libraryItem', new ItemRouteParams(item.libraryId, item.id));
+        });
       }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
-    }
-    .padding({ top: 24 })
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  /** 长按海报：最近添加的季集范围、入库时间、收藏层级 */
-  @Builder
-  PosterInfoMenu(item: PosterRowItem) {
-    Menu() {
-      ForEach(item.info, (line: string) => {
-        MenuItem({ content: line })
-      }, (line: string) => line)
-    }
+    })
   }
 
   /** 「清空某个媒体库的观看记录」选择框（同 Web ClearLibraryHistoryDialog） */

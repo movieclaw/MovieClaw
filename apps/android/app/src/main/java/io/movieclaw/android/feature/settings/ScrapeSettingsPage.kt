@@ -72,6 +72,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 刮削与整理 —— 严格照**网页移动端真实页面**实现（用户截图核对）：
@@ -107,7 +108,7 @@ class ScrapeSettingsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(loading = true, error = null)
             val api = api()
             if (api == null) {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setbCommonNotConnected())
                 return@launch
             }
             val langs = runCatching { api.scrapeLanguages().dataOrThrow() }.getOrDefault(emptyList())
@@ -122,7 +123,7 @@ class ScrapeSettingsViewModel @Inject constructor(
                         storage = storage, fanart = fanart, libraries = libraries,
                     )
                 }
-                .onFailure { e -> _ui.value = _ui.value.copy(loading = false, error = e.message ?: "读取失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(loading = false, error = e.message ?: MobileStrings.setbCommonReadFailed()) }
         }
     }
 
@@ -145,7 +146,7 @@ class ScrapeSettingsViewModel @Inject constructor(
                         if (version == editVersion) _ui.value = _ui.value.copy(config = c, error = null)
                     }
                     .onFailure { e ->
-                        val message = e.message ?: "保存失败"
+                        val message = e.message ?: MobileStrings.setbCommonSaveFailed()
                         if (version == editVersion) {
                             // 最后一次失败：回滚到这次改动前的状态
                             _ui.value = _ui.value.copy(config = previous, error = message)
@@ -184,10 +185,10 @@ class ScrapeSettingsViewModel @Inject constructor(
     fun setPosterMode(mode: String) = editAndSave { it.copy(posterMode = mode) }
     fun setSize(key: String, v: String) = editAndSave { s ->
         when (key) {
-            "poster_size" -> s.copy(posterSize = if (v == "跟随") "" else v)
-            "backdrop_size" -> s.copy(backdropSize = if (v == "跟随") "" else v)
-            "still_size" -> s.copy(stillSize = if (v == "跟随") "" else v)
-            else -> s.copy(profileSize = if (v == "跟随") "" else v)
+            "poster_size" -> s.copy(posterSize = v)
+            "backdrop_size" -> s.copy(backdropSize = v)
+            "still_size" -> s.copy(stillSize = v)
+            else -> s.copy(profileSize = v)
         }
     }
     fun setMinWidth(key: String, v: Int) = editAndSave { s ->
@@ -249,7 +250,7 @@ class ScrapeSettingsViewModel @Inject constructor(
     /** 保存 Fanart API Key：验证成功才落盘，并尝试启用 Fanart（iOS 同口径） */
     fun saveFanartKey(key: String, onResult: (String?) -> Unit) {
         viewModelScope.launch {
-            val api = api() ?: return@launch onResult("还没有连上服务器")
+            val api = api() ?: return@launch onResult(MobileStrings.setbCommonNotConnected())
             runCatching { api.scrapeFanartSetKey(ScrapeFanartKeyPayload(key.trim())).dataOrThrow() }
                 .onSuccess { status ->
                     _ui.value = _ui.value.copy(fanart = status, error = null)
@@ -259,10 +260,10 @@ class ScrapeSettingsViewModel @Inject constructor(
                         if (fresh != null) _ui.value = _ui.value.copy(fanart = fresh)
                         onResult(null)
                     } else {
-                        onResult("密钥验证失败，请检查后重试")
+                        onResult(MobileStrings.setbScrapeFanartKeyInvalidCheck())
                     }
                 }
-                .onFailure { onResult(it.message ?: "验证失败，请稍后重试") }
+                .onFailure { onResult(it.message ?: MobileStrings.setbScrapeFanartVerifyFailed()) }
         }
     }
 
@@ -297,21 +298,28 @@ private val CARD_KEYS: Map<String, List<String>> = mapOf(
 )
 
 /** 图片语言特殊 token（网页 IMAGE_LANG_TOKENS） */
-private val TOKENS = listOf("meta" to "跟随元数据主语言", "orig" to "原始语言", "null" to "无文字")
+private val TOKENS: List<Pair<String, String>>
+    get() = listOf(
+        "meta" to MobileStrings.setbScrapeTokenMeta(),
+        "orig" to MobileStrings.setbScrapeTokenOrig(),
+        "null" to MobileStrings.setbScrapeTokenNull(),
+    )
 
-private val QUALITY = listOf(
-    Triple("original", "原图（默认）", "所有图存 TMDB 原图，各设备都最清楚"),
-    Triple("standard", "标准", "各设备都清楚，头像与海报不存原图，省约四成空间"),
-    Triple("compact", "节省空间", "手机和网页够用；电视上剧照、头像会发虚"),
-    Triple("custom", "自定义", "海报、背景、剧照、头像逐项指定 TMDB 档位"),
-)
+private val QUALITY: List<Triple<String, String, String>>
+    get() = listOf(
+        Triple("original", MobileStrings.setbScrapeQualityOriginal(), MobileStrings.setbScrapeQualityOriginalHint()),
+        Triple("standard", MobileStrings.setbScrapeQualityStandard(), MobileStrings.setbScrapeQualityStandardHint()),
+        Triple("compact", MobileStrings.setbScrapeQualityCompact(), MobileStrings.setbScrapeQualityCompactHint()),
+        Triple("custom", MobileStrings.setbCommonCustom(), MobileStrings.setbScrapeQualityCustomHint()),
+    )
 
-private val CUSTOM_SIZES = listOf(
-    Triple("poster_size", "海报", listOf("跟随", "original", "w780", "w500", "w342", "w185")),
-    Triple("backdrop_size", "背景", listOf("跟随", "original", "w1280", "w780", "w300")),
-    Triple("still_size", "剧照", listOf("跟随", "original", "w300", "w185", "w92")),
-    Triple("profile_size", "头像", listOf("跟随", "original", "w185", "h632", "w45")),
-)
+private val CUSTOM_SIZES: List<Triple<String, String, List<String>>>
+    get() = listOf(
+        Triple("poster_size", MobileStrings.setbScrapePoster(), listOf("", "original", "w780", "w500", "w342", "w185")),
+        Triple("backdrop_size", MobileStrings.setbScrapeBackdropShort(), listOf("", "original", "w1280", "w780", "w300")),
+        Triple("still_size", MobileStrings.setbScrapeStills(), listOf("", "original", "w300", "w185", "w92")),
+        Triple("profile_size", MobileStrings.setbScrapePortraits(), listOf("", "original", "w185", "h632", "w45")),
+    )
 
 private enum class Sheet { MetaLang, Cert, Sources, Poster, Backdrop, Logo, MinWidth, Quality, Naming }
 
@@ -324,7 +332,7 @@ fun ScrapeSettingsScreen(onBack: () -> Unit, vm: ScrapeSettingsViewModel = hiltV
     var pick by remember { mutableStateOf<Pick?>(null) }
     var keyDialog by remember { mutableStateOf(false) }
     val badgeOf: (String) -> String? = { card ->
-        vm.overriddenCount(card).takeIf { it > 0 }?.let { "$it 个媒体库单独设置" }
+        vm.overriddenCount(card).takeIf { it > 0 }?.let { MobileStrings.setbScrapeOverriddenCount(it) }
     }
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.load() }
 
@@ -333,7 +341,7 @@ fun ScrapeSettingsScreen(onBack: () -> Unit, vm: ScrapeSettingsViewModel = hiltV
     val countryName: (String) -> String = { c -> ui.countries.firstOrNull { it.code == c }?.name ?: c }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
-        SettingsTopBar(title = "刮削与整理", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setbScrapeTitle(), onBack = onBack)
         if (ui.loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TextMuted)
@@ -350,62 +358,59 @@ fun ScrapeSettingsScreen(onBack: () -> Unit, vm: ScrapeSettingsViewModel = hiltV
             if (ui.error != null) Text(ui.error!!, style = McType.caption, color = Color(0xFFFF8A80))
 
             Text(
-                "全站默认的刮削口味，改动自动保存，对新刮削立即生效；已入库的条目在媒体库执行" +
-                    "「刷新元数据」后按新配置更新。任意一项都可以在「编辑库 → 刮削设置」里单独覆盖，" +
-                    "没被覆盖的库跟随这里。",
+                MobileStrings.setbScrapeIntro(),
                 style = McType.footnote, color = TextMuted, lineHeight = 21.sp,
             )
 
-            Group("元数据", "标题、简介等文本的语言，以及内容分级取哪个地区") {
+            Group(MobileStrings.setbScrapeMetadataGroup(), MobileStrings.setbScrapeMetadataGroupHint()) {
                 RowItem(
-                    "元数据语言",
+                    MobileStrings.setbScrapeMetadataLang(),
                     s.languagePriority.ifEmpty { eff.languagePriority }.joinToString(" → ", transform = langName)
-                        .ifBlank { "未设置" },
+                        .ifBlank { MobileStrings.setbScrapeNotSet() },
                     badge = badgeOf("meta"),
                 ) { sheet = Sheet.MetaLang }
-                RowItem("内容分级", s.certCountryPriority.joinToString(" → ", transform = countryName).ifBlank { "未设置" }, badge = badgeOf("cert")) {
+                RowItem(MobileStrings.setbScrapeContentRating(), s.certCountryPriority.joinToString(" → ", transform = countryName).ifBlank { MobileStrings.setbScrapeNotSet() }, badge = badgeOf("cert")) {
                     sheet = Sheet.Cert
                 }
             }
 
-            Group("图片", "从哪些图库挑图、各类图按什么语言挑，以及本地存多大") {
-                RowItem("图片来源", sourceSummary(s)) { sheet = Sheet.Sources }
-                RowItem("海报", s.posterLanguagePriority.joinToString(" → ", transform = tokenName).ifBlank { "TMDB 默认" }, badge = badgeOf("poster")) {
+            Group(MobileStrings.setbScrapeImagesGroup(), MobileStrings.setbScrapeImagesGroupHint()) {
+                RowItem(MobileStrings.setbScrapeImageSources(), sourceSummary(s)) { sheet = Sheet.Sources }
+                RowItem(MobileStrings.setbScrapePoster(), s.posterLanguagePriority.joinToString(" → ", transform = tokenName).ifBlank { MobileStrings.setbScrapeTmdbDefault() }, badge = badgeOf("poster")) {
                     sheet = Sheet.Poster
                 }
-                RowItem("背景图", s.backdropLanguagePriority.joinToString(" → ", transform = tokenName).ifBlank { "TMDB 默认" }, badge = badgeOf("backdrop")) {
+                RowItem(MobileStrings.setbScrapeBackdrop(), s.backdropLanguagePriority.joinToString(" → ", transform = tokenName).ifBlank { MobileStrings.setbScrapeTmdbDefault() }, badge = badgeOf("backdrop")) {
                     sheet = Sheet.Backdrop
                 }
                 RowItem(
-                    "片名 Logo",
+                    MobileStrings.setbScrapeTitleLogo(),
                     (s.logoLanguagePriority ?: emptyList()).joinToString(" → ", transform = tokenName)
-                        .ifBlank { "跟随元数据主语言 → English → 原始语言 → 无文字" },
+                        .ifBlank { MobileStrings.setbScrapeLogoDefaultSummary() },
                     badge = badgeOf("logo"),
                 ) { sheet = Sheet.Logo }
-                RowItem("最低分辨率门槛", "海报 ≥${s.posterMinWidth} · 背景 ≥${s.backdropMinWidth}") {
+                RowItem(MobileStrings.setbScrapeMinResolution(), MobileStrings.setbScrapeMinResolutionSummary(s.posterMinWidth, s.backdropMinWidth)) {
                     sheet = Sheet.MinWidth
                 }
-                RowItem("本地图片画质", qualitySummary(s, ui.storage?.currentBytes ?: 0), badge = badgeOf("quality")) { sheet = Sheet.Quality }
+                RowItem(MobileStrings.setbScrapeLocalQuality(), qualitySummary(s, ui.storage?.currentBytes ?: 0), badge = badgeOf("quality")) { sheet = Sheet.Quality }
             }
 
-            Group("命名与整理", "整理入库时的目录与文件命名") {
+            Group(MobileStrings.setbScrapeNamingGroup(), MobileStrings.setbScrapeNamingGroupHint()) {
                 val allDefault = listOf(s.namingEntryDir, s.namingMovieFile, s.namingSeasonDir, s.namingEpisodeFile)
                     .all { it.isBlank() }
-                RowItem("命名模板", if (allDefault) "全部默认模板" else "已自定义", badge = badgeOf("naming")) { sheet = Sheet.Naming }
+                RowItem(MobileStrings.setbScrapeNamingTemplates(), if (allDefault) MobileStrings.setbScrapeAllDefaultTemplates() else MobileStrings.setbScrapeCustomized(), badge = badgeOf("naming")) { sheet = Sheet.Naming }
             }
 
             Group(
-                "目录写入",
-                "把刮削成果写入媒体目录，反哺 Emby / Jellyfin / Kodi。只增不删，已存在的 NFO 绝不覆盖；" +
-                    "每个媒体库还有一个总开关。",
+                MobileStrings.setbScrapeMirrorGroup(),
+                MobileStrings.setbScrapeMirrorGroupHint(),
             ) {
-                SwitchItem("条目图片", "poster.jpg / fanart.jpg / clearlogo.png / 季海报", s.mirrorImages) {
+                SwitchItem(MobileStrings.setbScrapeEntryImages(), MobileStrings.setbScrapeEntryImagesHint(), s.mirrorImages) {
                     vm.setMirror("images", it)
                 }
-                SwitchItem("NFO 元数据", "tvshow.nfo / movie.nfo / 分集 NFO，含 tmdbid 精确身份", s.mirrorNfo) {
+                SwitchItem(MobileStrings.setbScrapeNfoMetadata(), MobileStrings.setbScrapeNfoHint(), s.mirrorNfo) {
                     vm.setMirror("nfo", it)
                 }
-                SwitchItem("分集剧照", "每集一张 -thumb.jpg，长剧集写入量最大，可单独关闭", s.mirrorEpisodeThumbs) {
+                SwitchItem(MobileStrings.setbScrapeEpisodeStills(), MobileStrings.setbScrapeEpisodeStillsHint(), s.mirrorEpisodeThumbs) {
                     vm.setMirror("thumbs", it)
                 }
             }
@@ -491,24 +496,24 @@ private fun Divider() {
 }
 
 private fun sourceSummary(s: ScrapeSetting): String {
-    if (s.fanartEnabled != true) return "仅 TMDB"
+    if (s.fanartEnabled != true) return MobileStrings.setbScrapeTmdbOnly()
     val first = listOfNotNull(
-        if (s.posterSourceOrder?.firstOrNull() == "fanart") "海报" else null,
-        if (s.backdropSourceOrder?.firstOrNull() == "fanart") "背景" else null,
-        if (s.logoSourceOrder?.firstOrNull() == "fanart") "片名 Logo" else null,
-        if (s.seasonPosterSourceOrder?.firstOrNull() == "fanart") "季海报" else null,
+        if (s.posterSourceOrder?.firstOrNull() == "fanart") MobileStrings.setbScrapePoster() else null,
+        if (s.backdropSourceOrder?.firstOrNull() == "fanart") MobileStrings.setbScrapeBackdropShort() else null,
+        if (s.logoSourceOrder?.firstOrNull() == "fanart") MobileStrings.setbScrapeTitleLogo() else null,
+        if (s.seasonPosterSourceOrder?.firstOrNull() == "fanart") MobileStrings.setbScrapeSeasonPoster() else null,
     )
-    return if (first.isEmpty()) "TMDB + Fanart.tv · 全部优先 TMDB"
-    else "TMDB + Fanart.tv · ${first.joinToString("、")}优先 Fanart"
+    return if (first.isEmpty()) MobileStrings.setbScrapeSourcesAllTmdbFirst()
+    else MobileStrings.setbScrapeSourcesFanartFirst(first.joinToString(MobileStrings.setbListSeparator()))
 }
 
 private fun qualitySummary(s: ScrapeSetting, bytes: Long): String {
-    val label = QUALITY.firstOrNull { it.first == s.imageQuality }?.second ?: "原图（默认）"
+    val label = QUALITY.firstOrNull { it.first == s.imageQuality }?.second ?: MobileStrings.setbScrapeQualityOriginal()
     val size = when {
         bytes <= 0 -> ""
-        bytes >= 1024L * 1024 * 1024 * 10 -> " · 约 ${bytes / (1024 * 1024 * 1024)} GB"
-        bytes >= 1024L * 1024 * 1024 -> " · 约 ${String.format(java.util.Locale.ROOT, "%.1f", bytes / 1024.0 / 1024 / 1024)} GB"
-        else -> " · 约 ${maxOf(1, (bytes / 1024 / 1024).toInt())} MB"
+        bytes >= 1024L * 1024 * 1024 * 10 -> MobileStrings.setbScrapeSizeApproxGbInt(bytes / (1024 * 1024 * 1024))
+        bytes >= 1024L * 1024 * 1024 -> MobileStrings.setbScrapeSizeApproxGbDec(bytes / 1024.0 / 1024 / 1024)
+        else -> MobileStrings.setbScrapeSizeApproxMb(maxOf(1, (bytes / 1024 / 1024).toInt()))
     }
     if (s.imageQuality != "custom") return label + size
     val parts = CUSTOM_SIZES.map { (key, name, _) ->
@@ -517,10 +522,10 @@ private fun qualitySummary(s: ScrapeSetting, bytes: Long): String {
             "backdrop_size" -> s.backdropSize
             "still_size" -> s.stillSize
             else -> s.profileSize
-        }.ifBlank { "跟随" }
+        }.ifBlank { MobileStrings.setbScrapeFollow() }
         "$name $v"
     }
-    return "自定义（${parts.joinToString(" / ")}）$size"
+    return MobileStrings.setbScrapeQualityCustomSummary(parts.joinToString(" / "), size)
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -549,67 +554,67 @@ private fun EditorSheet(
         ) {
             when (sheet) {
                 Sheet.MetaLang -> {
-                    Head("元数据语言")
+                    Head(MobileStrings.setbScrapeMetadataLang())
                     Chips(
-                        s.languagePriority.ifEmpty { ui.config.effective.languagePriority }, langName, "主",
+                        s.languagePriority.ifEmpty { ui.config.effective.languagePriority }, langName, MobileStrings.setbScrapePrimaryTag(),
                         onOrder = { vm.setOrder("meta", it) },
                         onRemove = { c -> vm.remove("meta", c) },
                     )
-                    More("＋ 更多语言") {
-                        onPick(Pick("元数据语言", "meta", ui.languages.map { it.code to it.name.ifBlank { it.code } }))
+                    More(MobileStrings.setbScrapeMoreLanguages()) {
+                        onPick(Pick(MobileStrings.setbScrapeMetadataLang(), "meta", ui.languages.map { it.code to it.name.ifBlank { it.code } }))
                     }
                 }
                 Sheet.Cert -> {
-                    Head("内容分级")
-                    Chips(s.certCountryPriority, countryName, "首选",
+                    Head(MobileStrings.setbScrapeContentRating())
+                    Chips(s.certCountryPriority, countryName, MobileStrings.setbScrapePreferredTag(),
                         onOrder = { vm.setOrder("cert", it) },
                         onRemove = { c -> vm.remove("cert", c) },
                     )
-                    More("＋ 更多地区") {
-                        onPick(Pick("内容分级", "cert", ui.countries.map { it.code to "${it.name}(${it.code})" }))
+                    More(MobileStrings.setbScrapeMoreRegions()) {
+                        onPick(Pick(MobileStrings.setbScrapeContentRating(), "cert", ui.countries.map { it.code to "${it.name}(${it.code})" }))
                     }
                 }
                 Sheet.Poster -> {
-                    Head("海报")
-                    Text("海报选择方式", style = McType.caption, color = TextFaint)
+                    Head(MobileStrings.setbScrapePoster())
+                    Text(MobileStrings.setbScrapePosterSelectionMode(), style = McType.caption, color = TextFaint)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                        ChoiceChip("TMDB 默认", s.posterMode != "language") { vm.setPosterMode("default") }
-                        ChoiceChip("按语言优先级", s.posterMode == "language") { vm.setPosterMode("language") }
+                        ChoiceChip(MobileStrings.setbScrapeTmdbDefault(), s.posterMode != "language") { vm.setPosterMode("default") }
+                        ChoiceChip(MobileStrings.setbScrapeByLanguagePriority(), s.posterMode == "language") { vm.setPosterMode("language") }
                     }
                     Text(
-                        "「TMDB 默认」跟随 TMDB 的主海报；「按语言优先级」才使用下面的语言顺序，启用 Fanart 时也按它挑图。",
+                        MobileStrings.setbScrapePosterModeHint(),
                         style = McType.caption, color = TextFaint, lineHeight = 17.sp,
                     )
                     Spacer(Modifier.height(6.dp))
                     Chips(
-                        s.posterLanguagePriority, tokenName, "首选",
+                        s.posterLanguagePriority, tokenName, MobileStrings.setbScrapePreferredTag(),
                         onOrder = { vm.setOrder("poster", it) },
                         onRemove = { c -> vm.remove("poster", c) },
                     )
-                    More("＋ 更多") { onPick(Pick("海报语言", "poster", langTokens)) }
+                    More(MobileStrings.setbScrapeMoreOptions()) { onPick(Pick(MobileStrings.setbScrapePosterLanguage(), "poster", langTokens)) }
                 }
                 Sheet.Backdrop -> {
-                    Head("背景图（fanart）")
-                    Chips(s.backdropLanguagePriority, tokenName, "首选",
+                    Head(MobileStrings.setbScrapeFanartBackdrop())
+                    Chips(s.backdropLanguagePriority, tokenName, MobileStrings.setbScrapePreferredTag(),
                         onOrder = { vm.setOrder("backdrop", it) },
                         onRemove = { c -> vm.remove("backdrop", c) },
                     )
-                    More("＋ 更多") { onPick(Pick("背景图语言", "backdrop", langTokens)) }
+                    More(MobileStrings.setbScrapeMoreOptions()) { onPick(Pick(MobileStrings.setbScrapeBackdropLanguage(), "backdrop", langTokens)) }
                 }
                 Sheet.Logo -> {
-                    Head("片名 Logo")
-                    Chips(s.logoLanguagePriority ?: emptyList(), tokenName, "首选",
+                    Head(MobileStrings.setbScrapeTitleLogo())
+                    Chips(s.logoLanguagePriority ?: emptyList(), tokenName, MobileStrings.setbScrapePreferredTag(),
                         onOrder = { vm.setOrder("logo", it) },
                         onRemove = { c -> vm.remove("logo", c) },
                     )
-                    More("＋ 更多") { onPick(Pick("片名 Logo 语言", "logo", langTokens)) }
+                    More(MobileStrings.setbScrapeMoreOptions()) { onPick(Pick(MobileStrings.setbScrapeLogoLanguage(), "logo", langTokens)) }
                 }
                 Sheet.Sources -> {
-                    Head("图片来源")
+                    Head(MobileStrings.setbScrapeImageSources())
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("启用 Fanart.tv", style = McType.sub, color = TextPrimary)
-                            Text("关闭后只用 TMDB", style = McType.caption, color = TextFaint)
+                            Text(MobileStrings.setbScrapeEnableFanart(), style = McType.sub, color = TextPrimary)
+                            Text(MobileStrings.setbScrapeDisableFanartHint(), style = McType.caption, color = TextFaint)
                         }
                         Switch(
                             checked = s.fanartEnabled == true,
@@ -628,17 +633,17 @@ private fun EditorSheet(
                             Text("Fanart API Key", style = McType.sub, color = TextPrimary)
                             Text(
                                 when {
-                                    fanart == null -> "正在检查 API Key…"
-                                    fanart.keyInvalid -> "密钥已失效，Fanart 选图已暂停"
-                                    fanart.configured -> "已配置 · ••••${fanart.keyHint.takeLast(4)}"
-                                    else -> "未配置 · 验证后即可启用 Fanart"
+                                    fanart == null -> MobileStrings.setbScrapeCheckingKey()
+                                    fanart.keyInvalid -> MobileStrings.setbScrapeKeyInvalidPaused()
+                                    fanart.configured -> MobileStrings.setbScrapeKeyConfigured(fanart.keyHint.takeLast(4))
+                                    else -> MobileStrings.setbScrapeKeyNotConfiguredHint()
                                 },
                                 style = McType.caption,
                                 color = if (fanart?.keyInvalid == true) Color(0xFFFF8A80) else TextFaint,
                             )
                         }
                         Text(
-                            if (fanart?.configured == true) "更换 API Key" else "配置 API Key",
+                            if (fanart?.configured == true) MobileStrings.setbScrapeChangeKey() else MobileStrings.setbScrapeConfigureKey(),
                             style = McType.caption, color = Accent,
                             modifier = Modifier.clip(RoundedCornerShape(999.dp))
                                 .background(Color.White.copy(alpha = 0.06f))
@@ -647,10 +652,10 @@ private fun EditorSheet(
                         )
                     }
                     listOf(
-                        Triple("poster", "海报", "TMDB 在前"),
-                        Triple("backdrop", "背景", "TMDB 在前（常有 4K）"),
-                        Triple("logo", "片名 Logo", "Fanart 在前（中文多）"),
-                        Triple("season", "季海报", "Fanart 在前"),
+                        Triple("poster", MobileStrings.setbScrapePoster(), MobileStrings.setbScrapeTmdbFirst()),
+                        Triple("backdrop", MobileStrings.setbScrapeBackdropShort(), MobileStrings.setbScrapeTmdb4kFirst()),
+                        Triple("logo", MobileStrings.setbScrapeTitleLogo(), MobileStrings.setbScrapeFanartChineseFirst()),
+                        Triple("season", MobileStrings.setbScrapeSeasonPoster(), MobileStrings.setbScrapeFanartFirst()),
                     ).forEach { (key, label, why) ->
                         val order = vm.sourceOrder(s, key)
                         Row(
@@ -670,22 +675,22 @@ private fun EditorSheet(
                         }
                     }
                     Text(
-                        if (fanartOn) "点按一行交换两个来源的先后。" else "启用 Fanart 后可调整来源顺序。",
+                        if (fanartOn) MobileStrings.setbScrapeTapToSwapSources() else MobileStrings.setbScrapeEnableFanartForOrder(),
                         style = McType.caption, color = TextFaint,
                     )
                 }
                 Sheet.MinWidth -> {
-                    Head("最低分辨率门槛")
+                    Head(MobileStrings.setbScrapeMinResolution())
                     Text(
-                        "单位为像素，0 表示不限制。低于门槛的候选图不选；候选全部不达标时自动放宽。",
+                        MobileStrings.setbScrapeMinWidthHint(),
                         style = McType.caption, color = TextFaint, lineHeight = 17.sp,
                     )
                     Spacer(Modifier.height(8.dp))
-                    IntRow("海报最小宽度", s.posterMinWidth) { vm.setMinWidth("poster", it) }
-                    IntRow("背景最小宽度", s.backdropMinWidth) { vm.setMinWidth("backdrop", it) }
+                    IntRow(MobileStrings.setbScrapePosterMinWidth(), s.posterMinWidth) { vm.setMinWidth("poster", it) }
+                    IntRow(MobileStrings.setbScrapeBackdropMinWidth(), s.backdropMinWidth) { vm.setMinWidth("backdrop", it) }
                 }
                 Sheet.Quality -> {
-                    Head("本地图片画质")
+                    Head(MobileStrings.setbScrapeLocalQuality())
                     QUALITY.forEach { (id, name, desc) ->
                         Row(Modifier.fillMaxWidth().clickable { vm.setQuality(id) }.padding(vertical = 7.dp)) {
                             Box(
@@ -706,9 +711,11 @@ private fun EditorSheet(
                                 "backdrop_size" -> s.backdropSize
                                 "still_size" -> s.stillSize
                                 else -> s.profileSize
-                            }.ifBlank { "跟随" }
+                            }.ifBlank { MobileStrings.setbScrapeFollow() }
                             Row(
-                                Modifier.fillMaxWidth().clickable { onPick(Pick(label, key, options.map { it to it })) }
+                                Modifier.fillMaxWidth().clickable {
+                                    onPick(Pick(label, key, options.map { it to it.ifEmpty { MobileStrings.setbScrapeFollow() } }))
+                                }
                                     .padding(vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -809,13 +816,13 @@ private fun PickSheet(pick: Pick, onDismiss: () -> Unit, onChoose: (String, Stri
             if (pick.rows.size > 10) {
                 TextField(
                     value = q, onValueChange = { q = it }, singleLine = true,
-                    placeholder = { Text("搜索", style = McType.caption, color = TextFaint) },
+                    placeholder = { Text(MobileStrings.setbCommonSearch(), style = McType.caption, color = TextFaint) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
             }
             if (rows.isEmpty()) {
                 Text(
-                    "没有匹配的选项",
+                    MobileStrings.setbScrapeNoMatchingOptions(),
                     style = McType.caption, color = TextFaint,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                 )
@@ -865,9 +872,9 @@ private fun NamingEditor(
     val dirty = drafts != original
     val targetField = NAMING_FIELDS.first { it.key == target }
 
-    Head("命名模板")
+    Head(MobileStrings.setbScrapeNamingTemplates())
     Text(
-        "留空即使用默认模板；字段缺失时会连同相邻括号自动收缩。目录层级固定为「条目目录 / 季目录 / 文件」，不可自定义。",
+        MobileStrings.setbScrapeNamingEditorHint(),
         style = McType.caption, color = TextFaint, lineHeight = 18.sp,
     )
     Spacer(Modifier.height(8.dp))
@@ -887,7 +894,7 @@ private fun NamingEditor(
 
     // 占位符插入：先选字段，再点占位符（iOS 是插到光标处；这里追加到末尾，效果等价）
     Spacer(Modifier.height(12.dp))
-    Text("向「${targetField.title}」插入占位符", style = McType.caption, color = TextMuted)
+    Text(MobileStrings.setbScrapeInsertTokenInto(targetField.title), style = McType.caption, color = TextMuted)
     Spacer(Modifier.height(5.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         NAMING_FIELDS.forEach { f ->
@@ -924,9 +931,9 @@ private fun NamingEditor(
 
     // 实时预览（电影 / 剧集两条样例路径）
     Spacer(Modifier.height(14.dp))
-    Text(if (valid) "✓ 模板有效" else "✕ 模板有误", style = McType.caption, color = if (valid) TextMuted else Color(0xFFFF8A80))
+    Text(if (valid) MobileStrings.setbScrapeTemplateValid() else MobileStrings.setbScrapeTemplateInvalid(), style = McType.caption, color = if (valid) TextMuted else Color(0xFFFF8A80))
     if (valid) {
-        Text("实时预览", style = McType.caption, color = TextFaint, modifier = Modifier.padding(top = 6.dp))
+        Text(MobileStrings.setbScrapeLivePreview(), style = McType.caption, color = TextFaint, modifier = Modifier.padding(top = 6.dp))
         Text(previewPaths(drafts, movie = true), style = McType.caption, color = TextPrimary, lineHeight = 17.sp)
         Text(previewPaths(drafts, movie = false), style = McType.caption, color = TextPrimary, lineHeight = 17.sp)
     }
@@ -935,7 +942,7 @@ private fun NamingEditor(
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = {
             drafts = NAMING_FIELDS.associate { it.key to "" }
-        }) { Text("恢复默认模板", color = TextMuted) }
+        }) { Text(MobileStrings.setbScrapeResetTemplates(), color = TextMuted) }
         Spacer(Modifier.weight(1f))
         Button(
             onClick = {
@@ -950,10 +957,10 @@ private fun NamingEditor(
             enabled = valid && dirty,
             shape = RoundedCornerShape(999.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF141821)),
-        ) { Text("保存") }
+        ) { Text(MobileStrings.setbCommonSave()) }
     }
     Text(
-        "同条目多版本会自动追加版本标签。站点与原始文件名仅对经 MovieClaw 入库的文件有效，缺失字段会自动收缩。",
+        MobileStrings.setbScrapeNamingFootnote(),
         style = McType.caption, color = TextFaint, lineHeight = 18.sp,
     )
 }
@@ -977,18 +984,18 @@ private fun FanartKeyDialog(
         containerColor = Color(0xFF171A23),
         title = {
             Text(
-                if (fanart?.configured == true) "更换 Fanart API Key" else "Fanart API Key",
+                if (fanart?.configured == true) MobileStrings.setbScrapeChangeFanartKeyTitle() else "Fanart API Key",
                 style = McType.bodySemibold, color = TextPrimary,
             )
         },
         text = {
             Column {
                 if (fanart?.configured == true) {
-                    Text("当前密钥  ••••${fanart.keyHint.takeLast(4)}", style = McType.caption, color = TextMuted)
+                    Text(MobileStrings.setbScrapeCurrentFanartKey(fanart.keyHint.takeLast(4)), style = McType.caption, color = TextMuted)
                     Spacer(Modifier.height(6.dp))
                 }
                 Text(
-                    "验证成功后立即将密钥保存到当前服务器，并启用 Fanart 选图。验证失败不会替换原密钥。",
+                    MobileStrings.setbScrapeFanartVerifyHint(),
                     style = McType.caption, color = TextFaint, lineHeight = 18.sp,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -996,12 +1003,12 @@ private fun FanartKeyDialog(
                     value = key,
                     onValueChange = { key = it.trim(); error = null },
                     singleLine = true,
-                    placeholder = { Text(if (fanart?.configured == true) "输入新的 API Key" else "输入 API Key", style = McType.caption, color = TextFaint) },
+                    placeholder = { Text(if (fanart?.configured == true) MobileStrings.setbScrapeEnterNewKey() else MobileStrings.setbScrapeEnterKey(), style = McType.caption, color = TextFaint) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "获取免费 API Key ↗",
+                    MobileStrings.setbScrapeGetFreeKey(),
                     style = McType.caption, color = Accent,
                     modifier = Modifier.clickable {
                         runCatching {
@@ -1030,8 +1037,8 @@ private fun FanartKeyDialog(
                         if (err == null) onDismiss() else error = err
                     }
                 },
-            ) { Text(if (busy) "正在验证…" else "验证", color = Accent) }
+            ) { Text(if (busy) MobileStrings.setbScrapeVerifying() else MobileStrings.setbScrapeVerify(), color = Accent) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(MobileStrings.setbCommonCancel(), color = TextMuted) } },
     )
 }

@@ -151,6 +151,7 @@ dl show
 dl status
 dl status set
 dl submit
+dl submit-url
 dl target-prefs
 dl target-prefs forget
 dl target-prefs list
@@ -257,6 +258,7 @@ library items reidentify
 library items relations
 library items relax
 library items restore-file
+library items segments
 library items share
 library items share create
 library items share get

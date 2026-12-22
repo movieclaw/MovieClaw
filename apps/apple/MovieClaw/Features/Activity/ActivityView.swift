@@ -72,10 +72,26 @@ struct ActivityView: View {
             }
 
             if activity.attentionTotal > 0 {
+                let lastGroupId = activity.standaloneAttentionJobs.isEmpty ? activity.attentionDownloadGroups.last?.id : nil
+                let lastJobId = activity.standaloneAttentionJobs.last?.id
                 Section {
-                    TaskCenterPanel(store: tasks, mode: .attention, actions: taskActions)
-                        .listRowInsets(EdgeInsets())
+                    ForEach(activity.attentionDownloadGroups) { group in
+                        DownloadTaskGroupCard(
+                            group: group, ingestJobsByHash: activity.ingestJobsByHash,
+                            replacingTaskId: taskActions.replacingTaskId,
+                            onDelete: { taskActions.pendingDelete = $0 },
+                            onReplace: { taskActions.replace($0, api: api, feedback: feedback, store: tasks) }
+                        )
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: group.id == lastGroupId ? 0 : 10, trailing: 0))
                         .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
+                    ForEach(activity.standaloneAttentionJobs, id: \.id) { job in
+                        JobCard(job: job, store: tasks, onDismiss: { taskActions.pendingDismiss = job })
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: job.id == lastJobId ? 0 : 10, trailing: 0))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
                 } header: {
                     let canDismissAll = activity.standaloneAttentionJobs.contains { $0.status == "failed" }
                     ActivitySectionHeader(
@@ -186,6 +202,12 @@ struct ActivityView: View {
         .toolbarTitleDisplayMode(.inlineLarge)
         .appBackground()
         .taskDeleteSheet(taskActions, store: tasks)
+        .sheet(item: $taskActions.pendingDismiss) { job in
+            DismissJobSheet(job: job) { mute in
+                await taskActions.dismiss(job, muteSource: mute, api: api, feedback: feedback, store: tasks)
+            }
+            .sheetFeedback()
+        }
         // 外壳已预取过，这里只为拿最新（观看时长、看到哪会一直变），回来后就地更新
         .task { await media.refreshExtras() }
         .task(id: activity.boostTasks.isEmpty) { await loadBoostPool() }

@@ -58,6 +58,7 @@ import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.offline.OFFLINE_RESERVE_BYTES
 import io.movieclaw.android.core.offline.OfflineDisk
 import io.movieclaw.android.core.offline.OfflineDownloadChoices
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.launch
 
 /**
@@ -85,6 +86,8 @@ fun OfflineProfileSheet(
 
     var scopes by remember { mutableStateOf<List<OfflineDownloadChoices.Scope>?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    var seasonLabel by remember { mutableStateOf<String?>(null) }
+    var hasLocal by remember { mutableStateOf(false) }
     var scopeId by remember { mutableStateOf<String?>(null) }
     var entries by remember { mutableStateOf<Map<Long, OfflineFileProfiles>>(emptyMap()) }
     var asked by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -119,6 +122,8 @@ fun OfflineProfileSheet(
             return@LaunchedEffect
         }
         note = choices.note
+        seasonLabel = choices.seasonLabel
+        hasLocal = choices.hasLocal
         scopeId = (choices.scopes.firstOrNull { it.preferred } ?: choices.scopes.firstOrNull())?.id
         scopes = choices.scopes
         // 所有范围的文件一次问完：切范围不再发请求
@@ -138,16 +143,16 @@ fun OfflineProfileSheet(
         val profile = selected(first)
         val files = current.filter { it.unavailableReason == null }
         val lead = files.firstOrNull() ?: run {
-            startError = first.unavailableReason ?: "没能开始下载"
+            startError = first.unavailableReason ?: MobileStrings.subsOfflineCannotStartDownload()
             return
         }
         starting = true
         scope.launch {
             try {
-                val origin = offline.store().owner?.origin ?: throw IllegalStateException("没能开始下载")
+                val origin = offline.store().owner?.origin ?: throw IllegalStateException(MobileStrings.subsOfflineCannotStartDownload())
                 val manifest = offline.apiFactory().forOrigin(origin).offlineManifest(lead.fileId).dataOrThrow()
                 val leadProfile = manifest.profiles.firstOrNull { it.profile == profile } ?: manifest.profiles.firstOrNull()
-                    ?: throw IllegalStateException(manifest.unavailableReason ?: "没能开始下载")
+                    ?: throw IllegalStateException(manifest.unavailableReason ?: MobileStrings.subsOfflineCannotStartDownload())
                 offline.downloader().start(manifest, leadProfile)
                 if (!batch) {
                     onDismiss()
@@ -160,7 +165,12 @@ fun OfflineProfileSheet(
                     runCatching { offline.downloader().enqueue(entry, chosen) }.onSuccess { started += 1 }.onFailure { failures += 1 }
                 }
                 val skipped = failures + missing + (current.size - files.size)
-                feedback.show(McNotice(if (skipped > 0) "已开始下载 $started 集，$skipped 集没能开始" else "已开始下载 $started 集", FeedbackTone.Success))
+                feedback.show(
+                    McNotice(
+                        if (skipped > 0) MobileStrings.subsOfflineStartedWithSkipped(started, skipped) else MobileStrings.subsOfflineStartedEpisodes(started),
+                        FeedbackTone.Success,
+                    ),
+                )
                 onDismiss()
             } catch (e: Exception) {
                 startError = friendlyMessage(e)
@@ -178,23 +188,38 @@ fun OfflineProfileSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF15161A), contentColor = TextPrimary) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss) { Text("取消", style = McType.body, color = TextMuted) }
-                Text("下载到$device", style = McType.headline, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                TextButton(onClick = onDismiss) { Text(MobileStrings.subsCommonCancel(), style = McType.body, color = TextMuted) }
+                Text(MobileStrings.subsOfflineDownloadToDevice(device), style = McType.headline, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
                 if (starting) {
                     CircularProgressIndicator(color = TextMuted, modifier = Modifier.padding(horizontal = 16.dp).size(18.dp), strokeWidth = 2.dp)
                 } else {
                     TextButton(onClick = ::start, enabled = canStart, modifier = Modifier.testTag("offline-profile-confirm")) {
-                        Text("下载", style = McType.bodySemibold, color = if (canStart) Info else TextFaint)
+                        Text(MobileStrings.subsCommonDownload(), style = McType.bodySemibold, color = if (canStart) Info else TextFaint)
                     }
                 }
             }
             Column(Modifier.formSheetScroll().verticalScroll(rememberScrollState()).heightIn(max = 560.dp)) {
                 val loaded = scopes
                 when {
-                    loaded != null && loaded.isEmpty() -> EmptyNotice("都已下载", "这部剧能下的集都已在${device}上")
-                    loaded == null && error != null -> EmptyNotice("拿不到下载信息", error.orEmpty())
+                    loaded != null && loaded.isEmpty() -> if (hasLocal) {
+                        EmptyNotice(
+                            MobileStrings.subsOfflineAllDownloadedTitle(),
+                            MobileStrings.subsOfflineSeasonAllDownloadedBody(
+                                seasonLabel ?: MobileStrings.subsOfflineThisSeries(),
+                                device,
+                            ),
+                        )
+                    } else {
+                        EmptyNotice(
+                            MobileStrings.subsOfflineNoDownloadableTitle(),
+                            MobileStrings.subsOfflineNoDownloadableBody(
+                                seasonLabel ?: MobileStrings.subsOfflineThisSeries(),
+                            ),
+                        )
+                    }
+                    loaded == null && error != null -> EmptyNotice(MobileStrings.subsOfflineInfoUnavailable(), error.orEmpty())
                     loaded == null -> Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
-                        Text("正在读取可下载的集", style = McType.sub, color = TextMuted)
+                        Text(MobileStrings.subsOfflineLoadingEpisodes(), style = McType.sub, color = TextMuted)
                     }
                     else -> {
                         val currentScope = loaded.firstOrNull { it.id == scopeId }
@@ -203,7 +228,10 @@ fun OfflineProfileSheet(
                             note?.let { Text(it, style = McType.footnote, color = TextMuted, modifier = Modifier.padding(top = 4.dp).testTag("offline-download-note")) }
                         }
                         if (ranged && currentScope != null) {
-                            SectionHeader("下载范围")
+                            SectionHeader(
+                                seasonLabel?.let { MobileStrings.subsOfflineDownloadRangeSeason(it) }
+                                    ?: MobileStrings.subsOfflineDownloadRange(),
+                            )
                             Section {
                                 if (loaded.size > 1) {
                                     Row(
@@ -224,7 +252,7 @@ fun OfflineProfileSheet(
                                     Text(currentScope.label, style = McType.body, color = TextPrimary, modifier = Modifier.testTag("offline-scope-only"))
                                 }
                                 currentScope.detail?.let { detail ->
-                                    val skipped = if (ready && missing > 0) "（其中 $missing 集取不到下载信息，会跳过）" else ""
+                                    val skipped = if (ready && missing > 0) MobileStrings.subsOfflineMissingSkippedSuffix(missing) else ""
                                     Text(detail + skipped, style = McType.footnote, color = TextMuted, modifier = Modifier.padding(top = 6.dp).testTag("offline-scope-detail"))
                                 }
                             }
@@ -235,7 +263,7 @@ fun OfflineProfileSheet(
                                 if (reason != null && !batch) {
                                     Section { Text(reason, style = McType.sub, color = Warning) }
                                 } else {
-                                    SectionHeader("画质")
+                                    SectionHeader(MobileStrings.subsCommonQuality())
                                     Section(padding = false) {
                                         first.profiles.orEmpty().forEach { profile ->
                                             val on = profile.profile == selected(first)
@@ -247,13 +275,14 @@ fun OfflineProfileSheet(
                                                 Column(Modifier.weight(1f)) {
                                                     Text(profile.label, style = McType.body, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        if (profile.profile == "original") "原文件，画质最好" else "服务器转码后下载，边转边下",
+                                                        if (profile.profile == "original") MobileStrings.subsOfflineOriginalQualityDesc() else MobileStrings.subsOfflineTranscodeQualityDesc(),
                                                         style = McType.caption, color = TextMuted,
                                                     )
                                                 }
                                                 // 原画是文件实际大小，写准数；转码档是预计，前面带 ≈
+                                                val sizeText = (if (isEstimate(profile.profile)) "≈ " else "") + McFormat.bytes(totalBytes(profile.profile))
                                                 Text(
-                                                    (if (batch) "共 " else "") + (if (isEstimate(profile.profile)) "≈ " else "") + McFormat.bytes(totalBytes(profile.profile)),
+                                                    if (batch) MobileStrings.subsOfflineTotalSize(sizeText) else sizeText,
                                                     style = McType.sub, color = TextMuted,
                                                 )
                                                 Spacer(Modifier.size(10.dp))
@@ -262,10 +291,11 @@ fun OfflineProfileSheet(
                                         }
                                     }
                                     val footer = if (free != null && needed != null && needed > free) {
-                                        "空间不够：需要 ${if (isEstimate(selected(first))) "≈ " else ""}${McFormat.bytes(needed)}（含预留 2 GB），${device}只剩 ${McFormat.bytes(free)}。换个小一点的画质，或先清理空间。"
+                                        val neededText = (if (isEstimate(selected(first))) "≈ " else "") + McFormat.bytes(needed)
+                                        MobileStrings.subsOfflineNotEnoughSpace(neededText, device, McFormat.bytes(free))
                                     } else {
-                                        val network = if (allowCellular) "会使用蜂窝网络下载" else "只在 Wi-Fi 下下载，可在「我的 → 下载」里改"
-                                        free?.let { "${device}剩余 ${McFormat.bytes(it)} · $network" } ?: network
+                                        val network = if (allowCellular) MobileStrings.subsOfflineCellularEnabledNote() else MobileStrings.subsOfflineWifiOnlyNote()
+                                        free?.let { MobileStrings.subsOfflineDeviceFreeWithNetwork(device, McFormat.bytes(it), network) } ?: network
                                     }
                                     Text(
                                         footer, style = McType.caption,
@@ -274,9 +304,12 @@ fun OfflineProfileSheet(
                                     )
                                 }
                             }
-                            ready -> Section { Text(error ?: "拿不到下载信息", style = McType.sub, color = Warning) }
+                            ready -> Section { Text(error ?: MobileStrings.subsOfflineInfoUnavailable(), style = McType.sub, color = Warning) }
                             else -> Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                                Text(if (batch) "正在计算 ${fileIds.size} 集的大小" else "正在读取可下载的画质", style = McType.sub, color = TextMuted)
+                                Text(
+                                    if (batch) MobileStrings.subsOfflineCalculatingBatchSize(fileIds.size) else MobileStrings.subsOfflineLoadingQualities(),
+                                    style = McType.sub, color = TextMuted,
+                                )
                             }
                         }
                         startError?.let { Section { Text(it, style = McType.sub, color = Danger) } }

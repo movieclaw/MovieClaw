@@ -58,6 +58,7 @@ class PlaybackRoutingTest {
         assertEquals(SourceProbe.Verdict.Reachable, SourceProbe.verdict(403))
         assertEquals(SourceProbe.Verdict.Missing, SourceProbe.verdict(404))
         assertEquals(SourceProbe.Verdict.Unreachable("HTTP 502"), SourceProbe.verdict(502))
+        assertEquals(SourceProbe.Verdict.Unreachable("HTTP 503"), SourceProbe.verdict(503))
     }
 
     @Test fun nativeRetryOncePerWindow() {

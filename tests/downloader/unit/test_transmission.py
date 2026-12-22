@@ -369,6 +369,38 @@ class TestFileSelection:
 
         assert fake.change_calls == []
 
+    async def test_pack_extension_marks_previously_skipped_files_wanted(self):
+        fake = FakeTrClient()
+        fake.store[TORRENT_HASH] = SimpleNamespace(
+            files=lambda: [
+                SimpleNamespace(selected=True),
+                SimpleNamespace(selected=True),
+                SimpleNamespace(selected=False),
+                SimpleNamespace(selected=False),
+            ]
+        )
+        downloader = make_downloader(fake)
+
+        await downloader.set_file_selection(TORRENT_HASH, [0, 1, 2])
+
+        assert fake.change_calls == [(TORRENT_HASH, {"files_wanted": [2]})]
+
+    async def test_switch_selection_updates_both_wanted_and_unwanted(self):
+        fake = FakeTrClient()
+        fake.store[TORRENT_HASH] = SimpleNamespace(
+            files=lambda: [
+                SimpleNamespace(selected=True),
+                SimpleNamespace(selected=False),
+            ]
+        )
+        downloader = make_downloader(fake)
+
+        await downloader.set_file_selection(TORRENT_HASH, [1])
+
+        assert fake.change_calls == [
+            (TORRENT_HASH, {"files_wanted": [1], "files_unwanted": [0]})
+        ]
+
     async def test_resume_starts_torrent(self):
         fake = FakeTrClient()
         downloader = make_downloader(fake)

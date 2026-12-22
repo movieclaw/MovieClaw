@@ -32,6 +32,7 @@ MODULES = (
     "movieclaw_api.pipeline",
     "movieclaw_api.services.jobs",
     "movieclaw_sdk.jobs",
+    "movieclaw_sdk.drives",
     "movieclaw_sdk.events.account",
     "movieclaw_sdk.events.agent",
     "movieclaw_sdk.events.download",

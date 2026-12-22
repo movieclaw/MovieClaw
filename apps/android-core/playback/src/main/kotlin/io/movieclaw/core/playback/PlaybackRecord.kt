@@ -1,5 +1,6 @@
 package io.movieclaw.core.playback
 
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.PlaybackMetricPayload
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -76,7 +77,7 @@ class PlaybackRecord(
         firstFrameAt = now
         mark("first_frame")
         awaitingResumeSince = now
-        event("first_frame", "首帧")
+        event("first_frame", CoreStrings.recordFirstFrame())
     }
 
     fun notePlaying() {
@@ -113,7 +114,14 @@ class PlaybackRecord(
         if (resumed && since != null && since <= MISGUESS_WINDOW_MS && kotlin.math.abs(toMs - fromMs) > 120_000) {
             noteBehavior("resume_seek", fromMs.toString(), toMs.toString(), misguess = true)
         }
-        event("seek", "跳转 $source ${fromMs / 1000}s → ${toMs / 1000}s${if (restart) "（换会话）" else ""}")
+        event(
+            "seek",
+            if (restart) {
+                CoreStrings.recordSeekRestart(source, fromMs / 1000, toMs / 1000)
+            } else {
+                CoreStrings.recordSeek(source, fromMs / 1000, toMs / 1000)
+            },
+        )
     }
 
     /** 跳转落地（落点画面出来了）。返回耗时，没有在途的跳转返回 null */
@@ -124,7 +132,7 @@ class PlaybackRecord(
         seek.outcome = "landed"
         openSeek = null
         awaitingResumeSince = now
-        event("seek_landed", "跳转落地 ${seek.ms} 毫秒")
+        event("seek_landed", CoreStrings.recordSeekLanded(seek.ms ?: 0))
         return seek.ms
     }
 
@@ -150,7 +158,7 @@ class PlaybackRecord(
         val item = Switch(kind, from, to, elapsed(now), if (immediate) 0 else null)
         if (switches.size < MAX_LIST) switches.add(item)
         openSwitch = if (immediate) null else item to now
-        event("switch", "切换 $kind ${from ?: "-"} → ${to ?: "-"}")
+        event("switch", CoreStrings.recordSwitchTrack(kind, from ?: "-", to ?: "-"))
     }
 
     /** 切换后的首帧 / 就绪：记下耗时；15 秒还没结果的作废（留空） */
@@ -218,7 +226,7 @@ class PlaybackRecord(
 
     private fun openStall(at: Long, cause: String) {
         stallOpen = Triple(at, elapsed(at), cause)
-        event("rebuffer", "卡顿开始（$cause）")
+        event("rebuffer", CoreStrings.recordRebufferStart(cause))
     }
 
     private fun closeStall(now: Long) {
@@ -228,7 +236,7 @@ class PlaybackRecord(
         rebufferCount += 1
         rebufferMs += ms
         add(Interruption("rebuffer", atMs, ms, cause))
-        event("rebuffer_end", "卡顿 $ms 毫秒")
+        event("rebuffer_end", CoreStrings.recordRebufferEnd(ms))
     }
 
     val stalling: Boolean get() = stallOpen != null
@@ -236,7 +244,7 @@ class PlaybackRecord(
     fun beginReconnect(reason: String) {
         if (reconnectOpen != null) return
         reconnectOpen = Triple(clock(), elapsed(), reason)
-        event("reconnect", "重连：$reason")
+        event("reconnect", CoreStrings.recordReconnect(reason))
     }
 
     /** 重新放起来了：重连结束 */
@@ -253,21 +261,21 @@ class PlaybackRecord(
         errorStage = stage
         seekFailed()
         add(Interruption("error", elapsed(), null, category, message.take(200)))
-        event("error", "错误页：$message")
+        event("error", CoreStrings.recordErrorPage(message))
     }
 
     /** 引擎报了失败但被重连 / 原位重开 / 降档接住（不计入中断，看得见的部分会表现为卡顿） */
     fun noteEngineFailure(reason: String, cause: String) {
         engineTrouble = true
         add(Interruption("engine_failure", elapsed(), null, cause, reason.take(200)))
-        event("engine_failure", "引擎失败（$cause）：$reason")
+        event("engine_failure", CoreStrings.recordEngineFailure(cause, reason))
     }
 
     /** 降档 / 改走服务端流 */
     fun noteFallback(reason: String) {
         engineTrouble = true
         add(Interruption("fallback", elapsed(), null, detail = reason.take(200)))
-        event("fallback", "降级：$reason")
+        event("fallback", CoreStrings.recordFallback(reason))
     }
 
     private fun add(item: Interruption) {
@@ -283,7 +291,7 @@ class PlaybackRecord(
     fun noteDelivery(snapshot: JsonObject) {
         if (snapshot == delivery) return
         delivery = snapshot
-        event("delivery", "规格：${snapshot["route"]?.toString()?.trim('"')} 档 ${snapshot["tier"]}")
+        event("delivery", CoreStrings.recordDelivery(snapshot["route"]?.toString()?.trim('"').toString(), snapshot["tier"].toString()))
     }
 
     // ---- 行为 ----
@@ -307,7 +315,7 @@ class PlaybackRecord(
         val since = sinceFirstFrameMs
         if (since != null && since < 10_000) noteBehavior("quick_exit")
         lastExit = unit.mediaItemId to clock()
-        event("leave", "离开")
+        event("leave", CoreStrings.recordLeave())
     }
 
     // ---- 环境与资源 ----
@@ -341,7 +349,7 @@ class PlaybackRecord(
 
     init {
         lastExit?.let { (item, at) -> if (item == unit.mediaItemId && clock() - at < 60_000) noteBehavior("reenter") }
-        event("start", "开始（$origin）")
+        event("start", CoreStrings.recordStart(origin))
     }
 
     // ---- 结局与上报 ----

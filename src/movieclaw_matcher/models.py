@@ -482,6 +482,15 @@ class MediaIdentity:
     # 已定档的正片集 (季号, 播出日期)：与包种子声明的「全 N 集」对照，发布前
     # 已播出的集数明显更多说明是同名的另一部剧（见 identity._episode_count_conflict）
     aired_episodes: tuple[tuple[int, date], ...] = ()
+    # 站点季号映射（issue #1155）：TMDB 把实际分两季播出的剧登记成一条长季时，
+    # 站点仍按 S01/S02 拆开发布。这里给内核一张「站点季号 → TMDB 集号区间」的
+    # 对照表，供 ``_derive_units`` 在**站点季号不在 season_numbers 里**时换算。
+    # 空元组=没有映射（普通剧的常态），此时内核行为与改动前逐字节相同。
+    # 元组顺序即站点季号顺序，元素是 (站点季号, TMDB 季号, 起始集, 结束集)
+    season_blocks: tuple[tuple[int, int, int, int], ...] = ()
+    # TMDB 使用跨季连续绝对集号时的真实季区间，元素是 (TMDB 季号, 起始集, 结束集)。
+    # 只有完整台账证明从 E01 起跨季连续时才提供；普通剧恒为空。
+    episode_ranges: tuple[tuple[int, int, int], ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -525,6 +534,20 @@ class IdentityMatch:
     # 集数时，超出部分的占位单元没有播出日期、过不了发布时间上限，只能靠这个
     # 声明判断包里有没有它（issue #640）
     declared_total: int | None = None
+    # 这一次匹配是否发生过站点季号归一（issue #1155）。消费侧据此记一条
+    # ``SEASON_MAPPED`` 活动，解释"站点的第 2 季为什么补到了第 13 集"。
+    # 只有真的换算过才为 True——普通剧恒为 False，不产生任何新活动记录。
+    # 同时兼作 ``site_seasons`` 的携带者：换算前的站点季号（用于活动文案）
+    season_normalized: bool = False
+    site_seasons: frozenset[int] = frozenset()
+    # ``episodes`` 是站点**整季包**平移出来的集区间（站点 S02 整季包 →
+    # (1,13)…），不是标题写明的集号。覆盖时按整季包的原语义走
+    # （covered_units）：只认种子发布前已播出的集，未定档的只在声明了总集数
+    # 时才认——不能像显式集号那样信到底
+    normalized_pack: bool = False
+    # 身份已成立，但季集号无法唯一解释（越界/E00/可落入多个区间）。消费侧据此
+    # 留拒绝活动，而不是把空覆盖静默丢掉。
+    unit_rejection: str | None = None
 
 
 @dataclass(frozen=True)
@@ -543,7 +566,9 @@ class RuleVerdict:
 # v3 = 片源维度新增原盘档 T6（DISC_SOURCE）。不是新增维度，但存量快照里的
 #      原盘单元此前被记成 Blu-ray(T4)/未知，重算才能把它们抬到正确的档位
 #      ——不重算的话，一个 Remux 候选仍会被判成升级并把原盘洗掉（issue #163）
-SNAPSHOT_VERSION = 3
+# v4 = 记录文件实测字幕/音轨健康度（subtitle_probed / subtitle_languages /
+#      audio_languages / subtitle_broken），支持空壳或缺失字幕的同档洗版替换（issue #1366）
+SNAPSHOT_VERSION = 4
 
 
 class QualitySnapshot(BaseModel):
@@ -568,6 +593,11 @@ class QualitySnapshot(BaseModel):
     video_codec: str | None = None  # 视频编码；probe 定族、名称定写法（见 build_snapshot）
     platforms: list[str] = Field(default_factory=list)  # 流媒体平台；名称来源
     bit_rate: int | None = None  # 实测码率（bps）；留证据供详情页展示，不参与档位
+    subtitle_probed: bool = False  # 是否已完成文件字幕流实测探测（三态：False=未探测）
+    subtitle_languages: list[str] = Field(default_factory=list)  # 实测可用字幕语言（BCP 47）
+    subtitle_carriers: list[str] = Field(default_factory=list)  # 名称声明的字幕载体（如 hardcoded）
+    audio_languages: list[str] = Field(default_factory=list)  # 实测音轨语言（cmn/yue/en/…）
+    subtitle_broken: bool = False  # 容器内存在无可用替代的空壳占位字幕轨
     resolution_verified: bool = False
     source_evidence: str | None = None
 

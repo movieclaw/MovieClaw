@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -96,7 +97,9 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -108,14 +111,21 @@ import io.movieclaw.android.core.designsystem.formSheetScroll
 
 private const val PAGE_SIZE = 60
 
+/** 同库按演员筛的海报墙路由（详情页没有影人 id 的演员卡点进来；库名由墙页按 id 补取） */
+internal fun libraryActorRoute(libraryId: Long, actor: String): String =
+    "library/$libraryId?actor=${android.net.Uri.encode(actor.trim())}"
+
 @HiltViewModel
 class LibraryDetailViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val repository: SessionRepository,
     private val apiFactory: ApiFactory,
 ) : ViewModel() {
 
     val libraryId: Long = savedStateHandle.get<String>("libraryId")?.toLongOrNull() ?: -1L
+
+    /** 详情页演员卡带进来的演员名(本地/NFO 库没有影人页,落到同库按演员筛) */
+    private val initialActor: String? = savedStateHandle.get<String>("actor")?.trim()?.takeIf { it.isNotEmpty() }
 
     data class UiState(
         val loading: Boolean = true,
@@ -128,8 +138,28 @@ class LibraryDetailViewModel @Inject constructor(
         val windowStart: Int = 0,
     )
 
-    private val _ui = MutableStateFlow(UiState())
+    private val _ui = MutableStateFlow(UiState(filter = LibraryFilter(
+        watch = savedStateHandle.get<String>("w")?.takeIf { it in setOf("unwatched", "unfinished", "seen", "watching", "played", "favorite") }?.let { setOf(it) } ?: emptySet(),
+        sort = savedStateHandle.get<String>("sort")?.takeIf { it.isNotBlank() } ?: "title",
+        order = savedStateHandle.get<String>("order")?.takeIf { it in setOf("asc", "desc") },
+        actor = initialActor,
+    )))
     val ui = _ui.asStateFlow()
+
+    /**
+     * 库名。演员卡跳过来时路由里没有库名(详情页不知道),标题空着就按 id 补取一次
+     */
+    private val _libraryName = MutableStateFlow<String?>(null)
+    val libraryName = _libraryName.asStateFlow()
+
+    fun loadNameIfMissing(title: String) {
+        if (title.isNotBlank() || _libraryName.value != null) return
+        viewModelScope.launch {
+            val origin = origin ?: return@launch
+            runCatching { apiFactory.forOrigin(origin).library(libraryId).dataOrThrow() }
+                .onSuccess { _libraryName.value = it.name }
+        }
+    }
 
     private val _facets = MutableStateFlow<Loadable<LibraryFacets>>(Loadable.Loading)
     val facets = _facets.asStateFlow()
@@ -145,11 +175,31 @@ class LibraryDetailViewModel @Inject constructor(
 
     fun consumeNotice() = _ui.update { it.copy(error = null) }
 
+    /**
+     * 列表请求的代次:切筛选/排序(reload)或 A–Z 跳窗(jumpTo)都会开新一代并取消上一代,
+     * 回来的响应代次不对就丢弃——否则慢的旧请求会把列表盖回旧筛选,旧分页会拼到新列表后面。
+     */
+    private var pageJob: Job? = null
+    private var pageGeneration = 0
+    /** 索引只跟查询条件走(跳窗不换索引),单独记一代 */
+    private var indexJob: Job? = null
+    private var queryGeneration = 0
+
     fun reload() {
-        viewModelScope.launch {
-            val origin = origin ?: return@launch
-            _ui.update { it.copy(loading = true, error = null, windowStart = 0) }
-            runCatching { apiFactory.forOrigin(origin).libraryPage(libraryId, 0, _ui.value.filter) }
+        pageJob?.cancel()
+        indexJob?.cancel()
+        val gen = ++pageGeneration
+        val queryGen = ++queryGeneration
+        val filter = _ui.value.filter
+        // 旧条件的索引 offset 对新条件无效,先清掉,避免新索引到达前点到旧档
+        _index.value = emptyList()
+        val origin = origin ?: return
+        // 同步置 loading:协程开跑前的空隙里 loadMore 也必须被挡住(否则会按旧列表长度、新代次去取下一页)
+        _ui.update { it.copy(loading = true, loadingMore = false, error = null, windowStart = 0) }
+        pageJob = viewModelScope.launch {
+            val result = runCatching { apiFactory.forOrigin(origin).libraryPage(libraryId, 0, filter) }
+            if (gen != pageGeneration) return@launch
+            result
                 .onSuccess { items ->
                     _ui.update {
                         it.copy(
@@ -160,18 +210,21 @@ class LibraryDetailViewModel @Inject constructor(
                     }
                 }
                 .onFailure { e -> _ui.update { it.copy(loading = false, error = friendlyMessage(e)) } }
-            loadIndex()
         }
+        indexJob = viewModelScope.launch { loadIndex(queryGen, filter) }
     }
 
     fun loadMore() {
         val state = _ui.value
         if (state.loadingMore || !state.hasMore || state.loading) return
+        val gen = pageGeneration
         viewModelScope.launch {
             val origin = origin ?: return@launch
             _ui.update { it.copy(loadingMore = true) }
             val nextOffset = state.windowStart + state.items.size
-            runCatching { apiFactory.forOrigin(origin).libraryPage(libraryId, nextOffset, state.filter) }
+            val result = runCatching { apiFactory.forOrigin(origin).libraryPage(libraryId, nextOffset, state.filter) }
+            if (gen != pageGeneration) return@launch
+            result
                 .onSuccess { more ->
                     _ui.update {
                         it.copy(
@@ -187,6 +240,8 @@ class LibraryDetailViewModel @Inject constructor(
 
     /** 应用筛选:重新拉第一页 + 刷新索引 */
     fun applyFilter(filter: LibraryFilter) {
+        // 摘掉了路由带来的演员：写回 SavedStateHandle，进程重建后 ViewModel 不再按原路由实参套回
+        if (filter.actor == null && savedStateHandle.get<String>("actor") != null) savedStateHandle["actor"] = null
         _ui.update { it.copy(filter = filter) }
         reload()
     }
@@ -211,24 +266,24 @@ class LibraryDetailViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadIndex() {
+    private suspend fun loadIndex(queryGen: Int, filter: LibraryFilter) {
         val origin = origin ?: return
-        val filter = _ui.value.filter
-        if (filter.sort != "title") {
-            _index.value = emptyList()
-            return
-        }
-        runCatching { apiFactory.forOrigin(origin).libraryItemIndex(libraryId, filter) }
-            .onSuccess { entries -> _index.value = entries }
-            .onFailure { _index.value = emptyList() }
+        if (filter.sort != "title") return
+        val entries = runCatching { apiFactory.forOrigin(origin).libraryItemIndex(libraryId, filter) }.getOrDefault(emptyList())
+        if (queryGen == queryGeneration) _index.value = entries
     }
 
     /** 跳转到首字母档:以该档 offset 为窗口起点重取一页(offset 与排序口径由服务端保证一致) */
     fun jumpTo(entry: LibraryIndexEntry) {
-        viewModelScope.launch {
-            val origin = origin ?: return@launch
-            _ui.update { it.copy(loading = true, windowStart = entry.offset) }
-            runCatching { apiFactory.forOrigin(origin).libraryPage(libraryId, entry.offset, _ui.value.filter) }
+        pageJob?.cancel()
+        val gen = ++pageGeneration
+        val filter = _ui.value.filter
+        val origin = origin ?: return
+        _ui.update { it.copy(loading = true, loadingMore = false, windowStart = entry.offset) }
+        pageJob = viewModelScope.launch {
+            val result = runCatching { apiFactory.forOrigin(origin).libraryPage(libraryId, entry.offset, filter) }
+            if (gen != pageGeneration) return@launch
+            result
                 .onSuccess { items ->
                     _ui.update {
                         it.copy(
@@ -263,6 +318,7 @@ private suspend fun io.movieclaw.android.core.api.McApi.libraryPage(
     resolutions = filter.resolutions.takeIf { it.isNotEmpty() }?.joinToString(","),
     hdr = filter.hdr,
     stock = filter.stock.takeIf { it.isNotEmpty() }?.joinToString(","),
+    actor = filter.actor,
 ).dataOrThrow()
 
 private suspend fun io.movieclaw.android.core.api.McApi.libraryFacets(
@@ -282,6 +338,7 @@ private suspend fun io.movieclaw.android.core.api.McApi.libraryFacets(
     resolutions = filter.resolutions.takeIf { it.isNotEmpty() }?.joinToString(","),
     hdr = filter.hdr,
     stock = filter.stock.takeIf { it.isNotEmpty() }?.joinToString(","),
+    actor = filter.actor,
 ).dataOrThrow()
 
 private suspend fun io.movieclaw.android.core.api.McApi.libraryItemIndex(
@@ -301,6 +358,7 @@ private suspend fun io.movieclaw.android.core.api.McApi.libraryItemIndex(
     resolutions = filter.resolutions.takeIf { it.isNotEmpty() }?.joinToString(","),
     hdr = filter.hdr,
     stock = filter.stock.takeIf { it.isNotEmpty() }?.joinToString(","),
+    actor = filter.actor,
 ).dataOrThrow()
 
 /* ---------------- UI ---------------- */
@@ -313,6 +371,8 @@ fun LibraryDetailScreen(
     title: String,
     onBack: () -> Unit,
     onOpenItem: (Long, Long) -> Unit,
+    /** 演员条件没了（条件行摘掉 / 清空）：导航层据此把记下的路由换成不带 actor 的 */
+    onActorCleared: () -> Unit = {},
     vm: LibraryDetailViewModel = hiltViewModel(),
 ) {
     // 离线时换成该库已下载的条目（offline-download.md §1 海报墙）
@@ -325,6 +385,10 @@ fun LibraryDetailScreen(
     val state by vm.ui.collectAsStateWithLifecycle()
     val facets by vm.facets.collectAsStateWithLifecycle()
     val index by vm.index.collectAsStateWithLifecycle()
+    val libraryName by vm.libraryName.collectAsStateWithLifecycle()
+    LaunchedEffect(title) { vm.loadNameIfMissing(title) }
+    val hasActor = state.filter.actor != null
+    LaunchedEffect(hasActor) { if (!hasActor) onActorCleared() }
     // 宽窗口：A–Z 索引条是手机竖屏长列表的导航件，平板横屏上既没用又占宽度
     val wide = io.movieclaw.android.core.designsystem.LocalCardMetrics.current.isWide
     val origin = vm.origin
@@ -351,10 +415,10 @@ fun LibraryDetailScreen(
             val headerInfo: @Composable () -> Unit = {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, style = McType.title3, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(title.ifBlank { libraryName.orEmpty() }, style = McType.title3, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "默认",
+                            MobileStrings.libCommonDefaultBadge(),
                             style = McType.captionSemibold,
                             color = TextPrimary.copy(alpha = 0.9f),
                             modifier = Modifier
@@ -365,10 +429,8 @@ fun LibraryDetailScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        buildString {
-                            append("共 ${state.items.size} 部作品")
-                            if (!state.filter.isEmpty()) append(" · 已筛选")
-                        },
+                        if (state.filter.isEmpty()) MobileStrings.libDetailTotalCount(state.items.size)
+                        else MobileStrings.libDetailTotalCountFiltered(state.items.size),
                         style = McType.sub,
                         color = TextMuted,
                     )
@@ -407,16 +469,20 @@ fun LibraryDetailScreen(
                 state.error != null -> ErrorPane(message = state.error!!, onRetry = vm::reload)
                 state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("这个条件下没有作品", style = McType.subheadlineSemibold)
+                        Text(MobileStrings.libDetailEmptyFilteredTitle(), style = McType.subheadlineSemibold)
                         Spacer(Modifier.height(6.dp))
-                        Text("试着放宽筛选条件", style = McType.footnote, color = TextFaint)
+                        Text(MobileStrings.libDetailEmptyFilteredHint(), style = McType.footnote, color = TextFaint)
                         Spacer(Modifier.height(12.dp))
-                        TextButton(onClick = vm::clearFilter) { Text("清空筛选", color = Accent) }
+                        TextButton(onClick = vm::clearFilter) { Text(MobileStrings.libDetailClearFilters(), color = Accent) }
                     }
                 }
                 else -> Column {
                     if (!state.filter.isEmpty()) {
-                        ActiveFilterSummary(state.filter) { vm.clearFilter() }
+                        ActiveFilterSummary(
+                            filter = state.filter,
+                            onClearActor = { vm.applyFilter(state.filter.copy(actor = null)) },
+                            onClear = { vm.clearFilter() },
+                        )
                     }
                     LazyVerticalGrid(
                         state = gridState,
@@ -494,9 +560,9 @@ fun LibraryDetailScreen(
 private fun SortMenu(current: LibraryFilter, onSelect: (String, String?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val label = when (current.sort) {
-        "release_date" -> "按时间"
-        "rating" -> "按评分"
-        else -> "按标题"
+        "release_date" -> MobileStrings.libSortByDate()
+        "rating" -> MobileStrings.libSortByRating()
+        else -> MobileStrings.libSortByTitle()
     }
     Box {
         Row(
@@ -514,10 +580,10 @@ private fun SortMenu(current: LibraryFilter, onSelect: (String, String?) -> Unit
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             listOf(
-                Triple("title", "按标题", null),
-                Triple("release_date", "按时间(新→旧)", "desc"),
-                Triple("release_date", "按时间(旧→新)", "asc"),
-                Triple("rating", "按评分(高→低)", "desc"),
+                Triple("title", MobileStrings.libSortByTitle(), null),
+                Triple("release_date", MobileStrings.libSortByDateNewToOld(), "desc"),
+                Triple("release_date", MobileStrings.libSortByDateOldToNew(), "asc"),
+                Triple("rating", MobileStrings.libSortByRatingHighToLow(), "desc"),
             ).forEach { (sort, text, order) ->
                 DropdownMenuItem(
                     text = {
@@ -549,13 +615,13 @@ private fun FilterButton(activeCount: Int, onClick: () -> Unit) {
     ) {
         Icon(
             Icons.Rounded.FilterList,
-            contentDescription = "筛选",
+            contentDescription = MobileStrings.libCommonFilter(),
             tint = if (activeCount > 0) Accent else TextMuted,
             modifier = Modifier.size(14.dp),
         )
         Spacer(Modifier.width(5.dp))
         Text(
-            if (activeCount > 0) "筛选 · $activeCount" else "筛选",
+            if (activeCount > 0) MobileStrings.libDetailFilterCountButton(activeCount) else MobileStrings.libCommonFilter(),
             style = McType.caption,
             color = if (activeCount > 0) Accent else TextMuted,
         )
@@ -563,14 +629,38 @@ private fun FilterButton(activeCount: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ActiveFilterSummary(filter: LibraryFilter, onClear: () -> Unit) {
+internal fun ActiveFilterSummary(filter: LibraryFilter, onClearActor: () -> Unit, onClear: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
-        Text("已应用 ${filter.activeCount} 个条件", style = McType.caption, color = TextMuted)
+        // 演员条件不在筛选面板里，只能在这儿摘掉：单列一枚「演员：姓名 ×」
+        filter.actor?.let { actor ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .widthIn(max = 200.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(onClickLabel = MobileStrings.libDetailRemoveActorCondition(), onClick = onClearActor)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    MobileStrings.libDetailActorCondition(actor),
+                    style = McType.caption,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("×", style = McType.caption, color = TextMuted)
+            }
+        }
+        Text(MobileStrings.libDetailAppliedConditionsCount(filter.activeCount), style = McType.caption, color = TextMuted)
         Spacer(Modifier.weight(1f))
-        TextButton(onClick = onClear) { Text("清空", style = McType.caption, color = Accent) }
+        TextButton(onClick = onClear) { Text(MobileStrings.libCommonClear(), style = McType.caption, color = Accent) }
     }
 }
 
@@ -604,9 +694,9 @@ private fun FilterSheetContent(
             val data = facets.value
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("筛选", style = McType.title3)
+                    Text(MobileStrings.libCommonFilter(), style = McType.title3)
                     Spacer(Modifier.width(8.dp))
-                    Text("点「查看」前不会改变海报墙", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.libDetailFilterApplyHint(), style = McType.caption, color = TextFaint)
                 }
                 Column(
                     Modifier
@@ -614,20 +704,20 @@ private fun FilterSheetContent(
                         .heightIn(max = 460.dp)
                         .formSheetScroll().verticalScroll(rememberScrollState()),
                 ) {
-                    FacetGroup("类型", data.genres, draft.genres) { draft = draft.copy(genres = it) }
-                    FacetGroup("年代", data.decades, draft.decades) { draft = draft.copy(decades = it) }
-                    FacetGroup("地区", data.countries, draft.countries) { draft = draft.copy(countries = it) }
-                    FacetGroup("观看", data.watch, draft.watch) { draft = draft.copy(watch = it) }
+                    FacetGroup(MobileStrings.libFilterGenre(), data.genres, draft.genres) { draft = draft.copy(genres = it) }
+                    FacetGroup(MobileStrings.libFilterDecade(), data.decades, draft.decades) { draft = draft.copy(decades = it) }
+                    FacetGroup(MobileStrings.libFilterRegion(), data.countries, draft.countries) { draft = draft.copy(countries = it) }
+                    FacetSingle(MobileStrings.libFilterWatch(), data.watch, draft.watch.firstOrNull()) { draft = draft.copy(watch = it?.let { setOf(it) } ?: emptySet()) }
                     SheetDivider()
-                    FacetSingle("评分", data.ratings, draft.ratingGte?.let { gte -> "%.0f".format(gte) }) { value ->
+                    FacetSingle(MobileStrings.libFilterRating(), data.ratings, draft.ratingGte?.let { gte -> "%.0f".format(gte) }) { value ->
                         draft = draft.copy(ratingGte = value?.toFloatOrNull())
                     }
-                    FacetGroup("片长", data.runtimes, draft.runtimes) { draft = draft.copy(runtimes = it) }
-                    FacetGroup("原始语言", data.languages, draft.languages) { draft = draft.copy(languages = it) }
+                    FacetGroup(MobileStrings.libFilterRuntime(), data.runtimes, draft.runtimes) { draft = draft.copy(runtimes = it) }
+                    FacetGroup(MobileStrings.libFilterOriginalLanguage(), data.languages, draft.languages) { draft = draft.copy(languages = it) }
                     SheetDivider()
-                    FacetGroup("分辨率", data.resolutions, draft.resolutions) { draft = draft.copy(resolutions = it) }
-                    FacetTriState("动态范围", data.hdr, draft.hdr) { draft = draft.copy(hdr = it) }
-                    FacetGroup("库存状态", data.stock, draft.stock) { draft = draft.copy(stock = it) }
+                    FacetGroup(MobileStrings.libFilterResolution(), data.resolutions, draft.resolutions) { draft = draft.copy(resolutions = it) }
+                    FacetTriState(MobileStrings.libFilterDynamicRange(), data.hdr, draft.hdr) { draft = draft.copy(hdr = it) }
+                    FacetGroup(MobileStrings.libFilterInventoryStatus(), data.stock, draft.stock) { draft = draft.copy(stock = it) }
                     Spacer(Modifier.height(12.dp))
                 }
                 Row(
@@ -635,12 +725,12 @@ private fun FilterSheetContent(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                 ) {
                     TextButton(onClick = { draft = draft.cleared() }) {
-                        Text("清空", style = McType.subheadline, color = TextMuted)
+                        Text(MobileStrings.libCommonClear(), style = McType.subheadline, color = TextMuted)
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { onApply(draft) }) {
                         Text(
-                            "查看 ${data.total} 部",
+                            MobileStrings.libDetailViewCount(data.total),
                             style = McType.subheadlineSemibold,
                             color = Accent,
                         )
@@ -690,7 +780,7 @@ private fun FacetSingle(
 ) {
     if (values.isEmpty()) return
     Spacer(Modifier.height(10.dp))
-    Text("$title(单选)", style = McType.caption, color = TextFaint)
+    Text(MobileStrings.libDetailSingleSelectTitle(title), style = McType.caption, color = TextFaint)
     Spacer(Modifier.height(6.dp))
     FlowChips(values) { value ->
         val on = value.value == selectedValue
@@ -713,7 +803,7 @@ private fun FacetTriState(
     Text(title, style = McType.caption, color = TextFaint)
     Spacer(Modifier.height(6.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FacetChip("不限", null, selected == null, enabled = true) { onChange(null) }
+        FacetChip(MobileStrings.libFilterAny(), null, selected == null, enabled = true) { onChange(null) }
         values.forEach { value ->
             val asBool = value.value.equals("true", ignoreCase = true) || value.value == "hdr"
             FacetChip(value.label, value.count, selected == asBool, enabled = value.count > 0 || selected == asBool) {
@@ -857,7 +947,7 @@ private fun AlphabetBar(
                     Text(entry.initial, style = McType.title, color = AccentStrong)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (entry.count > 0) "${entry.count} 部" else "无作品",
+                        if (entry.count > 0) MobileStrings.libCommonItemCount(entry.count) else MobileStrings.libDetailNoTitles(),
                         style = McType.caption,
                         color = TextMuted,
                     )

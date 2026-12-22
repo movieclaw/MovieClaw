@@ -475,6 +475,98 @@ class DownloadSubmitPayload(BaseModel):
         return self
 
 
+class DirectDownloadSubmitPayload(BaseModel):
+    """磁力或公开种子直链投递请求（不依赖站点适配器，仅管理员与授权插件可用）。
+
+    仅允许两类输入：``magnet:?xt=urn:btih:...`` 与公网 ``http(s)://`` 种子直链；
+    协议与 SSRF 校验在服务层返回 400。保存目录、智能路由与入库锚定逻辑与
+    ``DownloadSubmitPayload`` 同源。
+    """
+
+    url: str = Field(
+        ...,
+        min_length=1,
+        max_length=4096,
+        description="磁力链接（magnet:?xt=urn:btih:...）或公开 http(s):// .torrent 直链",
+    )
+    library_id: int | None = Field(default=None, ge=1, description="入库到哪个媒体库")
+    title: str | None = Field(default=None, description="条目标题（推导条目子目录或建档用）")
+    year: int | None = Field(default=None, ge=1888, le=2100, description="条目年份")
+    subtitle: str | None = Field(default=None, description="种子副标题（条目级目录识别线索用）")
+    save_path: str | None = Field(default=None, description="手选保存目录（覆盖库推导）")
+    downloader_id: int | None = Field(
+        default=None, ge=1, description="指定下载器；缺省用默认下载器"
+    )
+    auto_route: bool = Field(default=False, description="按确认的 TMDB 身份自动匹配媒体库并投递")
+    media_kind: Literal["movie", "tv"] | None = Field(
+        default=None, description="媒体类型（智能入库或指定库锚定身份用）"
+    )
+    tmdb_id: int | None = Field(
+        default=None, ge=1, description="已确认的 TMDB 条目 ID（用于自动路由与监听导入锚定）"
+    )
+    category: str = Field(
+        default="movieclaw",
+        min_length=1,
+        max_length=64,
+        description="下载器分类；默认 movieclaw，进入监听导入视野",
+    )
+    tags: list[str] = Field(
+        default_factory=list,
+        description="附加下载器标签（服务端会自动合并来源标签并去重）",
+    )
+    owner: str | None = Field(
+        default=None,
+        max_length=128,
+        description="投递归属标识（如 plugin:mikan-subscribe；经插件网关调用时始终以插件身份为准）",
+    )
+
+    @field_validator("url", "category")
+    @classmethod
+    def _strip_required(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("save_path")
+    @classmethod
+    def _validate_save_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().rstrip("/")
+        if not value.startswith("/"):
+            raise ValueError(t("errors.downloaderInput.savePathAbsolute"))
+        return value
+
+    @field_validator("tags")
+    @classmethod
+    def _clean_tags(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            tag = raw.strip()
+            if tag and tag not in seen:
+                seen.add(tag)
+                cleaned.append(tag)
+        return cleaned
+
+    @field_validator("owner")
+    @classmethod
+    def _clean_owner(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @model_validator(mode="after")
+    def _validate_auto_route(self) -> DirectDownloadSubmitPayload:
+        """智能入库必须提供完整身份且与手选库/目录互斥。"""
+        if not self.auto_route:
+            return self
+        if self.media_kind is None or self.tmdb_id is None or not self.title:
+            raise ValueError(t("errors.downloaderInput.autoRouteIdentity"))
+        if self.library_id is not None or self.save_path is not None:
+            raise ValueError(t("errors.downloaderInput.autoRouteExclusive"))
+        return self
+
+
 class ManualDownloadTargetPayload(BaseModel):
     """手动下载的识别预检输入：搜索结果已解析出的身份线索 + 用户的搜索词。
 

@@ -3,21 +3,27 @@ import { PlaybackTestProbe, PlaybackTestHost } from './PlaybackTestProbe';
 import { BusinessError, settings } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
-import { PiPWindow, window, UIContext } from '@kit.ArkUI';
+import { PiPWindow, window, UIContext, display } from '@kit.ArkUI';
 import { audio } from '@kit.AudioKit';
 import { image } from '@kit.ImageKit';
 import { http } from '@kit.NetworkKit';
 import { PlaybackGuard } from '@movieclaw/playback';
 import { PlayerPrefs, SubStyle } from '../player/PlayerPrefs';
-import { PlaybackController, PlaybackSnapshot, PlaybackIntent, PlaybackSessionCoordinator, PlaybackOwnership, SkipSegments } from '@movieclaw/playback';
-import { EngineEvent, EngineFailure } from '@movieclaw/player-engine';
-import { PhoneMedia, playbackUrl } from './PhoneMedia';
+import { PlaybackController, PlaybackSnapshot, PlaybackIntent, PlaybackSessionCoordinator, PlaybackOwnership, SkipSegments, SubtitleCue, parseSubtitleCues, subtitleCueTextAt, assToSrt } from '@movieclaw/playback';
+import { EngineEvent, EngineFailure, EngineSource, DefaultEngineFactory } from '@movieclaw/player-engine';
+import { HdrCapabilityProbe } from '@movieclaw/player-engine';
+import { PhoneMedia, playbackUrl, downloadPgsSidecar, removePgsSidecar, PgsSidecarCache, DownloadedSubtitle, readSubtitleTextFile } from './PhoneMedia';
+import { MpvTrust } from './MpvTrust';
+import { PgsPrepareGuard, PgsPrepareTracker } from './PgsPrepareGuard';
 import { MovieClawPlaybackSession } from './MovieClawPlaybackSession';
 import { MovieClawPlaybackGateway } from './MovieClawPlaybackGateway';
 
 import { Formatters } from '../common/Formatters';
 import { ShellChrome } from '../common/ShellChrome';
+import { FoldState } from '../common/FoldState';
 import { AppModel, ClipReturn } from '../common/AppModel';
+import { ContinuationBridge } from '../common/ContinuationBridge';
+import { Chapters } from '../player/Chapters';
 
 import { ImageUrls } from '../common/ImageUrls';
 
@@ -25,11 +31,14 @@ import { ApiError } from '../api/ApiClient';
 import { MovieClawApi } from '../api/Endpoints';
 import { OfflineDisk } from '../offline/OfflineDisk';
 import { OfflineStore } from '../offline/OfflineStore';
+import { OfflineSmartCache } from '../offline/OfflineSmartCache';
+import { OfflineSubtitleSync } from '../offline/OfflineSubtitleSync';
 import { OfflineViewingRecorder } from '../offline/OfflineViewings';
 import { OfflinePlaybackSpec, OfflineProgress, OfflineUnit } from '../offline/OfflineModels';
-import { ClientCapabilityIn, PlaybackSessionRequest, PlaybackSessionView, PlaybackDecisionView, PlaybackStateView, AudioTrackView, EpisodeView, LibraryItemDetailView, PlaybackChapterMarkView, PlaybackItemView, SeasonEpisodesView, SubtitlePlanView, TrickplayView, PlaybackSegmentView, PlaybackDiagnosticsView, PlaybackPolicyView, PlaybackArtifactUploadView } from '../api/Models';
+import { ClientCapabilityIn, PlaybackSessionRequest, PlaybackSessionView, PlaybackDecisionView, PlaybackStateView, AudioTrackView, EpisodeView, LibraryItemDetailView, PlaybackChapterMarkView, PlaybackItemView, SeasonEpisodesView, SubtitlePlanView, TrickplayView, PlaybackSegmentView, PlaybackDiagnosticsView, PlaybackPolicyView, PlaybackArtifactUploadView, VideoPlanView, PlaybackSourceView } from '../api/Models';
 
 import { PlayerParams } from '../player/PlayerParams';
+import { trackLanguageLabel } from '../common/LanguageLabels';
 
 /** `PlaybackSessionRequest` 的 capability 是必填，其余可选 */
 export class SessionRequest implements PlaybackSessionRequest {
@@ -199,13 +208,21 @@ export class TrickplayTiles {
  * - 按住 500ms 不动 = 2 倍速（抬手恢复；暂停时不起）。
  */
 
+/** AVP 远程 HLS 的落点吸附容差（毫秒）：与服务端一个分片等长（SEGMENT_SECONDS=4）。
+ * 期望落点与会话起播点差在这以内就视作对齐（吸附重开都不做），以外才按目标重开会话。 */
+const HLS_ALIGN_TOLERANCE_MS: number = 4000;
+/** AVP 远程 HLS 落点错位时的重开预算（次）：连续错位重开超过它就放行直接挂，
+ * 由 open 守卫拒开、按既有回退切 mpv——服务端始终不认 start_ms 时绝不能无限重开。 */
+const HLS_REOPEN_BUDGET: number = 2;
+
 @ObservedV2
 export class PhonePlaybackHost implements PlaybackTestHost {
 
   navStack: NavPathStack = new NavPathStack();
   chrome: ShellChrome = ShellChrome.shared;
   started: boolean = false;
-  controller: PlaybackController = new PlaybackController();
+  controller: PlaybackController = new PlaybackController(
+    new DefaultEngineFactory(MpvTrust.caBundlePath()));
   sessionCoordinator: PlaybackSessionCoordinator = new PlaybackSessionCoordinator();
   sessionEpoch: number = 0;
   pausedIntent: boolean = false;
@@ -241,6 +258,8 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   failedTiers: number[] = [];
   /** 已经重试过几次，避免无限循环 */
   retryCount: number = 0;
+  /** AVP 远程 HLS 落点重开预算的当前余量（对齐成功即回满，见 makeIntent） */
+  hlsReopenBudget: number = HLS_REOPEN_BUDGET;
 
   // —— 本机副本（离线下载的播放路径，对应 iOS startLocal 一节）——
   /** 正在放的本机单元（有它就不建服务端会话，进度记 OfflineViewingRecorder） */
@@ -283,8 +302,25 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   @Trace displayMode: string = 'fit';
   @Trace subtitleIndex: number = -1;
   subtitleRef: string = '';
+  /** 切入 PGS 之前的字幕下标（-1 = 之前关着；PGS→PGS 不覆盖）——MPV 拉不起来时的回滚落点 */
+  private subtitleBeforePgsIndex: number = -1;
+  /** 客户端渲染的 PGS 旁挂 .sup 缓存（一次下载，会话内复用；确认换文件后立即回收，换轨作废） */
+  private pgsSidecarFile: PgsSidecarCache | null = null;
+  /** 预备请求的在途登记簿（key = 在途请求 = 起跑时的世界三元对账）：同请求重入
+   *  拦住；重协商后旧在途不再占位、放行新代次重跑；晚完成的旧请求只清自己的登记 */
+  private pgsPreparing: PgsPrepareTracker = new PgsPrepareTracker();
+  /** 预备请求代次：每次起跑 +1；旧代次晚完成一律作废（只删自己那份，不碰最新挂上的缓存） */
+  private pgsPrepareSeq: number = 0;
+  /** mpv 在播时就地挂的文本旁挂临时文件（换轨/重挂/退出时回收；mpv 持有的句柄不受 unlink 影响） */
+  private textSidecarPath: string = '';
+  /** AVP 自绘字幕：宿主解析出的 cue 表（null = 无/未就绪；mpv 全程不用此路径） */
+  private avpSubtitleCues: SubtitleCue[] | null = null;
+  /** AVP 自绘字幕的窗原点（tier≥1 转码窗的 start_ms；直连/本机为 0）：快照位置减它得 cue 检索时刻 */
+  private avpSubtitleOriginMs: number = 0;
   /** 音轨：当前选中的 ref（空 = 服务端自动挑） */
   @Trace audioRef: string = '';
+  /** 音轨是用户在本会话里显式选的（区别于观看状态继承）——AVP 恢复失败时显式回退、继承跳过 */
+  audioPicked: boolean = false;
   @Trace showAudio: boolean = false;
 
   // —— 下一集 / 自动连播（对应 iOS PlaybackController 的 autoNext 一节）——
@@ -388,14 +424,41 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   // —— 诊断面板（iOS PlayerDiagnosticsPanel：开着「详情」时 2 秒拉一次快照）——
   @Trace diag: PlaybackDiagnosticsView | null = null;
   diagTimer: number = -1;
+  // —— 本机解码（诊断面板新增行：引擎上报的硬解状态与解码规格）——
+  @Trace engineHwdec: string = '';
+  @Trace engineCodec: string = '';
+  @Trace enginePixel: string = '';
+  @Trace engineWidth: number = 0;
+  @Trace engineHeight: number = 0;
+  @Trace isHdrActive: boolean = false;
+  /** 快照驱动的心愿值：与 isHdrActive 分开，避免在途切换期间反复排队 */
+  hdrOutputWanted: boolean = false;
 
-  // —— 自绘字幕样式（本机外挂轨；流式轨由系统渲染改不了，iOS SubtitleStyle）——
+  // —— 自绘字幕样式与同步（全流通用 + MPV libass 原生特效开关）——
   @Trace subFontScale: number = 5.2;
   @Trace subBottom: number = 8;
   @Trace subBackground: boolean = true;
+  @Trace subNativeAss: boolean = false;
+  @Trace subDelayMs: number = 0;
+
+  // —— HDR Vivid / Audio Vivid 规格、海报与系统音量面板驱动 ——
+  @Trace posterUrl: string = '';
+  @Trace dynamicRange: string = '';
+  @Trace volumeLevel: number = 7;
+  @Trace maxVolumeLevel: number = 15;
+  @Trace systemVolumeReady: boolean = false;
+  /** 折叠屏悬停操控台：0 = 自动跟随半折悬停态，1 = 手动展开，-1 = 手动收起 */
+  @Trace tabletopForce: number = 0;
 
   private ui: UIContext | null = null;
   bindUI(context: UIContext): void { this.ui = context; }
+
+  /** 折叠监听（Pura X：内屏锁横屏后折叠，要把横屏偏好从外屏窗口上摘掉） */
+  private foldListener: ((status: display.FoldStatus) => void) | null = null;
+
+  private hostContext(): common.Context | undefined {
+    return this.ui === null ? undefined : this.ui.getHostContext();
+  }
   getUIContext(): UIContext {
     if (this.ui === null) { throw new Error('Player UI is not attached'); }
     return this.ui;
@@ -404,25 +467,50 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     this.bindController();
     PlaybackTestProbe.bind(this);
     this.claimPlayback();
+    // Pura X 折叠感知：内屏锁着横屏/控制锁时折叠去外屏——横屏偏好会跟着窗口走
+    // （方屏界面就横过来），控制锁在方屏上既没有按钮可解、点按又被锁定分支吞掉。
+    // 折叠瞬间两把锁都摘（见 handleFoldStatus）。
+    if (this.foldListener === null) {
+      this.foldListener = (status: display.FoldStatus): void => {
+        this.handleFoldStatus(status);
+      };
+      try {
+        display.on('foldStatusChange', this.foldListener);
+      } catch (error) {
+      }
+    }
     // 雪碧图异步下载完 → 版本号 +1，驱动横滑预览重查一次
     this.trickplay.onSheetLoaded = (): void => {
       this.trickplayVersion++;
     };
-    // 自绘字幕样式（本机外挂轨）：异步回读，慢一点也只是先按默认样式画
+    // 自绘字幕样式（全流通用）：异步回读，慢一点也只是先按默认样式画
     PlayerPrefs.subtitleStyle().then((style: SubStyle): void => {
       this.subFontScale = style.fontScale;
       this.subBottom = style.bottomPercent;
       this.subBackground = style.background;
+      this.subNativeAss = style.nativeAss;
+      style.delayMs = this.subDelayMs;
       this.controller.setSubtitleStyle(style);
     });
+    this.initSystemVolume();
   }
 
   aboutToDisappear(): void {
     this.detached = true;
+    ContinuationBridge.shared().clearActive();
+    if (this.foldListener !== null) {
+      try {
+        display.off('foldStatusChange', this.foldListener);
+      } catch (error) {
+      }
+      this.foldListener = null;
+    }
     if (this.pipActive) { this.chrome.pop('player'); this.restoreBrightness(); this.restoreOrientation(); return; }
     if (this.disposed) { return; }
     PlaybackTestProbe.record('dispose');
     this.disposed = true; ++this.sessionEpoch;
+    if (this.pgsSidecarFile !== null) { removePgsSidecar(this.pgsSidecarFile.path); this.pgsSidecarFile = null; }
+    this.pgsPreparing.reset();
     this.surfaceWaiter?.(''); this.surfaceWaiter = null;
     PlaybackOwnership.release(this);
     if (this.chromeTimer >= 0) { clearTimeout(this.chromeTimer); }
@@ -438,6 +526,8 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     this.restoreBrightness();
     this.allowScreenOff();
     this.restoreOrientation();
+    this.hdrOutputWanted = false;
+    this.disableHdrOutput().catch((): void => {});
     this.disarmHoldTimer();
     this.disarmAdjustHide();
     this.stopAutoNextClock();
@@ -474,6 +564,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     const api: MovieClawApi | null = this.api();
     if (this.disposed) { return; }
     const epoch = ++this.sessionEpoch;
+    hilog.info(0x0000, 'MCSub', '%{public}s', `negotiate 触发: failedTiers=[${this.failedTiers.join(',')}] retry=${this.retryCount}`);
     await this.releasePlayer();
     if (epoch !== this.sessionEpoch || this.disposed) { return; }
     this.stopSession();
@@ -528,16 +619,39 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       body.failed_tiers = this.failedTiers;
       const gateway = new MovieClawPlaybackGateway(api, this.shareSlug);
       await PlayerPrefs.loadEngine();
-      const view = await gateway.open(body, PlayerPrefs.engine());
+      // pgs_overlay：未烧录 PGS 一律由本端自渲（mpv 内封 sid / .sup 旁挂），
+      // 0.48 起服务端不再为选中的 PGS 触发烧录，也就不用为烧录重开会话
+      const view = await gateway.open(body, PlayerPrefs.engine(), true);
       if (epoch !== this.sessionEpoch || this.disposed) { await gateway.stop(view); return; }
       this.session = view;
+      this.dynamicRange = view.source?.hdr ?? '';
+      this.reclaimPgsSidecarIfFileChanged(view);
       PlaybackTestProbe.record('session', `tier=${view.decision.tier};file=${view.decision.file_id}`);
       PlaybackTestProbe.record('delivery', JSON.stringify({ tier: view.decision.tier,
         audio: view.decision.audio, video: view.decision.video }));
-      if (this.audioRef.length === 0) { this.audioRef = view.watch?.audio_track || view.decision.audio?.track_ref || ''; }
+      if (this.audioRef.length === 0) { this.audioRef = view.watch?.audio_track || view.decision.audio?.track_ref || ''; this.audioPicked = false; }
       if (this.subtitleRef.length === 0) { this.subtitleRef = view.watch?.subtitle_track ?? ''; }
       this.subtitleIndex = view.decision.subtitles.findIndex((track: SubtitlePlanView): boolean =>
         track.track_ref === this.subtitleRef);
+      // 内核固定「仅 AVPlayer」时不自动套用未烧录的 PGS（记忆轨也一样）：AVPlayer 没有
+      // 图形字幕能力，套上只会把引擎强改成 MPV，手动固定就失效了。只跳自动应用，
+      // subtitleRef 记忆原样保留——切回自动/MPV 后记忆轨照常回来；要看就进面板手动选。
+      if (this.subtitleIndex >= 0 && PlayerPrefs.engine() === 'avplayer'
+        && view.decision.subtitles[this.subtitleIndex].kind === 'pgs') {
+        this.subtitleIndex = -1;
+      }
+      // 没有记忆轨（首播、记忆的轨已不在清单里）时退到服务端标记的默认轨
+      // （对齐 iOS initialSelection：'off' 尊重、记忆优先、默认轨兜底、谁都不标就不自动开；
+      // 固定 AVPlayer 时默认轨兜底同样跳过 PGS，免得自动选上又把引擎强改成 MPV）
+      if (this.subtitleIndex < 0 && this.subtitleRef !== 'off') {
+        const pinnedAvp: boolean = PlayerPrefs.engine() === 'avplayer';
+        const defIdx = view.decision.subtitles.findIndex((track: SubtitlePlanView): boolean =>
+          track.is_default && !(pinnedAvp && track.kind === 'pgs'));
+        if (defIdx >= 0) {
+          this.subtitleIndex = defIdx;
+          this.subtitleRef = view.decision.subtitles[defIdx].track_ref;
+        }
+      }
       // 服务端说这片要开软件转码：给同意弹窗（iOS handleSession 的 consent 分支），
       // 用户开了开关再重新协商
       if (view.decision.outcome === 'consent') {
@@ -602,17 +716,25 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     if (media === null || OfflineDisk.fileSize(media) <= 0) {
       return false;
     }
+    // 联网起播本机副本前与续播点并发补齐后来生成的外挂/AI 字幕（最多等 2 秒，超时不阻塞开播）
+    const ownerKey: string | null = store.key();
+    const syncJob: Promise<void> = ownerKey !== null
+      ? OfflineSubtitleSync.shared.syncWaiting(unit, ownerKey, this.api(), 2000)
+      : Promise.resolve();
+    const resumeJob: Promise<number> = this.localResumeMs(store, unit);
+    await syncJob;
+    const resumeMs: number = await resumeJob;
+    if (epoch !== this.sessionEpoch || this.disposed) { return false; }
     const spec: OfflinePlaybackSpec | null = store.spec(unit);
     if (spec === null) {
       return false;
     }
-    // 续播点：能连上服务端就以它为准（一家人共用一份观看记录），2 秒拿不到用本机的
-    const resumeMs: number = await this.localResumeMs(store, unit);
-    if (epoch !== this.sessionEpoch || this.disposed) { return false; }
     this.localMediaPath = media;
     this.localUnit = unit;
     this.localSpec = spec;
-    this.session = this.localSessionView(spec, resumeMs);
+    const localView: PlaybackSessionView = this.localSessionView(spec, resumeMs);
+    this.session = localView;
+    this.reclaimPgsSidecarIfFileChanged(localView);
     this.viewingRecorder = new OfflineViewingRecorder(unit, resumeMs,
       spec.durationMs ?? null, this.api());
     this.phase = PlayerPhase.ready;
@@ -701,6 +823,9 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       subtitles: subtitles,
       reason: '播放本机副本'
     };
+    // 源标记带上本机副本的动态范围（原画档才有，转码档恒 SDR）：
+    // HDR 输出的开关跟着它走，SDR 副本不进广色域。
+    const source: PlaybackSourceView = { hdr: spec.hdr };
     const view: PlaybackSessionView = {
       decision: decision,
       session_id: null,
@@ -710,7 +835,8 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       timeline: 'file',
       subtitle_urls: [],
       chapters: this.parseChapters(spec.chaptersJson),
-      segments: this.parseSegments(spec.segmentsJson)
+      segments: this.parseSegments(spec.segmentsJson),
+      source: source
     };
     return view;
   }
@@ -750,6 +876,69 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     return snapshot.engine.length > 0 ? `播放引擎：${snapshot.engine} · ${snapshot.phase}` : '播放引擎：未启动';
   }
 
+  /** 诊断面板「本机解码」行：MPV 显示实际硬解/软解，AVPlayer 由系统调度 */
+  decodeModeLine(): string {
+    const snapshot = this.controller.current();
+    if (snapshot.engine.length === 0 || snapshot.phase === 'idle' || snapshot.phase === 'opening') { return ''; }
+    if (snapshot.engine === 'mpv') {
+      return this.engineHwdec.length > 0 ? `本机解码：硬解（${this.engineHwdec}）` : '本机解码：软件解码';
+    }
+    return '本机解码：AVPlayer 系统调度';
+  }
+
+  /** 诊断面板「解码规格」行：分辨率 · 编码 · 像素格式（如 3840 × 2160 · hevc · p010） */
+  decodeSpecLine(): string {
+    const parts: string[] = [];
+    if (this.engineWidth > 0 && this.engineHeight > 0) { parts.push(`${this.engineWidth} × ${this.engineHeight}`); }
+    if (this.engineCodec.length > 0) { parts.push(this.engineCodec); }
+    if (this.enginePixel.length > 0) { parts.push(this.enginePixel); }
+    return parts.length === 0 ? '' : `解码规格：${parts.join(' · ')}`;
+  }
+
+  /** 诊断面板 HDR 状态行 */
+  hdrLine(): string {
+    if (!HdrCapabilityProbe.hdrPassthrough) { return 'HDR：本机不支持'; }
+    const formats: string[] = [];
+    if (HdrCapabilityProbe.supportsHlg) { formats.push('HLG'); }
+    if (HdrCapabilityProbe.supportsHdr10) { formats.push('HDR10'); }
+    if (HdrCapabilityProbe.supportsHdrVivid) { formats.push('HDR Vivid'); }
+    const known: string = formats.length > 0 ? formats.join(' / ') : '格式未知';
+    const active: string = this.isHdrActive ? ' · HDR 已启用' : '';
+    return `HDR：${known}${active}`;
+  }
+
+  /** 本次会话交付的是不是 HDR 流：源带 HDR 标记且没被 tone-map 成 SDR。 */
+  sessionDeliversHdr(): boolean {
+    if (!HdrCapabilityProbe.hdrPassthrough) { return false; }
+    const view: PlaybackSessionView | null = this.session;
+    if (view === null) { return false; }
+    const sourceHdr: string = view.source?.hdr ?? '';
+    if (sourceHdr.length === 0) { return false; }
+    const video: VideoPlanView | null = view.decision.video ?? null;
+    if (video !== null && video.tone_map) { return false; }
+    return true;
+  }
+
+  /**
+   * HDR 输出跟随实际渲染引擎与真实 HDR 流（快照驱动）：只有 AVPlayer 且
+   * 交付 HDR 流（tier 0 直连或 ≥1 的 HDR 转码，tone_map 除外）才进广色域。
+   * mpv 路径、SDR 源、映射成 SDR 的一律保持默认色彩空间。
+   */
+  syncHdrOutput(engine: string): void {
+    const want: boolean = engine === 'avplayer' && this.sessionDeliversHdr();
+    if (want === this.hdrOutputWanted) { return; }
+    this.hdrOutputWanted = want;
+    if (want) {
+      this.enableHdrOutput().catch((): void => {});
+    } else {
+      this.disableHdrOutput().catch((): void => {});
+    }
+  }
+
+  get hdrBrightness(): number {
+    return this.isHdrActive ? 1.0 : 0.0;
+  }
+
   surfaceReady(generation: number): void {
     if (generation !== this.surfaceGeneration || this.disposed) { return; }
     const surface = this.surfaceController.getXComponentSurfaceId();
@@ -774,13 +963,165 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     if (this.surfaceId.length === 0 || this.disposed) { return; }
     const view = this.session;
     if (view === null) { return; }
-    const origin = view.timeline === 'file' || view.decision.tier === 0 ? 0 : view.start_ms;
-    const subtitleUrl = this.subtitleIndex >= 0 && this.subtitleIndex < view.subtitle_urls.length
+    const plans = view.decision.subtitles;
+    // mpv 直连档选内封轨走原生 sid，不下旁挂字幕（旁挂首抽要通读整个容器，太慢）；
+    // 已烧进画面的轨同样不旁挂——它没有独立可解的流，下载 .sup 只会失败。
+    const burnedRef: string | null = view.decision.video?.burn_subtitle ?? null;
+    const currentRef: string = this.subtitleIndex >= 0 && this.subtitleIndex < plans.length
+      ? plans[this.subtitleIndex].track_ref : '';
+    const currentKind: string = this.subtitleIndex >= 0 && this.subtitleIndex < plans.length
+      ? plans[this.subtitleIndex].kind : '';
+    // PGS 没烧进画面、也不走原生 sid 时只剩客户端自渲一条路：libmpv 自带
+    // ff_sup_demuxer + ff_pgssub_decoder（.sup 旁挂 sub-add 即原生上屏），AVPlayer
+    // 没有位图字幕能力——按次强制 mpv。会话已申报 pgs_overlay（0.48 起选 PGS
+    // 不再触发服务端发烧录），burnedRef 只会出现在不认该申报的老服务器上。
+    const pgsRender: boolean = currentKind === 'pgs' && currentRef !== burnedRef;
+    const assNativeRender: boolean = currentKind === 'ass' && this.subNativeAss && currentRef !== burnedRef;
+    const enginePref: string = (pgsRender || assNativeRender) ? 'mpv' : PlayerPrefs.engine();
+    const nativeOrdinal: number | null = this.nativeEmbeddedOrdinalFor(enginePref);
+    const subtitleUrl = nativeOrdinal === null && this.subtitleIndex >= 0
+      && this.subtitleIndex < view.subtitle_urls.length && currentRef !== burnedRef && currentKind !== 'pgs'
       ? playbackUrl(AppModel.origin(), view.subtitle_urls[this.subtitleIndex]) : '';
-    const intent = this.makeIntent();
+    // PGS 旁挂 .sup 的会话级缓存：命中直接喂文件（重挂/切引擎不再重下），未命中
+    // 先裸播、后台下好再重挂补上（对应网页「字幕准备中」的时序）。
+    let pgsPath = '';
+    if (pgsRender && nativeOrdinal === null && this.pgsSidecarFile !== null
+      && this.pgsSidecarFile.fileId === (view.decision.file_id ?? 0)
+      && this.pgsSidecarFile.ref === currentRef) {
+      pgsPath = this.pgsSidecarFile.path;
+    }
+    // 服务端交付契约：tier 0 = 直连（/files/{id}/stream 或 /disc 目录清单，HTTP
+    // Range 可 seek），tier ≥ 1 = HLS（/sessions/{id}/index.m3u8，histreamer 的 HLS
+    // seek 会假 seekDone 真冻结）。PhoneMedia 按此标注 isHls，AVPlayer 只拒 HLS 跳
+    // 转，直连远程流照常续播。
+    const isHls: boolean = (view.decision.tier ?? 0) > 0;
+    // AVP 冻结看门狗按源分档（2026-11-21 模拟器取证：histreamer 解复用线程在
+    // seek/暂停恢复后楔死与网络无关——服务器 8.5MB 秒到、引擎自身 HTTP 缓冲
+    // 满溢干等解复用器取数）：网盘直出（source.on_drive，可能被 302 到网盘直链
+    // 或由服务端中继）最坏要等 ~25 秒换连接续传救援，传 0 沿用引擎缺省 30 秒
+    // 让 AVP 吃到救回来的流；本地盘/NAS 直出与 HLS 没有等救援一说，6 拍
+    // （12 秒）判死换引擎，楔死时间砍一半多。老服务器无 on_drive 字段时按
+    // 本地口径 6 拍（12 秒时代的实测值，无已知误报）。
+    const stallSamples: number = !isHls && (view.source?.on_drive ?? false) ? 0 : 6;
+    // 位置基准看会话视图的 timeline（服务端契约，与 Android 端同款）：
+    // 'file' = 全片文件绝对时间轴（v0.51 起转码 HLS 带 copyts：全片绝对列表 +
+    // EXT-X-START 标起播点）——引擎实报的就是文件绝对位置，origin 必须为 0，
+    // 再叠 start_ms 就是双重计入（真机实测：拖到 11 分钟进度条跳到 23 分钟）；
+    // 'session' = 会话相对时间轴（无 copyts 的老服务端），引擎报窗口内位置，
+    // origin 取 start_ms 由控制器加回还原成文件绝对位置。直连恒 0。
+    const origin: number = view.timeline === 'file' || !isHls ? 0 : view.start_ms;
+    // 落点对齐（choke point）：期望落点（pendingSeek：恢复/切轨/重挂带入的位置）
+    // 与服务端实际起播点错开超过一个分片时，先按期望位置重开会话再挂——系统
+    // 播放器的流内跳是禁区，位置只能靠「会话从那里起播」。预算封顶防死循环。
+    const desiredMs: number = this.pendingSeekMs > 0 ? this.pendingSeekMs : view.start_ms;
+    if (enginePref !== 'mpv' && isHls && Math.abs(desiredMs - view.start_ms) > HLS_ALIGN_TOLERANCE_MS
+      && this.hlsReopenBudget > 0) {
+      this.hlsReopenBudget--;
+      hilog.info(0x0000, 'MCSub', 'avplayer 远程流落点错位，按目标重开会话: desired=%{public}d start=%{public}d',
+        desiredMs, view.start_ms);
+      this.startMs = desiredMs;
+      this.resumeExplicit = true;
+      this.negotiate().catch((): void => { });
+      return;
+    }
+    const intent = this.makeIntent(enginePref);
+    hilog.info(0x0000, 'MCSub', '%{public}s', `attach: engine=${enginePref} tier=${view.decision.tier}` +
+      ` subIndex=${this.subtitleIndex} ref=${currentRef.length > 0 ? currentRef : '-'}` +
+      ` nativeOrdinal=${nativeOrdinal ?? '-'} sidecar=${subtitleUrl.length > 0} pgs=${pgsPath.length > 0}` +
+      ` origin=${origin} desired=${desiredMs}`);
+    // AVP 文本旁挂不进内核（histreamer 挂外挂字幕高概率楔死主流，见 PhoneMedia
+    // acquire 的 avplayer 例外）：宿主下载解析成 cue，onSnapshot 按位置自绘。
+    // 后台预备不阻塞起播——旁挂抽取首次要通读容器，服务端可能很久才回包；
+    // 下好前的 tick 查不到 cue 自然不绘，晚到只是字幕晚出，起播绝不等它。
+    this.resetAvpSubtitleCues();
+    if (enginePref !== 'mpv' && subtitleUrl.length > 0) {
+      this.prepareAvpSidecarCues(subtitleUrl, origin).catch((): void => { });
+    }
+    // from=start 只给 avplayer 的 HLS 会话：让服务端把列表从起播段截断——
+    // histreamer 认不认 EXT-X-START 无文档可考，截断后播放器的第一个请求就落在
+    // 起播段，不赌标签解析。mpv 要全片列表做任意位置的流内 seek，不带这个参数。
+    const openUrl: string = enginePref !== 'mpv' && isHls
+      ? (url.indexOf('?') >= 0 ? `${url}&from=start` : `${url}?from=start`) : url;
+    // 会话 key 按文件：同文件换引擎/换档共用（冻结重开上限跨 open 累计），换集才换 key。
     await this.controller.open(new PhoneMedia(origin, view.watch?.duration_ms ?? 0,
-      PlaybackTestProbe.mediaUrl(playbackUrl(AppModel.origin(), url)), '', subtitleUrl, '',
-      this.getUIContext().getHostContext()?.cacheDir ?? ''), this.surfaceId, intent, PlayerPrefs.engine());
+      PlaybackTestProbe.mediaUrl(playbackUrl(AppModel.origin(), openUrl)), '', subtitleUrl, pgsPath,
+      this.getUIContext().getHostContext()?.cacheDir ?? '', isHls,
+      `file:${view.decision.file_id ?? 0}`, stallSamples), this.surfaceId, intent, enginePref);
+    // 需要客户端渲染又没有现成文件：起后台预备（不阻塞起播；首抽可能要几分钟）
+    if (pgsRender && nativeOrdinal === null && pgsPath.length === 0
+      && this.subtitleIndex >= 0 && this.subtitleIndex < view.subtitle_urls.length) {
+      this.preparePgsSidecar(playbackUrl(AppModel.origin(), view.subtitle_urls[this.subtitleIndex]),
+        view.decision.file_id ?? 0, currentRef).catch((): void => { });
+    }
+  }
+
+  /**
+   * 后台预备 PGS 旁挂 .sup（对齐网页 libbitsub + fetchSupBytes 的客户端路径）：
+   * `requestInStream` 落盘绕开响应体大小上限；防重入按「key + 在途请求的世界」
+   * 对账（PgsPrepareTracker）——同请求重入拦住，重协商后旧在途请求不再占位、
+   * 放行新代次重跑（旧请求完成自会作废，只删自己那份）；完成后按起跑时记下的
+   * 世界对账（PgsPrepareGuard 三分法）——退出/换集/重协商/已有更新的预备请求
+   * 起跑 → 作废删文件（同会话快切 PGS 轨时旧请求晚完成也只删自己那份，绝不驱
+   * 逐新请求刚挂上的缓存）；中途切走这条轨 → 只入缓存不重挂，切回来命中缓存
+   * 再挂；什么都没变 → 驱逐旧缓存、保持当前位置重挂一次，让 mpv `sub-add` 带
+   * 上字幕（fd + sub-delay=-start_ms/1000 与文本旁挂同一条链路）。首抽空窗期
+   * 照常播放，不阻塞起播。
+   */
+  private async preparePgsSidecar(url: string, fileId: number, ref: string): Promise<void> {
+    const key = `${fileId}:${ref}`;
+    const sessionView: PlaybackSessionView | null = this.session;
+    if (sessionView === null) { return; }
+    if (!this.pgsPreparing.canStart(key, this.sessionEpoch, sessionView)) { return; }
+    const seq: number = ++this.pgsPrepareSeq;
+    const guard: PgsPrepareGuard = new PgsPrepareGuard(seq, this.sessionEpoch, sessionView, ref);
+    this.pgsPreparing.begin(key, guard);
+    this.toast('图形字幕准备中，首次可能需要几分钟');
+    try {
+      const path: string = await downloadPgsSidecar(url, this.getUIContext().getHostContext()?.cacheDir ?? '');
+      const outcome: string = guard.outcome(this.pgsPrepareSeq, this.sessionEpoch, this.disposed,
+        this.session, this.subtitleIndex);
+      if (outcome === PgsPrepareGuard.outcomeDiscard) { removePgsSidecar(path); return; }
+      const previous: PgsSidecarCache | null = this.pgsSidecarFile;
+      if (previous !== null && previous.path !== path) { removePgsSidecar(previous.path); }
+      this.pgsSidecarFile = { fileId: fileId, ref: ref, path: path };
+      hilog.info(0x0000, 'MCSub', '%{public}s', `PGS 旁挂就绪（${outcome}）: ${key}`);
+      if (outcome === PgsPrepareGuard.outcomeRemount && this.localSpec === null
+        && (sessionView.stream_url ?? '').length > 0) {
+        // mpv 还在播：就地挂 .sup，不再整段重载（远程重开的 seek-after-open 是
+        // demuxer 死区诱因）；引擎不在播才走重挂
+        if (this.engineLiveMpv()) {
+          const origin: number = sessionView.timeline === 'file' || sessionView.decision.tier === 0
+            ? 0 : sessionView.start_ms;
+          try {
+            await this.controller.attachSubtitle({ url: '', fd: -1, length: 0, subtitleUrl: '',
+              subtitleFd: -1, subtitlePath: path, subtitleFormat: 'sup', subtitleOffsetMs: origin });
+            hilog.info(0x0000, 'MCSub', '%{public}s', 'PGS 旁挂就绪，mpv 在播就地挂载');
+          } catch (error) {
+            this.toast('图形字幕挂载失败，可稍后重新选择这条字幕重试');
+            hilog.warn(0x0000, 'MCSub', 'PGS 旁挂就地挂载失败: %{public}s', `${error}`);
+          }
+        } else {
+          this.pendingSeekMs = this.positionMs;
+          await this.attachPlayer(sessionView.stream_url ?? '');
+        }
+      }
+    } catch (error) {
+      if (seq === this.pgsPrepareSeq && !this.disposed) { this.toast('图形字幕加载失败，可稍后重新选择这条字幕重试'); }
+      hilog.warn(0x0000, 'MCSub', 'PGS 旁挂下载失败: %{public}s', `${error}`);
+    } finally {
+      this.pgsPreparing.end(guard);
+    }
+  }
+
+  /** 确认换文件（新会话落地、file_id 与缓存对不上）后立即回收旧 .sup——几十 MB
+   *  的临时文件不必等到退出播放页才删；同文件重协商（画质 / 音轨 / 重挂）file_id
+   *  不变，不回收——那正是会话级缓存要服务的场景 */
+  private reclaimPgsSidecarIfFileChanged(view: PlaybackSessionView): void {
+    const sidecar: PgsSidecarCache | null = this.pgsSidecarFile;
+    if (sidecar !== null && sidecar.fileId !== (view.decision.file_id ?? 0)) {
+      this.pgsSidecarFile = null;
+      removePgsSidecar(sidecar.path);
+    }
   }
 
   async attachLocalPlayer(): Promise<void> {
@@ -790,22 +1131,108 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       const directory = this.localMediaPath.substring(0, this.localMediaPath.lastIndexOf('/'));
       subtitlePath = `${directory}/subs/${this.localSpec.subtitles[this.subtitleIndex].fileName}`;
     }
+    const enginePref: string = PlayerPrefs.engine();
+    // 本机外挂同口径：AVP 不进内核（PhoneMedia.acquire 已按引擎跳过字幕句柄），
+    // 宿主读文件解析 cue 自绘；mpv 照旧开 fd 走内核原生渲染。
+    this.resetAvpSubtitleCues();
+    if (enginePref !== 'mpv' && subtitlePath.length > 0) { this.parseLocalSubtitleCues(subtitlePath); }
     await this.controller.open(new PhoneMedia(0, this.localSpec.durationMs ?? 0, '',
-      this.localMediaPath, '', subtitlePath), this.surfaceId, this.makeIntent(), PlayerPrefs.engine());
+      this.localMediaPath, '', subtitlePath, '', false, `local:${this.localMediaPath}`),
+      this.surfaceId, this.makeIntent(enginePref), enginePref);
   }
 
-  makeIntent(): PlaybackIntent {
+  /** 清空 AVP 自绘字幕状态（重挂/换轨/释放时调）；cue 在档时连旧句一起擦掉，免得残留驱动 overlay。 */
+  private resetAvpSubtitleCues(): void {
+    if (this.avpSubtitleCues !== null) { this.subtitleCue = ''; }
+    this.avpSubtitleCues = null;
+    this.avpSubtitleOriginMs = 0;
+  }
+
+  /**
+   * AVP 文本旁挂的宿主预备：下载（复用 PhoneMedia 的 ass→srt 转换与窗原点平移，
+   * cue 即为窗相对）→ 读文本 → 解析 cue 表 → 回收临时文件。换集/退出（代次不
+   * 符）只回收不落账；下载/解析失败只 warn，裸播不阻塞（与 open 时「字幕下载
+   * 失败跳过字幕继续播放」同口径）。
+   */
+  private async prepareAvpSidecarCues(url: string, originMs: number): Promise<void> {
+    const epoch: number = this.sessionEpoch;
+    try {
+      const media: PhoneMedia = new PhoneMedia(originMs, 0, '', '', url, '',
+        this.getUIContext().getHostContext()?.cacheDir ?? '');
+      const sidecar: DownloadedSubtitle = await media.downloadSidecar('avplayer');
+      const text: string = readSubtitleTextFile(sidecar.path);
+      removePgsSidecar(sidecar.path);
+      if (epoch !== this.sessionEpoch || this.disposed) { return; }
+      const cues: SubtitleCue[] = parseSubtitleCues(text);
+      if (cues.length === 0) {
+        hilog.warn(0x0000, 'MCSub', 'avp 自绘字幕解析为空: format=%{public}s bytes=%{public}d',
+          sidecar.format, text.length);
+        return;
+      }
+      this.avpSubtitleCues = cues;
+      this.avpSubtitleOriginMs = originMs;
+      hilog.info(0x0000, 'MCSub', 'avp 自绘字幕就绪: %{public}d cues', cues.length);
+    } catch (error) {
+      if (epoch !== this.sessionEpoch || this.disposed) { return; }
+      hilog.warn(0x0000, 'MCSub', 'avp 自绘字幕下载失败，暂无字幕: %{public}s', `${error}`);
+    }
+  }
+
+  /** AVP 本机外挂的宿主解析：.ass/.ssa 先转纯文本 SRT 再解析；读不出按无字幕处理。 */
+  private parseLocalSubtitleCues(path: string): void {
+    const text: string = readSubtitleTextFile(path);
+    if (text.length === 0) {
+      hilog.warn(0x0000, 'MCSub', 'avp 本机字幕读取为空: %{public}s', path);
+      return;
+    }
+    const lower: string = path.toLowerCase();
+    const normalized: string = lower.endsWith('.ass') || lower.endsWith('.ssa') ? assToSrt(text) : text;
+    const cues: SubtitleCue[] = parseSubtitleCues(normalized);
+    if (cues.length === 0) {
+      hilog.warn(0x0000, 'MCSub', 'avp 本机字幕解析为空: %{public}s', path);
+      return;
+    }
+    this.avpSubtitleCues = cues;
+    this.avpSubtitleOriginMs = 0;
+    hilog.info(0x0000, 'MCSub', 'avp 本机自绘字幕就绪: %{public}d cues', cues.length);
+  }
+
+  /** AVP 自绘字幕驱动：按快照位置查当前 cue，变化才写 @Trace 触发重绘；mpv 由内核 sub-text 事件驱动，不走这里。 */
+  private tickAvpSubtitle(snapshot: PlaybackSnapshot): void {
+    const cues: SubtitleCue[] | null = this.avpSubtitleCues;
+    if (cues === null || snapshot.engine !== 'avplayer') { return; }
+    const text: string = subtitleCueTextAt(cues, snapshot.positionMs - this.avpSubtitleOriginMs - this.subDelayMs);
+    if (text !== this.subtitleCue) { this.subtitleCue = text; }
+  }
+
+  makeIntent(engine: string = PlayerPrefs.engine()): PlaybackIntent {
     const intent = new PlaybackIntent();
     intent.positionMs = this.pendingSeekMs >= 0 ? this.pendingSeekMs : (this.session?.start_ms ?? this.startMs);
     this.pendingSeekMs = -1;
+    // 远程 HLS + 系统播放器：起播位置吸附到会话起播点——流从那里开始，整个窗口
+    // 内零跳转（流内跳是 histreamer 的禁区）。误差在一个分片内的直接对齐；错得更
+    // 远的保持原值照常挂上（落点如实显示，用户一拖即按目标重开自愈）。对齐成功
+    // 即回满重开预算：下一次真正的落点错位还有得重开。
+    const alignView = this.session;
+    if (engine !== 'mpv' && alignView !== null && (alignView.decision.tier ?? 0) > 0
+      && Math.abs(intent.positionMs - alignView.start_ms) <= HLS_ALIGN_TOLERANCE_MS) {
+      intent.positionMs = alignView.start_ms;
+      this.hlsReopenBudget = HLS_REOPEN_BUDGET;
+    }
     intent.paused = this.pausedIntent;
     intent.rate = this.holdSpeedActive ? 2 : this.playbackRate;
     intent.subtitlesOff = this.subtitleIndex < 0;
-    if (this.subtitleIndex >= 0) { intent.subtitle = { language: '', title: '', ordinal: -1 }; }
+    // mpv 才预知内封轨落点；AVP 无位图字幕能力，外挂/转码轨两边都给不出序号，
+    // 原来兜底 -1 会让 restoreTracks 选中内核里最后一条候选（avp 下正是刚挂上
+    // 的旁挂轨——楔死主流的元凶）。非 mpv 一律不下字幕意图：AVP 的文本字幕由
+    // 宿主自绘（avpSubtitleCues + onSnapshot tick），内核零字幕参与；mpv 的旁挂
+    // 靠 open 时 sub-add 的 select 标志保持选中，不依赖这里的序号。
+    const subtitleOrdinal: number | null = this.nativeEmbeddedOrdinalFor(engine);
+    if (subtitleOrdinal !== null) { intent.subtitle = { language: '', title: '', ordinal: subtitleOrdinal }; }
     const tracks = this.session?.decision.audio_tracks ?? [];
     const index = tracks.findIndex((track: AudioTrackView): boolean => track.ref === this.audioRef);
     if (index >= 0 && (this.localSpec !== null || this.session?.decision.tier === 0)) {
-      intent.audio = { language: tracks[index].language ?? '', title: '', ordinal: index, sourceCount: tracks.length };
+      intent.audio = { language: tracks[index].language ?? '', title: '', ordinal: index, sourceCount: tracks.length, explicit: this.audioPicked };
     }
     return intent;
   }
@@ -849,6 +1276,8 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     this.controller.onSnapshot = (snapshot: PlaybackSnapshot): void => {
       if (this.disposed) { return; }
       PlaybackTestProbe.observe(snapshot);
+      this.tickAvpSubtitle(snapshot);
+      this.syncHdrOutput(snapshot.engine);
       this.engineOpening = snapshot.phase === 'opening';
       const previousPlaying = this.playing;
       this.playing = snapshot.playing;
@@ -856,6 +1285,27 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       if (Math.floor(snapshot.positionMs / 500) !== this.timeBucket) {
         this.positionMs = snapshot.positionMs;
         this.timeBucket = Math.floor(snapshot.positionMs / 500);
+        if (this.mediaItemId > 0 && this.shareSlug.length === 0 && !this.isClip()) {
+          ContinuationBridge.shared().publishPlayback(
+            AppModel.origin(),
+            this.mediaItemId,
+            this.session?.decision.file_id ?? this.fileId,
+            this.seasonNumber,
+            this.episodeNumber,
+            (): number => this.positionMs,
+            this.title,
+            0
+          );
+          const nextEp: EpisodeView | null = this.nextEpisode();
+          if (nextEp !== null && nextEp.file_ids.length > 0) {
+            OfflineSmartCache.shared.maybePrefetchNext(
+              AppModel.shared.api,
+              nextEp.file_ids[0],
+              this.positionMs,
+              this.durationMs
+            );
+          }
+        }
       }
       this.viewingRecorder?.tick(snapshot.positionMs, snapshot.playing, snapshot.durationMs);
       this.sessionCoordinator.update(snapshot.positionMs, snapshot.durationMs, snapshot.playing,
@@ -863,6 +1313,9 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       if (snapshot.phase === 'ended') {
         this.ended = true;
         this.viewingRecorder?.finish(snapshot.positionMs, true);
+        if (!this.isClip() && this.episodeNumber > 0) {
+          OfflineSmartCache.shared.maybeEvictWatched(this.session?.decision.file_id ?? this.fileId);
+        }
       }
       if (snapshot.playing && !previousPlaying) {
         this.ended = false;
@@ -893,13 +1346,44 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       if (event.type === 'diagnostic') { PlaybackTestProbe.record('diagnostic', event.text); }
       if (event.type === 'buffered') { PlaybackTestProbe.record('buffered', `${event.bufferedMs}`); }
       if (event.type === 'firstFrame' || event.type === 'buffering') { PlaybackTestProbe.record(event.type, event.hint); }
-      if (event.type === 'size' && event.width > 0 && event.height > 0) { this.videoAspect = event.width / event.height; }
-      else if (event.type === 'subtitle') { this.subtitleCue = event.text; }
+      if (event.type === 'size' && event.width > 0 && event.height > 0) {
+        this.videoAspect = event.width / event.height;
+        this.engineWidth = event.width; this.engineHeight = event.height;
+      } else if (event.type === 'decode') {
+        this.engineHwdec = event.hwdec;
+        this.engineCodec = event.codec;
+        this.enginePixel = event.pixelFormat;
+        this.engineWidth = event.width;
+        this.engineHeight = event.height;
+        PlaybackTestProbe.record('decode', `${event.hwdec}|${event.codec}|${event.pixelFormat}|${event.width}x${event.height}`);
+      } else if (event.type === 'subtitle') { this.subtitleCue = event.text; }
     };
     this.controller.onFailure = (failure: EngineFailure): void => {
       PlaybackTestProbe.record('failure', `${failure.kind}:${failure.code}`);
-      if (failure.canFallback() || (this.localUnit !== null && failure.kind === 'source')) { this.onPlaybackFailed(failure.message); }
-      else { this.phase = PlayerPhase.failed; this.errorMessage = failure.message; this.sessionCoordinator.close(); }
+      if (this.localUnit !== null) {
+        // 本机副本维持原判：可降级错误或源读失败才回服务器重开，其余照旧落错误页
+        if (failure.canFallback() || failure.kind === 'source') { this.onPlaybackFailed(failure.message); }
+        else { this.phase = PlayerPhase.failed; this.errorMessage = failure.message; this.sessionCoordinator.close(); }
+        return;
+      }
+      if (failure.kind === 'unavailable' || failure.kind === 'internal') {
+        if (this.disposed) { return; }
+        // 按次强制 MPV 渲染 PGS 却拉不起来（'unavailable'：MPV 初始化失败一
+        // 类）：切回进 PGS 之前的字幕设置重挂，别让一次字幕选择把整个播放搞挂
+        //（默认引擎就是 mpv 时与字幕无关，rollbackForcedPgs 自会拒绝）
+        if (failure.kind === 'unavailable' && this.rollbackForcedPgs()) { return; }
+        // 其余的引擎不可用 / internal 异常（画面重建失败、命令异常一类）换档
+        // 救不了，只会空转几轮重协商，直接落错误页。换集/退出途中旧引擎的取消
+        // 打断到不了这里——controller.release 先递增 generation，作废的 open
+        // 在 startAttempt 的 valid 检查里就被吞掉了
+        this.failSession(failure.message);
+        return;
+      }
+      // 会话播放：内核链（avplayer→mpv）走到头的失败一律交给档位重试——外网
+      // 弱网下 mpv 直连原片常以 timeout（25 秒启动超时）/network/source 终结，
+      // 它们不在 canFallback 里，直接判死就是「降成 mpv 还是放不了」；换低档
+      // 转码 HLS 才放得动。档位/次数上限由 onPlaybackFailed 兜底，全部失败才落错误页
+      this.onPlaybackFailed(failure.message);
     };
   }
 
@@ -908,6 +1392,13 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     PlaybackOwnership.claim(this, (): void => { this.pause(); });
   }
   pause(): void { this.pausedIntent = true; this.controller.pause(); }
+
+  /** 会话播放里换档救不了的失败（引擎不可用 / internal 异常）：直接落错误页，不空转重试 */
+  private failSession(message: string): void {
+    this.phase = PlayerPhase.failed;
+    this.errorMessage = message.length > 0 ? message : '播放失败';
+    this.sessionCoordinator.close();
+  }
 
   onPlaybackFailed(reason: string): void {
     if (this.localFallingBack) {
@@ -949,7 +1440,13 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   }
 
   async releasePlayer(): Promise<void> {
+    // 就地挂的文本旁挂临时文件随引擎一起走（mpv 已打开的句柄在 unlink 后仍有效）
+    if (this.textSidecarPath.length > 0) { removePgsSidecar(this.textSidecarPath); this.textSidecarPath = ''; }
+    // AVP 自绘 cue 随引擎一起走：重开/换引擎/换集后旧 cue 不该再驱动 overlay
+    this.resetAvpSubtitleCues();
     await this.controller.release();
+    this.engineHwdec = ''; this.engineCodec = ''; this.enginePixel = '';
+    this.engineWidth = 0; this.engineHeight = 0;
   }
 
   togglePlay(): void {
@@ -986,6 +1483,22 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     request.then((view: PlaybackItemView): void => {
       if (epoch !== this.sessionEpoch || this.disposed) { return; }
       this.title = view.title;
+      const resolvedPoster: string | null = ImageUrls.resolve(AppModel.origin(), view.poster_url ?? null, 'w500');
+      this.posterUrl = resolvedPoster ?? '';
+      const epSub: string = this.episodeNumber > 0 ? `第 ${this.seasonNumber} 季 · 第 ${this.episodeNumber} 集` : '';
+      this.guard?.setArtwork(this.posterUrl.length > 0 ? this.posterUrl : null, epSub);
+      if (this.mediaItemId > 0 && this.shareSlug.length === 0 && !this.isClip()) {
+        ContinuationBridge.shared().publishPlayback(
+          AppModel.origin(),
+          this.mediaItemId,
+          this.session?.decision.file_id ?? this.fileId,
+          this.seasonNumber,
+          this.episodeNumber,
+          (): number => this.positionMs,
+          this.title,
+          0
+        );
+      }
     }).catch((): void => {
       // 拿不到（离线放本机副本时）用本机存的条目名顶上；再没有就保持「播放」
       const local: LibraryItemDetailView | null = OfflineStore.shared.detail(this.mediaItemId);
@@ -1096,7 +1609,37 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   /** 换到下一集：重开会话（续播点由服务端按观看记录给），连播状态在 negotiate 里重置 */
   playNext(): void {
     const next: EpisodeView | null = this.nextEpisode();
-    if (next === null || this.reopening) {
+    if (next === null) {
+      return;
+    }
+    this.playEpisode(next);
+  }
+
+  /** 本季上一集（锁屏 / 手表 / 车机播控中心的「上一曲」用） */
+  previousEpisode(): EpisodeView | null {
+    let best: EpisodeView | null = null;
+    for (const episode of this.episodes) {
+      if (episode.owned && episode.episode_number < this.episodeNumber
+        && (best === null || episode.episode_number > best.episode_number)) {
+        best = episode;
+      }
+    }
+    return best;
+  }
+
+  playPrevious(): void {
+    const prev: EpisodeView | null = this.previousEpisode();
+    if (prev !== null) {
+      this.playEpisode(prev);
+    }
+  }
+
+  /**
+   * 换到指定的一集（选集菜单与自动连播共用）：重开会话，续播点由服务端按观看记录给，
+   * 连播状态在 negotiate 里重置；缺集（没有在位文件）不响应。
+   */
+  playEpisode(target: EpisodeView): void {
+    if (!target.owned || target.episode_number === this.episodeNumber || this.reopening) {
       return;
     }
     this.reopening = true;
@@ -1105,9 +1648,9 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     this.releasePlayer().then(async (): Promise<void> => {
       this.stopSession();
       if (this.disposed) { return; }
-      this.pausedIntent = false; this.subtitleIndex = -1; this.subtitleRef = ''; this.audioRef = '';
+      this.pausedIntent = false; this.subtitleIndex = -1; this.subtitleRef = ''; this.subtitleBeforePgsIndex = -1; this.audioRef = ''; this.audioPicked = false;
       this.positionMs = 0;
-      this.episodeNumber = next.episode_number;
+      this.episodeNumber = target.episode_number;
       this.resumeExplicit = false;
       // 换集不指定文件：让服务端自己挑这集的在位文件（同 iOS startUnit）
       this.fileId = 0;
@@ -1138,6 +1681,14 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   upNextStillUrl(): string {
     const next: EpisodeView | null = this.nextEpisode();
     const raw: string | null = next !== null ? (next.still_url ?? null) : null;
+    const resolved: string | null = raw !== null
+      ? ImageUrls.resolve(AppModel.origin(), raw, null) : null;
+    return resolved !== null ? resolved : '';
+  }
+
+  /** 选集列表里一集的剧照（同 upNextStillUrl 的解析：本地缩略图或 TMDB 图床） */
+  episodeStillUrl(episode: EpisodeView): string {
+    const raw: string | null = episode.still_url ?? null;
     const resolved: string | null = raw !== null
       ? ImageUrls.resolve(AppModel.origin(), raw, null) : null;
     return resolved !== null ? resolved : '';
@@ -1240,13 +1791,19 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   /** 每 10 秒报一次进度（对应 iOS 的进度上报；后端据此算「继续观看」） */
   /** 起播看门狗：25 秒还没出画就判这一档失败，走降档回路 */
 
-  /** 懒建合规壳；播放/暂停命令回灌给播放器（锁屏与通知栏的按钮要能用） */
+  /** 懒建合规壳；播放/暂停/上下一集命令回灌给播放器（锁屏、手表与车机播控中心的按钮都能用） */
   async ensureGuard(): Promise<PlaybackGuard> {
     if (this.guard !== null) { return this.guard; }
-    this.guard = new PlaybackGuard(this.getUIContext().getHostContext() as common.UIAbilityContext,
+    const created: PlaybackGuard = new PlaybackGuard(this.getUIContext().getHostContext() as common.UIAbilityContext,
       (): void => { if (!this.clipEnded) { this.play(); } }, (): void => this.pause(),
       (position: number): void => this.seekTo(position));
-    return this.guard;
+    created.setEpisodeCommands((): void => { this.playPrevious(); }, (): void => { this.playNext(); });
+    const epSub: string = this.episodeNumber > 0 ? `第 ${this.seasonNumber} 季 · 第 ${this.episodeNumber} 集` : '';
+    if (this.posterUrl.length > 0 || epSub.length > 0) {
+      created.setArtwork(this.posterUrl.length > 0 ? this.posterUrl : null, epSub);
+    }
+    this.guard = created;
+    return created;
   }
 
   /**
@@ -1323,36 +1880,269 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   }
 
   /**
-   * 字幕轨切换。
+   * 字幕轨切换，按优先级走四条路径（对齐 iOS `selectSubtitle`）：
    *
-   * 后端把 `subtitle_urls` 与 `decision.subtitles` **按同一序**生成（`for s in view.subtitles`），
-   * 所以两边用**同一个下标**就能对上，不需要再拿 track_ref 去匹配。
-   *
-   * 外挂字幕要走两步——`addSubtitleFromUrl` 只是**加载**，加载完还要用
-   * `getTrackDescription()` 拿到它的 track index，再 `selectTrack` 才是**选中**。
-   * 关字幕用 `deselectTrack`。
+   * 1. mpv 直连档的内封轨（含 PGS）——容器轨就在 track-list 里，直接换 sid，
+   *    不必重挂播放器（`liveNativeSubtitleSwitch`）；
+   * 2. mpv 在播的旁挂轨（转码档文本 / PGS .sup）——就地 `sub-add` 换轨，不重开
+   *    流（`attachLiveSidecar`；PGS 未缓存先卸载裸播，后台下好再就地挂）；
+   * 3. 从已烧录的会话切走（含关闭）——已烧进画面的字引擎关不掉，只有重开能
+   *    撤（0.48 起本端申报 pgs_overlay，选中 PGS 不再触发烧录，已烧录会话
+   *    只会出现在不认该申报的老服务器上）；
+   * 4. 其余（引擎不在播 / 本机副本 / 没有旁挂地址）——重挂 `attachPlayer`：
+   *    文本轨照旧旁挂下载 + `sub-add`，PGS 按次强制 mpv 走内封 sid / .sup 旁挂。
+   *    后端把 `subtitle_urls` 与 `decision.subtitles` **按同一序**生成（`for s in
+   *    view.subtitles`），两边用**同一个下标**就能对上，不需要再拿 track_ref 去匹配。
    */
   async pickSubtitle(index: number): Promise<void> {
     this.showSheet = false;
     const view = this.session;
     if (view === null) { return; }
     if (index >= view.decision.subtitles.length) { return; }
-    this.subtitleIndex = index; this.subtitleRef = index < 0 ? 'off' : view.decision.subtitles[index].track_ref;
-    this.subtitleCue = '';
+    const targetRef: string = index < 0 ? 'off' : view.decision.subtitles[index].track_ref;
+    // 服务端已把哪条轨烧进了画面；没有为 null（本机副本没有会话，恒为 null）
+    const burnedRef: string | null = this.localSpec === null
+      ? view.decision.video?.burn_subtitle ?? null : null;
+    // 点的就是当前已烧录的那条：无事可做
+    if (burnedRef !== null && burnedRef === targetRef) {
+      this.subtitleIndex = index; this.subtitleRef = targetRef;
+      return;
+    }
+    // 首次切入 PGS（上一条不是 PGS）时记下回滚落点，MPV 拉不起来时切回来
+    //（PGS→PGS 不覆盖，保留最近一次非 PGS 落点；-1 = 之前关着）
+    if (this.localSpec === null && index >= 0 && view.decision.subtitles[index].kind === 'pgs') {
+      const prevKind: string = this.subtitleIndex >= 0 && this.subtitleIndex < view.decision.subtitles.length
+        ? view.decision.subtitles[this.subtitleIndex].kind : '';
+      if (prevKind !== 'pgs') { this.subtitleBeforePgsIndex = this.subtitleIndex; }
+    }
+    this.subtitleIndex = index; this.subtitleRef = targetRef; this.subtitleCue = '';
+    // 固定「仅 AVPlayer」却手动点了未烧录的 PGS：按次切 MPV 渲染，明确告知覆盖了手动固定
+    if (this.localSpec === null && index >= 0 && PlayerPrefs.engine() === 'avplayer'
+      && view.decision.subtitles[index].kind === 'pgs') {
+      this.toast('图形字幕需 MPV 渲染，本次播放将使用 MPV');
+    }
+    // 已烧录的会话切去任何别的轨（含关闭）都得重开撤烧录
+    if (this.localSpec === null && burnedRef !== null) {
+      this.startMs = this.positionMs; this.resumeExplicit = true;
+      await this.negotiate();
+      return;
+    }
+    if (this.liveNativeSubtitleSwitch()) { return; }
+    // AVP 在播：文本字幕本来就是宿主自绘 cue，切轨只换 cue 数据源——不碰引擎、
+    // 不重开流，画面零打断（新旁挂下载的几秒里字幕暂时空着）。
+    if (this.hotSwapAvpSidecar(view, index, burnedRef)) { return; }
+    // mpv 在播时旁挂轨（转码档文本 / PGS .sup）就地 sub-add 换轨：旧路径把字幕切换
+    // 当引擎切换走 attachPlayer——engine=auto 先定 avplayer，远程流必被守卫拒绝再
+    // 回退 mpv 整段重开（2–5 秒重载、.srt 双份下载、PGS 缓存作废），连续快切时同一
+    // 会话反复 dispose/重开，最终把 mpv demuxer 打进 EOF+视频零包的死区（11-12 真机冻结）。
+    if (this.localSpec === null && await this.attachLiveSidecar(view, index, burnedRef)) { return; }
     this.pendingSeekMs = this.positionMs;
     if (this.localSpec !== null) { await this.attachLocalPlayer(); }
     else if (view.stream_url) { await this.attachPlayer(view.stream_url); }
   }
 
+  /**
+   * 强制 MPV 渲染 PGS 后引擎拉不起来（'unavailable'）的兜底：把字幕切回进 PGS
+   * 之前的落点（pickSubtitle 记录，-1 = 之前关着）重挂播放器——固定 AVPlayer 的
+   * 用户只是想要字幕，不该被一次字幕选择搞到整个播放失败。仅在「引擎确因 PGS
+   * 被强制切到 MPV」时回滚：默认引擎就是 mpv、或选的是已烧录轨时失败与字幕
+   * 无关，照常落错误页；回滚落点越界（换过会话）按关闭处理。
+   */
+  private rollbackForcedPgs(): boolean {
+    const view: PlaybackSessionView | null = this.session;
+    if (view === null || this.localSpec !== null || this.disposed || this.reopening) { return false; }
+    if (this.surfaceId.length === 0 || PlayerPrefs.engine() === 'mpv') { return false; }
+    if (this.subtitleIndex < 0 || this.subtitleIndex >= view.decision.subtitles.length) { return false; }
+    const streamUrl: string = view.stream_url ?? '';
+    const burnedRef: string | null = view.decision.video?.burn_subtitle ?? null;
+    const plan: SubtitlePlanView = view.decision.subtitles[this.subtitleIndex];
+    if (plan.kind !== 'pgs' || plan.track_ref === burnedRef || streamUrl.length === 0) { return false; }
+    const backTo: number = this.subtitleBeforePgsIndex;
+    this.subtitleBeforePgsIndex = -1;
+    this.subtitleIndex = backTo;
+    this.subtitleRef = backTo >= 0 && backTo < view.decision.subtitles.length
+      ? view.decision.subtitles[backTo].track_ref : 'off';
+    this.subtitleCue = '';
+    hilog.warn(0x0000, 'MCSub', '%{public}s', `MPV 初始化失败，切回 PGS 之前的字幕（index=${backTo}）`);
+    this.toast('MPV 初始化失败，已切回之前的字幕设置');
+    this.pendingSeekMs = this.positionMs;
+    this.attachPlayer(streamUrl).catch((): void => { });
+    return true;
+  }
+
+  /**
+   * 直连档（tier 0，非文件夹光盘）的内封轨序号：服务端 `embedded:k` 是 ffprobe
+   * 顺序的第 k 条字幕流，mpv track-list 的字幕轨同序，ordinal=k 直接对上。
+   * 外挂轨 / 转码档 / 本地文件返回 null（照旧走旁挂下载 + sub-add；PGS 的
+   * 旁挂路径见 attachPlayer / preparePgsSidecar）。
+   */
+  private embeddedOrdinalFor(index: number): number | null {
+    const view = this.session;
+    if (view === null || this.localSpec !== null) { return null; }
+    if (view.decision.tier !== 0 || (view.decision.disc ?? '').length > 0) { return null; }
+    if (index < 0 || index >= view.decision.subtitles.length) { return null; }
+    const ref = view.decision.subtitles[index].track_ref;
+    if (!ref.startsWith('embedded:')) { return null; }
+    const ordinal = Number.parseInt(ref.substring('embedded:'.length), 10);
+    return Number.isNaN(ordinal) || ordinal < 0 ? null : ordinal;
+  }
+
+  /** mpv 下的内封轨原生序号；其余引擎无法预知落点（AVPlayer 无位图字幕能力），一律旁挂。 */
+  private nativeEmbeddedOrdinalFor(engine: string): number | null {
+    if (engine !== 'mpv') { return null; }
+    return this.embeddedOrdinalFor(this.subtitleIndex);
+  }
+
+  /**
+   * mpv 正在播时，切内封轨 / 关字幕不必重挂播放器：容器轨就在 track-list 里，
+   * 直接换 sid。返回是否已就地完成；false 走原来的重挂流程。
+   */
+  private liveNativeSubtitleSwitch(): boolean {
+    const snapshot = this.controller.current();
+    const live = snapshot.phase === 'ready' || snapshot.phase === 'playing'
+      || snapshot.phase === 'paused' || snapshot.phase === 'buffering';
+    if (snapshot.engine !== 'mpv' || !live) {
+      hilog.info(0x0000, 'MCSub', '%{public}s', `liveSwitch 不可用: engine=${snapshot.engine} phase=${snapshot.phase} index=${this.subtitleIndex}`);
+      return false;
+    }
+    if (this.subtitleIndex < 0) {
+      hilog.info(0x0000, 'MCSub', '%{public}s', 'liveSwitch: 关闭字幕');
+      this.controller.selectTrack('subtitle', null).catch((): void => {});
+      return true;
+    }
+    const ordinal = this.embeddedOrdinalFor(this.subtitleIndex);
+    if (ordinal === null) {
+      hilog.info(0x0000, 'MCSub', '%{public}s', `liveSwitch: ordinal=null index=${this.subtitleIndex} 走重挂`);
+      return false;
+    }
+    hilog.info(0x0000, 'MCSub', '%{public}s', `liveSwitch: index=${this.subtitleIndex} ordinal=${ordinal}`);
+    this.controller.selectTrack('subtitle', { language: '', title: '', ordinal: ordinal }).catch((): void => {});
+    return true;
+  }
+
+  /** 引擎在播（ready/playing/paused/buffering）判定：动态挂字幕只对活引擎有意义。 */
+  private engineLiveMpv(): boolean {
+    const snapshot: PlaybackSnapshot = this.controller.current();
+    const live = snapshot.phase === 'ready' || snapshot.phase === 'playing'
+      || snapshot.phase === 'paused' || snapshot.phase === 'buffering';
+    return snapshot.engine === 'mpv' && live;
+  }
+
+  /**
+   * mpv 在播时就地换旁挂字幕（不重开流）。返回是否已处理完（含失败兜底——画面
+   * 还在播，只是字幕没换成，不落重挂路径）；false 交回上层走原重挂。
+   * PGS 命中会话缓存直接挂 .sup；未缓存先卸载裸播，后台下载完成后由
+   * preparePgsSidecar 的 remount 分支再就地挂。文本轨下载后就地挂；下载失败
+   * toast 后照常播放（与 open 时「字幕下载失败跳过字幕」同口径）。
+   */
+  private async attachLiveSidecar(view: PlaybackSessionView, index: number,
+    burnedRef: string | null): Promise<boolean> {
+    if (!this.engineLiveMpv()) { return false; }
+    if (index < 0 || index >= view.decision.subtitles.length) { return false; }
+    const plan: SubtitlePlanView = view.decision.subtitles[index];
+    if (plan.track_ref === burnedRef) { return false; }
+    const origin: number = view.timeline === 'file' || view.decision.tier === 0 ? 0 : view.start_ms;
+    const epoch: number = this.sessionEpoch;
+    if (plan.kind === 'pgs') {
+      const cached: PgsSidecarCache | null = this.pgsSidecarFile;
+      if (cached !== null && cached.fileId === (view.decision.file_id ?? 0) && cached.ref === plan.track_ref) {
+        const source: EngineSource = { url: '', fd: -1, length: 0, subtitleUrl: '', subtitleFd: -1,
+          subtitlePath: cached.path, subtitleFormat: 'sup', subtitleOffsetMs: origin };
+        try {
+          await this.controller.attachSubtitle(source);
+          hilog.info(0x0000, 'MCSub', '%{public}s', `liveSwitch: PGS 旁挂命中缓存就地挂载 index=${index}`);
+        } catch (error) {
+          this.toast('图形字幕挂载失败，可稍后重新选择这条字幕重试');
+          hilog.warn(0x0000, 'MCSub', 'PGS 旁挂就地挂载失败: %{public}s', `${error}`);
+        }
+        return true;
+      }
+      // 未缓存：先卸掉当前旁挂裸播，后台下好再由 remount 分支就地挂
+      try {
+        await this.controller.attachSubtitle({ url: '', fd: -1, length: 0, subtitleUrl: '',
+          subtitleFd: -1, subtitleOffsetMs: origin });
+      } catch (error) {
+        hilog.warn(0x0000, 'MCSub', 'PGS 预备卸载失败: %{public}s', `${error}`);
+      }
+      if (index < view.subtitle_urls.length) {
+        this.preparePgsSidecar(playbackUrl(AppModel.origin(), view.subtitle_urls[index]),
+          view.decision.file_id ?? 0, plan.track_ref).catch((): void => { });
+      }
+      hilog.info(0x0000, 'MCSub', '%{public}s', `liveSwitch: PGS 未缓存，裸播等下载 index=${index}`);
+      return true;
+    }
+    if (index >= view.subtitle_urls.length) { return false; }
+    const media: PhoneMedia = new PhoneMedia(origin, view.watch?.duration_ms ?? 0, '',
+      '', playbackUrl(AppModel.origin(), view.subtitle_urls[index]), '',
+      this.getUIContext().getHostContext()?.cacheDir ?? '');
+    try {
+      const sidecar: DownloadedSubtitle = await media.downloadSidecar('mpv');
+      if (epoch !== this.sessionEpoch || this.disposed) { removePgsSidecar(sidecar.path); return true; }
+      const source: EngineSource = { url: '', fd: -1, length: 0, subtitleUrl: '', subtitleFd: -1,
+        subtitlePath: sidecar.path, subtitleFormat: sidecar.format, subtitleOffsetMs: origin };
+      await this.controller.attachSubtitle(source);
+      const previous: string = this.textSidecarPath;
+      this.textSidecarPath = sidecar.path;
+      if (previous.length > 0 && previous !== sidecar.path) { removePgsSidecar(previous); }
+      hilog.info(0x0000, 'MCSub', '%{public}s', `liveSwitch: 文本旁挂就地挂载 index=${index} format=${sidecar.format}`);
+    } catch (error) {
+      if (this.surfaceId.length > 0) { this.toast('字幕加载失败，可稍后重新选择这条字幕重试'); }
+      hilog.warn(0x0000, 'MCSub', '文本旁挂就地挂载失败: %{public}s', `${error}`);
+    }
+    return true;
+  }
+
+  /**
+   * AVP 在播时就地换自绘字幕（远程 HLS / 直连 / 本机副本同一条路）：字幕 cue
+   * 全在宿主手里（avpSubtitleCues + onSnapshot tick 自绘），换轨只是换数据源——
+   * 不动引擎、不重挂、画面零打断。文本旁挂下载需要几秒，期间字幕暂时空着（与
+   * open 时「旁挂晚到只是字幕晚出」同口径）。返回是否已就地完成；false 走原重挂。
+   */
+  private hotSwapAvpSidecar(view: PlaybackSessionView, index: number, burnedRef: string | null): boolean {
+    const snapshot: PlaybackSnapshot = this.controller.current();
+    const live: boolean = snapshot.phase === 'ready' || snapshot.phase === 'playing'
+      || snapshot.phase === 'paused' || snapshot.phase === 'buffering';
+    if (snapshot.engine !== 'avplayer' || !live) { return false; }
+    const plan: SubtitlePlanView | null = index >= 0 && index < view.decision.subtitles.length
+      ? view.decision.subtitles[index] : null;
+    // PGS（AVP 渲不了）与已烧录轨不走这里：按次 mpv / 撤烧录重开各有各的路
+    if (plan !== null && (plan.kind === 'pgs' || plan.track_ref === burnedRef)) { return false; }
+    this.subtitleCue = '';
+    if (plan === null) {
+      this.resetAvpSubtitleCues();
+      hilog.info(0x0000, 'MCSub', '%{public}s', 'avp liveSwitch: 关闭自绘字幕');
+      return true;
+    }
+    const spec: OfflinePlaybackSpec | null = this.localSpec;
+    if (spec !== null) {
+      if (index >= spec.subtitles.length) { return false; }
+      const directory: string = this.localMediaPath.substring(0, this.localMediaPath.lastIndexOf('/'));
+      this.resetAvpSubtitleCues();
+      this.parseLocalSubtitleCues(`${directory}/subs/${spec.subtitles[index].fileName}`);
+      hilog.info(0x0000, 'MCSub', '%{public}s', `avp liveSwitch: 本机字幕就地换 index=${index}`);
+      return true;
+    }
+    const subUrl: string = index < view.subtitle_urls.length ? view.subtitle_urls[index] : '';
+    if (subUrl.length === 0) { return false; }
+    const origin: number = view.timeline === 'file' || (view.decision.tier ?? 0) === 0 ? 0 : view.start_ms;
+    this.resetAvpSubtitleCues();
+    this.prepareAvpSidecarCues(playbackUrl(AppModel.origin(), subUrl), origin).catch((): void => { });
+    hilog.info(0x0000, 'MCSub', '%{public}s', `avp liveSwitch: 旁挂 cue 就地换 index=${index}`);
+    return true;
+  }
+
   async pickAudio(ref: string): Promise<void> {
     this.showSheet = false;
-    if (ref === this.audioRef) { return; }
+    // 同一条轨重复点击且已是显式选择：空操作。继承来的「默认轨」点一下升级为
+    // 显式——否则继承轨永远选不上，AVP 恢复失败也只会跳过而不会回退保证。
+    if (ref === this.audioRef && this.audioPicked) { return; }
     this.audioRef = ref;
+    this.audioPicked = true;
     const view = this.session;
     const tracks = view?.decision.audio_tracks ?? [];
     const index = tracks.findIndex((track: AudioTrackView): boolean => track.ref === ref);
     if (index >= 0 && (this.localSpec !== null || view?.decision.tier === 0)) {
-      await this.controller.selectTrack('audio', { language: tracks[index].language ?? '', title: '', ordinal: index, sourceCount: tracks.length });
+      await this.controller.selectTrack('audio', { language: tracks[index].language ?? '', title: '', ordinal: index, sourceCount: tracks.length, explicit: true });
       return;
     }
     this.startMs = this.positionMs;
@@ -1360,10 +2150,9 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     await this.releasePlayer(); this.stopSession(); await this.negotiate();
   }
 
-  /** 音轨行的标题：语言 + 编码 + 声道 + 是否默认 */
+  /** 音轨行的标题：语言中文名 + 编码 + 声道 + 是否默认 */
   audioLabel(track: AudioTrackView, index: number): string {
-    const lang: string | null = track.language ?? null;
-    const head: string = lang !== null && lang.length > 0 ? lang : `音轨 ${index + 1}`;
+    const head: string = trackLanguageLabel(track.language) ?? `音轨 ${index + 1}`;
     const tags: string[] = [];
     const codec: string | null = track.codec ?? null;
     if (codec !== null && codec.length > 0) {
@@ -1399,13 +2188,20 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     return title !== null && title.length > 0 ? title : this.clockText(mark.start_ms);
   }
 
-  /** 字幕行的标题：语言 + 类型 + 是否 AI/默认 */
+  /**
+   * 字幕行的标题：mkv 标题（常自带「简体中文」等标注）优先，语言中文名兜底。
+   * 类型用真实格式名：kind=pgs 恒为 PGS（hdmv_pgs_subtitle）、kind=ass 恒为
+   * ASS/SSA；kind=vtt 不标——服务端把 subrip/mov_text/webvtt/text 全归它，
+   * 标成哪个都是误导（_TEXT_SUBTITLE_CODECS）。
+   */
   subtitleLabel(plan: SubtitlePlanView, index: number): string {
-    const lang: string | null = plan.language ?? null;
-    const head: string = lang !== null && lang.length > 0 ? lang : `字幕 ${index + 1}`;
+    const title: string = (plan.title ?? '').trim();
+    const head: string = title.length > 0 ? title
+      : (trackLanguageLabel(plan.language) ?? `字幕 ${index + 1}`);
     const tags: string[] = [];
-    if (plan.kind.length > 0) {
-      tags.push(plan.kind);
+    const formatLabel: string = plan.kind === 'pgs' ? 'PGS' : plan.kind === 'ass' ? 'ASS' : '';
+    if (formatLabel.length > 0) {
+      tags.push(formatLabel);
     }
     if (plan.is_ai) {
       tags.push('AI 翻译');
@@ -1422,16 +2218,79 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     if (view === null) {
       return null;
     }
-    let title: string | null = null;
-    for (const mark of view.chapters) {
-      if (mark.start_ms <= this.positionMs) {
-        const t: string | null = mark.title ?? null;
-        if (t !== null && t.length > 0) {
-          title = t;
+    const label: string = Chapters.currentLabel(view.chapters, this.positionMs, '');
+    return label.length > 0 ? label : null;
+  }
+
+  chapters(): PlaybackChapterMarkView[] {
+    return this.session?.chapters ?? [];
+  }
+
+  /** 横滑预览气泡里的目标章节标题 */
+  scrubChapterTitle(): string {
+    if (this.scrubMs < 0) {
+      return '';
+    }
+    return Chapters.currentLabel(this.chapters(), this.scrubMs, '');
+  }
+
+  /** 折叠悬停台上的当前字幕摘要 */
+  currentSubtitleSummary(): string {
+    const plans: SubtitlePlanView[] = this.session?.decision.subtitles ?? [];
+    if (this.subtitleIndex < 0 || this.subtitleIndex >= plans.length) {
+      return '字幕已关闭';
+    }
+    const base: string = this.subtitleLabel(plans[this.subtitleIndex], this.subtitleIndex);
+    return this.subDelayMs !== 0 ? `${base} (${this.subDelayLabel()})` : base;
+  }
+
+  /** 当前视频信号是否含 HDR/10-bit 特征（仅用于音画规格金标展示；真实 HDR 窗口输出以 isHdrActive / hdrBrightness 为准） */
+  private hasHdrSignal(): boolean {
+    const dr: string = this.dynamicRange.toLowerCase();
+    if (dr.length > 0 && dr !== 'sdr') {
+      return true;
+    }
+    const pix: string = this.enginePixel.toLowerCase();
+    return pix.indexOf('p010') >= 0 || pix.indexOf('10le') >= 0 || pix.indexOf('10be') >= 0;
+  }
+
+  /** 顶栏与悬停台展示的音画规格金标（HDR Vivid / 杜比视界 / Audio Vivid / 全景声 / ASS 特效） */
+  vividBadges(): string[] {
+    const out: string[] = [];
+    const dr: string = this.dynamicRange.toLowerCase();
+    if (dr.indexOf('vivid') >= 0) {
+      out.push('HDR Vivid');
+    } else if (dr.indexOf('dovi') >= 0 || dr.indexOf('dolby') >= 0 || dr === 'dv') {
+      out.push('杜比视界');
+    } else if (dr.indexOf('hdr10+') >= 0 || dr.indexOf('hdr10plus') >= 0) {
+      out.push('HDR10+');
+    } else if (dr.indexOf('hdr') >= 0) {
+      out.push('HDR10');
+    } else if (dr.indexOf('hlg') >= 0) {
+      out.push('HLG');
+    } else if (this.isHdrActive || this.hasHdrSignal()) {
+      out.push('10-bit HDR');
+    }
+    const tracks: AudioTrackView[] = this.session?.decision.audio_tracks ?? [];
+    for (const track of tracks) {
+      if (this.audioRef.length > 0 ? track.ref === this.audioRef : track.is_default) {
+        const codec: string = (track.codec ?? '').toLowerCase();
+        if (codec.indexOf('av3a') >= 0 || codec.indexOf('vivid') >= 0) {
+          out.push('Audio Vivid');
+        } else if (codec.indexOf('joc') >= 0 || codec.indexOf('truehd') >= 0) {
+          out.push('全景声');
+        } else if ((track.channels ?? 0) >= 6) {
+          out.push(`${track.channels === 8 ? '7.1' : '5.1'} 环绕`);
         }
+        break;
       }
     }
-    return title;
+    const plans: SubtitlePlanView[] = this.session?.decision.subtitles ?? [];
+    if (this.subNativeAss && this.subtitleIndex >= 0 && this.subtitleIndex < plans.length
+      && plans[this.subtitleIndex].kind === 'ass') {
+      out.push('ASS 原生特效');
+    }
+    return out;
   }
 
   /** 时间 + 当前章节（iOS 的 `clock · chapter`） */
@@ -1727,6 +2586,8 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   menuTitle(): string {
     if (this.sheetKind === 'audio') { return '音轨'; }
     if (this.sheetKind === 'subtitle') { return '字幕'; }
+    if (this.sheetKind === 'episodes') { return '选集'; }
+    if (this.sheetKind === 'chapters') { return '章节'; }
     if (this.sheetKind === 'quality') { return '画质'; }
     if (this.sheetKind === 'speed') { return '倍速'; }
     if (this.sheetKind === 'display') { return '画面'; }
@@ -1741,21 +2602,65 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   menuAnchorY(): number {
     return this.menuAnchorTop > 0 ? this.menuAnchorTop : Math.max(0, this.layerHeight - Theme.safeBottomInset - 100);
   }
-  menuHeaderHeight(): number { return this.sheetKind === 'settings' || this.sheetKind === 'stats' ? 0 : 36; }
+  menuHeaderHeight(): number { return this.sheetKind === 'settings' || this.sheetKind === 'stats' || this.sheetKind === 'episodes' ? 0 : 36; }
   selectRate(rate: number): void {
     this.playbackRate = rate; this.controller.setRate(rate); this.closeMenu();
   }
   selectDisplay(mode: string): void { this.displayMode = mode; this.closeMenu(); }
   displayLabel(): string {
-    return this.displayMode === 'fill' ? '等比例铺满' : this.displayMode === 'stretch' ? '拉伸铺满' : '完整显示';
+    if (this.displayMode === 'fill') { return '等比例铺满'; }
+    if (this.displayMode === 'cinema219') { return '21:9 影院宽银幕'; }
+    if (this.displayMode === 'stretch') { return '拉伸铺满'; }
+    return '完整显示';
+  }
+  /** 折叠屏悬停操控台是否激活：半折悬停时自动切入（除非用户手动点全屏收起），也可在画面菜单手动开启预览 */
+  tabletopActive(): boolean {
+    if (this.isClip() || this.pipActive || FoldState.shared().coverActive) {
+      return false;
+    }
+    if (this.tabletopForce === 1) {
+      return this.layerHeight >= 420;
+    }
+    if (this.tabletopForce === -1) {
+      return false;
+    }
+    return FoldState.shared().halfFolded && this.layerHeight >= 420;
+  }
+  tabletopSplitY(): number {
+    const crease: number = FoldState.shared().creaseTopVp;
+    if (crease > 140 && crease < this.layerHeight - 160) {
+      return crease;
+    }
+    return Math.round(this.layerHeight * 0.48);
+  }
+  tabletopDeckTop(): number {
+    const split: number = this.tabletopSplitY();
+    const creaseH: number = FoldState.shared().creaseHeightVp;
+    return Math.min(this.layerHeight - 160, split + (creaseH > 0 ? creaseH : 6));
+  }
+  tabletopDeckHeight(): number {
+    return Math.max(160, this.layerHeight - this.tabletopDeckTop());
+  }
+  private videoViewportHeight(): number {
+    return this.tabletopActive() ? Math.max(120, this.tabletopSplitY()) : this.layerHeight;
   }
   surfaceWidth(): number {
+    const viewH: number = this.videoViewportHeight();
     if (this.displayMode === 'stretch') { return this.layerWidth; }
-    return this.displayMode === 'fill' ? Math.max(this.layerWidth, this.layerHeight * this.videoAspect)
-      : Math.min(this.layerWidth, this.layerHeight * this.videoAspect);
+    if (this.displayMode === 'cinema219') {
+      const targetH: number = Math.min(viewH, this.layerWidth / (21 / 9));
+      return Math.max(this.layerWidth, targetH * this.videoAspect);
+    }
+    return this.displayMode === 'fill' ? Math.max(this.layerWidth, viewH * this.videoAspect)
+      : Math.min(this.layerWidth, viewH * this.videoAspect);
   }
   surfaceHeight(): number {
-    return this.displayMode === 'stretch' ? this.layerHeight : this.surfaceWidth() / this.videoAspect;
+    const viewH: number = this.videoViewportHeight();
+    if (this.displayMode === 'stretch') { return viewH; }
+    if (this.displayMode === 'cinema219') {
+      return Math.min(viewH, this.layerWidth / (21 / 9));
+    }
+    return this.surfaceWidth() / this.videoAspect;
   }
   toggleControlLock(): void {
     this.controlsLocked = !this.controlsLocked; this.showSheet = false;
@@ -1844,27 +2749,59 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     return this.inTopBarFallback(y) || this.inBottomBarFallback(y);
   }
 
+  private initSystemVolume(): void {
+    try {
+      const groupMgr = audio.getAudioManager().getVolumeManager().getVolumeGroupManagerSync(audio.DEFAULT_VOLUME_GROUP_ID);
+      const maxVol: number = groupMgr.getMaxVolumeSync(audio.AudioVolumeType.MEDIA);
+      const curVol: number = groupMgr.getVolumeSync(audio.AudioVolumeType.MEDIA);
+      if (maxVol > 0) {
+        this.maxVolumeLevel = maxVol;
+        this.volumeLevel = Math.max(0, Math.min(maxVol, curVol));
+        this.systemVolumeReady = true;
+      }
+    } catch (_err) {
+      this.systemVolumeReady = false;
+    }
+  }
+
+  private currentVolumeRatio(): number {
+    if (this.systemVolumeReady) {
+      try {
+        const groupMgr = audio.getAudioManager().getVolumeManager().getVolumeGroupManagerSync(audio.DEFAULT_VOLUME_GROUP_ID);
+        const curVol: number = groupMgr.getVolumeSync(audio.AudioVolumeType.MEDIA);
+        this.volumeLevel = Math.max(0, Math.min(this.maxVolumeLevel, curVol));
+      } catch (_err) {
+      }
+    }
+    return this.maxVolumeLevel > 0 ? this.volumeLevel / this.maxVolumeLevel : 0.5;
+  }
+
   adjustBegan(side: string): void {
     this.disarmAdjustHide();
     this.adjustSide = side;
     if (side === 'brightness') {
       this.adjustBase = this.currentBrightness();
     } else {
-      // 鸿蒙三方应用改不了系统音量：base 恒 0（HUD 走「音量由系统侧键控制」的降级分支）
-      this.adjustBase = 0;
+      this.adjustBase = this.currentVolumeRatio();
     }
     this.adjustValue = this.adjustBase;
   }
 
   adjustChanged(dy: number): void {
-    if (this.adjustSide !== 'brightness') {
-      return;
-    }
     // 上滑为增：屏幕坐标 y 向下，取负
     const sweep: number = Math.max(1, this.layerHeight * PhonePlaybackHost.fullSweepRatio);
     const value: number = Math.max(0, Math.min(1, this.adjustBase + -dy / sweep));
     this.adjustValue = value;
-    this.applyBrightness(value);
+    if (this.adjustSide === 'brightness') {
+      this.applyBrightness(value);
+    } else if (this.adjustSide === 'volume') {
+      // 驱动屏外挂载的官方 AVVolumePanel 无权限平滑调系统媒体音量，并在无面板环境下同步内核增益兜底
+      const nextLevel: number = Math.round(value * Math.max(1, this.maxVolumeLevel));
+      this.volumeLevel = nextLevel;
+      if (!this.systemVolumeReady) {
+        this.controller.setGain(value).catch((): void => {});
+      }
+    }
   }
 
   adjustEnded(): void {
@@ -1889,15 +2826,17 @@ export class PhonePlaybackHost implements PlaybackTestHost {
         // 读不到就退到系统设置
       }
     }
-    try {
-      const context = getContext(this) as common.UIAbilityContext;
-      const raw: string = settings.getValueSync(context, settings.display.SCREEN_BRIGHTNESS_STATUS, '255');
-      const level: number = Number(raw);
-      if (Number.isFinite(level) && level >= 0) {
-        return Math.min(1, level / 255);
+    const context: common.Context | undefined = this.hostContext();
+    if (context !== undefined) {
+      try {
+        const raw: string = settings.getValueSync(context, settings.display.SCREEN_BRIGHTNESS_STATUS, '255');
+        const level: number = Number(raw);
+        if (Number.isFinite(level) && level >= 0) {
+          return Math.min(1, level / 255);
+        }
+      } catch (error) {
+        // 读不到（部分设备不给）：从满亮度起调
       }
-    } catch (error) {
-      // 读不到（部分设备不给）：从满亮度起调
     }
     return 1;
   }
@@ -1910,13 +2849,61 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       });
       return;
     }
-    window.getLastWindow(getContext(this)).then((win: window.Window): Promise<void> => {
+    const context: common.Context | undefined = this.hostContext();
+    if (context === undefined) {
+      return;
+    }
+    window.getLastWindow(context).then((win: window.Window): Promise<void> => {
       this.brightnessWindow = win;
       return win.setWindowBrightness(value);
     }).then((): void => {
       this.brightnessTouched = true;
     }).catch((): void => {
     });
+  }
+
+  /** 串行队列：退出时排在途 enable 后面的 disable 一定能看到已激活的窗口并还原。 */
+  private hdrOutputChain: Promise<void> = Promise.resolve();
+
+  enableHdrOutput(): Promise<void> {
+    this.hdrOutputChain = this.hdrOutputChain
+      .then((): Promise<void> => this.applyHdrOutput(true))
+      .catch((): void => {});
+    return this.hdrOutputChain;
+  }
+
+  disableHdrOutput(): Promise<void> {
+    this.hdrOutputChain = this.hdrOutputChain
+      .then((): Promise<void> => this.applyHdrOutput(false))
+      .catch((): void => {});
+    return this.hdrOutputChain;
+  }
+
+  private async applyHdrOutput(on: boolean): Promise<void> {
+    if (on) {
+      if (!HdrCapabilityProbe.hdrPassthrough || this.isHdrActive) { return; }
+      const context: common.Context | undefined = this.hostContext();
+      if (context === undefined) { return; }
+      try {
+        const win: window.Window = this.brightnessWindow ?? await window.getLastWindow(context);
+        if (this.brightnessWindow === null) { this.brightnessWindow = win; }
+        await win.setWindowColorSpace(window.ColorSpace.WIDE_GAMUT);
+        this.isHdrActive = true;
+        hilog.info(0x0000, 'MCSub', 'HDR: 窗口色彩空间切换 WIDE_GAMUT');
+      } catch (error) {
+        hilog.warn(0x0000, 'MCSub', 'HDR: setWindowColorSpace WIDE_GAMUT failed');
+      }
+      return;
+    }
+    if (!this.isHdrActive) { return; }
+    const win: window.Window | null = this.brightnessWindow;
+    if (win === null) { this.isHdrActive = false; return; }
+    try {
+      await win.setWindowColorSpace(window.ColorSpace.DEFAULT);
+    } catch (error) {
+      hilog.warn(0x0000, 'MCSub', 'HDR: setWindowColorSpace DEFAULT failed');
+    }
+    this.isHdrActive = false;
   }
 
   /** 退出播放器恢复跟随系统（iOS 退出时恢复进入前的系统亮度，这里传 -1 是等价动作） */
@@ -1958,8 +2945,12 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     if (this.keptScreenOn) {
       return;
     }
+    const context: common.Context | undefined = this.hostContext();
+    if (context === undefined) {
+      return;
+    }
     try {
-      const win: window.Window = await window.getLastWindow(getContext(this));
+      const win: window.Window = await window.getLastWindow(context);
       await win.setWindowKeepScreenOn(true);
       this.keptScreenOn = true;
     } catch (error) {
@@ -1973,8 +2964,12 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       return;
     }
     this.keptScreenOn = false;
+    const context: common.Context | undefined = this.hostContext();
+    if (context === undefined) {
+      return;
+    }
     try {
-      const win: window.Window = await window.getLastWindow(getContext(this));
+      const win: window.Window = await window.getLastWindow(context);
       await win.setWindowKeepScreenOn(false);
     } catch (error) {
     }
@@ -1983,14 +2978,34 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   /** 横竖屏切换（iOS PlayerOrientation）：显式锁进目标方向，不锁会被系统转回去 */
   async toggleLandscape(): Promise<void> {
     this.armChromeTimer();
+    // 折叠外屏（Pura X 方屏）没有横屏可言；正常路径按钮已隐藏，这里兜底竞态
+    if (FoldState.shared().coverActive) {
+      return;
+    }
+    const context: common.Context | undefined = this.hostContext();
+    if (context === undefined) {
+      return;
+    }
     try {
-      const win: window.Window = await window.getLastWindow(getContext(this));
+      const win: window.Window = await window.getLastWindow(context);
+      // getLastWindow 是异步的：等待期间可能已折叠，此刻监听器看到的还是
+      // landscapeLocked=false、不会代为清向。过期的切换不得把横屏锁写上外屏——
+      // 落地前重查折叠态；写入之后才到来的折叠由监听器清锁兜底。
+      if (FoldState.shared().coverActive) {
+        return;
+      }
       if (this.landscapeLocked) {
         this.landscapeLocked = false;
         await win.setPreferredOrientation(window.Orientation.PORTRAIT);
       } else {
         this.landscapeLocked = true;
         await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE);
+        // 写横屏期间的极端竞态：并发清向可能已先落地、又被这次写入盖回横屏——
+        // 复查一次把外屏补正成竖屏（两个写入都收敛到竖屏，幂等）。
+        if (FoldState.shared().coverActive) {
+          this.landscapeLocked = false;
+          await win.setPreferredOrientation(window.Orientation.PORTRAIT);
+        }
       }
     } catch (error) {
       this.toast('切换方向失败');
@@ -2003,10 +3018,40 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       return;
     }
     this.landscapeLocked = false;
+    const context: common.Context | undefined = this.hostContext();
+    if (context === undefined) {
+      return;
+    }
     try {
-      const win: window.Window = await window.getLastWindow(getContext(this));
+      const win: window.Window = await window.getLastWindow(context);
       await win.setPreferredOrientation(window.Orientation.PORTRAIT);
     } catch (error) {
+    }
+  }
+
+  /**
+   * 折叠状态变化（Pura X：折叠 = 应用移到外屏方屏）。
+   *
+   * 折叠瞬间要摘两把锁：
+   * - 控制锁：它是内屏沉浸态的产物，而方屏上控制层与解锁按钮的渲染跟横屏态走
+   *   （PlayerPage 只在横屏渲染锁定态）——锁着进方屏既看不到解锁按钮、点按又被
+   *   onGesture 的锁定分支吞掉，用户会被困住。一并解除并亮出控制层。
+   * - 横屏锁：横屏偏好跟着窗口走，不清掉方屏界面就横过来（restoreOrientation
+   *   会置回竖屏偏好）。
+   * 非折叠事件（展开/半折）不处理：锁是内屏临时态，折叠即失效，展开后按需重锁。
+   */
+  handleFoldStatus(status: display.FoldStatus): void {
+    if (status !== display.FoldStatus.FOLD_STATUS_FOLDED) {
+      return;
+    }
+    if (this.controlsLocked) {
+      this.controlsLocked = false;
+      this.chromeVisible = true;
+      this.armChromeTimer();
+    }
+    if (this.landscapeLocked) {
+      this.restoreOrientation().catch((): void => {
+      });
     }
   }
 
@@ -2499,18 +3544,64 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   adjustSubtitleStyle(fontScaleDelta: number, bottomDelta: number): void {
     this.subFontScale = Math.min(10, Math.max(2, Math.round((this.subFontScale + fontScaleDelta) * 10) / 10));
     this.subBottom = Math.min(40, Math.max(0, this.subBottom + bottomDelta));
-    const style: SubStyle = new SubStyle();
-    style.fontScale = this.subFontScale;
-    style.bottomPercent = this.subBottom;
-    style.background = this.subBackground;
-    PlayerPrefs.writeSubtitleStyle(style);
-    // mpv：样式直接交给 libass 渲染；AVPlayer 走上面的 @Local 变量自绘
-    this.controller.setSubtitleStyle(style);
+    this.syncSubtitleStyleToEngine(true);
   }
 
   toggleSubtitleBackground(): void {
     this.subBackground = !this.subBackground;
-    this.adjustSubtitleStyle(0, 0);
+    this.syncSubtitleStyleToEngine(true);
+  }
+
+  /** 切换 ASS/SSA 原生 libass GPU 特效渲染；若当前正播 ASS 且内核为 AVPlayer，当场无感切 MPV 激活特效 */
+  toggleNativeAss(): void {
+    this.subNativeAss = !this.subNativeAss;
+    this.syncSubtitleStyleToEngine(true);
+    const view: PlaybackSessionView | null = this.session;
+    const plans: SubtitlePlanView[] = view?.decision.subtitles ?? [];
+    if (this.subNativeAss && this.subtitleIndex >= 0 && this.subtitleIndex < plans.length
+      && plans[this.subtitleIndex].kind === 'ass' && this.controller.current().engine !== 'mpv'
+      && view !== null && (view.stream_url ?? '').length > 0) {
+      this.toast('已切换 MPV 启用 libass 原生特效字幕');
+      this.pendingSeekMs = this.positionMs;
+      this.attachPlayer(view.stream_url ?? '').catch((): void => {});
+    }
+  }
+
+  /** 字幕时间轴同步微调（毫秒，±100ms 步进，范围 -30s..+30s；AVPlayer 与 MPV 双内核即时生效） */
+  adjustSubtitleDelay(deltaMs: number): void {
+    this.subDelayMs = Math.max(-30000, Math.min(30000, this.subDelayMs + deltaMs));
+    this.syncSubtitleStyleToEngine(false);
+    this.tickAvpSubtitle(this.controller.current());
+  }
+
+  resetSubtitleDelay(): void {
+    if (this.subDelayMs === 0) {
+      return;
+    }
+    this.subDelayMs = 0;
+    this.syncSubtitleStyleToEngine(false);
+    this.tickAvpSubtitle(this.controller.current());
+  }
+
+  subDelayLabel(): string {
+    if (this.subDelayMs === 0) {
+      return '0.0s';
+    }
+    const sec: string = (Math.abs(this.subDelayMs) / 1000).toFixed(1);
+    return this.subDelayMs > 0 ? `+${sec}s` : `-${sec}s`;
+  }
+
+  private syncSubtitleStyleToEngine(persist: boolean): void {
+    const style: SubStyle = new SubStyle();
+    style.fontScale = this.subFontScale;
+    style.bottomPercent = this.subBottom;
+    style.background = this.subBackground;
+    style.nativeAss = this.subNativeAss;
+    style.delayMs = this.subDelayMs;
+    if (persist) {
+      PlayerPrefs.writeSubtitleStyle(style);
+    }
+    this.controller.setSubtitleStyle(style);
   }
 
   // MARK: 派生

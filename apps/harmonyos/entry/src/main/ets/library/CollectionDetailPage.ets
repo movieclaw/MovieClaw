@@ -21,10 +21,12 @@ import { ItemRouteParams } from './LibraryItemDetailPage';
 import { AppFooter } from '../common/AppFooter';
 import { LibraryHomePrefs } from './LibraryHomeStore';
 import { HomePrefsInput, LibraryHomePrefsHolder } from './LibraryCustomizeSheet';
+import { HomeRows } from './HomeRows';
 import { LibraryFilter } from './LibraryWall';
 import { LibraryFilterBar } from './LibraryFilterBar';
 import { SharePanel, shareMessage } from './ShareSheet';
 import { GalleryDensity, GalleryPrefs, GalleryWall } from './GalleryWall';
+import { SpatialMaterial } from '../common/SpatialMaterial';
 
 /** 合集详情页的路由参数（路由参数会被序列化，不要用 instanceof） */
 export class CollectionRouteParams {
@@ -648,16 +650,9 @@ export struct CollectionDetailPage {
       if (isThis) {
         found = true;
       }
-      const input: HomeRowPrefInput = {
-        id: row.id,
-        sort: row.sort ?? null,
-        order: row.order ?? null,
-        name: row.name ?? null,
-        unwatched: row.unwatched ?? null,
-        hidden: isThis ? (wasOnHome ? true : null) : (row.hidden ?? null),
-        library_id: row.library_id ?? null,
-        collection_id: row.collection_id ?? null
-      };
+      // 逐字段拷贝（含 unfinished / media_kind）：漏一个字段，整份 PUT 会把那一项丢掉
+      const input: HomeRowPrefInput = HomeRows.prefInputOf(row);
+      input.hidden = isThis ? (wasOnHome ? true : null) : (row.hidden ?? null);
       next.push(input);
     }
     if (!found) {
@@ -667,9 +662,11 @@ export struct CollectionDetailPage {
         order: null,
         name: null,
         unwatched: null,
+        unfinished: null,
         hidden: null,
         library_id: null,
-        collection_id: view.id
+        collection_id: view.id,
+        media_kind: null
       };
       next.push(added);
     }
@@ -883,6 +880,7 @@ export struct CollectionDetailPage {
       height: SheetSize.FIT_CONTENT,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }
@@ -1201,6 +1199,7 @@ export struct CollectionDetailPage {
           height: SheetSize.MEDIUM,
           dragBar: true,
           showClose: false,
+          systemMaterial: SpatialMaterial.sheet(),
           backgroundColor: Theme.bg
         })
         ListItem() {
@@ -1272,6 +1271,7 @@ export struct CollectionDetailPage {
         height: SheetSize.LARGE,
         dragBar: true,
         showClose: false,
+        systemMaterial: SpatialMaterial.sheet(),
         backgroundColor: Theme.bg
       })
       // 滚到底自动续下一页（对应 iOS 海报墙的翻页）
@@ -1364,6 +1364,7 @@ export struct CollectionDetailPage {
       height: SheetSize.MEDIUM,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }

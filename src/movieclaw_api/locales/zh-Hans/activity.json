@@ -105,6 +105,8 @@
     "dispatched": "{parts}{dryRun, select, yes {——模拟投递，未真实提交下载器} other {}}",
     "trialSubmitted": "已提交同品质替代源验证{units}：{title}；确认新源有进度后再切换",
     "upgradeGrabbed": "{units}发现更高版本，已提交洗版下载：来自 {site} 的「{title}」（{label}）",
+    "manualVersionGrabbed": "已手动投递{units}（{relation, select, same {与当前同档，非升级} lower {低于当前版本，非升级} notHigher {未高于当前版本，非升级} other {无法证明更高，待入库实测比对}}）：来自 {site} 的「{title}」（{label}）；入库后若未能证明更优将共存保留",
+    "manualPartialUpgradeGrabbed": "已手动投递{units}：来自 {site} 的「{title}」（{label}）；仅 {upgradeUnits}高于当前版本，其余 {otherUnits}非升级（入库后若未能证明更优将共存保留）",
     "upgradeLabel": "{new}（当前 {old}）",
     "grabbed": "已投递{units}：来自 {site} 的「{title}」（{spec}）",
     "grabbedUpgradeUnits": "其中 {units}为洗版",
@@ -120,7 +122,17 @@
     "specMismatchOk": "{unit}入库文件与种子声称的规格不符：{detail}。文件仍满足规则组要求，已照常入库，仅作提醒",
     "releaseScheduled": "《{title}》档期更新，{date} 起开始搜索资源",
     "releaseCleared": "《{title}》档期撤销，重新定档/上映后再安排搜索",
-    "truncated": "本季还有没订到的集，可随时继续订阅"
+    "truncated": "本季还有没订到的集，可随时继续订阅",
+    "seasonUnmapped": "「{title}」来自 {site}，标的 {seasons} 在本条目里不存在（本条目只有 {known}）；如果是站点把一季拆成了两季发布，可稍后重试或联系管理员",
+    "seasonMapped": "{site}按{target}发布，已自动归入对应集参与匹配（来自「{title}」）",
+    "seasonRange": "第 {season} 季第 {start}–{end} 集",
+    "seasonRangeSingle": "第 {season} 季第 {start} 集",
+    "episodeNumberRejected": "「{title}」来自 {site}，季集号无法安全对应到 TMDB：{reason}；未认领",
+    "episodeFileListUnavailable": "标题没有集号，也未能从详情文件清单确定具体集",
+    "episodeBaseAmbiguous": "该集号可同时落入多个 TMDB 季区间，无法唯一确定对应集",
+    "episodeOutOfRange": "集号越出台账区间，无法唯一确定对应集",
+    "episodeZeroRejected": "E00 是先导或特辑占位，不能当作正片",
+    "episodeNumberUnresolved": "「{name}」的文件季集号无法安全对应到 {units}，已退回重找"
   },
   "jobActions": {
     "dismissAll": "已忽略 {count} 个失败任务",

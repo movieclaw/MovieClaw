@@ -106,6 +106,8 @@
     "noMarkableEpisodes": "没有找到可标记的季或集",
     "clearLibraryRequired": "按库清除需要 library_id",
     "clientDisconnected": "客户端已断开",
+    "externalDiscFolder": "原盘目录（BDMV / VIDEO_TS）没有单个文件，外部播放器打不开，请用网页或 App 播放",
+    "externalLinkMembersOnly": "分享访客不能获取外部播放器链接",
     "startFailed": "播放启动失败：{reason}",
     "strmUnavailable": "strm 用不了：{reason}",
     "remoteAddress": "无法确定远程转码地址：Worker 连接未携带可用的 Host，请在「应用 → 远程转码」填写专用地址",
@@ -253,8 +255,8 @@
     "sortDuplicate": "排序列表存在重复的库 id",
     "sortListChanged": "排序列表必须包含且仅包含全部媒体库的 id（库列表可能已变化，请刷新后重试）",
     "scrapeOverridesInvalid": "库级刮削设置不合法：{detail}",
-    "rootOverlapsWatch": "根路径与监听导入的源目录重叠：{root} ↔ {source}；请先调整「监听导入」配置",
-    "rootOverlapsTarget": "根路径与监听导入的自定义目录重叠：{root} ↔ {target}；请先调整「监听导入」配置",
+    "rootOverlapsWatch": "根路径与监听导入的源目录重叠：{root} ↔ {source}；请先调整「自动入库」配置",
+    "rootOverlapsTarget": "根路径与监听导入的自定义目录重叠：{root} ↔ {target}；请先调整「自动入库」配置",
     "rootOverlapsLibrary": "根路径与媒体库「{name}」重叠：{root} ↔ {other}；一个目录只能归属一个库，请调整其中一方的根路径。如果你是想把「{sourceName}」合并进来，不要先删库——先用「批量转移」把它的条目转到目标库（mclaw library items transfer '<源库>' --all --to '<目标库>'），源库空了再删，最后用「归并根路径」把目标库的根收成一个（mclaw library consolidate-roots '<目标库>' --into '<父目录>'）",
     "localOrganizeUnsupported": "「{name}」是本地内容库，文件按原名保存，没有可套用的规范命名",
     "kindUnsupported": "不支持的媒体库类型：{kind}",
@@ -474,6 +476,7 @@
     "slugInUse": "地址标识「{slug}」已被其他端点占用，换一个",
     "servicesMissing": "这些服务不存在：{services}",
     "servicesRequired": "至少选择一个服务，否则这个端点没有任何工具",
+    "toolsMissing": "这些工具不存在：{tools}",
     "timeoutRange": "超时秒数必须在 5 到 {maximum} 之间",
     "nameRequired": "端点名称不能为空"
   },
@@ -539,7 +542,7 @@
     "cursorInvalid": "游标无效",
     "timezoneRequired": "时间必须包含时区",
     "futureTime": "不能使用未来时间",
-    "nothingToWrite": "played、position_ms、is_favorite 至少要给一个",
+    "nothingToWrite": "played、position_ms、is_favorite、dismiss_continue 至少要给一个",
     "seasonRequired": "给了集号就必须同时给季号",
     "movieUnits": "电影的季集只能为 0 或省略",
     "episodeFromOne": "集号从 1 开始",
@@ -732,6 +735,8 @@
     "fileUnavailable": "网盘取不到这个文件：{reason}",
     "streamFailed": "网盘取流失败：{reason}",
     "deleteFailed": "网盘上的文件没删掉：{reason}",
+    "readOnly": "「{name}」上的文件是只读的，不能从这里删除。要删请到 {name} 里操作，下次同步后这里会跟着消失",
+    "strmDependent": "同一集还有 .strm 可能正指着这份网盘文件，先删掉或移走那个 strm，再删网盘上的文件",
     "partSizeInvalid": "网盘给的分片大小不合理（{size} 字节）",
     "rangeInvalid": "网盘要校验的字节段不合理（{range}）"
   },
@@ -772,7 +777,18 @@
     "selectionOwnerUnconfirmed": "无法确认该任务属于本次智能投递，不修改已有任务，等待对账",
     "selectionNotPaused": "文件选择尚未核验且任务不是暂停状态，请在下载器暂停后重试",
     "selectionReadbackMismatch": "下载器文件选择回读不一致，未恢复下载；稍后重试同一任务",
-    "stateUnconfirmed": "下载器状态尚未确认，等待重试同一任务"
+    "stateUnconfirmed": "下载器状态尚未确认，等待重试同一任务",
+    "directUrlScheme": "只支持 magnet:? 磁力链接或 http:// / https:// 公开种子直链",
+    "directMagnetInvalid": "磁力链接无效：未找到合法的 v1 BTIH（需为 40 位十六进制或 32 位 base32）",
+    "directUrlInvalid": "种子链接格式无效（仅支持不带认证信息的 http/https 公网地址）",
+    "directPortInvalid": "种子链接仅允许标准端口（http 80 / https 443）",
+    "directIpForbidden": "不允许直接使用 IP 地址作为种子链接，请提供域名",
+    "directDnsFailed": "无法解析种子域名：{host}",
+    "directPrivateAddress": "拒绝访问解析到内网或保留地址的种子链接",
+    "directSizeLimit": "种子文件体积超过 10 MiB 上限，已拒绝",
+    "directInvalidTorrent": "链接返回的不是有效的 .torrent 文件（bencode 校验失败）",
+    "directTooManyRedirects": "种子链接重定向次数过多（最多允许 3 跳）",
+    "directFetchFailed": "拉取公开种子链接失败：{error}"
   },
   "appUpdate": {
     "manifestMissing": "发布（{tag}）没有携带更新清单，可能是旧版发布或发布流程未完成，暂无法应用内更新",
@@ -804,6 +820,8 @@
     "rollbackVersionMismatch": "版本目录 v{target} 的清单声明的是 v{version}，内容不匹配",
     "builtinBackupMissing": "镜像内置版本没有可对时的自动备份，无法随回退恢复数据；如需恢复请在回退后从 data/updates/backup 手动恢复",
     "backupMissing": "没有找到离开 v{version} 时的自动备份，无法随回退恢复数据",
+    "rollbackRequiresBackup": "目标版本不认识当前数据库结构。请使用对应版本的备份回退，或停机恢复升级前的配对快照。",
+    "rollbackDatabaseUnverified": "无法核对当前 SQLite 数据库或目标版本的迁移记录。请停机后核对版本和配对快照，再离线恢复。",
     "signatureDownloadFailed": "下载更新清单签名失败，请稍后重试"
   },
   "llm": {
@@ -987,6 +1005,8 @@
     "trDelete": "删除 Transmission 任务失败，请检查下载器状态",
     "trRejected": "Transmission 拒绝了该请求（种子无效或下载器返回错误）",
     "trUrl": "Transmission 地址格式错误，应形如 http://主机:9091",
+    "verifyTimeout": "下载器连接测试在 {seconds} 秒后超时。",
+    "verifyInterrupted": "下载器连接测试已中断，请重新测试。",
     "verifyUnexpected": "测试时发生未知错误（{kind}）：{detail}",
     "pluginNotRunning": "下载器插件 {entry} 没在运行，稍后会自动重试"
   },

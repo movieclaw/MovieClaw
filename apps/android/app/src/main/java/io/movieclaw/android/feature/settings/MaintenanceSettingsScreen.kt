@@ -97,6 +97,8 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.core.i18n.AppLocale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -274,7 +276,7 @@ class MaintenanceViewModel @Inject constructor(
                 }
             }
             _ui.update { it.copy(applying = false) }
-            feedback.info("更新仍在进行,可稍后再打开查看")
+            feedback.info(MobileStrings.setaMaintUpdateStillRunning())
         }
     }
 
@@ -458,7 +460,7 @@ class MaintenanceViewModel @Inject constructor(
                             tasks = st.tasks?.map { if (it.key == updated.key) updated else it },
                         )
                     }
-                    feedback.success("已保存「${updated.title}」的周期")
+                    feedback.success(MobileStrings.setaMaintTaskScheduleSaved(updated.title))
                 }
                 .onFailure { e ->
                     _ui.update { it.copy(taskBusyKey = null) }
@@ -474,8 +476,11 @@ class MaintenanceViewModel @Inject constructor(
             runCatching { apiFactory.forOrigin(origin).cleanStorage(key).dataOrThrow() }
                 .onSuccess { result ->
                     feedback.success(
-                        "已清理 ${result.removed} 项,释放 ${McFormat.bytes(result.freedBytes)}" +
-                            if (result.skippedBusy > 0) "(跳过 ${result.skippedBusy} 项使用中)" else ""
+                        if (result.skippedBusy > 0) {
+                            MobileStrings.setaMaintCleanedWithSkipped(result.removed, McFormat.bytes(result.freedBytes), result.skippedBusy)
+                        } else {
+                            MobileStrings.setaMaintCleaned(result.removed, McFormat.bytes(result.freedBytes))
+                        }
                     )
                     runCatching { apiFactory.forOrigin(origin).storageState().dataOrThrow() }
                         .onSuccess { storage -> _ui.update { it.copy(storage = storage) } }
@@ -490,16 +495,16 @@ class MaintenanceViewModel @Inject constructor(
 internal fun describeSchedule(triggerType: String, intervalSeconds: Long?, cronExpr: String?): String {
     if (triggerType == "interval") {
         val seconds = intervalSeconds ?: 0
-        if (seconds <= 0) return "间隔未设置"
-        if (seconds % 3600 == 0L) return "每 ${seconds / 3600} 小时"
-        if (seconds % 60 == 0L) return "每 ${seconds / 60} 分钟"
-        return "每 $seconds 秒"
+        if (seconds <= 0) return MobileStrings.setaMaintScheduleIntervalUnset()
+        if (seconds % 3600 == 0L) return MobileStrings.setaMaintScheduleEveryHours(seconds / 3600)
+        if (seconds % 60 == 0L) return MobileStrings.setaMaintScheduleEveryMinutes(seconds / 60)
+        return MobileStrings.setaMaintScheduleEverySeconds(seconds)
     }
     val daily = dailyTimeOf(cronExpr)
     if (daily != null) {
-        return "每天 %02d:%02d".format(daily.first, daily.second)
+        return MobileStrings.setaMaintScheduleDaily(daily.first, daily.second)
     }
-    return cronExpr?.let { "cron：$it" } ?: "未设置"
+    return cronExpr?.let { MobileStrings.setaMaintScheduleCron(it) } ?: MobileStrings.setaCommonNotSet()
 }
 
 /** 「每天 HH:MM」形状的 cron（分 时 * * *）；不是这个形状返回 null */
@@ -523,16 +528,16 @@ fun MaintenanceSettingsScreen(onBack: () -> Unit, vm: MaintenanceViewModel = hil
     LaunchedEffect(Unit) { vm.resumeProgressTracking() }
 
     Column(Modifier.fillMaxSize()) {
-        SettingsHeader(title = "更新与维护", onBack = onBack)
+        SettingsHeader(title = MobileStrings.setaMaintTitle(), onBack = onBack)
         when (state.restart) {
             MaintenanceViewModel.RestartWait.Waiting -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                     CircularProgressIndicator(color = TextMuted)
                     Spacer(Modifier.height(14.dp))
-                    Text("正在重启应用…", style = McType.title3)
+                    Text(MobileStrings.setaMaintRestartingTitle(), style = McType.title3)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "服务恢复后会自动刷新,通常需要几秒到几十秒。",
+                        MobileStrings.setaMaintRestartingHint(),
                         style = McType.footnote,
                         color = TextMuted,
                     )
@@ -540,16 +545,16 @@ fun MaintenanceSettingsScreen(onBack: () -> Unit, vm: MaintenanceViewModel = hil
             }
             MaintenanceViewModel.RestartWait.Timeout -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
-                    Text("等待超时,应用尚未恢复", style = McType.title3)
+                    Text(MobileStrings.setaMaintRestartTimeoutTitle(), style = McType.title3)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Docker 部署通常几秒内自动拉起,请稍后回到本页查看;源码部署且无守护时,需要到服务器上手动启动。",
+                        MobileStrings.setaMaintRestartTimeoutHint(),
                         style = McType.footnote,
                         color = TextMuted,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                     Spacer(Modifier.height(14.dp))
-                    SettingsActionButton("返回") { vm.restartRecovered() }
+                    SettingsActionButton(MobileStrings.setaCommonBack()) { vm.restartRecovered() }
                 }
             }
             MaintenanceViewModel.RestartWait.Idle -> when {
@@ -580,7 +585,11 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf("版本与更新", "定时任务", "存储").forEachIndexed { index, label ->
+            listOf(
+                MobileStrings.setaMaintTabUpdates(),
+                MobileStrings.setaMaintTabTasks(),
+                MobileStrings.setaMaintTabStorage(),
+            ).forEachIndexed { index, label ->
                 val on = tab == index
                 Row(
                     Modifier
@@ -613,16 +622,17 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                     // ── 版本 ──
                     state.status?.let { status ->
                         GlassCard(Modifier.fillMaxWidth()) {
-                            Text("服务器版本", style = McType.subheadlineSemibold)
+                            Text(MobileStrings.setaMaintServerVersionTitle(), style = McType.subheadlineSemibold)
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 buildString {
-                                    append("v").append(status.currentVersion.ifEmpty { "未知" })
+                                    append("v").append(status.currentVersion.ifEmpty { MobileStrings.setaCommonUnknown() })
                                     append(" · ").append(
                                         when (status.codeSource) {
-                                            "overlay" -> "应用内更新版本${status.overlayVersion?.let { " v$it" } ?: ""}"
-                                            "baseline" -> "Docker 镜像内置"
-                                            else -> "源码部署"
+                                            "overlay" -> status.overlayVersion?.let { MobileStrings.setaMaintSourceOverlayVersion(it) }
+                                                ?: MobileStrings.setaMaintSourceOverlay()
+                                            "baseline" -> MobileStrings.setaMaintSourceBaseline()
+                                            else -> MobileStrings.setaMaintSourceCode()
                                         },
                                     )
                                 },
@@ -632,7 +642,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                             if (!status.canUpdate) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "仅 Docker 镜像部署支持应用内更新;源码部署请用 git pull 更新。",
+                                    MobileStrings.setaMaintDockerOnlyHint(),
                                     style = McType.caption,
                                     color = TextFaint,
                                 )
@@ -640,15 +650,17 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                             if (status.badVersions.isNotEmpty()) {
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    "版本 ${status.badVersions.joinToString("、")} 曾连续启动失败,已被自动回落保护。",
+                                    MobileStrings.setaMaintBadVersionsWarning(AppLocale.joinList(status.badVersions)),
                                     style = McType.caption,
                                     color = Warning,
                                 )
                             }
                             if (status.inactiveOverlayVersion != null) {
                                 Spacer(Modifier.height(6.dp))
+                                val reason = status.inactiveOverlayReason
                                 Text(
-                                    "已安装的 v${status.inactiveOverlayVersion} 未在运行${status.inactiveOverlayReason?.let { "：$it" } ?: ""}",
+                                    if (reason != null) MobileStrings.setaMaintInactiveOverlayWithReason(status.inactiveOverlayVersion, reason)
+                                    else MobileStrings.setaMaintInactiveOverlay(status.inactiveOverlayVersion),
                                     style = McType.caption,
                                     color = Warning,
                                     lineHeight = 17.sp,
@@ -664,24 +676,24 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                         .padding(10.dp),
                                 ) {
                                     Text(
-                                        "应用曾于 ${McFormat.relative(exit.at)} 异常退出并被容器自动恢复(exit=${exit.exitCode}):${exit.detail}",
+                                        MobileStrings.setaMaintAbnormalExit(McFormat.relative(exit.at), exit.exitCode, exit.detail),
                                         style = McType.caption,
                                         color = Warning,
                                         lineHeight = 17.sp,
                                     )
                                     TextButton(onClick = { vm.dismissLastAbnormalExit() }) {
-                                        Text("知道了", style = McType.caption, color = Warning)
+                                        Text(MobileStrings.setaMaintGotIt(), style = McType.caption, color = Warning)
                                     }
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SettingsActionButton(
-                                    text = if (state.checking) "正在检查…" else "检查更新",
+                                    text = if (state.checking) MobileStrings.setaMaintChecking() else MobileStrings.setaMaintCheckUpdate(),
                                     enabled = !state.checking && !updating,
                                 ) { vm.checkUpdate() }
                                 if (updating) {
-                                    SettingsActionButton("更新中…", enabled = false) {}
+                                    SettingsActionButton(MobileStrings.setaMaintUpdatingShort(), enabled = false) {}
                                 }
                             }
                         }
@@ -692,7 +704,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                         state.progress?.let { progress ->
                             Spacer(Modifier.height(10.dp))
                             GlassCard(Modifier.fillMaxWidth()) {
-                                Text(progress.detail.ifEmpty { "正在更新…" }, style = McType.subheadlineSemibold)
+                                Text(progress.detail.ifEmpty { MobileStrings.setaMaintUpdating() }, style = McType.subheadlineSemibold)
                                 if (progress.phase == "downloading" && progress.percent != null) {
                                     Spacer(Modifier.height(8.dp))
                                     ProgressBar(fraction = progress.percent / 100f)
@@ -701,7 +713,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                 }
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    "更新在后台执行,完成后会自动重启。",
+                                    MobileStrings.setaMaintUpdateBackgroundHint(),
                                     style = McType.caption2,
                                     color = TextFaint,
                                 )
@@ -729,11 +741,11 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                         if (availableVersion != null) {
                             Spacer(Modifier.height(10.dp))
                             GlassCard(Modifier.fillMaxWidth()) {
-                                Text("发现新版本 v$availableVersion", style = McType.subheadlineSemibold)
+                                Text(MobileStrings.setaMaintNewVersionAvailable(availableVersion), style = McType.subheadlineSemibold)
                                 if (!availableCompatible) {
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "本次更新包含依赖变化,需拉取新的 Docker 镜像升级。",
+                                        MobileStrings.setaMaintDependencyChangeHint(),
                                         style = McType.caption,
                                         color = Warning,
                                     )
@@ -741,7 +753,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                 if (availableKnownBad) {
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "注意:v$availableVersion 此前曾在本机连续启动失败被自动回落。重新更新会清除失败标记再试一次。",
+                                        MobileStrings.setaMaintKnownBadWarning(availableVersion),
                                         style = McType.caption,
                                         color = Warning,
                                         lineHeight = 17.sp,
@@ -760,7 +772,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                     Spacer(Modifier.height(12.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         SettingsActionButton(
-                                            text = if (state.applying) "更新中…" else "立即更新",
+                                            text = if (state.applying) MobileStrings.setaMaintUpdatingShort() else MobileStrings.setaMaintUpdateNow(),
                                             enabled = !state.applying,
                                             primary = true,
                                         ) { vm.applyUpdate() }
@@ -771,7 +783,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                             Spacer(Modifier.height(10.dp))
                             GlassCard(Modifier.fillMaxWidth()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("已是最新", style = McType.subheadlineSemibold)
+                                    Text(MobileStrings.setaMaintUpToDate(), style = McType.subheadlineSemibold)
                                     Spacer(Modifier.weight(1f))
                                     Text("v${state.check!!.currentVersion}", style = McType.caption, color = Success)
                                 }
@@ -783,12 +795,10 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                     if (state.progress?.phase == "failed" && !state.progress.error.isNullOrEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         GlassCard(Modifier.fillMaxWidth()) {
+                            val targetVer = state.progress.targetVersion
                             Text(
-                                buildString {
-                                    append("上次更新")
-                                    state.progress.targetVersion?.let { append("（v$it）") }
-                                    append("失败：").append(state.progress.error)
-                                },
+                                if (targetVer != null) MobileStrings.setaMaintLastUpdateFailedVersion(targetVer, state.progress.error)
+                                else MobileStrings.setaMaintLastUpdateFailed(state.progress.error),
                                 style = McType.caption,
                                 color = Danger,
                                 lineHeight = 17.sp,
@@ -805,21 +815,21 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                     // ── NER 识别模型（独立于代码更新；生效需全量重启）──
                     if (state.status?.canUpdate == true) {
                         Spacer(Modifier.height(16.dp))
-                        Text("NER 识别模型", style = McType.caption, color = TextFaint)
+                        Text(MobileStrings.setaMaintNerSection(), style = McType.caption, color = TextFaint)
                         Spacer(Modifier.height(6.dp))
                         GlassCard(Modifier.fillMaxWidth()) {
                             Text(
-                                "当前模型：${state.status.modelTag ?: "无法识别（较早的镜像）"}",
+                                MobileStrings.setaMaintCurrentModel(state.status.modelTag ?: MobileStrings.setaMaintModelUnknownImage()),
                                 style = McType.footnote,
                             )
                             state.modelCheck?.let { check ->
                                 if (!check.updateAvailable) {
                                     Spacer(Modifier.height(4.dp))
-                                    Text("模型已是最新（${check.latestTag}）", style = McType.caption, color = Success)
+                                    Text(MobileStrings.setaMaintModelLatest(check.latestTag), style = McType.caption, color = Success)
                                 } else if (!check.installable) {
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "发现新模型 ${check.latestTag},但该发布未携带更新清单,暂无法应用内安装。",
+                                        MobileStrings.setaMaintModelNotInstallable(check.latestTag),
                                         style = McType.caption,
                                         color = Warning,
                                     )
@@ -828,14 +838,14 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SettingsActionButton(
-                                    text = if (state.modelChecking) "正在检查…" else "检查模型更新",
+                                    text = if (state.modelChecking) MobileStrings.setaMaintChecking() else MobileStrings.setaMaintCheckModelUpdate(),
                                     enabled = !state.modelChecking && !updating,
                                 ) { vm.checkModelUpdate() }
                                 val modelAvailable = (state.modelCheck?.takeIf { it.updateAvailable && it.installable }?.latestTag)
                                     ?: state.pending?.modelTag
                                 if (modelAvailable != null) {
                                     SettingsActionButton(
-                                        text = "更新模型",
+                                        text = MobileStrings.setaMaintApplyModelUpdate(),
                                         enabled = !updating,
                                         primary = true,
                                     ) { vm.applyModelUpdate() }
@@ -848,15 +858,15 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                     if (state.status?.canUpdate == true && state.rollback != null) {
                         val rollback = state.rollback!!
                         Spacer(Modifier.height(16.dp))
-                        Text("回退", style = McType.caption, color = TextFaint)
+                        Text(MobileStrings.setaMaintRollbackSection(), style = McType.caption, color = TextFaint)
                         Spacer(Modifier.height(6.dp))
                         GlassCard(Modifier.fillMaxWidth()) {
                             if (rollback.targets.isNotEmpty()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("回退到历史版本", style = McType.footnote)
+                                        Text(MobileStrings.setaMaintRollbackTitle(), style = McType.footnote)
                                         Text(
-                                            "更新后遇到问题时,可切换到本机保留的历史版本;跨数据库升级的回退会恢复对应时点的自动备份。",
+                                            MobileStrings.setaMaintRollbackHint(),
                                             style = McType.caption2,
                                             color = TextFaint,
                                         )
@@ -867,7 +877,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "本地保留版本数",
+                                    MobileStrings.setaMaintRetentionLabel(),
                                     style = McType.footnote,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -876,7 +886,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                             if (rollback.versionsDirBytes > 0) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "保留越多可回退的范围越大,占用磁盘越多(当前占用 ${McFormat.bytes(rollback.versionsDirBytes)})",
+                                    MobileStrings.setaMaintRetentionDiskHint(McFormat.bytes(rollback.versionsDirBytes)),
                                     style = McType.caption2,
                                     color = TextFaint,
                                 )
@@ -886,16 +896,16 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
 
                     // ── GitHub 访问令牌 ──
                     Spacer(Modifier.height(16.dp))
-                    Text("GitHub 访问令牌", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setaMaintGithubTokenSection(), style = McType.caption, color = TextFaint)
                     Spacer(Modifier.height(6.dp))
                     GlassCard(Modifier.fillMaxWidth()) {
                         Text(
-                            if (state.token?.configured == true) "已配置 ${state.token!!.masked}" else "未配置",
+                            if (state.token?.configured == true) MobileStrings.setaMaintTokenConfigured(state.token!!.masked) else MobileStrings.setaMaintTokenNotConfigured(),
                             style = McType.footnote,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "检查更新走 GitHub API,匿名按出口 IP 限 60 次/小时(走代理时与同节点用户共享,极易限流)。填入自己的令牌后,额度改按你的账号计算;只需能读公开仓库。",
+                            MobileStrings.setaMaintGithubTokenHint(),
                             style = McType.caption2,
                             color = TextFaint,
                             lineHeight = 16.sp,
@@ -910,7 +920,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                 singleLine = true,
                                 placeholder = {
                                     Text(
-                                        if (state.token?.configured == true) "填写新令牌以替换" else "github_pat_… 或 ghp_…",
+                                        if (state.token?.configured == true) MobileStrings.setaMaintTokenReplacePlaceholder() else MobileStrings.setaMaintTokenInputPlaceholder(),
                                         style = McType.caption,
                                     )
                                 },
@@ -923,7 +933,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                 modifier = Modifier.weight(1f),
                             )
                             SettingsActionButton(
-                                text = "保存",
+                                text = MobileStrings.setaCommonSave(),
                                 enabled = !state.tokenBusy && tokenInput.isNotBlank(),
                                 primary = true,
                             ) {
@@ -931,20 +941,20 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                 tokenInput = ""
                             }
                             if (state.token?.configured == true) {
-                                SettingsActionButton("清除", enabled = !state.tokenBusy) { vm.saveGithubToken("") }
+                                SettingsActionButton(MobileStrings.setaCommonClear(), enabled = !state.tokenBusy) { vm.saveGithubToken("") }
                             }
                         }
                     }
 
                     // ── 维护：重启应用（危险动作，放最后）──
                     Spacer(Modifier.height(16.dp))
-                    Text("维护", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setaMaintSection(), style = McType.caption, color = TextFaint)
                     Spacer(Modifier.height(6.dp))
                     GlassCard(Modifier.fillMaxWidth()) {
-                        Text("重启应用", style = McType.subheadlineSemibold, color = Danger)
+                        Text(MobileStrings.setaMaintRestartApp(), style = McType.subheadlineSemibold, color = Danger)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "优雅停机后重新启动后端服务,正在进行的任务会中断。Docker 部署由容器入口自动拉起,通常几秒内恢复;源码部署需有守护进程。",
+                            MobileStrings.setaMaintRestartAppHint(),
                             style = McType.caption,
                             color = TextMuted,
                             lineHeight = 17.sp,
@@ -952,14 +962,14 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                         Spacer(Modifier.height(10.dp))
                         var confirmRestart by remember { mutableStateOf(false) }
                         SettingsActionButton(
-                            text = "重启应用",
+                            text = MobileStrings.setaMaintRestartApp(),
                             enabled = !updating,
                         ) { confirmRestart = true }
                         if (confirmRestart) {
                             ConfirmDialog(
-                                title = "重启应用?",
-                                message = "重启期间服务短暂不可用,正在进行的下载投递/整理任务会中断。Docker 部署通常几秒内自动拉起;源码部署需有 systemd 等守护。",
-                                confirmLabel = "确认重启",
+                                title = MobileStrings.setaMaintRestartConfirmTitle(),
+                                message = MobileStrings.setaMaintRestartConfirmMessage(),
+                                confirmLabel = MobileStrings.setaMaintRestartConfirmButton(),
                                 onDismiss = { confirmRestart = false },
                                 onConfirm = {
                                     confirmRestart = false
@@ -974,11 +984,11 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
             if (tab == 1) {
                     // ── 定时任务 ──
                     Spacer(Modifier.height(16.dp))
-                    Text("定时任务", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.setaMaintTabTasks(), style = McType.caption, color = TextFaint)
                     Spacer(Modifier.height(6.dp))
                     when {
                         state.tasks == null -> GlassCard(Modifier.fillMaxWidth()) {
-                            Text(state.tasksError ?: "加载中…", style = McType.caption, color = TextFaint)
+                            Text(state.tasksError ?: MobileStrings.setaCommonLoading(), style = McType.caption, color = TextFaint)
                         }
                         else -> GlassCard(Modifier.fillMaxWidth()) {
                             state.tasks!!.forEachIndexed { index, task ->
@@ -1008,14 +1018,14 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                     // ── 存储 ──
                     state.storage?.let { storage ->
                         Spacer(Modifier.height(16.dp))
-                        Text("存储", style = McType.caption, color = TextFaint)
+                        Text(MobileStrings.setaMaintTabStorage(), style = McType.caption, color = TextFaint)
                         Spacer(Modifier.height(6.dp))
                         GlassCard(Modifier.fillMaxWidth()) {
                             storage.usage?.let { usage ->
                                 Row(Modifier.fillMaxWidth()) {
-                                    StorageFact("磁盘可用", McFormat.bytes(usage.diskFree))
-                                    StorageFact("缓存", McFormat.bytes(usage.cacheBytes))
-                                    StorageFact("数据", McFormat.bytes(usage.dataBytes))
+                                    StorageFact(MobileStrings.setaMaintStorageDiskFree(), McFormat.bytes(usage.diskFree))
+                                    StorageFact(MobileStrings.setaMaintStorageCache(), McFormat.bytes(usage.cacheBytes))
+                                    StorageFact(MobileStrings.setaMaintStorageData(), McFormat.bytes(usage.dataBytes))
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 ProgressBar(
@@ -1023,12 +1033,12 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "已用 ${McFormat.bytes(usage.diskUsed)} / 共 ${McFormat.bytes(usage.diskTotal)}",
+                                    MobileStrings.setaMaintStorageUsedOfTotal(McFormat.bytes(usage.diskUsed), McFormat.bytes(usage.diskTotal)),
                                     style = McType.caption2,
                                     color = TextFaint,
                                 )
                             } ?: Text(
-                                if (storage.computing) "正在统计存储用量…" else (storage.error ?: "暂无用量数据"),
+                                if (storage.computing) MobileStrings.setaMaintStorageComputing() else (storage.error ?: MobileStrings.setaMaintStorageNoData()),
                                 style = McType.caption,
                                 color = TextFaint,
                             )
@@ -1048,13 +1058,13 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         if (dir.rebuildCost == "expensive") {
-                                            Text("清理后重建较慢", style = McType.caption2, color = Warning)
+                                            Text(MobileStrings.setaMaintStorageRebuildSlow(), style = McType.caption2, color = Warning)
                                         }
                                     }
                                     TextButton(
                                         onClick = { vm.clean(dir.key) },
                                         enabled = !state.storageLoading && dir.exists,
-                                    ) { Text("清理", style = McType.caption, color = Accent) }
+                                    ) { Text(MobileStrings.setaMaintStorageClean(), style = McType.caption, color = Accent) }
                                 }
                             }
                         }
@@ -1072,7 +1082,7 @@ private fun MaintenanceBody(state: MaintenanceViewModel.UiState, vm: Maintenance
 private fun RollbackLauncher(state: MaintenanceViewModel.UiState, vm: MaintenanceViewModel) {
     var open by remember { mutableStateOf(false) }
     SettingsActionButton(
-        text = "选择版本回退…",
+        text = MobileStrings.setaMaintRollbackChooseButton(),
         enabled = !state.applying,
     ) { open = true }
     if (open) {
@@ -1102,10 +1112,10 @@ private fun RollbackDialog(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(16.dp)) {
-                Text("选择回退版本", style = McType.title3)
+                Text(MobileStrings.setaMaintRollbackDialogTitle(), style = McType.title3)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "回退会重启应用;是否需要恢复数据备份取决于目标版本的数据结构差异,结论已在每一项里标明。",
+                    MobileStrings.setaMaintRollbackDialogHint(),
                     style = McType.caption,
                     color = TextMuted,
                     lineHeight = 17.sp,
@@ -1129,7 +1139,8 @@ private fun RollbackDialog(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     if (target.kind == "baseline") {
-                                        "镜像内置版本${target.version?.let { " v$it" } ?: ""}"
+                                        target.version?.let { MobileStrings.setaMaintBaselineVersionWithNum(it) }
+                                            ?: MobileStrings.setaMaintBaselineVersion()
                                     } else {
                                         "v${target.version}"
                                     },
@@ -1139,9 +1150,9 @@ private fun RollbackDialog(
                                 )
                                 Text(
                                     when (target.schemaAction) {
-                                        "switch" -> "可直接切换,数据保留"
-                                        "restore" -> "需恢复备份"
-                                        else -> "无对应数据备份"
+                                        "switch" -> MobileStrings.setaMaintSchemaSwitch()
+                                        "restore" -> MobileStrings.setaMaintSchemaRestore()
+                                        else -> MobileStrings.setaMaintSchemaNoBackup()
                                     },
                                     style = McType.caption2,
                                     color = when (target.schemaAction) {
@@ -1152,15 +1163,17 @@ private fun RollbackDialog(
                                 )
                             }
                             target.installedAt?.let {
-                                Text("装于 ${McFormat.relative(it)}", style = McType.caption2, color = TextFaint)
+                                Text(MobileStrings.setaMaintInstalledAt(McFormat.relative(it)), style = McType.caption2, color = TextFaint)
                             }
                             if (isSel) {
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     when (target.schemaAction) {
-                                        "switch" -> "该版本与当前的数据结构一致:直接切换代码,全部数据原样保留。"
-                                        "restore" -> "当前数据结构比该版本新(中间经过数据库升级)。回退将恢复 ${target.backupTakenAt?.let { McFormat.relative(it) } ?: "对应时点"} 自动备份的数据,此后产生的数据将丢失;回退前会再自动备份一次当前数据。"
-                                        else -> "没有可对应时点的数据备份:切换后该版本将直接使用当前数据,若中间经过数据库升级可能无法正常运行(启动失败时会自动回落)。"
+                                        "switch" -> MobileStrings.setaMaintSchemaSwitchDetail()
+                                        "restore" -> MobileStrings.setaMaintSchemaRestoreDetail(
+                                            target.backupTakenAt?.let { McFormat.relative(it) } ?: MobileStrings.setaMaintMatchingTimePoint(),
+                                        )
+                                        else -> MobileStrings.setaMaintSchemaNoBackupDetail()
                                     },
                                     style = McType.caption2,
                                     color = TextMuted,
@@ -1183,13 +1196,13 @@ private fun RollbackDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(Alignment.End)) {
-                    SettingsActionButton("取消") { onDismiss() }
+                    SettingsActionButton(MobileStrings.setaCommonCancel()) { onDismiss() }
                     val pick = selected?.let { targets.getOrNull(it) }
                     SettingsActionButton(
                         text = when {
-                            pick == null -> "选择一个版本"
-                            pick.schemaAction == "restore" -> "回退并恢复备份"
-                            else -> "回退并重启"
+                            pick == null -> MobileStrings.setaMaintChooseAVersion()
+                            pick.schemaAction == "restore" -> MobileStrings.setaMaintRollbackAndRestore()
+                            else -> MobileStrings.setaMaintRollbackAndRestart()
                         },
                         enabled = pick != null,
                         primary = true,
@@ -1251,8 +1264,8 @@ private fun TaskRow(
                 buildString {
                     append(describeSchedule(task.triggerType, task.intervalSeconds, task.cronExpr))
                     // 时间解析不出（任务还没跑过 / 服务端字段为空）就不显示，免得出现「上次 · 下次」空壳
-                    task.lastRunAt?.let { McFormat.relative(it).takeIf { t -> t.isNotEmpty() }?.let { t -> append(" · 上次 $t") } }
-                    task.nextRunAt?.let { McFormat.relative(it).takeIf { t -> t.isNotEmpty() }?.let { t -> append(" · 下次 $t") } }
+                    task.lastRunAt?.let { McFormat.relative(it).takeIf { t -> t.isNotEmpty() }?.let { t -> append(MobileStrings.setaMaintTaskLastRunSuffix(t)) } }
+                    task.nextRunAt?.let { McFormat.relative(it).takeIf { t -> t.isNotEmpty() }?.let { t -> append(MobileStrings.setaMaintTaskNextRunSuffix(t)) } }
                 },
                 style = McType.caption2,
                 color = if (task.enabled) TextMuted else TextFaint,
@@ -1318,7 +1331,11 @@ private fun TaskScheduleDialog(
                 Text(task.title, style = McType.title3)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("interval" to "每 N 小时", "daily" to "每天固定时刻", "cron" to "cron 表达式").forEach { (value, label) ->
+                    listOf(
+                        "interval" to MobileStrings.setaMaintTaskModeInterval(),
+                        "daily" to MobileStrings.setaMaintTaskModeDaily(),
+                        "cron" to MobileStrings.setaMaintTaskModeCron(),
+                    ).forEach { (value, label) ->
                         val on = mode == value
                         Text(
                             label,
@@ -1335,7 +1352,7 @@ private fun TaskScheduleDialog(
                 Spacer(Modifier.height(10.dp))
                 when (mode) {
                     "interval" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("每", style = McType.footnote)
+                        Text(MobileStrings.setaMaintTaskEveryPrefix(), style = McType.footnote)
                         OutlinedTextField(
                             value = hours,
                             onValueChange = { hours = it.filter(Char::isDigit).take(3) },
@@ -1344,10 +1361,10 @@ private fun TaskScheduleDialog(
                             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = LineColor),
                             modifier = Modifier.width(90.dp),
                         )
-                        Text("小时执行一次", style = McType.footnote)
+                        Text(MobileStrings.setaMaintTaskHoursSuffix(), style = McType.footnote)
                     }
                     "daily" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("每天", style = McType.footnote)
+                        Text(MobileStrings.setaMaintTaskDailyPrefix(), style = McType.footnote)
                         OutlinedTextField(
                             value = hour,
                             onValueChange = { hour = it.filter(Char::isDigit).take(2) },
@@ -1365,28 +1382,31 @@ private fun TaskScheduleDialog(
                             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = LineColor),
                             modifier = Modifier.width(64.dp),
                         )
-                        Text("执行", style = McType.footnote)
+                        val dailySuffix = MobileStrings.setaMaintTaskDailySuffix()
+                        if (dailySuffix.isNotEmpty()) {
+                            Text(dailySuffix, style = McType.footnote)
+                        }
                     }
                     else -> OutlinedTextField(
                         value = cron,
                         onValueChange = { cron = it },
                         enabled = !busy,
                         singleLine = true,
-                        placeholder = { Text("分 时 日 月 周,如 0 */6 * * *", style = McType.caption) },
+                        placeholder = { Text(MobileStrings.setaMaintCronPlaceholder(), style = McType.caption) },
                         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = LineColor),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(Alignment.End)) {
-                    SettingsActionButton("取消") { onDismiss() }
+                    SettingsActionButton(MobileStrings.setaCommonCancel()) { onDismiss() }
                     val valid = when (mode) {
                         "interval" -> hours.toLongOrNull()?.let { it in 1..720 } == true
                         "daily" -> (hour.toIntOrNull() in 0..23) && (minute.toIntOrNull() in 0..59)
                         else -> cron.isNotBlank()
                     }
                     SettingsActionButton(
-                        text = "保存",
+                        text = MobileStrings.setaCommonSave(),
                         enabled = !busy && valid,
                         primary = true,
                     ) {
@@ -1427,7 +1447,7 @@ private fun ConfirmDialog(
                 Text(message, style = McType.caption, color = TextMuted, lineHeight = 17.sp)
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(Alignment.End)) {
-                    SettingsActionButton("取消") { onDismiss() }
+                    SettingsActionButton(MobileStrings.setaCommonCancel()) { onDismiss() }
                     SettingsActionButton(confirmLabel, primary = true) { onConfirm() }
                 }
             }
@@ -1508,7 +1528,7 @@ class NetworkSettingsViewModel @Inject constructor(
     fun toggleService(id: String, on: Boolean) {
         val current = _ui.value.config
         val next = if (on) (current.proxyServices + id).distinct() else current.proxyServices - id
-        saveConfig(current.copy(proxyServices = next), "代理开关已保存")
+        saveConfig(current.copy(proxyServices = next), MobileStrings.setaNetProxyToggleSaved())
     }
 
     /** 逐服务测试连接（iOS `netTest`：按已保存的配置发真实请求） */
@@ -1537,7 +1557,7 @@ class NetworkSettingsViewModel @Inject constructor(
     /** 手动重选：清掉按网络的记忆重新竞速（设置页「重新选择」按钮） */
     fun reselect() {
         addressBook.reselect(origin)
-        feedback.info("正在重新探测可用地址…")
+        feedback.info(MobileStrings.setaNetReprobingAddresses())
     }
 
     fun update(transform: (NetworkConfig) -> NetworkConfig) = _ui.update { it.copy(config = transform(it.config)) }
@@ -1563,11 +1583,11 @@ class NetworkSettingsViewModel @Inject constructor(
 
     /** 代理配置抽屉保存（iOS `NetworkEditorKind.proxy.merging`：只替换本抽屉负责的字段） */
     fun saveProxy(mode: String, url: String) =
-        saveConfig(_ui.value.config.copy(proxyMode = mode, proxyUrl = url), "代理配置已保存")
+        saveConfig(_ui.value.config.copy(proxyMode = mode, proxyUrl = url), MobileStrings.setaNetProxySaved())
 
     /** TMDB 镜像抽屉保存（iOS `NetworkEditorKind.mirrors.merging`） */
     fun saveMirrors(api: String, image: String) =
-        saveConfig(_ui.value.config.copy(tmdbApiBaseUrl = api, tmdbImageBaseUrl = image), "TMDB 镜像已保存")
+        saveConfig(_ui.value.config.copy(tmdbApiBaseUrl = api, tmdbImageBaseUrl = image), MobileStrings.setaNetMirrorsSaved())
 
     /** 服务代理页的重试入口（进子页时重新拉一次外部访问值不必） */
     fun reloadAppConfig() {
@@ -1598,9 +1618,9 @@ internal fun validNetworkUrl(value: String, proxy: Boolean = false): Boolean {
 
 /** 代理模式的说法（iOS `NetworkSettingsValidation.proxyTitle`） */
 internal fun proxyTitle(mode: String?): String = when (mode) {
-    "manual" -> "手动"
-    "env" -> "环境变量"
-    else -> "不使用"
+    "manual" -> MobileStrings.setaNetProxyManual()
+    "env" -> MobileStrings.setaNetProxyEnv()
+    else -> MobileStrings.setaNetProxyOff()
 }
 
 @Composable
@@ -1622,9 +1642,9 @@ fun NetworkSettingsScreen(
     Column(Modifier.fillMaxSize()) {
         SettingsHeader(
             title = when (page) {
-                NetworkPage.Root -> "网络"
-                NetworkPage.Services -> "服务代理"
-                NetworkPage.Sites -> "PT 站点"
+                NetworkPage.Root -> MobileStrings.setaNetTitle()
+                NetworkPage.Services -> MobileStrings.setaNetServicesTitle()
+                NetworkPage.Sites -> MobileStrings.setaNetPtSitesTitle()
             },
             onBack = { if (page == NetworkPage.Root) onBack() else page = NetworkPage.Root },
         )
@@ -1648,35 +1668,35 @@ fun NetworkSettingsScreen(
                     // ── 根页（iOS `loaded(current)` 的 List）──
                     NetworkPage.Root -> {
                         Spacer(Modifier.height(10.dp))
-                        SectionLabel("连接")
+                        SectionLabel(MobileStrings.setaNetConnectionSection())
                         GlassCard(Modifier.fillMaxWidth()) {
-                            NetworkNavRow("代理配置", proxyTitle(state.config.proxyMode), "network-proxy-settings") {
+                            NetworkNavRow(MobileStrings.setaNetProxyConfig(), proxyTitle(state.config.proxyMode), "network-proxy-settings") {
                                 editor = NetworkEditor.Proxy
                             }
                             RowDividerLine()
-                            NetworkNavRow("服务代理与测试", "", "network-services") {
+                            NetworkNavRow(MobileStrings.setaNetServicesAndTests(), "", "network-services") {
                                 page = NetworkPage.Services
                             }
                             if (sites.isNotEmpty()) {
                                 RowDividerLine()
-                                NetworkNavRow("PT 站点", "", "network-sites") {
+                                NetworkNavRow(MobileStrings.setaNetPtSitesTitle(), "", "network-sites") {
                                     page = NetworkPage.Sites
                                 }
                             }
                         }
-                        SectionFooter("按服务选择代理。内网下载器和媒体服务器始终直连。")
+                        SectionFooter(MobileStrings.setaNetConnectionFooter())
 
                         Spacer(Modifier.height(18.dp))
                         GlassCard(Modifier.fillMaxWidth()) {
                             NetworkNavRow(
-                                "外部访问",
-                                state.appConfig?.externalUrl?.takeIf { it.isNotBlank() } ?: "未设置",
+                                MobileStrings.setaExtTitle(),
+                                state.appConfig?.externalUrl?.takeIf { it.isNotBlank() } ?: MobileStrings.setaCommonNotSet(),
                                 "network-external-access",
                             ) { onOpenExternalAccess() }
                             RowDividerLine()
                             NetworkNavRow(
-                                "TMDB 镜像",
-                                if (state.config.tmdbApiBaseUrl.isBlank() && state.config.tmdbImageBaseUrl.isBlank()) "默认" else "自定义",
+                                MobileStrings.setaNetTmdbMirrors(),
+                                if (state.config.tmdbApiBaseUrl.isBlank() && state.config.tmdbImageBaseUrl.isBlank()) MobileStrings.setaCommonDefaultLabel() else MobileStrings.setaNetMirrorCustom(),
                                 "network-mirror",
                             ) { editor = NetworkEditor.Mirrors }
                         }
@@ -1684,11 +1704,10 @@ fun NetworkSettingsScreen(
                         // ── 访问地址（安卓特有：内外双地址自动选连的当前状态）──
                         state.addresses?.let { addresses ->
                             Spacer(Modifier.height(18.dp))
-                            SectionLabel("访问地址")
+                            SectionLabel(MobileStrings.setaNetAddressesSection())
                             GlassCard(Modifier.fillMaxWidth()) {
                                 Text(
-                                    "App 自动在内网 / 外网地址之间选路：在家直连内网，出门走外网，" +
-                                        "网络变化自动重选；当前用的是哪条看下面。",
+                                    MobileStrings.setaNetAddressesHint(),
                                     style = McType.caption2, color = TextFaint, lineHeight = 16.sp,
                                 )
                                 Spacer(Modifier.height(8.dp))
@@ -1714,14 +1733,14 @@ fun NetworkSettingsScreen(
                                         )
                                         val inUse = state.selected?.url?.trimEnd('/') == addr.url.trimEnd('/')
                                         Text(
-                                            (if (addr.kind == "lan") "内网" else "外网") + if (inUse) " · 使用中" else "",
+                                            (if (addr.kind == "lan") MobileStrings.setaNetAddrLan() else MobileStrings.setaNetAddrWan()) + if (inUse) MobileStrings.setaNetAddrInUseSuffix() else "",
                                             style = McType.caption2,
                                             color = if (inUse) Accent else TextFaint,
                                         )
                                     }
                                 }
                                 Spacer(Modifier.height(8.dp))
-                                SettingsActionButton("重新选择") { vm.reselect() }
+                                SettingsActionButton(MobileStrings.setaNetAddressesReselect()) { vm.reselect() }
                             }
                         }
                         Spacer(Modifier.height(30.dp))
@@ -1732,8 +1751,8 @@ fun NetworkSettingsScreen(
                         Spacer(Modifier.height(10.dp))
                         ServiceListBody(state, nonSite, proxyActive, vm)
                         SectionFooter(
-                            if (proxyActive) "开关决定此服务是否走代理，改动立即生效。测试会按已保存的配置发起真实请求。"
-                            else "当前没有可用代理。测试仍可检查直连或镜像的连通性。",
+                            if (proxyActive) MobileStrings.setaNetServicesFooterActive()
+                            else MobileStrings.setaNetServicesFooterNoProxy(),
                         )
                         Spacer(Modifier.height(30.dp))
                     }
@@ -1742,8 +1761,8 @@ fun NetworkSettingsScreen(
                         Spacer(Modifier.height(10.dp))
                         ServiceListBody(state, sites, proxyActive, vm)
                         SectionFooter(
-                            if (proxyActive) "开关决定这些站点是否走代理，改动立即生效。测试会按已保存的配置发起真实请求。"
-                            else "当前没有可用代理。测试仍可检查直连的连通性。",
+                            if (proxyActive) MobileStrings.setaNetSitesFooterActive()
+                            else MobileStrings.setaNetSitesFooterNoProxy(),
                         )
                         Spacer(Modifier.height(30.dp))
                     }
@@ -1872,18 +1891,18 @@ private fun ProxyEditorSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("代理配置", style = McType.title3, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) }
+                Text(MobileStrings.setaNetProxyConfig(), style = McType.title3, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
                 TextButton(
                     enabled = valid && !saving && (draftMode != mode || draftUrl != url),
                     onClick = { onSave(draftMode, draftUrl.trim()) },
-                ) { Text("保存", color = if (valid && !saving) Accent else TextFaint) }
+                ) { Text(MobileStrings.setaCommonSave(), color = if (valid && !saving) Accent else TextFaint) }
             }
             Spacer(Modifier.height(4.dp))
             listOf(
-                "off" to "不使用",
-                "env" to "环境变量",
-                "manual" to "手动",
+                "off" to MobileStrings.setaNetProxyOff(),
+                "env" to MobileStrings.setaNetProxyEnv(),
+                "manual" to MobileStrings.setaNetProxyManual(),
             ).forEach { (value, label) ->
                 Row(
                     Modifier
@@ -1921,7 +1940,7 @@ private fun ProxyEditorSheet(
             if (draftMode == "env") {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (envDetected.isNotEmpty()) "环境变量:$envDetected" else "环境变量:未检测到代理",
+                    if (envDetected.isNotEmpty()) MobileStrings.setaNetEnvDetected(envDetected) else MobileStrings.setaNetEnvNone(),
                     style = McType.caption, color = TextMuted,
                 )
             }
@@ -1936,14 +1955,14 @@ private fun ProxyEditorSheet(
             if (!valid) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "请输入包含域名或 IP 的完整地址，并检查协议。代理支持 http(s) / socks5(h)，镜像支持 http(s)。",
+                    MobileStrings.setaNetUrlInvalid(),
                     style = McType.caption2, color = Warning, lineHeight = 16.sp,
                 )
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                if (draftMode == "manual") "支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。地址必须能由服务器访问，保存后立即生效。"
-                else "环境变量使用服务器的 HTTPS_PROXY、HTTP_PROXY 或 ALL_PROXY；不使用时全部服务直连。",
+                if (draftMode == "manual") MobileStrings.setaNetManualProxyHint()
+                else MobileStrings.setaNetEnvProxyHint(),
                 style = McType.caption2, color = TextFaint, lineHeight = 16.sp,
             )
             Spacer(Modifier.height(20.dp))
@@ -1972,15 +1991,15 @@ private fun MirrorEditorSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("TMDB 镜像", style = McType.title3, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) }
+                Text(MobileStrings.setaNetTmdbMirrors(), style = McType.title3, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(MobileStrings.setaCommonCancel(), color = TextMuted) }
                 TextButton(
                     enabled = valid && !saving && (draftApi != api || draftImage != image),
                     onClick = { onSave(draftApi.trim(), draftImage.trim()) },
-                ) { Text("保存", color = if (valid && !saving) Accent else TextFaint) }
+                ) { Text(MobileStrings.setaCommonSave(), color = if (valid && !saving) Accent else TextFaint) }
             }
             Spacer(Modifier.height(8.dp))
-            Text("接口地址", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setaNetTmdbApiUrl(), style = McType.caption, color = TextFaint)
             Spacer(Modifier.height(4.dp))
             SettingsTextField(
                 value = draftApi,
@@ -1988,7 +2007,7 @@ private fun MirrorEditorSheet(
                 onValueChange = { draftApi = it },
             )
             Spacer(Modifier.height(12.dp))
-            Text("图床地址", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.setaNetTmdbImageUrl(), style = McType.caption, color = TextFaint)
             Spacer(Modifier.height(4.dp))
             SettingsTextField(
                 value = draftImage,
@@ -1998,14 +2017,13 @@ private fun MirrorEditorSheet(
             if (!valid) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "请输入包含域名或 IP 的完整地址，并检查协议。代理支持 http(s) / socks5(h)，镜像支持 http(s)。",
+                    MobileStrings.setaNetUrlInvalid(),
                     style = McType.caption2, color = Warning, lineHeight = 16.sp,
                 )
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "留空使用默认地址。只填域名时会自动补全接口 /3 和图床 /t/p 路径。" +
-                    "镜像可作为代理的替代方案；同时配置时会经代理访问镜像。公共镜像会接触你的 API Key，请选可信服务。",
+                MobileStrings.setaNetMirrorFooterHint(),
                 style = McType.caption2, color = TextFaint, lineHeight = 16.sp,
             )
             Spacer(Modifier.height(20.dp))
@@ -2063,7 +2081,7 @@ fun LogsSettingsScreen(onBack: () -> Unit, vm: LogsViewModel = hiltViewModel()) 
 
     Column(Modifier.fillMaxSize()) {
         SettingsHeader(
-            title = if (content == null) "日志" else "日志 · ${content!!.day}",
+            title = if (content == null) MobileStrings.setaLogsTitle() else MobileStrings.setaLogsDayTitle(content!!.day),
             onBack = { if (content != null) vm.close() else onBack() },
         )
         when {
@@ -2072,14 +2090,14 @@ fun LogsSettingsScreen(onBack: () -> Unit, vm: LogsViewModel = hiltViewModel()) 
                 Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                         Text(
-                            "${log.totalLines} 行 · ${McFormat.bytes(log.sizeBytes)}" +
-                                if (log.truncated) " · 已截断(仅显示末尾)" else "",
+                            MobileStrings.setaLogsMeta(log.totalLines, McFormat.bytes(log.sizeBytes)) +
+                                if (log.truncated) MobileStrings.setaLogsTruncatedSuffix() else "",
                             style = McType.caption,
                             color = TextFaint,
                         )
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = vm::close) {
-                            Text("返回列表", style = McType.caption, color = Accent)
+                            Text(MobileStrings.setaLogsBackToList(), style = McType.caption, color = Accent)
                         }
                     }
                     androidx.compose.foundation.lazy.LazyColumn(
@@ -2140,7 +2158,7 @@ fun LogsSettingsScreen(onBack: () -> Unit, vm: LogsViewModel = hiltViewModel()) 
                 if ((days as Loadable.Ready<List<LogDay>>).value.isEmpty()) {
                     item {
                         Text(
-                            "服务端还没有日志文件",
+                            MobileStrings.setaLogsEmpty(),
                             style = McType.footnote,
                             color = TextFaint,
                             modifier = Modifier.padding(vertical = 20.dp),
@@ -2225,15 +2243,15 @@ private fun ServiceProxyRow(
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("测试连接", style = McType.caption, color = Accent)
+            Text(MobileStrings.setaNetTestConnection(), style = McType.caption, color = Accent)
             Spacer(Modifier.width(8.dp))
             when {
-                test?.pending == true -> Text("测试中…", style = McType.caption2, color = TextMuted)
+                test?.pending == true -> Text(MobileStrings.setaNetTesting(), style = McType.caption2, color = TextMuted)
                 test?.result != null -> Text(
                     if (test.result.ok) {
-                        (test.result.latencyMs?.let { "$it ms" } ?: "连通")
+                        (test.result.latencyMs?.let { "$it ms" } ?: MobileStrings.setaNetTestReachable())
                     } else {
-                        "不通 · ${test.result.message}".take(40)
+                        MobileStrings.setaNetTestUnreachable(test.result.message).take(40)
                     },
                     style = McType.caption2,
                     color = if (test.result.ok) Success else Danger,

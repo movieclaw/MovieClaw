@@ -21,11 +21,12 @@ from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from movieclaw_api.api.deps import require_admin, require_login
+from movieclaw_api.api.deps import require_admin, require_login, wall_badges
 from movieclaw_api.core.config import get_settings
 from movieclaw_api.exceptions import (
     BadRequestException,
     ConflictException,
+    ForbiddenException,
     NotFoundException,
     ServiceUnavailableException,
     exception_fields,
@@ -56,6 +57,9 @@ from movieclaw_api.schemas.playback import (
     PlaybackDiagnosticsView,
     PlaybackDiscFileView,
     PlaybackDiscListingView,
+    PlaybackExternalLinkRequest,
+    PlaybackExternalLinkView,
+    PlaybackExternalSubtitleView,
     PlaybackFontsView,
     PlaybackHistoryClearView,
     PlaybackHistoryView,
@@ -95,6 +99,7 @@ from movieclaw_api.services.library.items import (
     episode_view,
     season_resume_episode,
 )
+from movieclaw_api.services.media_extract import subtitle_format, track_codec
 from movieclaw_api.services.media_probe import probe_keyframe_before
 from movieclaw_api.services.playback import (
     auto_skip,
@@ -160,7 +165,7 @@ from movieclaw_api.services.playback.signing import (
     verify_stream_token,
 )
 from movieclaw_api.services.playback.strm_direct import mounted_redirect
-from movieclaw_api.services.playback.track_context import files_with_contexts
+from movieclaw_api.services.playback.track_context import files_with_contexts, track_context
 from movieclaw_api.services.playback_activity import (
     end_playback,
     live_session_label,
@@ -176,16 +181,29 @@ from movieclaw_api.services.playback_stats import playback_history, playback_sta
 from movieclaw_api.services.playback_up_next import up_next_items
 from movieclaw_api.services.reels import clip_tip
 from movieclaw_api.services.reels import clips as reel_clips
+from movieclaw_api.services.server_addresses import normalize_url
 from movieclaw_api.services.tmdb_images import tmdb_image_url
 from movieclaw_api.settings import PlaybackPolicySetting
 from movieclaw_api.settings.store import get_setting_store
 from movieclaw_db.engine import get_database, get_session
-from movieclaw_db.models import LibraryFile, MediaItem, PlaybackLog, PlaybackMetric, PlaybackState
+from movieclaw_db.models import (
+    LibraryFile,
+    MediaItem,
+    MediaSeason,
+    PlaybackLog,
+    PlaybackMetric,
+    PlaybackState,
+)
 from movieclaw_db.models.base import utcnow
 from movieclaw_db.repositories.media_repo import MediaItemRepository
 from movieclaw_playback import activity
 from movieclaw_playback import state as playback_state
-from movieclaw_playback.decide import PlaybackPlan
+from movieclaw_playback.decide import (
+    PlaybackDecision,
+    PlaybackPlan,
+    PlaybackRejected,
+    plan_subtitles,
+)
 from movieclaw_playback.decide import PlaybackTier as Tier
 from movieclaw_playback.hls_vod import (
     build_master_playlist,
@@ -195,6 +213,7 @@ from movieclaw_playback.hls_vod import (
     compute_uniform_plan,
 )
 from movieclaw_playback.keyframes import read_keyframe_index, schedule_background_index
+from movieclaw_playback.profile import media_profile_from_file
 from movieclaw_playback.streaming import (
     ClientDisconnected,
     DisconnectAwareFileResponse,
@@ -205,19 +224,23 @@ from movieclaw_playback.streaming import (
     await_unless_disconnected,
     container_mime_type,
     direct_play_byte_patches,
+    is_remote,
     is_strm,
     local_strm_container,
     parse_strm,
     register_device_stream,
+    relay_open_deadline,
     strm_redirect_target,
     unregister_device_stream,
 )
 from movieclaw_playback.subtitles import (
+    SUBTITLE_OFF,
     SubtitleServeError,
     parse_embedded_track,
     resolve_external_subtitle,
     serve_subtitle,
 )
+from movieclaw_playback.track_policy import resolve_subtitle
 
 logger = logging.getLogger("movieclaw_api.playback")
 
@@ -227,6 +250,9 @@ router = APIRouter(prefix="/playback", tags=["playback"])
 #: token，不挂登录依赖（挂在公开区）。无 token / token 不符一律 404。影片分享的
 #: 访客（docs/design/media-share.md）没有会话 Cookie，靠的正是这条通道。
 stream_router = APIRouter(prefix="/playback", tags=["playback"])
+
+# 冷 PGS 抽取可能要读几分钟。让网页短轮询，避免反代或浏览器先关掉请求。
+_PGS_POLL_WAIT_SECONDS = 2.0
 
 
 class _SubtitleClientDisconnected(Exception):
@@ -493,6 +519,7 @@ async def list_favorites(
     order: Annotated[Literal["asc", "desc"] | None, Query(description=_ORDER_DESC)] = None,
     principal: Principal = Depends(require_login),
     session: AsyncSession = Depends(get_session),
+    badges: Annotated[frozenset[str], Depends(wall_badges)] = frozenset(),
 ) -> ApiResponse[FavoritesView]:
     """列出当前账号在可见媒体库中收藏的作品（网页与 Jellyfin 客户端点的心同一份），
     默认最近收藏在前。首页横滚行取前 20 且把没看完的提前；「全部收藏」海报墙按
@@ -508,6 +535,7 @@ async def list_favorites(
         unwatched_first=unwatched_first,
         sort=sort,
         order=order,
+        badges=badges,
     )
     return ok(FavoritesView(items=items, total=total))
 
@@ -844,7 +872,12 @@ async def decide_playback_route(
         )
         payload = _with_watch_memory(payload, states.get(unit))
         payload, _ = await _with_series_memory(session, payload, states, unit)
-    decision = await _decide(payload, principal, session)
+    requested = payload
+    # 与开会话同一口径：烧录能不能执行在这里就落定，客户端问到的就是真实结果（网页显式压制前
+    # 靠它判断要不要先提示代价），拒绝时同样撤掉烧录
+    _, decision = await _settle_burn(requested, principal, session)
+    if isinstance(decision, PlaybackRejected) and _names_subtitle(requested):
+        decision = await _decide(_without_burn(requested), principal, session)
 
     if decision is None:
         raise NotFoundException(message_key="errors.playback.noPlayableFile")
@@ -862,18 +895,25 @@ async def _with_series_memory(
 ) -> tuple[_RequestT, tuple[str | None, str | None]]:
     """本集没有记忆时，沿用同一部剧最近一集的音轨 / 字幕（按语言换算，见 ``track_memory``）。
 
-    返回（补上记忆的请求，实际补上的（音轨, 字幕））——后者随观看状态带回，
-    客户端据此提示「已沿用上次的选择」。
+    返回（补上记忆的请求，沿用来的（音轨, 字幕））——后者随观看状态带回，
+    客户端据此起播并提示「已沿用上次的选择」。
+
+    请求里显式带了轨时不改请求，但沿用结果照样返回：App 的自研引擎开播时固定带
+    ``subtitle_track="off"``，只是「不要服务端烧录」，不是用户的选择；字幕选哪条由
+    客户端按观看状态落下。若因此不返回，上一集明确关掉的字幕到下一集就被默认字幕顶回来。
     """
-    if request.audio_track is not None and request.subtitle_track is not None:
-        return request, (None, None)
     target = None
     if request.file_id is not None:
         target = await session.get(LibraryFile, request.file_id)
     audio, subtitle = await track_memory.series_track_memory(session, states, unit, target)
-    audio = audio if request.audio_track is None else None
-    subtitle = subtitle if request.subtitle_track is None else None
-    update = {k: v for k, v in (("audio_track", audio), ("subtitle_track", subtitle)) if v}
+    update = {
+        k: v
+        for k, v, given in (
+            ("audio_track", audio, request.audio_track),
+            ("subtitle_track", subtitle, request.subtitle_track),
+        )
+        if v and given is None
+    }
     return (request.model_copy(update=update) if update else request), (audio, subtitle)
 
 
@@ -881,8 +921,8 @@ def _with_watch_memory(request: _RequestT, watch_row: PlaybackState | None) -> _
     """没指定音轨 / 字幕时沿用上次的选择（decide 与开会话同一口径）。
 
     轨在这次选中的文件里不存在时 decide 会自动回退默认轨（换版本文件轨序会变，
-    这是既有覆盖）。字幕记忆里只有 PGS 会改变视频策略（继续烧录），文本轨 / "off"
-    在 decide 里是 no-op。
+    这是既有覆盖）。字幕记忆里只有 PGS 可能改变视频策略（自己画不了的客户端继续烧录，
+    见 ``_burn_target``），文本轨 / "off" 在 decide 里是 no-op。
     """
     if watch_row is None:
         return request
@@ -1013,6 +1053,7 @@ async def _decide(
             failed_tiers=failed,
             preferred_audio=payload.audio_track,
             preferred_subtitle=payload.subtitle_track,
+            burn_requested=payload.burn_requested,
             max_height=payload.max_height,
             visible_library_ids=visible,
         )
@@ -1034,10 +1075,63 @@ async def _decide(
             failed_tiers=failed,
             preferred_audio=payload.audio_track,
             preferred_subtitle=payload.subtitle_track,
+            burn_requested=payload.burn_requested,
             max_height=payload.max_height,
             contexts=contexts,
         )
     raise BadRequestException(message_key="errors.playback.fileOrItemRequired")
+
+
+async def _burn_has_hardware(decision: PlaybackPlan, session: AsyncSession) -> bool:
+    """硬件档的烧录计划有没有执行者，判法与开会话选执行后端是同一个函数。"""
+    file = await session.get(LibraryFile, decision.file_id)
+    backends = await asyncio.to_thread(available_backends)
+    local_backends = await asyncio.to_thread(available_local_backends) if backends else ()
+    backend, _ = playback_plan.select_execution_backend(
+        decision,
+        available=backends,
+        local_backends=local_backends,
+        remote_video_available=bool(
+            remote_backends_available(disc=file is not None and file.is_disc())
+        ),
+    )
+    return backend is not None
+
+
+async def _settle_burn(
+    payload: _RequestT, principal: Principal, session: AsyncSession
+) -> tuple[_RequestT, PlaybackDecision | None]:
+    """决策，并把「硬件档的烧录计划这台机器执行不了」当场落定。
+
+    ``overlay`` 是软件滤镜，只有吃得下软件帧的后端（NVENC、VideoToolbox、远程转码器）能烧；
+    只有 VAAPI / QSV 时按统一降档重新决策：软转开着就软转，没开就问同意。返回的请求带着
+    这次临时加上的档位：那是名额被占或本机烧不了，不是客户端报上来的失败。调用方若随后
+    ``stop_for_file`` 让出了旧会话，必须从**原始请求**再走一遍本函数，不能拿这份带着
+    档 3 失败的请求接着决策——否则空出来的远程硬件不会再被考虑（#1187 评审）。
+    """
+    decision = await _decide(payload, principal, session)
+    if (
+        isinstance(decision, PlaybackPlan)
+        and decision.tier is Tier.HARDWARE_TRANSCODE
+        and decision.video.burn_subtitle is not None
+        and not await _burn_has_hardware(decision, session)
+    ):
+        failed = sorted({*payload.failed_tiers, int(Tier.HARDWARE_TRANSCODE)})
+        payload = payload.model_copy(update={"failed_tiers": failed})
+        decision = await _decide(payload, principal, session)
+    return payload, decision
+
+
+def _names_subtitle(payload: PlaybackDecideRequest) -> bool:
+    return payload.subtitle_track not in (None, SUBTITLE_OFF)
+
+
+def _without_burn(payload: _RequestT) -> _RequestT:
+    """撤掉烧录的请求：决策被拒绝时用。烧录顶到转码后 HDR 片可能只剩拒绝（软件色调映射是
+    幻灯片，见 ``_resolve_tier``），可不烧字幕片子放得了，字幕不该把它变成错误页；选择又被
+    记住的话，这部片之后每次打开都是错误页（#1174）。文本轨撤了也无妨，被拒绝的片子照样被拒绝。
+    """
+    return payload.model_copy(update={"subtitle_track": SUBTITLE_OFF, "burn_requested": False})
 
 
 async def _requested_file_ids(session: AsyncSession, payload: PlaybackSessionRequest) -> list[int]:
@@ -1183,25 +1277,49 @@ async def start_playback_session(
         # 续播点只能是重看到一半（已看标记保留），这时从头放会丢掉这次的进度
         resolved_start_ms = watch_row.position_ms if watch_row is not None else 0
 
-    decision = await _decide(payload, principal, session)
+    requested = payload
+    payload, decision = await _settle_burn(requested, principal, session)
     decide_ms = int((time.perf_counter() - started_at) * 1000)
     if decision is None:
         raise NotFoundException(message_key="errors.playback.noPlayableFile")
     view = playback_plan.to_view(decision)
+
+    async def resettle_after_release() -> None:
+        """旧会话让出名额之后，从原始请求重走烧录落定。
+
+        第一次 ``_settle_burn`` 可能已经把档 3 写进 ``failed_tiers``。那份失败只说明
+        「让出之前没人能烧」，让出之后远程转码器可能空了，要按用户原来的烧录请求重算。
+        重算仍拒绝、而这次点了字幕：撤掉烧录，片子照放（#1174）。
+        """
+        nonlocal payload, decision, view
+        payload, decision = await _settle_burn(requested, principal, session)
+        if decision is None:
+            raise NotFoundException(message_key="errors.playback.noPlayableFile")
+        view = playback_plan.to_view(decision)
+        if view.outcome == "rejected" and _names_subtitle(requested):
+            payload = _without_burn(requested)
+            decision = await _decide(payload, principal, session)
+            if decision is None:
+                raise NotFoundException(message_key="errors.playback.noPlayableFile")
+            view = playback_plan.to_view(decision)
+
     if view.outcome != "plan":
         # 同一成员对同一文件的旧会话（换字幕要烧录、换音轨、降档重开时还没让出来的）可能正占着
         # 唯一的色调映射名额，让这次决策判成「转码器正忙」——自己挡住自己（Android TV 故障注入
-        # 实测：杜比视界换 PGS 字幕直接落错误页）。这次请求本来就要替换它：先让出来再决策一次。
-        # 拒绝的决策不带文件，按请求解出这个单元的文件
+        # 实测：杜比视界换 PGS 字幕直接落错误页）。这次请求本来就要替换它：先让出来，再从原始
+        # 请求重走烧录落定。拒绝的决策不带文件，按请求解出这个单元的文件。
         manager = get_session_manager()
         replaced = 0
         for candidate in await _requested_file_ids(session, payload):
             replaced += await manager.stop_for_file(candidate, member_id)
         if replaced:
-            decision = await _decide(payload, principal, session)
-            if decision is None:
-                raise NotFoundException(message_key="errors.playback.noPlayableFile")
-            view = playback_plan.to_view(decision)
+            await resettle_after_release()
+    if view.outcome == "rejected" and _names_subtitle(requested):
+        payload = _without_burn(requested)
+        decision = await _decide(payload, principal, session)
+        if decision is None:
+            raise NotFoundException(message_key="errors.playback.noPlayableFile")
+        view = playback_plan.to_view(decision)
     if view.outcome != "plan":
         attempt_started(view.file_id, -1, view, decide=decide_ms)
         return ok(PlaybackSessionView(decision=view, watch=watch_view))
@@ -1213,24 +1331,36 @@ async def start_playback_session(
     manager = get_session_manager()
     if view.tier != int(Tier.DIRECT_PLAY):
         # 第一次决策可能看到同文件旧会话仍占着远程 Worker 的槽位，暂时落到
-        # 软件转码。先释放旧会话，再重新决策一次，才能把刚空出来的远程能力
-        # 纳入最终结果；没有旧会话时不重复做这次决策。
+        # 软件转码，或把档 3 记成失败。先释放旧会话，再从原始请求重走烧录落定，
+        # 才能把刚空出来的远程能力纳入最终结果；没有旧会话时不重复做这次决策。
         replaced = await manager.stop_for_file(file.id, member_id)
         # 同一台电视 / 手机上一部片的会话（播放器被强杀没来得及结束的）也让出名额；
         # 浏览器可以多开标签页同时放两部，不算
         if principal.device is not None and principal.device.kind in _SINGLE_PLAYER_KINDS:
             replaced += await manager.stop_stale_for_device(device_id, keep_file_id=file.id)
         if replaced:
-            decision = await _decide(payload, principal, session)
-            if decision is None:
-                raise NotFoundException(message_key="errors.playback.noPlayableFile")
-            view = playback_plan.to_view(decision)
+            await resettle_after_release()
             if view.outcome != "plan":
                 attempt_started(view.file_id, -1, view, decide=decide_ms)
                 return ok(PlaybackSessionView(decision=view, watch=watch_view))
             file = await session.get(LibraryFile, view.file_id)
             if file is None:
                 raise NotFoundException(message_key="errors.playback.fileUntracked")
+
+    # 无记忆/无沿用时的默认字幕（track_policy §3.4「字幕跟人走」）：保存侧对「上报
+    # 等于默认挑选」的选择故意不记（state.apply_track_selection 交回默认策略），
+    # 开会话视图就得把策略解析结果带回——否则客户端只看到空记忆，默认轨永远
+    # 不生效，每次起播都像没选过字幕（保存侧「交回默认策略」与播放侧对称才成立）。
+    # 记着的 / 沿用同剧的 / 明确关的照原样（上面已放进 watch_view），只补空缺。
+    if watch_view is not None and not watch_view.subtitle_track:
+        choice = resolve_subtitle(
+            file,
+            None,
+            await track_context(session, file),
+            view.audio.track_ref if view.audio is not None else None,
+        )
+        if choice.ref:
+            watch_view.subtitle_track = choice.ref
 
     # 诊断面板的「源 → 处理」层次要有左半边：台账真值原样带回（§6.5）
     source_view = PlaybackSourceView(
@@ -1723,12 +1853,20 @@ async def get_session_playlist(
             # （docs/design/transcode-latency.md §5，iOS 引擎 P39 同一取舍）
             plan = session.segment_plan
             start_s = plan.boundaries[plan.segment_for(start_s)]
+        # ?from=start：列表从起播段截断（hls_vod.build_media_playlist 的 from_index）。
+        # 鸿蒙系统播放器（histreamer）认不认 EXT-X-START 无文档可考，截断后它的
+        # 第一个请求就落在起播段，不赌标签解析；只有鸿蒙客户端带这个参数，
+        # iOS / 网页 / Infuse 照旧拿全片列表。
+        from_index = 0
+        if request.query_params.get("from") == "start":
+            from_index = session.segment_plan.segment_for(start_s)
         playlist = build_media_playlist(
             session.segment_plan,
             init_name=None if is_mpegts(session.plan) else INIT_NAME,
             segment_name=segment_pattern(session.plan),
             query=f"?token={token}",
             start_s=start_s,
+            from_index=from_index,
         )
         return Response(
             content=playlist,
@@ -2167,6 +2305,12 @@ async def _grant_file(file_id: int) -> LibraryFile | None:
     operation_id="playback.file.stream",
     openapi_extra={"x-cli-hidden": True},
 )
+@stream_router.get(
+    "/files/{file_id}/stream/{filename}",
+    summary="原文件直出（地址末段带文件名）",
+    operation_id="playback.file.stream.named",
+    openapi_extra={"x-cli-hidden": True},
+)
 async def stream_library_file(
     request: Request,
     file_id: Annotated[int, Path()],
@@ -2176,6 +2320,10 @@ async def stream_library_file(
     """档 0 Direct Play：原文件按 Range 直出，零转码零开销。
 
     strm 网盘条目在这里跳转到云端直链——服务器零流量（硬边界 2）。
+
+    带 ``/{filename}`` 的地址是外部播放器链接用的（docs/design/external-player.md §2.6）：
+    IINA、Infuse、VLC 拿地址末段当片名显示。文件名段**不参与寻址**（处理函数根本不收它），
+    取哪个文件只看 ``file_id`` 与 token。
     """
     grant = await verify_stream_token(token, file_id=file_id)
     if grant is None:
@@ -2211,11 +2359,14 @@ async def stream_library_file(
                 message_key="errors.playback.strmUnavailable", params={"reason": str(exc)}
             ) from exc
         if isinstance(source, StrmLink):
-            target = await strm_redirect_target(source, request.headers.get("user-agent"))
+            deadline = relay_open_deadline()
+            target = await strm_redirect_target(
+                source, request.headers.get("user-agent"), deadline=deadline
+            )
             if target is None:
                 # 内网 / 回环 / 容器服务名、跟跳转也落不到外面的直链，或要带请求头的直链：
                 # 播放器自己取不了，服务端按 Range 原样转发
-                return _metered_relay_response(request, grant, file, source)
+                return _metered_relay_response(request, grant, file, source, open_deadline=deadline)
             return RedirectResponse(target, status_code=302)
         # 指向挂载目录里的文件：插件给了网盘直链就 302 过去，否则往下与本地文件同样直出
         if target := await mounted_redirect(file.id, source, request.headers.get("user-agent")):
@@ -2314,7 +2465,14 @@ async def _cloud_stream_response(request: Request, grant, file: LibraryFile) -> 
     return _metered_relay_response(request, grant, file, target.relay)
 
 
-def _metered_relay_response(request: Request, grant, file: LibraryFile, link: StrmLink) -> Response:
+def _metered_relay_response(
+    request: Request,
+    grant,
+    file: LibraryFile,
+    link: StrmLink,
+    *,
+    open_deadline: float | None = None,
+) -> Response:
     """转发网盘直链（``strm_needs_relay``），与磁盘直出同一套设备流与活动页登记。"""
     probe = qoe.serve_probe(grant.attempt_id)
     stream = _register_play_stream(request, grant, file, name=PathLib(file.file_path).name)
@@ -2327,6 +2485,7 @@ def _metered_relay_response(request: Request, grant, file: LibraryFile, link: St
         byte_sink=byte_sink,
         on_close=on_close,
         probe=probe,
+        open_deadline=open_deadline,
     )
 
 
@@ -2666,6 +2825,7 @@ async def get_playback_subtitle(
         Query(ge=0, description="片段窗口起点（文件时间，毫秒）：与 end_ms 同给时只抽这一段"),
     ] = None,
     end_ms: Annotated[int | None, Query(ge=0, description="片段窗口终点（文件时间，毫秒）")] = None,
+    poll: Annotated[bool, Query(description="本地单文件的内封 PGS 未就绪时返回 202")] = False,
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """字幕**永远旁挂**，绝不烧录（硬边界 1）——烧录会把任何档位拖进全转码。
@@ -2692,8 +2852,23 @@ async def get_playback_subtitle(
                 file, index, start_ms or 0, end_ms or 0
             )
         elif index is not None:
+            # 盘目录和 ISO 要先解析播放列表，预处理可能比轮询窗口还久，中止会一直重做。
+            # 网盘可能没有源指纹，无法在两次请求之间复用结果，也继续用原来的等待方式。
+            poll_pgs = (
+                poll
+                and not file.is_disc()
+                and not is_remote(file.file_path)
+                and subtitle_format(track_codec(file, index)) == "sup"
+            )
+            wait = asyncio.timeout(_PGS_POLL_WAIT_SECONDS if poll_pgs else None)
             try:
-                ref = await _extract_subtitle_until_disconnect(request, file, index)
+                async with wait:
+                    ref = await _extract_subtitle_until_disconnect(request, file, index)
+            except TimeoutError:
+                if not wait.expired():
+                    raise
+                # 只撤本次请求的等待者，共享抽取有宽限期，下一次轮询会接上同一趟。
+                return Response(status_code=202, headers={"Cache-Control": "no-store"})
             except _SubtitleClientDisconnected:
                 # 浏览器切换清晰度、关闭字幕或销毁播放器时可能主动取消请求。
                 # 此时连接本身通常已经关闭，204 只用于让 ASGI 边界安静结束，
@@ -2859,6 +3034,149 @@ async def get_playback_resume(
 
 
 # ---------------------------------------------------------------------------
+# 外部播放器链接（docs/design/external-player.md）
+# ---------------------------------------------------------------------------
+
+
+def _request_origin(request: Request) -> str:
+    """浏览器访问本服务用的源（协议 + 主机）。外部播放器不在浏览器的源里，地址必须是绝对的。
+
+    取法与 Jellyfin 兼容层对外地址的回落相同：``X-Forwarded-Host`` / ``-Proto``（容器内 nginx
+    总会带上；多级代理取最外层），没有再取 ``Host`` 与本层协议。不用「外部访问地址」设置：
+    用户此刻在浏览器里用的地址，才是同一台设备上的播放器一定连得上的那个（在家是内网地址，
+    在外是外网域名）。
+    """
+    headers = request.headers
+    host = headers.get("x-forwarded-host", "").split(",", 1)[0].strip() or headers.get("host", "")
+    proto = headers.get("x-forwarded-proto", "").split(",", 1)[0].strip() or request.url.scheme
+    try:
+        return normalize_url(f"{proto}://{host}")
+    except ValueError:
+        return str(request.base_url).rstrip("/")
+
+
+def _is_disc_folder(file: LibraryFile) -> bool:
+    """原盘目录（BDMV / VIDEO_TS）：没有单个文件可交给外部播放器。ISO 是单个文件，不算。"""
+    return file.is_disc() and (file.container or "") != "iso"
+
+
+def _link_file_name(file: LibraryFile) -> str:
+    """地址末段的文件名：只给播放器显示用。去掉路径分隔符、控制字符与 ``..``，取不出就用
+    ``video.<容器>``。strm 换成它指向的容器后缀，播放器看到的才像个视频文件。"""
+    name = PathLib(file.file_path).name
+    if is_strm(name) and file.container and file.container != "strm":
+        name = f"{PathLib(name).stem}.{file.container}"
+    name = "".join(ch for ch in name if ch.isprintable() and ch not in "/\\")
+    name = re.sub(r"\.{2,}", ".", name).strip(" .")
+    return name or (f"video.{file.container}" if file.container else "video")
+
+
+@router.post(
+    "/external-link",
+    response_model=ApiResponse[PlaybackExternalLinkView],
+    summary="外部播放器链接（原文件签名地址）",
+    operation_id="playback.external-link",
+    openapi_extra={"x-cli-hidden": True},
+)
+async def create_external_link(
+    payload: PlaybackExternalLinkRequest,
+    request: Request,
+    principal: Principal = Depends(require_login),
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[PlaybackExternalLinkView]:
+    """给 PotPlayer / IINA / Infuse / VLC 这类外部播放器一条原文件地址（不转码、不建会话）。
+
+    可见性与开会话同一组判据（``_decide``）：内容分级（``assert_item_visible``）+ 库范围内的
+    在位文件。不建播放会话、不记「已开始」、不动观看状态：外部播放器不回报进度，这里记了
+    只会在活动页和播放记录里留一条假的网页播放。token 不带浏览器设备标识，取流因此也不登记
+    成网页的实时会话（``_register_play_stream``）。
+    """
+    if principal.share is not None:
+        # 分享访客只能在分享页里看，链接一旦交给外部播放器就脱离了分享的管控（media-share.md）
+        raise ForbiddenException(message_key="errors.playback.externalLinkMembersOnly")
+    await assert_item_visible(session, principal, payload.media_item_id)
+    unit = (payload.media_item_id, payload.season_number, payload.episode_number)
+    files = await playback_plan.library_files_for_unit(
+        session, *unit, visible_library_ids=await visible_library_ids(session, principal)
+    )
+    if not files:
+        raise NotFoundException(message_key="errors.playback.noPlayableFile")
+    if payload.file_id is not None:
+        file = next((f for f in files if f.id == payload.file_id), None)
+        if file is None:
+            raise NotFoundException(message_key="errors.playback.fileMissing")
+    else:
+        # 默认版本与全解码客户端开会话时一样：都能直出，同档取分辨率最高的（plan._best）。
+        # 原盘目录给不了外部播放器，有别的版本就不挑它
+        candidates = [f for f in files if not _is_disc_folder(f)] or files
+        file = max(candidates, key=lambda f: media_profile_from_file(f).height or 0)
+    if _is_disc_folder(file):
+        raise ConflictException(message_key="errors.playback.externalDiscFolder")
+    if file.local_bytes and is_strm(file.file_path):
+        # 与直出端点同一道检查：strm 写坏了，播放器拿到地址也只会 404
+        try:
+            parse_strm(file.file_path)
+        except StrmError as exc:
+            raise NotFoundException(
+                message_key="errors.playback.strmUnavailable", params={"reason": str(exc)}
+            ) from exc
+
+    member_id = principal.member_id if principal.member_id is not None else 0
+    token = await issue_stream_token(member_id=member_id, file_id=file.id, external=True)
+    grant = await verify_stream_token(token, file_id=file.id)
+    assert grant is not None
+    origin = _request_origin(request)
+    base = f"{origin}/api/v1/playback/files/{file.id}"
+    file_name = _link_file_name(file)
+
+    subtitles = []
+    profile = media_profile_from_file(file, context=await track_context(session, file))
+    for plan in sorted(plan_subtitles(profile), key=lambda s: not s.is_default):
+        if plan.kind == "vtt":
+            # 文本轨一律给 SRT：外挂 srt 原样、内封文本轨抽出来本来就是 srt，哪个播放器都认
+            fmt, query = "srt", "&format=srt"
+        elif plan.kind == "ass":
+            # 特效轨原样给，转格式就丢样式；外挂 .ssa 仍是 ssa
+            ref = resolve_external_subtitle(file, plan.track_ref)
+            fmt, query = (ref.format if ref is not None else "ass"), ""
+        else:
+            continue  # PGS 等位图轨：外部播放器从原文件自己读
+        subtitles.append(
+            PlaybackExternalSubtitleView(
+                track=plan.track_ref,
+                label=plan.title or plan.language,
+                language=plan.language,
+                format=fmt,
+                url=f"{base}/subtitles?track={quote(plan.track_ref, safe='')}{query}&token={token}",
+            )
+        )
+
+    states = await playback_state.get_states(session, [payload.media_item_id], member_id=member_id)
+    watch_row = states.get(unit)
+    item = await session.get(MediaItem, payload.media_item_id)
+    title = display_title(item) if item is not None else PathLib(file_name).stem
+    if payload.season_number or payload.episode_number:
+        title = f"{title} S{payload.season_number:02d}E{payload.episode_number:02d}"
+    elif item is not None and item.year:
+        title = f"{title} ({item.year})"
+    logger.info("签发外部播放器链接：file_id=%s 主体=%s", file.id, principal)
+    return ok(
+        PlaybackExternalLinkView(
+            file_id=file.id,
+            stream_url=f"{base}/stream/{quote(file_name, safe='')}?token={token}",
+            subtitles=subtitles,
+            title=title,
+            file_name=file_name,
+            container=file.container,
+            # 与开会话同一规则：有续播点就接着播（看完时续播点已清零）
+            start_ms=watch_row.position_ms if watch_row is not None else 0,
+            duration_ms=await playback_state.unit_runtime_ms(session, unit),
+            expires_at=datetime.fromtimestamp(grant.expires_at, UTC),
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
 # 网页播放器：播放页条目信息（§6.10 路由只带 media_item_id）
 # ---------------------------------------------------------------------------
 
@@ -3018,6 +3336,33 @@ async def get_playback_item(
         poster_url = tmdb_image_url(item.poster_path, "poster")
     else:
         poster_url = None
+    seasons: list[int] | None = None
+    if item.kind == "tv":
+        # 与条目详情的季列表同口径：特别季 0 只在库里真有文件时出现
+        meta_seasons = (
+            (
+                await session.execute(
+                    select(MediaSeason.season_number).where(MediaSeason.media_item_id == item.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        owned_seasons = (
+            (
+                await session.execute(
+                    select(LibraryFile.season_number)
+                    .where(
+                        LibraryFile.library_id == library_id,
+                        LibraryFile.media_item_id == item.id,
+                    )
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        seasons = sorted({s for s in meta_seasons if s > 0} | set(owned_seasons))
     return ok(
         PlaybackItemView(
             media_item_id=item.id,
@@ -3026,6 +3371,7 @@ async def get_playback_item(
             title=display_title(item),
             year=item.year,
             poster_url=poster_url,
+            seasons=seasons,
         )
     )
 
@@ -3125,12 +3471,9 @@ async def save_playback_policy(
     先读全量再回写——那样会把另一个标签页刚保存的值悄悄覆盖回去。
     """
     store = get_setting_store()
-    stored = await store.get(PlaybackPolicySetting)
     changes = payload.model_dump(exclude_none=True)
+    stored, _ = await store.update(PlaybackPolicySetting, changes)
     if changes:
-        # 重新构造而不是 model_copy(update=...)：后者跳过校验，字段约束就
-        # 形同虚设（写进去的非法值要到消费时才炸）。
-        await store.set(PlaybackPolicySetting(**{**stored.model_dump(), **changes}))
         # 片段预切：打开即排整库开始切，关掉即停（已切的留着，删不删由设置页另问）
         if changes.get("reel_clips_enabled") is True and not stored.reel_clips_enabled:
             await reel_clips.start()

@@ -1,0 +1,12 @@
+{
+  "check": {
+    "endpointDisabled": "Dieser Endpunkt ist deaktiviert. Externe Clients erhalten HTTP 404.",
+    "externalUrlMissing": "Es ist noch keine externe Adresse konfiguriert. Der Endpunkt hat nur einen relativen Pfad, daher können sich externe Clients nicht verbinden.",
+    "servicesMissing": "Einige konfigurierte Dienste gibt es in dieser Version nicht mehr; sie wurden ignoriert.",
+    "handshakeOk": "Protokoll-Handshake und Tool-Definitionen sind in Ordnung",
+    "probeFailed": "Aufruf von Tool {tool} fehlgeschlagen",
+    "allOk": "Protokoll, Tool-Definitionen und Aufrufkette sind in Ordnung",
+    "failed": "Selbsttest konnte nicht abgeschlossen werden: {detail}",
+    "globalDisabled": "MCP ist global deaktiviert. Alle Endpunkte geben externen Clients HTTP 404 zurück."
+  }
+}

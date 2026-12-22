@@ -63,6 +63,7 @@ import io.movieclaw.android.core.designsystem.TextMuted
 import io.movieclaw.android.core.designsystem.TextPrimary
 import io.movieclaw.android.core.model.AgentAttachment
 import io.movieclaw.android.core.model.LlmModelOption
+import io.movieclaw.android.i18n.MobileStrings
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -130,7 +131,7 @@ internal fun AgentComposerBar(
                     }
                 }
                 if (uploading) {
-                    Text("上传中…", fontSize = 11.sp, color = TextFaint)
+                    Text(MobileStrings.exploreAgentUploading(), fontSize = 11.sp, color = TextFaint)
                 }
             }
         }
@@ -172,11 +173,11 @@ internal fun AgentComposerBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onPickImage, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.Image, contentDescription = "添加图片", tint = TextMuted, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Image, contentDescription = MobileStrings.exploreAgentAddImage(), tint = TextMuted, modifier = Modifier.size(20.dp))
                 }
                 if (models.isNotEmpty()) {
                     ModelChip(
-                        label = AgentThinking.resolve(models, modelRef)?.label ?: "模型",
+                        label = AgentThinking.resolve(models, modelRef)?.label ?: MobileStrings.exploreAgentModel(),
                         enabled = !sending,
                         onClick = { showModelMenu = true },
                     )
@@ -195,7 +196,7 @@ internal fun AgentComposerBar(
                     } else {
                         Icon(
                             Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "发送",
+                            contentDescription = MobileStrings.exploreAgentSend(),
                             tint = Color(0xFF0A0E12),
                             modifier = Modifier.size(19.dp),
                         )

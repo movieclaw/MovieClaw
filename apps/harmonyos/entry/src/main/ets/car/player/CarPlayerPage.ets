@@ -178,7 +178,6 @@ export struct CarPlayerPage {
   private pageHeight: number = 0;
   /** 传输条轨道宽（拖动/点击换算用） */
   private trackWidth: number = 0;
-  private surfaceId: string = '';
   private surfaceController: XComponentController = new XComponentController();
   private chromeTimer: number = -1;
   private clockTimer: number = -1;
@@ -203,6 +202,9 @@ export struct CarPlayerPage {
       // 兜底：视图比 begin 先挂（异常路径）——就地建引擎并预协商
       this.engine = CarPlayback.begin(request);
     }
+    if (this.engine !== null) {
+      this.engine.prepareSurfaceForPageMount();
+    }
     this.ui.playerBackHandler = (): boolean => this.handleBack();
     this.startClock();
     this.showChrome();
@@ -222,7 +224,12 @@ export struct CarPlayerPage {
       this.clockTimer = -1;
     }
     // 引擎不收尾：收起播放器后音频继续（mini 播控条承接，T019）；「停止」才 end()
+    // 仍被 CarPlayback 持有时明确脱离旧 Surface 切入无画面后台纯音频态。
+    const activeEngine: CarAvPlayerEngine | null = this.engine;
     this.engine = null;
+    if (activeEngine !== null && CarPlayback.adopt() === activeEngine) {
+      activeEngine.detachSurfaceForBackgroundAudio();
+    }
   }
 
   /** 引擎非空断言：aboutToAppear 先于 build，页面挂起时引擎一定就位 */
@@ -232,8 +239,15 @@ export struct CarPlayerPage {
 
   // MARK: - 驾驶模式联动（无黑屏切换）
 
-  /** 播放模式变化 → 引擎视频表面显隐（音频链路不重建） */
-  @Monitor('ui.drive.playMode')
+  /** 播放模式变化 → 引擎视频表面显隐（音频链路不重建）。
+   * drive 是嵌套 @ObservedV2（readonly，非 @Trace 跳板），@Monitor 不认点路径；
+   * 折一层 @Computed 才是可监听的一级状态变量（syncDriveSurface 仍直读源头，不吃 @Computed 的同步缓存旧值）。 */
+  @Computed
+  get driveAudioLocked(): boolean {
+    return this.ui.drive.isAudioLocked();
+  }
+
+  @Monitor('driveAudioLocked')
   onDriveModeChange(): void {
     this.syncDriveSurface();
   }
@@ -985,27 +999,26 @@ export struct CarPlayerPage {
     })
   }
 
-  /** 视频面：XComponent(SURFACE)，按视频宽高比完整放入屏幕；行车锁只隐藏不拆（无黑屏） */
+  /** 视频面：XComponent(SURFACE) 按 surfaceGeneration 代次重建（切换内核/轨道零黑屏），行车锁仅隐藏不拆 */
   @Builder
   private videoSurface(): void {
-    XComponent({
-      id: 'car_player_surface',
-      type: XComponentType.SURFACE,
-      controller: this.surfaceController
-    })
-      .width(this.fitWidth())
-      .height(this.fitHeight())
-      // SURFACE 型 XComponent 会消费触摸（真机实测），画面不需要触摸，交给根处理
-      .hitTestBehavior(HitTestMode.None)
-      .visibility(this.engine !== null && this.eng().videoSurfaceVisible
-        ? Visibility.Visible : Visibility.Hidden)
-      .onLoad((): void => {
-        this.surfaceId = this.surfaceController.getXComponentSurfaceId();
-        const engine: CarAvPlayerEngine | null = this.engine;
-        if (engine !== null) {
-          engine.start(this.surfaceId);
-        }
+    ForEach([this.engine !== null ? this.eng().surfaceGeneration : 0], (gen: number) => {
+      XComponent({
+        id: `car_player_surface_${gen}`,
+        type: XComponentType.SURFACE,
+        controller: this.engine !== null ? this.eng().surfaceController : this.surfaceController
       })
+        .width(this.fitWidth())
+        .height(this.fitHeight())
+        .hdrBrightness(this.engine !== null && this.eng().isHdrActive() ? 1.0 : 0.0)
+        // SURFACE 型 XComponent 会消费触摸（真机实测），画面不需要触摸，交给根处理
+        .hitTestBehavior(HitTestMode.None)
+        .visibility(this.engine !== null && this.eng().videoSurfaceVisible
+          ? Visibility.Visible : Visibility.Hidden)
+        .onLoad((): void => {
+          this.engine?.surfaceReady(gen);
+        })
+    }, (gen: number): string => `car_surface_${gen}`)
   }
 
   // MARK: - 驻车视频模式
@@ -1610,7 +1623,7 @@ export struct CarPlayerPage {
     .width('100%')
     .height('100%')
     .alignContent(Alignment.Center)
-    .id('car_player_root')
+    .id('car_player_audio_root')
   }
 
   // MARK: - 对话框（错误 / 同意 / 还在看吗）

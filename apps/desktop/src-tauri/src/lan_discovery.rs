@@ -154,13 +154,13 @@ fn targets(interfaces: &[(Ipv4Addr, u8)]) -> Vec<SocketAddr> {
 }
 fn receive() -> Result<Vec<(String, String)>, String> {
     let socket = UdpSocket::bind("0.0.0.0:0")
-        .map_err(|_| "无法使用局域网发现，请检查防火墙权限或手动输入服务器地址")?;
+        .map_err(|_| crate::i18n::tr("lan.bind_failed").to_owned())?;
     socket
         .set_broadcast(true)
-        .map_err(|_| "无法发送局域网发现，请手动输入服务器地址")?;
+        .map_err(|_| crate::i18n::tr("lan.broadcast_failed").to_owned())?;
     socket
         .set_read_timeout(Some(Duration::from_millis(100)))
-        .map_err(|_| "无法配置局域网发现")?;
+        .map_err(|_| crate::i18n::tr("lan.configure_failed").to_owned())?;
     let targets = targets(&interfaces());
     let mut found = Vec::new();
     let mut buffer = [0u8; 8192];
@@ -191,12 +191,12 @@ pub async fn discover_servers() -> Result<Vec<Value>, String> {
     let generation = crate::native_auth::generation();
     let advertised = tauri::async_runtime::spawn_blocking(receive)
         .await
-        .map_err(|_| "局域网发现任务中断")??;
+        .map_err(|_| crate::i18n::tr("lan.task_interrupted").to_owned())??;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_millis(2500))
         .build()
-        .map_err(|_| "无法配置服务器检测")?;
+        .map_err(|_| crate::i18n::tr("lan.client_config_failed").to_owned())?;
     let mut tasks = tokio::task::JoinSet::new();
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
     for (order, (url, name)) in advertised.into_iter().enumerate() {

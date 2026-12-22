@@ -18,14 +18,65 @@ const gate = () => {
 };
 async function drain() { for (let i = 0; i < 80; i++) { await Promise.resolve(); } }
 
+// Fold/orientation enums mirror the SDK values PhonePlaybackHost and FoldState read.
+const windowOrientations = { UNSPECIFIED: 0, PORTRAIT: 1, LANDSCAPE: 2, AUTO_ROTATION: 3,
+  AUTO_ROTATION_PORTRAIT: 4, AUTO_ROTATION_LANDSCAPE: 5, AUTO_ROTATION_RESTRICTED: 6, UNLOCKED: 7, LOCKED: 8 };
+function foldDisplayMock(hdrFormats = undefined) {
+  const foldStatus = { FOLD_STATUS_UNKNOWN: 0, FOLD_STATUS_EXPANDED: 1, FOLD_STATUS_HALF_FOLDED: 2, FOLD_STATUS_FOLDED: 3 };
+  return { FoldStatus: foldStatus, getFoldStatus: () => foldStatus.FOLD_STATUS_EXPANDED,
+    on() {}, off() {}, getDefaultDisplaySync: () => ({ width: 1216, height: 2688, hdrFormats }) };
+}
+
+// The ets-loader transpiler keeps V2 decorators and two ArkUI globals as bare
+// identifiers; the on-device runtime provides them. Inert stand-ins let
+// @ObservedV2 classes load and construct here (no observation needed — host
+// tests read plain fields and call methods).
+globalThis.Observed = (cls) => cls;
+globalThis.ObservedV2 = (cls) => cls;
+globalThis.Trace = () => {};
+globalThis.Track = () => {};
+globalThis.Type = () => {};
+globalThis.Monitor = () => () => {};
+globalThis.Computed = () => () => {};
+globalThis.NavPathStack = class { size() { return 0; } pop() {} };
+globalThis.XComponentController = class {};
+
 function runtime(overrides = {}, timers = globalThis) {
   const cache = new Map();
   const kits = {
     '@kit.MediaKit': {}, '@kit.AudioKit': {}, '@kit.BasicServicesKit': { deviceInfo: { productModel: 'host-test' } },
     '@kit.NetworkKit': {}, '@kit.CoreFileKit': {}, '@kit.ArkData': {},
-    '@kit.ArkTS': { util: { TextDecoder: { create: () => ({ decodeToString: (bytes) => new TextDecoder().decode(bytes) }) } } },
+    '@kit.ArkTS': (() => {
+      class TextDecoderShim {
+        decodeToString(bytes) { return new globalThis.TextDecoder().decode(bytes); }
+        decodeWithStream(bytes) { return new globalThis.TextDecoder().decode(bytes); }
+      }
+      TextDecoderShim.create = () => new TextDecoderShim();
+      class TextEncoderShim {
+        encode(text) { return new globalThis.TextEncoder().encode(text); }
+        encodeInto(text, destination) { return new globalThis.TextEncoder().encodeInto(text, destination); }
+      }
+      return { util: { TextDecoder: TextDecoderShim, TextEncoder: TextEncoderShim,
+        generateRandomUUID: () => globalThis.crypto.randomUUID(),
+        Base64Helper: class { encodeToString(text) { return Buffer.from(text).toString('base64'); } } } };
+    })(),
     '@kit.AbilityKit': {}, '@kit.AVSessionKit': {}, '@kit.BackgroundTasksKit': {},
-    '@kit.PerformanceAnalysisKit': { hilog: { warn() {}, error() {} } },
+    '@kit.PerformanceAnalysisKit': { hilog: { info() {}, warn() {}, error() {} } },
+    '@kit.ArkGraphics2D': {
+      // SDK 真实值（@ohos.graphics.hdrCapability）：NONE=0、VIDEO_HLG=1、
+      // VIDEO_HDR10=2、VIDEO_HDR_VIVID=3、IMAGE_HDR_*(4..7)。
+      hdrCapability: { HDRFormat: { VIDEO_HLG: 1, VIDEO_HDR10: 2, VIDEO_HDR_VIVID: 3 } },
+    },
+    '@kit.ArkUI': {
+      display: foldDisplayMock(),
+      window: { getLastWindow: async () => ({ setPreferredOrientation: async () => {} }), Orientation: windowOrientations },
+      UIContext: class {}, PiPWindow: {},
+    },
+    '@kit.ImageKit': { image: {} },
+    '@kit.AssetStoreKit': { asset: {} },
+    '@kit.CryptoArchitectureKit': { cryptoFramework: {} },
+    '@kit.LiveViewKit': { liveViewManager: {} },
+    '@kit.ScanKit': { scanBarcode: {}, scanCore: {} },
     '@ohos/hypium': {
       describe,
       it: (name, level, run) => test(name, run),
@@ -34,13 +85,21 @@ function runtime(overrides = {}, timers = globalThis) {
         assertTrue: () => assert.equal(value, true),
         assertFalse: () => assert.equal(value, false),
         assertContain: (other) => assert.ok(value.includes(other)),
+        assertNull: () => assert.equal(value, null),
+        assertNotNull: () => assert.notEqual(value, null),
+        assertUndefined: () => assert.equal(value, undefined),
+        assertNotEquals: (other) => assert.notEqual(value, other),
+        assertLarger: (other) => assert.ok(value > other),
+        assertLargerOrEqual: (other) => assert.ok(value >= other),
+        assertLess: (other) => assert.ok(value < other),
+        assertLessOrEqual: (other) => assert.ok(value <= other),
       }),
     },
     ...overrides,
   };
   function load(file) {
     file = path.resolve(root, file);
-    if (file.endsWith('/offline/OfflineDisk.ets')) { return { OfflineDisk: { fileSize: () => 100 } }; }
+    if (file.replace(/\\/g, '/').endsWith('/offline/OfflineDisk.ets')) { return { OfflineDisk: { fileSize: () => 100 } }; }
     if (cache.has(file)) { return cache.get(file).exports; }
     const module = { exports: {} };
     cache.set(file, module);
@@ -66,7 +125,7 @@ function runtime(overrides = {}, timers = globalThis) {
 
 // Run the same shared suites registered by the on-device Hypium runner.
 const shared = runtime();
-for (const suite of ['PlaybackController', 'PlaybackSession', 'PlaybackGateway']) {
+for (const suite of ['PlaybackController', 'PlaybackSession', 'PlaybackGateway', 'HomeRows', 'StaleLoadGuard', 'PgsPrepareGuard', 'PlayerInteraction', 'PlaybackTrackSelection', 'AppLanguage', 'Chapters', 'PlayerDiagnostics', 'HarmonyUpgrades', 'HarmonyPhase2']) {
   shared(`entry/src/test/${suite}.test.ets`).default();
 }
 
@@ -98,6 +157,10 @@ function playerFixture({ engineId = 'avplayer', play = async () => {}, release =
     id: engineId, onEvent() {}, open: async () => {}, play, pause: async () => {},
     seek: async () => {}, setRate: async () => {}, setGain: async () => {},
     setSubtitleStyle: async () => {}, release,
+    // c4f8604e8 起 avp 的 restoreTracks 无条件反选内核字幕轨（宿主自绘防双字
+    // 幕），fixture 必须实现完整 PlayerEngine 接口，否则首帧后的延迟恢复任务
+    // 抛 TypeError → recover('internal')，startup deadline 系列全挂。
+    tracks: async () => [], selectTrack: async () => {},
   };
   const media = {
     originMs: 0, durationMs: 100000,
@@ -200,6 +263,56 @@ test('MPV frozen clock reaches the startup deadline', async () => {
   assert.equal(f.controller.current().failure.kind, 'timeout'); await f.controller.release();
 });
 
+for (const stage of ['create', 'acquire', 'previous release']) {
+  test(`HLS startup drag during ${stage} reopens at the latest target and keeps later seeks exact`, async () => {
+    const f = playerFixture(); const waiting = gate(); const opened = []; const seeks = [];
+    const load = runtime({}, f.timers);
+    const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+    const { PlaybackIntent } = load('playback/Index.ets');
+    const host = new PhonePlaybackHost(); host.controller = f.controller; host.bindController();
+    const acquire = f.media.acquire;
+    f.media.acquire = async () => {
+      if (stage === 'acquire') { await waiting.promise; }
+      const lease = await acquire(); lease.source.isHls = true;
+      lease.source.url = 'https://fixture.invalid/old/index.m3u8'; return lease;
+    };
+    f.engine.open = async (source) => { opened.push(source.url); };
+    f.engine.seek = async (ms) => { seeks.push(ms); };
+    if (stage === 'create') { f.controller.factory.create = async () => { await waiting.promise; return f.engine; }; }
+    if (stage === 'previous release') {
+      await f.controller.open(f.media, 'previous', f.intent);
+      f.engine.release = () => waiting.promise; opened.length = 0;
+    }
+    const requests = []; let reopening;
+    // Replace only the server negotiation boundary. The production host's seek,
+    // outside-window callback and snapshot binding drive the real controller.
+    host.negotiate = async () => {
+      requests.push([host.startMs, host.resumeExplicit]);
+      const intent = new PlaybackIntent(); intent.positionMs = host.startMs;
+      const media = { ...f.media, acquire: async () => {
+        const lease = await acquire(); lease.source.isHls = true;
+        lease.source.url = `https://fixture.invalid/start-${intent.positionMs}/index.m3u8`; return lease;
+      } };
+      reopening = f.controller.open(media, 'surface', intent); await reopening;
+    };
+    const opening = f.controller.open(f.media, 'surface', f.intent);
+    await drain(); host.seekTo(50000); host.seekTo(70000); await drain();
+    assert.deepEqual(requests, []);
+    waiting.resolve(); await opening; await drain(); await reopening;
+    try {
+      assert.deepEqual(requests, [[70000, true]]);
+      assert.deepEqual(opened, ['https://fixture.invalid/start-70000/index.m3u8']);
+      f.emit('firstFrame'); await drain(); f.emit('time', { positionMs: 71000 });
+      assert.equal(host.positionMs, 71000);
+      host.seekTo(30000); await drain(); await reopening;
+      f.emit('firstFrame'); await drain(); f.emit('time', { positionMs: 31000 });
+      assert.deepEqual(requests, [[70000, true], [30000, true]]);
+      assert.equal(host.positionMs, 31000); assert.deepEqual(seeks, []);
+    } finally { await f.controller.release(); }
+    assert.equal(f.closes(), stage === 'previous release' ? 4 : 3);
+  });
+}
+
 test('pause cancels startup and resume receives a fresh deadline', async () => {
   const f = playerFixture();
   await f.controller.open(f.media, 'surface', f.intent);
@@ -215,6 +328,34 @@ test('opening paused waits for explicit play before starting its deadline', asyn
   assert.equal(f.controller.current().phase, 'paused');
   await f.controller.play(); f.emit('firstFrame'); await f.timers.advance(30000);
   assert.equal(f.controller.current().failure, null); await f.controller.release();
+});
+
+test('release while the paused-open pause is unacknowledged cannot hijack the next session', async () => {
+  const f = playerFixture();
+  let resolvePause;
+  f.engine.pause = () => new Promise((resolve) => { resolvePause = resolve; });
+  let seekTarget = -1;
+  f.engine.seek = async (ms) => { seekTarget = ms; };
+  const acquire = f.media.acquire;
+  f.media.acquire = async () => { const lease = await acquire(); lease.source.isHls = false; return lease; };
+  f.intent.paused = true;
+  const opening = f.controller.open(f.media, 'old', f.intent);
+  await drain(); assert.ok(resolvePause !== undefined);
+  await f.controller.release();
+  f.intent.paused = false; f.intent.positionMs = 5000;
+  const reopening = f.controller.open(f.media, 'new', f.intent);
+  await drain(); assert.equal(f.controller.current().phase, 'ready');
+  resolvePause(); await drain();
+  // The stale continuation must neither publish 'paused' over the new session
+  // nor replace its first-frame waiter with one that can never settle.
+  assert.equal(f.controller.current().phase, 'ready');
+  f.emit('firstFrame'); await drain();
+  assert.equal(seekTarget, 5000); // the new session's deferred resume ran
+  f.emit('time', { positionMs: 6000 });
+  assert.equal(f.controller.current().positionMs, 6000);
+  await f.timers.advance(30000);
+  assert.equal(f.controller.current().failure, null);
+  await opening; await reopening; await f.controller.release();
 });
 
 test('a released attempt cannot time out its successor', async () => {
@@ -258,8 +399,9 @@ function mpvSurfaceFixture() {
         owners.set(options.wid, id); bindings.push(options.wid); callbacks.set(id, callback);
         callback({ type: 'ready' });
       },
-      command: async (id, args) => {
-        if (args.join(' ') === 'set pause no') {
+      command: async () => {},
+      setProperty: async (id, name, value) => {
+        if (name === 'pause' && value === false) {
           callbacks.get(id)({ type: 'property', name: 'pause', value: 0 });
           callbacks.get(id)({ type: 'property', name: 'time-pos', value: 1 });
         }
@@ -368,7 +510,7 @@ test('exit during Surface replacement cannot reopen a stale episode', async () =
 test('MPV invalidates its native handle without waiting for a blocked command tail', async () => {
   const commandGate = gate(); const teardown = gate(); let destroyed = 0;
   const load = runtime({ 'libmovieclaw_mpv.so': {
-    createEngine: () => 7, command: () => commandGate.promise,
+    createEngine: () => 7, command: () => commandGate.promise, setProperty: () => commandGate.promise,
     destroyEngine: () => { destroyed++; return teardown.promise; },
   } });
   const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
@@ -378,17 +520,639 @@ test('MPV invalidates its native handle without waiting for a blocked command ta
 });
 
 test('MPV skips a rejected optional subtitle command and still plays', async () => {
-  const calls = []; const diagnostics = [];
+  const calls = []; const sets = []; const diagnostics = [];
   const load = runtime({ 'libmovieclaw_mpv.so': {
     createEngine: () => 7, initEngine: async (handle, options, callback) => callback({ type: 'ready' }),
     command: async (handle, args) => { calls.push(args[0]); if (args[0] === 'sub-add') { throw new Error('subtitle'); } },
+    setProperty: async (handle, name, value) => { sets.push([name, value]); },
+    tracks: async () => '[]',
     destroyEngine: async () => {},
   } });
   const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
   engine.onEvent = (event) => diagnostics.push(event.type);
   await engine.open({ fd: -1, url: 'fixture', subtitleFd: 20, subtitleUrl: '' }, 'surface');
-  await engine.play(); assert.deepEqual(calls, ['loadfile', 'sub-add', 'set', 'set']);
+  await engine.play();
+  assert.deepEqual(calls, ['loadfile', 'sub-add']);
+  assert.deepEqual(sets.map((entry) => entry[0]), ['sub-visibility', 'sub-delay', 'pause']);
+  assert.equal(sets[0][1], 'yes');
   assert.deepEqual(diagnostics, ['diagnostic']); await engine.release();
+});
+
+test('MPV swaps live sidecar subtitles in place without reopening the stream', async () => {
+  const commands = []; const sets = []; let nextId = 0; let subTracks = [];
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7, initEngine: async (handle, options, callback) => callback({ type: 'ready' }),
+    command: async (handle, args) => {
+      commands.push(args.join(' '));
+      if (args[0] === 'sub-add') {
+        nextId += 1;
+        subTracks.push({ id: nextId, type: 'sub', codec: args[1].endsWith('.sup') ? 'hdmv_pgs_subtitle' : 'subrip' });
+      } else if (args[0] === 'sub-remove') {
+        subTracks = subTracks.filter((track) => track.id !== Number(args[1]));
+      }
+    },
+    setProperty: async (handle, name, value) => { sets.push([name, value]); },
+    getProperty: async (handle, name) => (name === 'sid' ? 'no' : name === 'sub-visibility' ? 'no' : '0'),
+    tracks: async () => JSON.stringify(subTracks),
+    destroyEngine: async () => {},
+  } });
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  const empty = { url: '', fd: -1, length: 0, subtitleUrl: '', subtitleFd: -1 };
+  await engine.open({ url: '', fd: -1, length: 0, subtitleUrl: '', subtitleFd: -1 }, 'surface');
+  assert.deepEqual(commands, ['loadfile  replace']);
+
+  // Text sidecar: attach live, overlay layer off, timeline shifted by sub-delay.
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-sub-1.srt', subtitleFormat: 'srt', subtitleOffsetMs: 15000 }));
+  assert.deepEqual(commands, ['loadfile  replace', 'sub-add /cache/playback-sub-1.srt select']);
+  assert.deepEqual(sets.map((entry) => entry[0]), ['sub-visibility', 'sub-delay', 'sub-visibility', 'sub-delay']);
+  assert.equal(sets[2][1], 'no');
+  assert.equal(sets[3][1], -15);
+
+  // Bitmap sidecar: the new track is added first, the old one removed only after success.
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-pgs-1.sup', subtitleFormat: 'sup', subtitleOffsetMs: 0 }));
+  assert.deepEqual(commands.slice(-2), ['sub-add /cache/playback-pgs-1.sup select', 'sub-remove 1']);
+  assert.equal(sets[sets.length - 2][0], 'sub-visibility'); assert.equal(sets[sets.length - 2][1], 'yes');
+
+  // Bare playback while PGS is prepared in the background: unload without re-adding.
+  await engine.attachSubtitle(Object.assign({}, empty));
+  assert.deepEqual(commands.slice(-1), ['sub-remove 2']);
+  assert.deepEqual(sets.slice(-1), [['sid', 'no']]);
+
+  // fd sidecars (offline attach path) and URL sidecars still mount after an unload.
+  await engine.attachSubtitle(Object.assign({}, empty, { subtitleFd: 20, subtitleFormat: 'srt' }));
+  assert.deepEqual(commands.slice(-1), ['sub-add fd://20 select']);
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitleUrl: 'https://fixture.invalid/subtitle.vtt', subtitleFormat: 'vtt' }));
+  assert.deepEqual(commands.slice(-2), ['sub-add https://fixture.invalid/subtitle.vtt select', 'sub-remove 3']);
+
+  // The stream was never reloaded: one loadfile across every subtitle switch.
+  assert.equal(commands.filter((entry) => entry.startsWith('loadfile')).length, 1);
+  await engine.release();
+});
+
+// The freeze watchdog polls via setInterval; host tests step it manually.
+function watchdogTimers() {
+  let sequence = 0;
+  const intervals = new Map();
+  return {
+    intervals,
+    setTimeout: () => ++sequence,
+    clearTimeout: () => {},
+    setInterval(fn) { const id = ++sequence; intervals.set(id, fn); return id; },
+    clearInterval(id) { intervals.delete(id); },
+    async tick() { for (const fn of [...intervals.values()]) { fn(); await drain(); } },
+  };
+}
+
+test('MPV watchdog reports a frozen picture while the clock keeps advancing', async () => {
+  const timers = watchdogTimers(); const events = [];
+  const timePosValues = [10, 12, 14, 16, 18, 20, 22];
+  const voPtsValues = [10, 12, 12, 12, 12, 12, 12];
+  let timePick = 0; let voPick = 0; let notify = () => {};
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async (handle, name, value) => {
+      if (name === 'pause' && value === false) { notify({ type: 'property', name: 'pause', value: 0 }); }
+    },
+    getProperty: async (handle, name) => name === 'time-pos'
+      ? timePosValues[Math.min(timePick++, timePosValues.length - 1)]
+      : voPtsValues[Math.min(voPick++, voPtsValues.length - 1)],
+    tracks: async () => '[{"id":1,"type":"video"}]',
+    destroyEngine: async () => {},
+  } }, timers);
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  engine.onEvent = (event) => events.push(event);
+  await engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  await engine.play();
+  // Healthy ticks: the clock and the displayed PTS advance together.
+  await timers.tick(); await timers.tick();
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+  // The video pipeline dies: time-pos keeps advancing, video-out-pts freezes.
+  await timers.tick(); await timers.tick(); await timers.tick(); await timers.tick();
+  const frozen = events.filter((event) => event.type === 'frozen');
+  assert.equal(frozen.length, 1);
+  assert.equal(frozen[0].positionMs, 20000);
+  // The watchdog latches: the timer is gone and later ticks emit nothing.
+  assert.equal(timers.intervals.size, 0);
+  await timers.tick();
+  assert.equal(events.filter((event) => event.type === 'frozen').length, 1);
+  await engine.release();
+});
+
+test('MPV watchdog stays quiet while paused, buffering, or before playback starts', async () => {
+  const timers = watchdogTimers(); const events = [];
+  const timePosValues = [10, 14, 18, 20];
+  const voPtsValues = [10, 10, 18, 20];
+  let timePick = 0; let voPick = 0; let notify = () => {};
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async (handle, name, value) => {
+      if (name === 'pause') { notify({ type: 'property', name: 'pause', value: value === true ? 1 : 0 }); }
+    },
+    getProperty: async (handle, name) => name === 'time-pos'
+      ? timePosValues[Math.min(timePick++, timePosValues.length - 1)]
+      : voPtsValues[Math.min(voPick++, voPtsValues.length - 1)],
+    tracks: async () => '[{"id":1,"type":"video"}]',
+    destroyEngine: async () => {},
+  } }, timers);
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  engine.onEvent = (event) => events.push(event);
+  await engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  // Before play() the engine is paused: sampling resets without consuming values.
+  await timers.tick(); await timers.tick();
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+  await engine.play();
+  // Baseline tick, then one frozen-looking sample (not yet enough to fire).
+  await timers.tick(); await timers.tick();
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+  // A paused-for-cache spell and a user pause both reset the baseline.
+  notify({ type: 'property', name: 'paused-for-cache', value: 1 });
+  await timers.tick();
+  notify({ type: 'property', name: 'paused-for-cache', value: 0 });
+  await engine.pause();
+  await timers.tick();
+  await engine.play();
+  await timers.tick(); await timers.tick();
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+  await engine.release();
+});
+
+test('MPV watchdog reads through the string format when the number format fails', async () => {
+  const timers = watchdogTimers(); const events = [];
+  const timePosValues = [10, 12, 14, 16, 18, 20];
+  const voPtsValues = [10, 12, 12, 12, 12, 12];
+  let timePick = 0; let voPick = 0; let notify = () => {};
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async (handle, name, value) => {
+      if (name === 'pause' && value === false) { notify({ type: 'property', name: 'pause', value: 0 }); }
+    },
+    // MPV_FORMAT_DOUBLE rejects on device: every read must retry as a string and parse.
+    getProperty: async (handle, name, format) => {
+      if (format === 'number') { throw new Error('MPV_FORMAT_DOUBLE unavailable'); }
+      const values = name === 'time-pos' ? timePosValues : voPtsValues;
+      const pick = name === 'time-pos' ? timePick++ : voPick++;
+      return `${values[Math.min(pick, values.length - 1)]}`;
+    },
+    tracks: async () => '[{"id":1,"type":"video"}]',
+    destroyEngine: async () => {},
+  } }, timers);
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  engine.onEvent = (event) => events.push(event);
+  await engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  await engine.play();
+  // Healthy ticks parse through the string fallback: clock and displayed PTS advance.
+  await timers.tick(); await timers.tick();
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+  // Frozen detection still works end to end when values only arrive as strings.
+  await timers.tick(); await timers.tick(); await timers.tick(); await timers.tick();
+  const frozen = events.filter((event) => event.type === 'frozen');
+  assert.equal(frozen.length, 1);
+  assert.equal(frozen[0].positionMs, 20000);
+  await engine.release();
+});
+
+test('MPV watchdog self-heals a stuck paused flag when time-pos events keep flowing', async () => {
+  const timers = watchdogTimers(); const events = [];
+  const timePosValues = [10, 12, 14, 16, 18, 20];
+  const voPtsValues = [10, 12, 12, 12, 12, 12];
+  let timePick = 0; let voPick = 0; let notify = () => {};
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    // The unpause property event was dropped by the flooded event queue: the engine
+    // stays paused from the watchdog's point of view even though playback runs.
+    setProperty: async () => {},
+    getProperty: async (handle, name) => name === 'time-pos'
+      ? timePosValues[Math.min(timePick++, timePosValues.length - 1)]
+      : voPtsValues[Math.min(voPick++, voPtsValues.length - 1)],
+    tracks: async () => '[{"id":1,"type":"video"}]',
+    destroyEngine: async () => {},
+  } }, timers);
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  engine.onEvent = (event) => events.push(event);
+  await engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  await engine.play();
+  // Property time-pos events keep arriving: the clock is provably running, so the
+  // stuck paused flag must be overridden and the frozen picture still detected.
+  for (const value of [10, 12, 14, 16, 18, 20]) {
+    notify({ type: 'property', name: 'time-pos', value });
+    await timers.tick();
+  }
+  const frozen = events.filter((event) => event.type === 'frozen');
+  assert.equal(frozen.length, 1);
+  assert.equal(frozen[0].positionMs, 20000);
+  await engine.release();
+});
+
+test('MPV watchdog falls back to decoded frame counts when video-out-pts is unavailable', async () => {
+  const timers = watchdogTimers(); const events = [];
+  const timePosValues = [10, 12, 14, 16, 18, 20];
+  const decodedValues = [100, 110, 110, 110, 110, 110];
+  let timePick = 0; let decodedPick = 0; let notify = () => {};
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async (handle, name, value) => {
+      if (name === 'pause' && value === false) { notify({ type: 'property', name: 'pause', value: 0 }); }
+    },
+    // video-out-pts rejects in both formats; the decoder-starved frame counter freezes.
+    getProperty: async (handle, name) => {
+      if (name === 'video-out-pts') { throw new Error('property unavailable'); }
+      const values = name === 'time-pos' ? timePosValues : decodedValues;
+      const pick = name === 'time-pos' ? timePick++ : decodedPick++;
+      return values[Math.min(pick, values.length - 1)];
+    },
+    tracks: async () => '[{"id":1,"type":"video"}]',
+    destroyEngine: async () => {},
+  } }, timers);
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  engine.onEvent = (event) => events.push(event);
+  await engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  await engine.play();
+  // Baseline and a healthy spell through the frame-count proxy.
+  await timers.tick(); await timers.tick();
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+  // The counter stops advancing while the clock runs: frozen fires through the proxy.
+  await timers.tick(); await timers.tick(); await timers.tick(); await timers.tick();
+  const frozen = events.filter((event) => event.type === 'frozen');
+  assert.equal(frozen.length, 1);
+  assert.equal(frozen[0].positionMs, 20000);
+  await engine.release();
+});
+
+test('MPV trusts the host CA bundle for https playback', async () => {
+  for (const caPath of ['/mock/ca.pem', '']) {
+    let seen;
+    const load = runtime({ 'libmovieclaw_mpv.so': {
+      createEngine: () => 7,
+      initEngine: async (handle, options, callback) => { seen = options; callback({ type: 'ready' }); },
+      command: async () => {},
+      setProperty: async () => {},
+      getProperty: async () => 0,
+      tracks: async () => '[]',
+      destroyEngine: async () => {},
+    } });
+    const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)(caPath);
+    await engine.open({ fd: -1, url: 'https://fixture.invalid/index.m3u8', subtitleUrl: '', subtitleFd: -1 }, 'surface');
+    // A non-empty path installs the trust anchor; an empty one keeps the old behavior (no option).
+    assert.equal(seen['tls-ca-file'], caPath.length > 0 ? caPath : undefined);
+    await engine.release();
+  }
+});
+
+test('DefaultEngineFactory forwards the CA bundle into MPV', async () => {
+  let seen;
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { seen = options; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async () => {},
+    getProperty: async () => 0,
+    tracks: async () => '[]',
+    destroyEngine: async () => {},
+  } });
+  const factory = new (load('player_engine/src/main/ets/DefaultEngineFactory.ets').DefaultEngineFactory)('/mock/ca.pem');
+  const engine = await factory.create('mpv');
+  await engine.open({ fd: -1, url: 'https://fixture.invalid/index.m3u8', subtitleUrl: '', subtitleFd: -1 }, 'surface');
+  assert.equal(seen['tls-ca-file'], '/mock/ca.pem');
+  await engine.release();
+});
+
+test('MPV watchdog stays off for local files, direct URLs, and audio-only HLS', async () => {
+  const cases = [
+    { name: 'local fd source', source: { fd: 7, url: '', isHls: false }, tracks: '[{"id":1,"type":"video"}]' },
+    { name: 'direct url source', source: { fd: -1, url: 'https://fixture.invalid/stream', isHls: false }, tracks: '[{"id":1,"type":"video"}]' },
+    { name: 'unlabeled source', source: { fd: -1, url: 'https://fixture.invalid/stream' }, tracks: '[{"id":1,"type":"video"}]' },
+    { name: 'audio-only hls', source: { fd: -1, url: 'https://fixture.invalid/index.m3u8', isHls: true }, tracks: '[]' },
+    { name: 'video track unconfirmed', source: { fd: -1, url: 'https://fixture.invalid/index.m3u8', isHls: true }, tracks: null },
+  ];
+  for (const fixture of cases) {
+    const timers = watchdogTimers(); const events = [];
+    let timePos = 10; let voPts = 10; let notify = () => {};
+    const load = runtime({ 'libmovieclaw_mpv.so': {
+      createEngine: () => 7,
+      initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+      command: async () => {},
+      setProperty: async (handle, name, value) => {
+        if (name === 'pause' && value === false) { notify({ type: 'property', name: 'pause', value: 0 }); }
+      },
+      // Frozen-looking values: the clock keeps advancing while the picture stands still.
+      getProperty: async (handle, name) => {
+        if (name === 'time-pos') { timePos += 2; return timePos; }
+        return voPts;
+      },
+      tracks: async () => {
+        if (fixture.tracks === null) { throw new Error('track query failed'); }
+        return fixture.tracks;
+      },
+      destroyEngine: async () => {},
+    } }, timers);
+    const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+    engine.onEvent = (event) => events.push(event);
+    await engine.open(Object.assign({ subtitleUrl: '', subtitleFd: -1 }, fixture.source), 'surface');
+    await engine.play();
+    // Many frozen-looking samples: no timer was ever armed, nothing fires.
+    for (let i = 0; i < 8; i++) { await timers.tick(); }
+    assert.equal(timers.intervals.size, 0, fixture.name);
+    assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+    await engine.release();
+  }
+});
+
+test('MPV watchdog holds off while a seek is in flight and resumes after playback restarts', async () => {
+  const timers = watchdogTimers(); const events = [];
+  let timePos = 10; let voPts = 10; let videoFrozen = false; let notify = () => {};
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async (handle, name, value) => {
+      if (name === 'pause' && value === false) { notify({ type: 'property', name: 'pause', value: 0 }); }
+    },
+    getProperty: async (handle, name) => {
+      if (name === 'time-pos') { timePos += 2; return timePos; }
+      if (!videoFrozen) { voPts = timePos; }
+      return voPts;
+    },
+    tracks: async () => '[{"id":1,"type":"video"}]',
+    destroyEngine: async () => {},
+  } }, timers);
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  engine.onEvent = (event) => events.push(event);
+  await engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  await engine.play();
+  // Healthy baseline: clock and displayed PTS advance together.
+  await timers.tick(); await timers.tick();
+  // The video pipeline dies while a long seek is still in flight (no playback-restart
+  // yet): frozen-looking samples must not accumulate into a report.
+  videoFrozen = true;
+  await engine.seek(60000);
+  for (let i = 0; i < 6; i++) { await timers.tick(); }
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+  // playback-restart confirms the seek landed: counting resumes from a fresh baseline.
+  notify({ type: 'playbackRestart' });
+  await timers.tick();
+  for (let i = 0; i < 4; i++) { await timers.tick(); }
+  assert.equal(events.filter((event) => event.type === 'frozen').length, 1);
+  await engine.release();
+});
+
+test('MPV watchdog reconciles a seek whose playback-restart confirmation was dropped', async () => {
+  const timers = watchdogTimers(); const events = [];
+  let timePos = 10; let voPts = 10; let videoFrozen = false; let notify = () => {};
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async (handle, name, value) => {
+      if (name === 'pause' && value === false) { notify({ type: 'property', name: 'pause', value: 0 }); }
+    },
+    getProperty: async (handle, name) => {
+      if (name === 'time-pos') { timePos += 2; return timePos; }
+      if (!videoFrozen) { voPts = timePos; }
+      return voPts;
+    },
+    tracks: async () => '[{"id":1,"type":"video"}]',
+    destroyEngine: async () => {},
+  } }, timers);
+  const { MpvEngine } = load('player_engine/src/main/ets/MpvEngine.ets');
+  // Shrink the reconciliation window so the drop plays out in real milliseconds.
+  MpvEngine.seekInFlightTimeoutMs = 50;
+  const engine = new MpvEngine();
+  engine.onEvent = (event) => events.push(event);
+  await engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  await engine.play();
+  // Healthy baseline: clock and displayed PTS advance together.
+  await timers.tick(); await timers.tick();
+  // The video pipeline dies mid-seek and the seek's playback-restart confirmation is
+  // dropped by the flooded event queue: the in-flight hold-off must expire by timeout
+  // instead of blinding the watchdog forever.
+  videoFrozen = true;
+  await engine.seek(60000);
+  for (let i = 0; i < 5; i++) { await timers.tick(); }
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  // The reconciliation clears the in-flight flag and resets the baseline; the frozen
+  // picture is then detected from the fresh baseline.
+  for (let i = 0; i < 8; i++) { await timers.tick(); }
+  const frozen = events.filter((event) => event.type === 'frozen');
+  assert.equal(frozen.length, 1);
+  await engine.release();
+  // Restore the production default: later tests in this process share the class.
+  MpvEngine.seekInFlightTimeoutMs = 10000;
+});
+
+test('MPV watchdog does not arm when release lands during the video-track probe', async () => {
+  const timers = watchdogTimers(); const events = [];
+  const probeGate = gate(); let notify = () => {}; let trackQueries = 0;
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async () => {},
+    getProperty: async () => 10,
+    // open() queries the track table twice (sidecar baseline + diff) before the
+    // watchdog probes for a video track: the third query is the probe, parked here.
+    tracks: async () => {
+      trackQueries++;
+      if (trackQueries === 3) { await probeGate.promise; }
+      return '[{"id":1,"type":"video"}]';
+    },
+    destroyEngine: async () => {},
+  } }, timers);
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  engine.onEvent = (event) => events.push(event);
+  const opening = engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  await drain();
+  // release() races the probe's await: the watchdog must re-check released after the
+  // await instead of arming a timer nobody will ever clear.
+  const releasing = engine.release();
+  probeGate.resolve();
+  await opening; await releasing; await drain();
+  assert.equal(timers.intervals.size, 0);
+  assert.deepEqual(events.filter((event) => event.type === 'frozen'), []);
+});
+
+test('a slow watchdog sample does not overlap the next tick', async () => {
+  const timers = watchdogTimers(); const events = [];
+  const parked = pending(); let reads = 0; let notify = () => {};
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7,
+    initEngine: async (handle, options, callback) => { notify = callback; callback({ type: 'ready' }); },
+    command: async () => {},
+    setProperty: async (handle, name, value) => {
+      if (name === 'pause' && value === false) { notify({ type: 'property', name: 'pause', value: 0 }); }
+    },
+    getProperty: async (handle, name) => {
+      reads++;
+      if (name === 'time-pos') { await parked; }
+      return 10;
+    },
+    tracks: async () => '[{"id":1,"type":"video"}]',
+    destroyEngine: async () => {},
+  } }, timers);
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  engine.onEvent = (event) => events.push(event);
+  await engine.open({ fd: -1, url: 'fixture', subtitleUrl: '', subtitleFd: -1, isHls: true }, 'surface');
+  await engine.play();
+  // The first sample parks inside its time-pos read; the next tick must be gated
+  // off instead of crossing into the same baseline.
+  await timers.tick();
+  assert.equal(reads, 1);
+  await timers.tick();
+  assert.equal(reads, 1);
+  await engine.release();
+});
+
+test('a failed sidecar switch keeps the previous subtitle track playing', async () => {
+  const commands = []; const sets = []; let subTracks = [];
+  let nextId = 0; let rejectNextAdd = false;
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7, initEngine: async (handle, options, callback) => callback({ type: 'ready' }),
+    command: async (handle, args) => {
+      if (args[0] === 'sub-add' && rejectNextAdd) { rejectNextAdd = false; throw new Error('sub-add rejected'); }
+      commands.push(args.join(' '));
+      if (args[0] === 'sub-add') {
+        nextId += 1;
+        subTracks.push({ id: nextId, type: 'sub', codec: args[1].endsWith('.sup') ? 'hdmv_pgs_subtitle' : 'subrip' });
+      } else if (args[0] === 'sub-remove') {
+        subTracks = subTracks.filter((track) => track.id !== Number(args[1]));
+      }
+    },
+    setProperty: async (handle, name, value) => { sets.push([name, value]); },
+    getProperty: async (handle, name) => (name === 'sid' ? 'no' : name === 'sub-visibility' ? 'no' : '0'),
+    tracks: async () => JSON.stringify(subTracks),
+    destroyEngine: async () => {},
+  } });
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  const empty = { url: '', fd: -1, length: 0, subtitleUrl: '', subtitleFd: -1 };
+  await engine.open(empty, 'surface');
+  // First switch mounts a text sidecar.
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-sub-1.srt', subtitleFormat: 'srt', subtitleOffsetMs: 0 }));
+  const baseline = commands.slice();
+  const baselineSets = sets.slice();
+  // The second switch fails at sub-add: the old track must survive untouched —
+  // no removal, no visibility/delay churn.
+  rejectNextAdd = true;
+  await assert.rejects(engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-pgs-1.sup', subtitleFormat: 'sup', subtitleOffsetMs: 0 })));
+  assert.deepEqual(commands, baseline);
+  assert.deepEqual(sets, baselineSets);
+  assert.deepEqual(subTracks.map((track) => track.id), [1]);
+  // The engine still plays with the old track mounted; a later switch replaces it.
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-pgs-2.sup', subtitleFormat: 'sup', subtitleOffsetMs: 0 }));
+  assert.deepEqual(commands.slice(-2), ['sub-add /cache/playback-pgs-2.sup select', 'sub-remove 1']);
+  assert.deepEqual(subTracks.map((track) => track.id), [2]);
+  await engine.release();
+});
+
+test('an opaque track table aborts a live sidecar switch without touching the old track', async () => {
+  const commands = []; const sets = []; let subTracks = [];
+  let nextId = 0; let failTracks = false;
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7, initEngine: async (handle, options, callback) => callback({ type: 'ready' }),
+    command: async (handle, args) => {
+      commands.push(args.join(' '));
+      if (args[0] === 'sub-add') {
+        nextId += 1;
+        subTracks.push({ id: nextId, type: 'sub', codec: args[1].endsWith('.sup') ? 'hdmv_pgs_subtitle' : 'subrip' });
+      } else if (args[0] === 'sub-remove') {
+        subTracks = subTracks.filter((track) => track.id !== Number(args[1]));
+      }
+    },
+    setProperty: async (handle, name, value) => { sets.push([name, value]); },
+    getProperty: async (handle, name) => (name === 'sid' ? 'no' : name === 'sub-visibility' ? 'no' : '0'),
+    tracks: async () => {
+      if (failTracks) { throw new Error('track-list unavailable'); }
+      return JSON.stringify(subTracks);
+    },
+    destroyEngine: async () => {},
+  } });
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  const empty = { url: '', fd: -1, length: 0, subtitleUrl: '', subtitleFd: -1 };
+  await engine.open(empty, 'surface');
+  // First switch mounts a text sidecar.
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-sub-1.srt', subtitleFormat: 'srt', subtitleOffsetMs: 0 }));
+  const baseline = commands.slice();
+  const baselineSets = sets.slice();
+  // The track table goes opaque mid-switch: with no baseline there is no safe way to
+  // tell sidecar tracks from embedded ones — abort before touching anything rather
+  // than risk a later sub-remove on an embedded track.
+  failTracks = true;
+  await assert.rejects(engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-pgs-1.sup', subtitleFormat: 'sup', subtitleOffsetMs: 0 })));
+  assert.deepEqual(commands, baseline);
+  assert.deepEqual(sets, baselineSets);
+  assert.deepEqual(subTracks.map((track) => track.id), [1]);
+  // The table recovers: the next switch replaces the old track normally.
+  failTracks = false;
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-pgs-2.sup', subtitleFormat: 'sup', subtitleOffsetMs: 0 }));
+  assert.deepEqual(commands.slice(-2), ['sub-add /cache/playback-pgs-2.sup select', 'sub-remove 1']);
+  assert.deepEqual(subTracks.map((track) => track.id), [2]);
+  await engine.release();
+});
+
+test('a failed render-state switch rolls the sidecar back to the previous track', async () => {
+  const commands = []; const sets = []; let subTracks = [];
+  let nextId = 0; let failNextVisibility = false;
+  const load = runtime({ 'libmovieclaw_mpv.so': {
+    createEngine: () => 7, initEngine: async (handle, options, callback) => callback({ type: 'ready' }),
+    command: async (handle, args) => {
+      commands.push(args.join(' '));
+      if (args[0] === 'sub-add') {
+        nextId += 1;
+        subTracks.push({ id: nextId, type: 'sub', codec: args[1].endsWith('.sup') ? 'hdmv_pgs_subtitle' : 'subrip' });
+      } else if (args[0] === 'sub-remove') {
+        subTracks = subTracks.filter((track) => track.id !== Number(args[1]));
+      }
+    },
+    setProperty: async (handle, name, value) => {
+      if (name === 'sub-visibility' && failNextVisibility) {
+        failNextVisibility = false;
+        throw new Error('render state rejected');
+      }
+      sets.push([name, value]);
+    },
+    getProperty: async (handle, name) => (name === 'sid' ? 'no' : name === 'sub-visibility' ? 'no' : '0'),
+    tracks: async () => JSON.stringify(subTracks),
+    destroyEngine: async () => {},
+  } });
+  const engine = new (load('player_engine/src/main/ets/MpvEngine.ets').MpvEngine)();
+  const empty = { url: '', fd: -1, length: 0, subtitleUrl: '', subtitleFd: -1 };
+  await engine.open(empty, 'surface');
+  // First switch mounts a text sidecar.
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-sub-1.srt', subtitleFormat: 'srt', subtitleOffsetMs: 0 }));
+  // The new track mounts but the render-state update rejects: the new track must be
+  // removed, the pre-switch selection/visibility/delay restored, and the exception
+  // surfaced — the old subtitle keeps playing throughout.
+  failNextVisibility = true;
+  await assert.rejects(engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-pgs-1.sup', subtitleFormat: 'sup', subtitleOffsetMs: 0 })));
+  assert.deepEqual(commands.slice(-2), ['sub-add /cache/playback-pgs-1.sup select', 'sub-remove 2']);
+  assert.deepEqual(subTracks.map((track) => track.id), [1]);
+  assert.deepEqual(sets.slice(-3), [['sub-visibility', 'no'], ['sub-delay', '0'], ['sid', 'no']]);
+  // The registration still points at the old track: a later switch replaces it.
+  await engine.attachSubtitle(Object.assign({}, empty,
+    { subtitlePath: '/cache/playback-pgs-2.sup', subtitleFormat: 'sup', subtitleOffsetMs: 0 }));
+  assert.deepEqual(commands.slice(-2), ['sub-add /cache/playback-pgs-2.sup select', 'sub-remove 1']);
+  assert.deepEqual(subTracks.map((track) => track.id), [3]);
+  await engine.release();
 });
 
 test('AVPlayer prepares and plays after optional subtitle attachment rejects', async () => {
@@ -407,6 +1171,112 @@ test('AVPlayer prepares and plays after optional subtitle attachment rejects', a
   const engine = new AVPlayerEngine(); engine.onEvent = (event) => diagnostics.push(event.type);
   await engine.open({ fd: -1, url: 'fixture', subtitleFd: 20, subtitleUrl: '' }, 'surface');
   await engine.play(); assert.deepEqual(calls, ['prepare', 'play']); assert.ok(diagnostics.includes('diagnostic'));
+  await engine.release();
+});
+
+test('AVPlayer ignores focus-gain churn and forwards only explicit interrupt hints', async () => {
+  const handlers = new Map(); const hints = [];
+  const player = {
+    state: 'idle', duration: 100000,
+    on: (name, fn) => handlers.set(name, fn),
+    set url(value) { this.state = 'initialized'; handlers.get('stateChange')('initialized'); },
+    prepare: async () => { player.state = 'prepared'; handlers.get('stateChange')('prepared'); },
+    play: async () => {}, release: async () => {},
+  };
+  const load = runtime({
+    '@kit.MediaKit': { media: { createAVPlayer: async () => player } },
+    '@kit.AudioKit': { audio: { InterruptHint: { INTERRUPT_HINT_NONE: 0, INTERRUPT_HINT_RESUME: 1,
+      INTERRUPT_HINT_PAUSE: 2, INTERRUPT_HINT_STOP: 3, INTERRUPT_HINT_DUCK: 4, INTERRUPT_HINT_UNDUCK: 5 } } },
+  });
+  const { AVPlayerEngine } = load('player_engine/src/main/ets/AVPlayerEngine.ets');
+  const engine = new AVPlayerEngine();
+  engine.onEvent = (event) => { if (event.type === 'interrupt') { hints.push(event.hint); } };
+  await engine.open({ fd: -1, url: 'fixture', subtitleFd: -1, subtitleUrl: '' }, 'surface');
+  const interrupt = handlers.get('audioInterrupt');
+  interrupt({ hintType: 0 });
+  interrupt({ hintType: 2 });
+  interrupt({ hintType: 4 });
+  assert.deepEqual(hints, ['pause', 'duck']);
+  await engine.release();
+});
+
+function avpSeekFixture(seek) {
+  const handlers = new Map();
+  const player = {
+    state: 'idle', duration: 100000, currentTime: 5000,
+    on: (name, fn) => handlers.set(name, fn),
+    off: (name) => handlers.delete(name),
+    set url(value) { this.state = 'initialized'; handlers.get('stateChange')('initialized'); },
+    prepare: async () => { player.state = 'prepared'; handlers.get('stateChange')('prepared'); },
+    play: async () => { player.state = 'playing'; handlers.get('stateChange')('playing'); },
+    seek,
+    release: async () => {},
+  };
+  const load = runtime({ '@kit.MediaKit': { media: { createAVPlayer: async () => player, SeekMode: { SEEK_CLOSEST: 1 } } } });
+  const { AVPlayerEngine } = load('player_engine/src/main/ets/AVPlayerEngine.ets');
+  return { player, handlers, engine: new AVPlayerEngine(), AVPlayerEngine };
+}
+
+test('AVPlayer seek resolves once the position reaches the target', async () => {
+  const { player, handlers, engine } = avpSeekFixture((ms) => {
+    player.currentTime = ms;
+    handlers.get('seekDone')();
+    // A fresh timeUpdate after the command is what makes currentTime trustworthy.
+    handlers.get('timeUpdate')(ms);
+  });
+  await engine.open({ fd: -1, url: 'fixture', subtitleFd: -1, subtitleUrl: '' }, 'surface');
+  await engine.play();
+  await engine.seek(90000);
+  assert.equal(player.currentTime, 90000);
+  await engine.release();
+});
+
+test('AVPlayer seek rejects as timeout when the position never reaches the target', async () => {
+  const { handlers, engine, AVPlayerEngine } = avpSeekFixture((ms) => { handlers.get('seekDone')(); });
+  AVPlayerEngine.seekVerifyWindowMs = 50;
+  await engine.open({ fd: -1, url: 'fixture', subtitleFd: -1, subtitleUrl: '' }, 'surface');
+  await engine.play();
+  await assert.rejects(engine.seek(90000), (error) => error.kind === 'timeout');
+  await engine.release();
+});
+
+test('AVPlayer backward seek rejects as timeout when the position never falls back', async () => {
+  // Review round 5: the old landing check (`currentTime >= target - tolerance`)
+  // accepted backward seeks vacuously — the pre-seek position always sat above the
+  // floor. A backward seek must wait for a fresh timeUpdate proving the position
+  // actually came down.
+  const { player, handlers, engine, AVPlayerEngine } = avpSeekFixture((ms) => { handlers.get('seekDone')(); });
+  AVPlayerEngine.seekVerifyWindowMs = 50;
+  player.currentTime = 90000;
+  await engine.open({ fd: -1, url: 'fixture', subtitleFd: -1, subtitleUrl: '' }, 'surface');
+  await engine.play();
+  const seeking = engine.seek(7000);
+  // Fresh ticks keep flowing, but only at the un-seeked position: no landing.
+  handlers.get('timeUpdate')(90000);
+  await assert.rejects(seeking, (error) => error.kind === 'timeout');
+  await engine.release();
+});
+
+test('AVPlayer backward seek lands once a fresh time update reaches the target', async () => {
+  const { player, handlers, engine } = avpSeekFixture((ms) => { handlers.get('seekDone')(); });
+  player.currentTime = 90000;
+  await engine.open({ fd: -1, url: 'fixture', subtitleFd: -1, subtitleUrl: '' }, 'surface');
+  await engine.play();
+  const seeking = engine.seek(7000);
+  player.currentTime = 7200;
+  handlers.get('timeUpdate')(7200);
+  await seeking;
+  assert.equal(player.currentTime, 7200);
+  await engine.release();
+});
+
+test('AVPlayer paused seek trusts seekDone without landing verification', async () => {
+  const { player, handlers, engine } = avpSeekFixture((ms) => { handlers.get('seekDone')(); });
+  await engine.open({ fd: -1, url: 'fixture', subtitleFd: -1, subtitleUrl: '' }, 'surface');
+  await engine.play();
+  player.state = 'paused';
+  await engine.seek(90000);
+  assert.equal(player.currentTime, 5000);
   await engine.release();
 });
 
@@ -459,7 +1329,7 @@ for (const engine of ['avplayer', 'mpv']) {
                 : new TextEncoder().encode('00:00:32,500 --> 00:00:34,000\nHello').buffer };
           }, destroy: () => { destroyed++; },
         }) } },
-        '@kit.PerformanceAnalysisKit': { hilog: { warn: (...args) => warnings.push(args.join(' ')) } },
+        '@kit.PerformanceAnalysisKit': { hilog: { info: () => {}, warn: (...args) => warnings.push(args.join(' ')) } },
         '@kit.CoreFileKit': { fileIo: { OpenMode: { READ_ONLY: 1, CREATE: 2, WRITE_ONLY: 4, TRUNC: 8 },
           openSync: (name, mode) => ({ fd: name === '/movie.mp4' ? 10 : mode === 1 ? 20 : 30 }),
           writeSync: (fd, data) => files.set(fd, data), closeSync: (file) => closed.push(file.fd),
@@ -469,18 +1339,26 @@ for (const engine of ['avplayer', 'mpv']) {
       const { PhoneMedia } = load('entry/src/main/ets/playback/PhoneMedia.ets');
       const media = new PhoneMedia(30000, 100000, '', '/movie.mp4', 'https://signed.invalid/sub?token=secret', '', '/cache');
       const lease = await media.acquire(engine);
-      assert.equal(lease.source.fd, 10); assert.equal(lease.source.subtitleUrl, ''); assert.equal(destroyed, 1);
-      assert.equal(options.connectTimeout, 10000); assert.equal(options.readTimeout, 15000);
-      const available = status === 200 || (status === 'bitmap' && engine === 'mpv');
+      assert.equal(lease.source.fd, 10); assert.equal(lease.source.subtitleUrl, '');
+      // 1ada1ad43 起 avplayer 的文本旁挂一律由宿主自下载解析自绘，acquire 不碰
+      // 网络与文件；mpv 照旧走 acquire 内下载（HTTP 客户端用完即毁）。
+      const fetched = engine === 'mpv';
+      assert.equal(destroyed, fetched ? 1 : 0);
+      if (fetched) {
+        assert.equal(options.connectTimeout, 10000); assert.equal(options.readTimeout, 60000);
+      }
+      const available = fetched && (status === 200 || status === 'bitmap');
       assert.equal(lease.source.subtitleFd, available ? 20 : -1);
-      if (status === 200) {
+      if (status === 200 && fetched) {
         const content = files.get(30);
         assert.ok((typeof content === 'string' ? content : new TextDecoder().decode(content))
-          .startsWith(engine === 'avplayer' ? '00:00:02,500' : '00:00:32,500'));
-        assert.equal(lease.source.subtitleOffsetMs, engine === 'mpv' ? 30000 : 0);
+          .startsWith('00:00:32,500'));
+        assert.equal(lease.source.subtitleOffsetMs, 30000);
       } else if (available) {
         assert.deepEqual([...new Uint8Array(files.get(30))], [0x50, 0x47, 0, 0xff]);
-      } else { assert.equal(warnings.length, 1); assert.ok(!warnings[0].includes('secret')); }
+      } else if (fetched) {
+        assert.equal(warnings.length, 1); assert.ok(!warnings[0].includes('secret'));
+      } else { assert.equal(warnings.length, 0); }
       const { PlaybackController, PlaybackIntent } = load('playback/Index.ets');
       const controller = new PlaybackController({ create: async () => ({ id: engine, onEvent() {},
         open: async () => {}, setRate: async () => {}, setGain: async () => {}, setSubtitleStyle: async () => {},
@@ -518,4 +1396,360 @@ test('episode switch carries immutable choices through the real API report adapt
     [['start', 'embedded:1', 'off', null], ['stop', 'embedded:2', 'external:old', 45000]]);
   assert.deepEqual(stops, ['session-1']);
   coordinator.close(); await drain(); assert.deepEqual(stops, ['session-1', 'session-2']);
+});
+
+test('a transient genre failure keeps the old tiles, retries next round, and never touches the rows gate', async () => {
+  const load = runtime();
+  const { HomeRows } = load('entry/src/main/ets/library/HomeRows.ets');
+  const { LibraryHomeStore } = load('entry/src/main/ets/library/LibraryHomeStore.ets');
+  const library = { id: 1, name: 'Movies', kind: 'movie', viewer_access: true,
+    exclude_from_home: false, scanning: false, organizing: false,
+    stats: { item_count: 5, file_count: 6 } };
+  // The default layout is exactly these rows: using it as the row prefs keeps build() from appending anything.
+  const prefs = HomeRows.build([], [library], []).map((row) => ({ id: row.id, hidden: row.hidden }));
+  const rowCalls = [];
+  let genreCalls = 0;
+  let genreFails = true;
+  const api = {
+    uiPrefsShow: async () => ({ home: { rows: prefs } }),
+    libraryList: async () => [library],
+    collectionList: async () => [],
+    playbackUpNext: async () => ({ items: [] }),
+    playbackFavorites: async () => ({ items: [], total: 0 }),
+    libraryItemsList: async () => { rowCalls.push('items'); return []; },
+    uiLibraryKindItems: async () => { rowCalls.push('kindItems'); return []; },
+    uiLibraryKindGenres: async () => {
+      genreCalls++;
+      if (genreFails) { throw new Error('genre 503'); }
+      return [{ name: 'Drama', count: 2 }];
+    },
+  };
+  const store = new LibraryHomeStore();
+  // Round 1: the genre endpoint 503s — rows still commit, genres keep the old value and no fingerprint lands.
+  await store.reload(api, 'owner');
+  assert.equal(store.rowsLoaded, true);
+  assert.equal(genreCalls, 1);
+  assert.deepEqual(store.genresByKind, {});
+  const rowsAfterFirst = rowCalls.length;
+  // Round 2: still failing — the rows gate stays shut, the genre gate keeps retrying.
+  await store.reload(api, 'owner');
+  assert.equal(rowCalls.length, rowsAfterFirst);
+  assert.equal(genreCalls, 2);
+  assert.deepEqual(store.genresByKind, {});
+  // Round 3: recovered — only the genre distribution refetches and lands its fingerprint.
+  genreFails = false;
+  await store.reload(api, 'owner');
+  assert.equal(rowCalls.length, rowsAfterFirst);
+  assert.equal(genreCalls, 3);
+  assert.deepEqual(store.genresByKind, { movie: [{ name: 'Drama', count: 2 }] });
+  // Round 4: both gates shut — nothing is requested at all.
+  await store.reload(api, 'owner');
+  assert.equal(rowCalls.length, rowsAfterFirst);
+  assert.equal(genreCalls, 3);
+});
+
+test('a genre answer landed mid-scan does not outlive the scan', async () => {
+  const load = runtime();
+  const { HomeRows } = load('entry/src/main/ets/library/HomeRows.ets');
+  const { LibraryHomeStore } = load('entry/src/main/ets/library/LibraryHomeStore.ets');
+  // Review round 2: while a scan runs the genre endpoint can legitimately answer an
+  // empty list and still commit its fingerprint. Once the scan lands files and ends,
+  // the fingerprint has to move so the next poll brings the tiles back — an empty
+  // answer must never be remembered as the final verdict.
+  let scanning = true;
+  let itemCount = 0;
+  const library = () => ({ id: 7, name: 'Movies', kind: 'movie', viewer_access: true,
+    exclude_from_home: false, scanning, organizing: false,
+    stats: { item_count: itemCount, file_count: itemCount } });
+  const prefs = HomeRows.build([], [library()], []).map((row) => ({ id: row.id, hidden: row.hidden }));
+  let genreCalls = 0;
+  const api = {
+    uiPrefsShow: async () => ({ home: { rows: prefs } }),
+    libraryList: async () => [library()],
+    collectionList: async () => [],
+    playbackUpNext: async () => ({ items: [] }),
+    playbackFavorites: async () => ({ items: [], total: 0 }),
+    libraryItemsList: async () => [],
+    uiLibraryKindItems: async () => [],
+    uiLibraryKindGenres: async () => {
+      genreCalls++;
+      return scanning ? [] : [{ name: 'Drama', count: 2 }];
+    },
+  };
+  const store = new LibraryHomeStore();
+  // Round 1: mid-scan the endpoint succeeds with an empty list — the fingerprint commits.
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 1);
+  assert.deepEqual(store.genresByKind, { movie: [] });
+  // Round 2: still scanning and the ledger has not moved — the genre gate stays shut.
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 1);
+  assert.deepEqual(store.genresByKind, { movie: [] });
+  // Round 3: the scan batch has landed and the scan ended — the fingerprint moves, the tiles come back.
+  scanning = false;
+  itemCount = 2;
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 2);
+  assert.deepEqual(store.genresByKind, { movie: [{ name: 'Drama', count: 2 }] });
+  // Round 4: the world is stable again — nothing is requested.
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 2);
+  assert.deepEqual(store.genresByKind, { movie: [{ name: 'Drama', count: 2 }] });
+});
+
+test('the genre fingerprint moves with exclude, viewer access, and metadata refresh', async () => {
+  const load = runtime();
+  const { HomeRows } = load('entry/src/main/ets/library/HomeRows.ets');
+  const { LibraryHomeStore } = load('entry/src/main/ets/library/LibraryHomeStore.ets');
+  // Review round 5: the genre aggregate is served per kind, and the server folds each
+  // library in or out by its home visibility, viewer access, and metadata refresh. Those
+  // transitions must move the fingerprint even when the ledger (item/file counts) stands
+  // still, or the tiles go stale until an unrelated counter ticks. A stable sibling
+  // library keeps the genres row itself alive through every flip — a single flipping
+  // library would drag the row down (and the kind list with it) instead.
+  const world = { excluded: false, viewer: true, refreshing: false };
+  const stable = { id: 1, name: 'Movies', kind: 'movie', viewer_access: true,
+    exclude_from_home: false, scanning: false, organizing: false,
+    stats: { item_count: 5, file_count: 6 } };
+  const flipping = () => ({ id: 2, name: 'Archive', kind: 'movie', viewer_access: world.viewer,
+    exclude_from_home: world.excluded, scanning: false, organizing: false,
+    metadata_refresh: world.refreshing
+      ? { refreshing: true, processed: 1, total: 2, failed: 0, stopping: false, active: [] }
+      : undefined,
+    stats: { item_count: 3, file_count: 4 } });
+  const prefs = HomeRows.build([], [stable, flipping()], []).map((row) => ({ id: row.id, hidden: row.hidden }));
+  let genreCalls = 0;
+  const api = {
+    uiPrefsShow: async () => ({ home: { rows: prefs } }),
+    libraryList: async () => [stable, flipping()],
+    collectionList: async () => [],
+    playbackUpNext: async () => ({ items: [] }),
+    playbackFavorites: async () => ({ items: [], total: 0 }),
+    libraryItemsList: async () => [],
+    uiLibraryKindItems: async () => [],
+    uiLibraryKindGenres: async () => {
+      genreCalls++;
+      return [{ name: 'Drama', count: 2 }];
+    },
+  };
+  const store = new LibraryHomeStore();
+  // Round 1: the baseline lands.
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 1);
+  assert.deepEqual(store.genresByKind, { movie: [{ name: 'Drama', count: 2 }] });
+  // Round 2: the ledger and every state bit are unchanged — the gate stays shut.
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 1);
+  // Round 3: the library is excluded from home — the server's aggregate changes.
+  world.excluded = true;
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 2);
+  // Round 4: back in — refetch again.
+  world.excluded = false;
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 3);
+  // Round 5: viewer access drops (locked admin card) — the library leaves the aggregate.
+  world.viewer = false;
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 4);
+  // Round 6: browsable again — refetch.
+  world.viewer = true;
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 5);
+  // Round 7: a whole-library metadata refresh starts — genre names can change mid-run.
+  world.refreshing = true;
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 6);
+  // Round 8: the refresh ends — the final verdict can differ from the mid-run answer.
+  world.refreshing = false;
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 7);
+  assert.deepEqual(store.genresByKind, { movie: [{ name: 'Drama', count: 2 }] });
+  // Round 9: the world is stable — nothing is requested.
+  await store.reload(api, 'owner');
+  assert.equal(genreCalls, 7);
+  assert.deepEqual(store.genresByKind, { movie: [{ name: 'Drama', count: 2 }] });
+});
+
+// —— Pura X 折叠竞态（PR #1289 审查 P2-1/P2-2 的宿主回归覆盖）——
+// toggleLandscape 是异步的：等窗口、写偏好都可能横跨一次折叠事件。过期的
+// 横屏请求不得把锁写上外屏；普通手机的原有锁定/解锁行为保持不变。
+
+test('toggleLandscape on a normal phone locks landscape and toggles back to portrait', async () => {
+  const writes = [];
+  const load = runtime({ '@kit.ArkUI': {
+    display: foldDisplayMock(),
+    window: { getLastWindow: async () => ({ setPreferredOrientation: async (o) => { writes.push(o); } }),
+      Orientation: windowOrientations },
+  } });
+  const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+  const host = new PhonePlaybackHost();
+  host.bindUI({ getHostContext: () => ({}) });
+  await host.toggleLandscape();
+  assert.equal(host.landscapeLocked, true);
+  await host.toggleLandscape();
+  assert.equal(host.landscapeLocked, false);
+  assert.deepEqual(writes, [windowOrientations.AUTO_ROTATION_LANDSCAPE, windowOrientations.PORTRAIT]);
+});
+
+test('a fold landing while toggleLandscape still waits for the window never locks the cover into landscape', async () => {
+  const writes = [];
+  const windowGate = gate();
+  const load = runtime({ '@kit.ArkUI': {
+    display: foldDisplayMock(),
+    window: { getLastWindow: async () => {
+      await windowGate.promise;
+      return { setPreferredOrientation: async (o) => { writes.push(o); } };
+    }, Orientation: windowOrientations },
+  } });
+  const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+  const { FoldState } = load('entry/src/main/ets/common/FoldState.ets');
+  const host = new PhonePlaybackHost();
+  host.bindUI({ getHostContext: () => ({}) });
+  const toggling = host.toggleLandscape();
+  await drain();
+  // 折叠事件在 getLastWindow 释放前到达：这次过期的切换必须整体作废，
+  // 落地后既不锁横屏、也不碰方向偏好（外屏保持竖屏）。
+  FoldState.shared().coverActive = true;
+  windowGate.resolve();
+  await toggling;
+  assert.equal(host.landscapeLocked, false);
+  assert.deepEqual(writes, []);
+});
+
+test('a fold landing while the landscape write is in flight is corrected back to portrait', async () => {
+  const writes = [];
+  const writeGate = gate();
+  const load = runtime({ '@kit.ArkUI': {
+    display: foldDisplayMock(),
+    window: { getLastWindow: async () => ({ setPreferredOrientation: async (o) => {
+      if (o === windowOrientations.AUTO_ROTATION_LANDSCAPE) { await writeGate.promise; }
+      writes.push(o);
+    } }), Orientation: windowOrientations },
+  } });
+  const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+  const { FoldState } = load('entry/src/main/ets/common/FoldState.ets');
+  const host = new PhonePlaybackHost();
+  host.bindUI({ getHostContext: () => ({}) });
+  const toggling = host.toggleLandscape();
+  await drain();
+  assert.equal(host.landscapeLocked, true);
+  // 横屏写入还在途时折叠：写入落地后必须复查折叠态，把锁摘掉并补正竖屏
+  // （两次写入都收敛竖屏，幂等）。
+  FoldState.shared().coverActive = true;
+  writeGate.resolve();
+  await toggling;
+  assert.equal(host.landscapeLocked, false);
+  assert.deepEqual(writes, [windowOrientations.AUTO_ROTATION_LANDSCAPE, windowOrientations.PORTRAIT]);
+});
+
+// —— HDR 直通门控（PR #1396 第二轮复审）——
+// HDR 输出只跟真实 HDR 流 + AVPlayer 渲染路径走：屏幕探测只认视频 HDR
+// 格式（NONE / IMAGE_HDR_* 是照片口径）；SDR 源、tone-map 成 SDR、mpv 渲染
+// 一律不进广色域；退出时排在途 enable 后面的 disable 必须把窗口还原。
+
+const colorSpaces = { WIDE_GAMUT: 1, DEFAULT: 0 };
+
+function hdrWindowMock(writes, wideGate = null) {
+  return { getLastWindow: async () => ({ setWindowColorSpace: async (cs) => {
+    if (wideGate !== null && cs === colorSpaces.WIDE_GAMUT) { await wideGate.promise; }
+    writes.push(cs);
+  } }), ColorSpace: colorSpaces };
+}
+
+function hdrHost({ hdrFormats = [2], sourceHdr = 'HDR10', toneMap = false } = {}) {
+  const writes = [];
+  const load = runtime({ '@kit.ArkUI': {
+    display: foldDisplayMock(hdrFormats),
+    window: hdrWindowMock(writes),
+  } });
+  const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+  const { PlaybackSnapshot } = load('playback/Index.ets');
+  const host = new PhonePlaybackHost();
+  host.bindUI({ getHostContext: () => ({}) });
+  host.bindController(); // aboutToAppear 才接线，裸构造的宿主要手动接
+  host.session = {
+    decision: { tier: 0, video: { tone_map: toneMap }, audio_tracks: [], subtitles: [], reason: '' },
+    source: { hdr: sourceHdr },
+    progressive_segments: false, start_ms: 0, timeline: 'file', subtitle_urls: [], chapters: [],
+  };
+  const snap = (engine) => {
+    const snapshot = new PlaybackSnapshot();
+    snapshot.engine = engine; snapshot.phase = 'ready';
+    host.controller.onSnapshot(snapshot);
+  };
+  return { host, writes, snap };
+}
+
+test('a screen reporting only photo HDR or NONE never claims video HDR passthrough', async () => {
+  const load = runtime({ '@kit.ArkUI': { display: foldDisplayMock([0, 6]) } });
+  const { HdrCapabilityProbe } = load('player_engine/Index.ets');
+  assert.equal(HdrCapabilityProbe.hdrPassthrough, false);
+  const { MovieClawPlaybackGateway } = load('entry/src/main/ets/playback/MovieClawPlaybackGateway.ets');
+  assert.equal(MovieClawPlaybackGateway.capability('avplayer').hdr_passthrough, false);
+});
+
+test('a vivid-capable screen reports passthrough without dolby vision or hevc transcode claims', async () => {
+  const load = runtime({ '@kit.ArkUI': { display: foldDisplayMock([3]) } });
+  const { HdrCapabilityProbe } = load('player_engine/Index.ets');
+  assert.equal(HdrCapabilityProbe.hdrPassthrough, true);
+  const { MovieClawPlaybackGateway } = load('entry/src/main/ets/playback/MovieClawPlaybackGateway.ets');
+  const cap = MovieClawPlaybackGateway.capability('avplayer');
+  assert.equal(cap.hdr_passthrough, true);
+  // HDR Vivid 屏 ≠ 杜比视界解码器；HEVC 无惩罚回退（#1008）未实现前不申报。
+  assert.equal(cap.dolby_vision_profiles, undefined);
+  assert.equal(cap.dolby_vision_base_layer_profiles, undefined);
+  assert.equal(cap.hevc_transcode, undefined);
+});
+
+test('HDR output follows the actual engine: only avplayer playing an HDR stream goes wide gamut', async () => {
+  const { host, writes, snap } = hdrHost();
+  snap('mpv');
+  await drain();
+  assert.deepEqual(writes, []);
+  snap('avplayer');
+  await drain();
+  assert.deepEqual(writes, [colorSpaces.WIDE_GAMUT]);
+  assert.equal(host.isHdrActive, true);
+  // 冻结回退/换引擎切到 mpv：必须立刻还原默认色彩空间
+  snap('mpv');
+  await drain();
+  assert.deepEqual(writes, [colorSpaces.WIDE_GAMUT, colorSpaces.DEFAULT]);
+  assert.equal(host.isHdrActive, false);
+});
+
+test('SDR sources, tone-mapped streams and photo-only screens never enter wide gamut', async () => {
+  const sdr = hdrHost({ sourceHdr: null });
+  sdr.snap('avplayer');
+  await drain();
+  assert.deepEqual(sdr.writes, []);
+
+  const mapped = hdrHost({ toneMap: true });
+  mapped.snap('avplayer');
+  await drain();
+  assert.deepEqual(mapped.writes, []);
+
+  const photoOnly = hdrHost({ hdrFormats: [6] });
+  photoOnly.snap('avplayer');
+  await drain();
+  assert.deepEqual(photoOnly.writes, []);
+});
+
+test('exiting while the wide-gamut write is still in flight still restores the default color space', async () => {
+  const wideGate = gate();
+  const writes = [];
+  const load = runtime({ '@kit.ArkUI': {
+    display: foldDisplayMock([2]),
+    window: hdrWindowMock(writes, wideGate),
+  } });
+  const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+  const host = new PhonePlaybackHost();
+  host.bindUI({ getHostContext: () => ({}) });
+  const enabling = host.enableHdrOutput();
+  const disabling = host.disableHdrOutput(); // 排在途 enable 后面，不许被吞
+  wideGate.resolve();
+  await enabling;
+  await disabling;
+  assert.deepEqual(writes, [colorSpaces.WIDE_GAMUT, colorSpaces.DEFAULT]);
+  assert.equal(host.isHdrActive, false);
 });

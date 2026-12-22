@@ -36,6 +36,7 @@ struct WorkerSettingsSnapshot: Sendable {
     let startupDownloadPromptDismissed: Bool
     /// 本机安装标识，配对时上报（见 ``ConfigurationStore/installationID()``）。
     let installationID: String
+    var language: AppLanguagePreference = .auto
 }
 
 /// 非敏感配置使用 UserDefaults，令牌只通过 KeychainStore 读写。
@@ -144,8 +145,18 @@ final class ConfigurationStore: @unchecked Sendable {
             autoConnect: defaults.object(forKey: Keys.autoConnect) as? Bool ?? true,
             tokenConfigured: tokenConfigured,
             startupDownloadPromptDismissed: defaults.bool(forKey: Keys.startupDownloadPromptDismissed),
-            installationID: installationID()
+            installationID: installationID(),
+            language: language()
         )
+    }
+
+    func language() -> AppLanguagePreference {
+        AppLanguagePreference(rawValue: defaults.string(forKey: Keys.language) ?? "") ?? .auto
+    }
+
+    func setLanguage(_ preference: AppLanguagePreference) {
+        defaults.set(preference.rawValue, forKey: Keys.language)
+        I18n.preference = preference
     }
 
     /// 本机的安装标识（docs/design/login-devices.md §4）。第一次用到时生成，之后一直复用。
@@ -263,5 +274,7 @@ final class ConfigurationStore: @unchecked Sendable {
         static let tokenConfigured = "movieclaw.tokenConfigured"
         /// 本机安装标识（UUID），``clear()`` 不清。
         static let installationID = "movieclaw.installationID"
+        /// 界面语言偏好（`auto | zh-Hans | en | de | es`），``clear()`` 不清。
+        static let language = I18n.defaultsKey
     }
 }

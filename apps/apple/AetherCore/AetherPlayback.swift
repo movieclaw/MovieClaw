@@ -96,6 +96,9 @@ public final class AetherPlayback {
     public var onTracksChanged: (() -> Void)?
     /// 第一帧可以上屏
     public var onFirstFrame: (() -> Void)?
+    /// 隔空播放 / 外接屏幕接管画面状态变化
+    public var onExternalPlaybackChanged: ((Bool) -> Void)?
+    public private(set) var isExternalPlaybackActive = false
 
     // MARK: 播放体验打点用的信号（docs/design/playback-qoe.md §3）
 
@@ -144,10 +147,11 @@ public final class AetherPlayback {
     public var presentedSoftwareFrames: Int { frameCounter.count }
     private let frameCounter = SoftwareFrameCounter()
 
-    private let engine: AetherEngine
+    let engine: AetherEngine
     private let playerView = AetherPlayerView()
     private let subtitleView = SubtitleLayerView()
     private var cancellables: Set<AnyCancellable> = []
+    private var externalPlaybackObservation: NSKeyValueObservation?
     private var loadTask: Task<Void, Never>?
     private var lastPhase: Phase?
     private var destroyed = false
@@ -166,6 +170,9 @@ public final class AetherPlayback {
         engine.videoGravity = .resizeAspect
         // 后台继续出声音（与系统播放器一致）；画中画时引擎保持管线不拆
         engine.backgroundPlaybackEnabled = true
+        // App 的隔空播放按钮优先选视频设备（AVRoutePickerView.prioritizesVideoDevices = true），
+        // 无线 AirPlay 接通时让软解片源走本机硬编换封装（AE#1216），车载屏幕 / 电视能看到画面而不是只出声音
+        engine.setAirPlayReceiverShowsVideo(Self.transcodesVideoForAirPlayReceiver)
         container.onLayout = { [weak self] in self?.refreshSubtitles() }
         observe()
         // 软件通路逐帧回调在解码线程上、不能阻塞：只计数，换代时切回主线程通知一次
@@ -189,7 +196,6 @@ public final class AetherPlayback {
     private nonisolated static let engineConfiguration: Void = {
         AetherEngine.vodSegmentTargetSeconds = 2                  // P33
         AetherEngine.vodFirstSegmentTargetSeconds = 1             // P3
-        AetherEngine.declaresIndependentMediaSegments = true      // P59
         AetherEngine.seekSnapDecodeBudgetSeconds = 0.2            // P36
         AetherEngine.startSnapDecodeBudgetSeconds = 0.05          // P39
         AetherEngine.presentsSDRAsSRGB = true                     // P60
@@ -215,7 +221,9 @@ public final class AetherPlayback {
             "vodSegmentTargetSeconds": "\(AetherEngine.vodSegmentTargetSeconds)",
             "vodFirstSegmentTargetSeconds": AetherEngine.vodFirstSegmentTargetSeconds.map { "\($0)" } ?? "nil",
             "progressiveSegmentDelivery": "\(progressiveSegmentDelivery)",
-            "declaresIndependentMediaSegments": "\(AetherEngine.declaresIndependentMediaSegments)",
+            "transcodesVideoForAirPlayReceiver": "\(transcodesVideoForAirPlayReceiver)",
+            "readsContainerAttachmentsAtFirstFrame": "\(readsContainerAttachmentsAtFirstFrame)",
+            "softwarePathHardwareDecode": "\(softwarePathHardwareDecode)",
             "seekSnapDecodeBudgetSeconds": "\(AetherEngine.seekSnapDecodeBudgetSeconds)",
             "startSnapDecodeBudgetSeconds": "\(AetherEngine.startSnapDecodeBudgetSeconds)",
             "presentsSDRAsSRGB": "\(AetherEngine.presentsSDRAsSRGB)",
@@ -310,10 +318,27 @@ public final class AetherPlayback {
         progressiveSegmentDelivery = on
     }
 
-    /// 点播媒体播放列表也声明分片各自独立，跳转时 AVPlayer 直接要目标段（引擎补丁 P59，默认开；对照时关掉）
-    public static func setDeclaresIndependentMediaSegments(_ on: Bool) {
-        configureEngine()
-        AetherEngine.declaresIndependentMediaSegments = on
+    /// 无线隔空播放期间遇到接收端无法原生直放的软解视频（VP9 / AV1 / VC-1 / MPEG-2 等）时，由本机 VideoToolbox
+    /// 硬编成 HEVC / H.264 走原生 HLS 通路送出，让车载屏幕 / 电视有画面而不是只出声（上游 AE#1216，默认开）
+    nonisolated(unsafe) private static var transcodesVideoForAirPlayReceiver = true
+
+    public static func setTranscodesVideoForAirPlayReceiver(_ on: Bool) {
+        transcodesVideoForAirPlayReceiver = on
+    }
+
+    /// MKV 内封附件（ASS 字幕字体）在首帧出画后立即由旁路读取，既不拖慢冷起播，也不等缓冲垫满才读导致前几句字幕掉字体
+    /// （上游 7.79.0，默认开；对照时关掉）
+    nonisolated(unsafe) private static var readsContainerAttachmentsAtFirstFrame = true
+
+    public static func setReadsContainerAttachmentsAtFirstFrame(_ on: Bool) {
+        readsContainerAttachmentsAtFirstFrame = on
+    }
+
+    /// 落到软件播放宿主的 H.264 / HEVC 优先走 libavcodec 的 VideoToolbox 硬解加速，降低 CPU 与发热（上游 PR #1163，默认开）
+    nonisolated(unsafe) private static var softwarePathHardwareDecode = true
+
+    public static func setSoftwarePathHardwareDecode(_ on: Bool) {
+        softwarePathHardwareDecode = on
     }
 
     /// 服务端给了 MKV 精简索引就用它顶替原索引（引擎补丁 P58，默认开；对照时关掉）
@@ -434,31 +459,19 @@ public final class AetherPlayback {
         lastPhase = nil
         subtitleView.cues = []
         lastSource = source
-        var options = LoadOptions()
-        options.progressiveSegmentDelivery = Self.progressiveSegmentDelivery
-        options.sourceCacheKey = sourceCacheKey
-        options.forwardBufferSegments = forwardSegments
-        options.backwardBufferSegments = backwardSegments
-        options.matroskaCues = matroskaCues.flatMap { MatroskaHostCues(offset: $0.offset, data: $0.data) }
-        options.autoplay = autoplay
-        if !switchesDisplayMode {
-            options.suppressDisplayCriteria = true
-            // 告诉引擎电视不会切模式：HDR 走系统自动映射的那条路，不按「面板会切到 HDR」去组播放列表
-            options.matchContentEnabled = false
-        }
-        options.httpHeaders = headers
-        // 点播起播时缓冲已够 1.5 秒就不再等 AVPlayer 的码率估计，一次性提前开播（内置引擎补丁 P2）
-        options.vodStartsImmediately = true
-        // 需要本机重编的音轨（DTS、TrueHD、PCM、MP2 等）：多声道编成 E-AC-3（AirPods / 功放按环绕声放），双声道编成 FLAC（无损）
-        options.audioBridgeMode = .surroundCompat
-        options.audioTrackOrdinal = audioOrdinal
-        options.externalSubtitles = externalSubtitles.map {
-            ExternalSubtitleTrack(url: $0.url, language: $0.language, formatHint: $0.format)
-        }
-        // 内封文字字幕同时声明成原生字幕轨：平时不选（App 自己的字幕层画），画中画时换 AVPlayer 画（见 setPictureInPictureActive）。
-        // 读字幕的旁路只在选中原生轨时才跑，平时不花读取与解码
-        options.prepareNativeSubtitles = true
+        let options = Self.makeLoadOptions(
+            autoplay: autoplay,
+            headers: headers,
+            audioOrdinal: audioOrdinal,
+            externalSubtitles: externalSubtitles,
+            sourceCacheKey: sourceCacheKey,
+            forwardSegments: forwardSegments,
+            backwardSegments: backwardSegments,
+            matroskaCues: matroskaCues,
+            switchesDisplayMode: switchesDisplayMode
+        )
         let engine = self.engine
+        engine.setAirPlayReceiverShowsVideo(Self.transcodesVideoForAirPlayReceiver)
         let mediaSource: MediaSource
         switch source {
         case let .file(url):
@@ -494,6 +507,47 @@ public final class AetherPlayback {
                 self.report(Failure(message: error.localizedDescription, kind: "loadThrew", category: .decode(final: false)))
             }
         }
+    }
+
+    nonisolated static func makeLoadOptions(
+        autoplay: Bool,
+        headers: [String: String] = [:],
+        audioOrdinal: Int? = nil,
+        externalSubtitles: [ExternalSubtitle] = [],
+        sourceCacheKey: String? = nil,
+        forwardSegments: Int? = nil,
+        backwardSegments: Int? = nil,
+        matroskaCues: (offset: Int64, data: Data)? = nil,
+        switchesDisplayMode: Bool = true
+    ) -> LoadOptions {
+        var options = LoadOptions()
+        options.progressiveSegmentDelivery = progressiveSegmentDelivery
+        options.transcodesVideoForAirPlayReceiver = transcodesVideoForAirPlayReceiver
+        options.readsContainerAttachmentsAtFirstFrame = readsContainerAttachmentsAtFirstFrame
+        options.softwarePathHardwareDecode = softwarePathHardwareDecode
+        options.sourceCacheKey = sourceCacheKey
+        options.forwardBufferSegments = forwardSegments
+        options.backwardBufferSegments = backwardSegments
+        options.matroskaCues = matroskaCues.flatMap { MatroskaHostCues(offset: $0.offset, data: $0.data) }
+        options.autoplay = autoplay
+        if !switchesDisplayMode {
+            options.suppressDisplayCriteria = true
+            // 告诉引擎电视不会切模式：HDR 走系统自动映射的那条路，不按「面板会切到 HDR」去组播放列表
+            options.matchContentEnabled = false
+        }
+        options.httpHeaders = headers
+        // 点播起播时缓冲已够 1.5 秒就不再等 AVPlayer 的码率估计，一次性提前开播（内置引擎补丁 P2）
+        options.vodStartsImmediately = true
+        // 需要本机重编的音轨（DTS、TrueHD、PCM、MP2 等）：多声道编成 E-AC-3（AirPods / 功放按环绕声放），双声道编成 FLAC（无损）
+        options.audioBridgeMode = .surroundCompat
+        options.audioTrackOrdinal = audioOrdinal
+        options.externalSubtitles = externalSubtitles.map {
+            ExternalSubtitleTrack(url: $0.url, language: $0.language, formatHint: $0.format)
+        }
+        // 内封文字字幕同时声明成原生字幕轨：平时不选（App 自己的字幕层画），画中画时换 AVPlayer 画（见 setPictureInPictureActive）。
+        // 读字幕的旁路只在选中原生轨时才跑，平时不花读取与解码
+        options.prepareNativeSubtitles = true
+        return options
     }
 
     public func play() {
@@ -545,9 +599,11 @@ public final class AetherPlayback {
         }
     }
 
-    public func seek(to seconds: Double) {
+    /// exact：软件通路的 AV1 平时落到附近关键帧（上游 7.54 `SWKeyframeSnap`），跳过片头 / 片尾这类要落准的
+    /// 跳转传 true；其余通路两种都是精确落点
+    public func seek(to seconds: Double, exact: Bool = false) {
         let engine = self.engine
-        Task { await engine.seek(to: max(0, seconds)) }
+        Task { await engine.seek(to: max(0, seconds), exact: exact) }
     }
 
     /// 宿主选的倍速。引擎每装载一个新片源都把速率归回 1（上游 #436），装载在后台任务里跑、比这里的调用晚，
@@ -861,9 +917,12 @@ public final class AetherPlayback {
         onFailure = nil
         onTracksChanged = nil
         onFirstFrame = nil
+        onExternalPlaybackChanged = nil
         onStartupStage = nil
         onSeekOutcome = nil
         onSoftwareFrameGeneration = nil
+        externalPlaybackObservation?.invalidate()
+        externalPlaybackObservation = nil
         engine.setSoftwareVideoFrameTimeObserver(nil)
         loadTask?.cancel()
         cancellables.removeAll()
@@ -935,7 +994,33 @@ public final class AetherPlayback {
         engine.clock.$sourceTime
             .sink { [weak self] _ in self?.refreshSubtitles() }
             .store(in: &cancellables)
+        #if !os(tvOS)
+        engine.$currentAVPlayer
+            .sink { [weak self] player in self?.observeExternalPlayback(on: player) }
+            .store(in: &cancellables)
+        #endif
     }
+
+    #if !os(tvOS)
+    private func observeExternalPlayback(on player: AVPlayer?) {
+        externalPlaybackObservation?.invalidate()
+        externalPlaybackObservation = nil
+        guard let player else {
+            updateExternalPlayback(false)
+            return
+        }
+        externalPlaybackObservation = player.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { [weak self] player, _ in
+            let active = player.isExternalPlaybackActive
+            Task { @MainActor [weak self] in self?.updateExternalPlayback(active) }
+        }
+    }
+
+    private func updateExternalPlayback(_ active: Bool) {
+        guard !destroyed, active != isExternalPlaybackActive else { return }
+        isExternalPlaybackActive = active
+        onExternalPlaybackChanged?(active)
+    }
+    #endif
 
     private func handle(_ phase: PlaybackPhase, transportStarved: Bool, transport: PlaybackState) {
         guard !destroyed else { return }
@@ -962,7 +1047,10 @@ public final class AetherPlayback {
             emit(.ended)
         case let .error(message):
             let info = engine.errorInfo
-            let category = Self.category(of: info)
+            let category = Self.category(
+                of: info,
+                externalPlayback: isExternalPlaybackActive || engine.videoRoute == .remoteBypass
+            )
             #if DEBUG
             // 故障注入测试据此核对引擎把失败归成了哪一类
             print("[AetherFailure] kind=\(info?.kind.rawValue ?? "unknown") domain=\(info?.underlyingDomain ?? "-") "
@@ -984,7 +1072,7 @@ public final class AetherPlayback {
 
     /// 引擎错误 → 归因。引擎在起播那一刻遇到断线、超时，只知道「打不开」（sourceOpenFailed），分不出是网络
     /// 还是格式不认——这一类归成「确定解不了」，由宿主先探一下片源取不取得到再定（取不到就是网络问题）
-    static func category(of info: PlaybackErrorInfo?) -> FailureCategory {
+    static func category(of info: PlaybackErrorInfo?, externalPlayback: Bool = false) -> FailureCategory {
         guard let info else { return .decode(final: false) }
         switch info.kind {
         case .storageExhausted:
@@ -1000,12 +1088,25 @@ public final class AetherPlayback {
         case .dolbyVisionRequiresHardware, .sourceOpenFailed, .customSourceProbeFailed:
             return .decode(final: true)
         case .nativeItemFailed:
+            // 隔空播放 / 远程直连时 AVPlayer 走真实网络取流，接收端连不上手机或源站属于网络问题，不能误判为本机解码失败
+            if externalPlayback, isNetworkVerdict(domain: info.underlyingDomain, code: info.underlyingCode) {
+                return .network
+            }
             // AVPlayer 的解码判决：硬件解不了且引擎已试过本机软解（补丁 P24）也接不住，重开一样
             return isDecodeVerdict(domain: info.underlyingDomain, code: info.underlyingCode)
                 ? .decode(final: true) : .decode(final: false)
         default:
             return .decode(final: false)
         }
+    }
+
+    private static func isNetworkVerdict(domain: String?, code: Int?) -> Bool {
+        guard let domain else { return false }
+        if domain == NSURLErrorDomain { return true }
+        guard let code else { return false }
+        if domain == AVFoundationErrorDomain, code == -11863 { return true }
+        if domain == "CoreMediaErrorDomain", [-12938, -12660, -12971, -12645, -12889].contains(code) { return true }
+        return false
     }
 
     private static func isDecodeVerdict(domain: String?, code: Int?) -> Bool {

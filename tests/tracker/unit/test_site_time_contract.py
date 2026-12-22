@@ -31,8 +31,8 @@ def _nexus_site(site_id: str) -> NexusPHPSite:
 def test_all_builtin_sites_default_to_shanghai_timezone() -> None:
     load_all_sites()
 
-    # 25 个真实站点 + 公开演示站的离线演示资源站（sites/configs/demo.yaml）
-    assert len(list_sites()) == 26
+    # 26 个真实站点 + 公开演示站的离线演示资源站（sites/configs/demo.yaml）
+    assert len(list_sites()) == 27
     assert {config.timezone for config in list_sites()} == {"Asia/Shanghai"}
 
 

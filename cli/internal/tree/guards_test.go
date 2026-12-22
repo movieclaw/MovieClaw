@@ -106,6 +106,10 @@ var knownNonGenerated = []string{
 	"playback.session.master",
 	"playback.session.subtitle-playlist",
 	"playback.file.stream",
+	// 外部播放器链接（docs/design/external-player.md）：网页把签名直链交给外部播放器，
+	// 带文件名的取流别名同样是字节端点，CLI 场景无消费方
+	"playback.external-link",
+	"playback.file.stream.named",
 	// 原盘目录直推（disc-direct-play.md）：目录清单与盘内文件的 Range 取流，只给播放引擎用
 	"playback.file.disc.list",
 	"playback.file.disc.file",
@@ -205,8 +209,9 @@ var knownNonGenerated = []string{
 	"reels.events",
 	// Apple TV 大图停留后原地放的那一段，只有电视首页 / 详情页用
 	"reels.preview",
-	// 预切片段（reels.md §8）：系统播放器按 Range 取的小文件，以及设置页关开关时的统计与清空
+	// 预切片段（reels.md §8）：系统播放器按 Range 取的小文件，两级开关只读策略，以及设置页关开关时的统计与清空
 	"reels.clips.stream",
+	"reels.clips.policy",
 	"reels.clips.stats",
 	"reels.clips.clear",
 	// MovieClaw Cloud 与 App 推送（docs/design/cloud-push.md）：连接要在官网批准、看配对码，
@@ -389,6 +394,7 @@ func TestDomainCommandSets(t *testing.T) {
 			"library.items.regenerate-chapter-images",
 			"library.items.reidentify",
 			"library.items.relations",
+			"library.items.segments",
 			"library.items.share.create",
 			"library.items.share.get",
 			"library.items.share.revoke",

@@ -28,6 +28,7 @@ from movieclaw_api.services.auth import Principal
 from movieclaw_api.settings.schemas import (
     UiPreferencesSetting,
     get_ui_preferences,
+    parse_stored_ui_preferences,
     save_ui_preferences,
 )
 from movieclaw_db.engine import get_session
@@ -49,7 +50,7 @@ async def get_preferences(
     if principal.kind == "member" and principal.member is not None:
         raw = principal.member.ui_prefs
         # 未知字段前向兼容忽略（与配置域读取同语义）
-        return ok(UiPreferencesSetting.model_validate(raw) if raw else UiPreferencesSetting())
+        return ok(parse_stored_ui_preferences(raw))
     return ok(await get_ui_preferences())
 
 
@@ -68,28 +69,40 @@ async def update_preferences(
 
     例外：请求里没带 ``nav.hidden`` 时沿用已存的值。已发布的 iPhone App 用生成的模型整体回写，
     旧模型里没有这个字段，保存首页设置时不能把网页上「移出侧边栏」的项冲掉。
+    ``poster_badges`` 与 ``reels`` 同理：老客户端的模型里没有这两组，保存它们自己的设置时
+    不能把网页上打开的海报角标或片段预切偏好冲回默认。
     """
     keep_language = "language" not in payload.model_fields_set
     keep_hidden = "hidden" not in payload.nav.model_fields_set
+    keep_badges = "poster_badges" not in payload.model_fields_set
+    keep_reels = "reels" not in payload.model_fields_set
     if principal.kind == "member" and principal.member_id is not None:
         repo = MemberRepository(session)
         member = await repo.get(principal.member_id)
         if member is not None:
-            if (keep_hidden or keep_language) and member.ui_prefs:
-                stored = UiPreferencesSetting.model_validate(member.ui_prefs)
+            if (keep_hidden or keep_language or keep_badges or keep_reels) and member.ui_prefs:
+                stored = parse_stored_ui_preferences(member.ui_prefs)
                 if keep_hidden:
                     payload.nav.hidden = stored.nav.hidden
                 if keep_language:
                     payload.language = stored.language
+                if keep_badges:
+                    payload.poster_badges = stored.poster_badges
+                if keep_reels:
+                    payload.reels = stored.reels
             member.ui_prefs = payload.model_dump(mode="json")
             await repo.save(member)
         return ok(payload, message=t("settings.appearance.preferencesSaved"))
-    if keep_hidden or keep_language:
+    if keep_hidden or keep_language or keep_badges or keep_reels:
         stored = await get_ui_preferences()
         if keep_hidden:
             payload.nav.hidden = stored.nav.hidden
         if keep_language:
             payload.language = stored.language
+        if keep_badges:
+            payload.poster_badges = stored.poster_badges
+        if keep_reels:
+            payload.reels = stored.reels
     return ok(await save_ui_preferences(payload), message=t("settings.appearance.preferencesSaved"))
 
 

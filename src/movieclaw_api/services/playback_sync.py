@@ -31,6 +31,7 @@ from movieclaw_api.schemas.playback_sync import (
 from movieclaw_api.services.auth import Principal
 from movieclaw_api.services.library.access import assert_item_visible, visible_library_ids
 from movieclaw_api.services.playback_stats import _group_viewings, _targets_for, effective_end
+from movieclaw_api.services.playback_up_next import continue_anchor
 from movieclaw_db.models import (
     FileState,
     LibraryFile,
@@ -42,6 +43,7 @@ from movieclaw_db.models import (
 )
 from movieclaw_db.models.base import utcnow
 from movieclaw_db.rowvalues import tuple_in
+from movieclaw_playback import state as playback_state
 
 
 def naive(value: datetime) -> datetime:
@@ -49,14 +51,25 @@ def naive(value: datetime) -> datetime:
 
 
 def same_identity(media: MediaItem | None, record: SyncRecordIn | SyncChangeIn) -> bool:
-    """请求声明的类型与 TMDB / IMDb 编号须与本地条目吻合，防止插件按过期映射写错片。"""
-    return bool(
-        media
-        and media.kind == record.kind
-        and (
-            (record.tmdb_id and media.tmdb_id == record.tmdb_id)
-            or (record.imdb_id and media.imdb_id == record.imdb_id)
+    """请求声明的类型与 TMDB / IMDb 编号须与本地条目吻合，防止插件按过期映射写错片。
+
+    本地条目两个外部编号都没有时：请求也不得声明任何编号，且必须回传 catalog 下发的
+    ``identity``（= ``media_item.external_id``）。SQLite 在无 AUTOINCREMENT 时会复用
+    数字主键，只凭 media_item_id + kind 会把旧预览写到新片子上。有外部编号的条目仍须
+    声明吻合的编号（不必带 identity，兼容既有 Trakt 等调用方）。
+    """
+    if not media or media.kind != record.kind:
+        return False
+    if media.tmdb_id is None and media.imdb_id is None:
+        return (
+            not record.tmdb_id
+            and not record.imdb_id
+            and bool(record.identity)
+            and record.identity == media.external_id
         )
+    return bool(
+        (record.tmdb_id and media.tmdb_id == record.tmdb_id)
+        or (record.imdb_id and media.imdb_id == record.imdb_id)
     )
 
 
@@ -72,7 +85,14 @@ async def target(session: AsyncSession, member_id: int) -> Principal:
 
 
 async def catalog(
-    session: AsyncSession, actor: Principal, member_id: int, cursor: str | None, limit: int
+    session: AsyncSession,
+    actor: Principal,
+    member_id: int,
+    cursor: str | None,
+    limit: int,
+    *,
+    tmdb_id: int | None = None,
+    kinds: list[str] | None = None,
 ) -> SyncCatalog:
     owner = await target(session, member_id)
     visible = await visible_library_ids(session, actor) & await visible_library_ids(session, owner)
@@ -82,10 +102,13 @@ async def catalog(
         .where(
             LibraryFile.state == FileState.IN_PLACE,
             LibraryFile.library_id.in_(visible),
-            MediaItem.kind.in_(["movie", "tv"]),
+            # 默认只给 movie / tv；video 须调用方显式要，免得只认影视的插件意外收到。
+            MediaItem.kind.in_(kinds or ["movie", "tv"]),
         )
         .distinct()
     )
+    if tmdb_id is not None:
+        query = query.where(MediaItem.tmdb_id == tmdb_id)
     cols = (LibraryFile.media_item_id, LibraryFile.season_number, LibraryFile.episode_number)
     if cursor:
         try:
@@ -232,6 +255,7 @@ async def catalog(
                     title=m.title,
                     tmdb_id=m.tmdb_id,
                     imdb_id=m.imdb_id,
+                    identity=m.external_id,
                     favorite=SyncFavorite(
                         is_favorite=series.is_favorite, updated_at=series.updated_at
                     )
@@ -254,6 +278,7 @@ async def catalog(
                 is_favorite=bool(state and state.is_favorite),
                 updated_at=state.updated_at if state else None,
                 last_played_at=state.last_played_at if state else None,
+                continue_dismissed=bool(state and state.continue_dismissed),
                 watches=watches[unit],
             )
         )
@@ -263,12 +288,32 @@ async def catalog(
 async def import_records(
     session: AsyncSession, actor: Principal, payload: SyncImportIn
 ) -> list[SyncOutcome]:
+    # 先锁再读成员：SQLite 的作品锁也是事务写锁。Postgres 用成员行锁保护身份，
+    # 与成员删除的清理顺序一致，避免后发的旧任务写入同号的新成员。
+    media_item_ids = [record.media_item_id for record in payload.records]
+    if payload.expected_member_created_at is not None:
+        try:
+            expected_created_at = naive(payload.expected_member_created_at)
+        except OverflowError:
+            return [SyncOutcome(status="conflict") for _ in payload.records]
+        await playback_state.lock_titles(session, payload.member_id, media_item_ids)
+        member = await session.get(
+            Member, payload.member_id, with_for_update=True, populate_existing=True
+        )
+        if (
+            member is None
+            or member.status != "active"
+            or member.created_at != expected_created_at
+        ):
+            return [SyncOutcome(status="conflict") for _ in payload.records]
     owner = await target(session, payload.member_id)
     visible = await visible_library_ids(session, actor) & await visible_library_ids(session, owner)
     source = f"plugin:{actor.plugin.entry_id}" if actor.plugin else "api"
     outcomes: list[SyncOutcome] = []
     # 同一批的同一单元共用扫描时的版本；第二条重看不能与本批第一条自己产生冲突。
     versions = {}
+    if payload.expected_member_created_at is None:
+        await playback_state.lock_titles(session, payload.member_id, media_item_ids)
     for record in payload.records:
         prior = (
             await session.execute(
@@ -297,7 +342,7 @@ async def import_records(
         media = await session.get(MediaItem, record.media_item_id)
         if (
             not same_identity(media, record)
-            or (record.kind == "movie" and (record.season or record.episode))
+            or (record.kind != "tv" and (record.season or record.episode))
             or (record.kind == "tv" and record.episode < 1)
         ):
             outcomes.append(SyncOutcome(status="mismatch"))
@@ -376,6 +421,14 @@ async def import_records(
                         updated_at=stamp,
                     )
                     session.add(state)
+                # 外部观看历史也是播放事实：比隐藏新就让作品回到「接下来继续」
+                await playback_state.note_playback(
+                    session,
+                    member_id=payload.member_id,
+                    media_item_id=unit[0],
+                    played_at=when,
+                    stamp=stamp,
+                )
                 session.add(
                     WatchRecord(
                         member_id=payload.member_id,
@@ -398,15 +451,27 @@ async def import_records(
     return outcomes
 
 
+class _NotAnchor(Exception):
+    """「接下来继续」隐藏写到了不是作品当前锚点的那一行：回滚这次写入，按冲突返回。"""
+
+
 async def apply_state(
     session: AsyncSession, actor: Principal, payload: SyncStateIn
 ) -> list[SyncStateOutcome]:
-    """按单元写回已看 / 续播 / 收藏；compare-and-set，值没变不动版本，不发事件。"""
+    """按单元写回已看 / 续播 / 收藏 / 接下来继续隐藏；compare-and-set，值没变不动版本，不发事件。"""
     owner = await target(session, payload.member_id)
     visible = await visible_library_ids(session, actor) & await visible_library_ids(session, owner)
     outcomes: list[SyncStateOutcome] = []
     # 同一批的同一单元共用扫描时的版本，与导入一致。
     versions: dict[tuple[int, int, int], datetime | None] = {}
+    # 作品级锁先于任何写入一次拿齐（按 id 升序），隐藏的锚点校验与清标记都在锁内。
+    await playback_state.lock_titles(
+        session, payload.member_id, [change.media_item_id for change in payload.changes]
+    )
+    # 恢复判定按作品推迟到整批之后：只有真正落下（applied / unchanged）的隐藏才压过同批的
+    # 播放事实；冲突 / 错位 / 找不到的隐藏不算数，否则进度报 applied、作品却还藏着。
+    restores: dict[int, tuple[datetime, datetime]] = {}
+    dismissed: set[int] = set()
     for change in payload.changes:
         media = await session.get(MediaItem, change.media_item_id)
         if not same_identity(media, change):
@@ -414,8 +479,9 @@ async def apply_state(
             continue
         assert media is not None and media.id is not None
         # 写入落点：叶子即自身；整剧 / 整季收藏落哨兵行，与 marks.favorite_unit 同一约定。
-        season = 0 if change.kind == "movie" else change.season
-        episode = 0 if change.kind == "movie" else change.episode
+        # video 与电影同为单一单元 0/0。
+        season = 0 if change.kind != "tv" else change.season
+        episode = 0 if change.kind != "tv" else change.episode
         unit = (media.id, -1 if season is None else season, -1 if episode is None else episode)
         query = select(LibraryFile.id).where(
             LibraryFile.media_item_id == media.id,
@@ -456,6 +522,7 @@ async def apply_state(
             "play_count": state.play_count if state else 0,
             "last_played_at": state.last_played_at if state else None,
             "is_favorite": state.is_favorite if state else False,
+            "continue_dismissed": state.continue_dismissed if state else False,
         }
         new = dict(old)
         if change.played is True:
@@ -470,7 +537,17 @@ async def apply_state(
             new["last_played_at"] = max(when, new["last_played_at"] or when)
         if change.is_favorite is not None:
             new["is_favorite"] = change.is_favorite
-        if new == old:
+        # 只翻这一列：不当已看、不动 play_count / last_played_at（锚点与排序照旧），
+        # 首页按作品判定隐藏（playback_up_next）。
+        if change.dismiss_continue is not None:
+            new["continue_dismissed"] = change.dismiss_continue
+        # 取消隐藏是作品级的：目标行没标记、但同作品别的行带着（换过锚点）也要清，不能报 unchanged
+        restoring = change.dismiss_continue is False and bool(
+            await playback_state.dismissed_rows(session, payload.member_id, unit[0])
+        )
+        if new == old and not restoring:
+            if change.dismiss_continue is True:
+                dismissed.add(unit[0])
             versions.setdefault(unit, initial)
             outcomes.append(
                 SyncStateOutcome(
@@ -482,6 +559,17 @@ async def apply_state(
         values = {**new, "updated_at": stamp}
         if new["is_favorite"] and not old["is_favorite"]:
             values["favorited_at"] = stamp
+        if new["continue_dismissed"] != old["continue_dismissed"]:
+            values["continue_dismissed_at"] = stamp if new["continue_dismissed"] else None
+        # 这次写回本身是不是一条播放事实（发生时间）：给了 last_played_at 就按它；
+        # 没给时间但进度往前走了 / 新标了已看，按现在算。插件不必为此显式发 false。
+        played_at = None
+        if change.last_played_at is not None:
+            played_at = naive(change.last_played_at)
+        elif (new["played"] and not old["played"]) or (
+            new["position_ms"] > 0 and new["position_ms"] != old["position_ms"]
+        ):
+            played_at = stamp
         try:
             async with session.begin_nested():
                 if state is not None:
@@ -507,10 +595,35 @@ async def apply_state(
                         )
                     )
                 await session.flush()
+                if change.dismiss_continue is True:
+                    # 作品级意图：写完仍须是这部作品的当前锚点（与首页同一口径）。别的设备
+                    # 在预览之后播了下一集时这一集已不是锚点，回滚这次写入、报冲突。
+                    anchor = await continue_anchor(session, payload.member_id, unit[0])
+                    if anchor is not None and anchor != unit[1:]:
+                        raise _NotAnchor
+                elif change.dismiss_continue is False:
+                    await playback_state.restore_continue(
+                        session, member_id=payload.member_id, media_item_id=unit[0], stamp=stamp
+                    )
             versions.setdefault(unit, initial)
             outcomes.append(SyncStateOutcome(status="applied", state_version=stamp))
-        except IntegrityError:
-            # 并发首次写同一单元：不覆盖对方，调用方重新读取后重试。
+            if change.dismiss_continue is True:
+                dismissed.add(unit[0])
+            elif played_at is not None:
+                seen = restores.get(unit[0])
+                if seen is None or played_at > seen[0]:
+                    restores[unit[0]] = (played_at, stamp)
+        except (IntegrityError, _NotAnchor):
+            # 并发首次写同一单元 / 隐藏的不是当前锚点：不覆盖对方，调用方重新读取后重试。
             outcomes.append(SyncStateOutcome(status="conflict"))
+    for media_item_id, (played_at, stamp) in restores.items():
+        if media_item_id not in dismissed:
+            await playback_state.note_playback(
+                session,
+                member_id=payload.member_id,
+                media_item_id=media_item_id,
+                played_at=played_at,
+                stamp=stamp,
+            )
     await session.commit()
     return outcomes

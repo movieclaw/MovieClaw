@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -22,12 +23,15 @@ import { useTapGuard } from "@/lib/use-tap-guard";
  *
  * - 剧照层：慢速推近（Ken Burns，12 秒 1 → 1.1）、上滑视差（画面只跟 0.6 倍，相对下沉 0.4）、
  *   下半部压暗托字、底部渐隐进页面氛围色、顶部压暗托住状态栏与顶栏；
- * - 轮播：每张停留 8 秒，指示器当前格按 8 秒线性填满（看得出「还有多久换下一张」），
- *   手动切换（点圆点 / 触屏横滑）重新计时，页面不可见时不推进；
+ * - 轮播：每张停留 8 秒，指示器当前格按 8 秒线性填满（看得出「还有多久换下一张」）；
+ *   计时从**真正上台的那一刻**算起（手动切换 / 等解码期间不计也不切），页面不可见时不推进；
  * - 指示器：居中底部，当前格是 26×5 的胶囊，其余是 5×5 可点的小圆点；
  * - 文字随滚动淡出（滚过 260px 全透明）并轻微下沉；
- * - 预载：帧壳常驻、交叉淡入，大图只在轮到（当前 / 下一张）时才写 src；取图宽度按剧照框
- *   实测尺寸 × 屏幕倍率 × 推近 1.1 算（lib/image-resolution.ts），远程 TMDB 图不够时升 original。
+ * - 预载：帧壳常驻、交叉淡入，大图只在轮到（当前 / 下一张 / 正要切过去的那张）时才写 src；取图宽度按剧照框
+ *   实测尺寸 × 屏幕倍率 × 推近 1.1 算（lib/image-resolution.ts），远程 TMDB 图不够时升 original；
+ * - 上屏闸门：图**解码就位**之后才让那张帧淡入（预载期间就把解码做完）。只提前写 src 是不够的
+ *   —— 浏览器会先把位置画成空白、等后台解码完再补画，切换那一下就会先露白再出图（详见
+ *   HeroFrame 与 READY_TIMEOUT_MS 的说明）。
  *
  * 滚动联动不走 React 状态：调用方用 useHeroScrollVar 把滚动距离写成祖先元素上的 CSS 变量
  * --hero-scroll（px 数值、不带单位），视差 / 淡出 / 氛围底退淡都由 CSS calc 读它，
@@ -72,10 +76,14 @@ export function useHeroWindowBackdrop(url: string | null | undefined) {
   // 两边算出来几乎总落在同一档，同一张图浏览器只下载一次（窗口背景是重模糊，略大无妨）
   const width = useViewportCoverWidth(IMAGE_ASPECT.backdrop, HERO_ZOOM);
   const sized = url && width ? tmdbImageForWidth(url, width) : null;
+  // 解码就位后再交给覆盖层：覆盖层换图的规矩是「先把旧图淡出、新图就绪再淡入」，
+  // 直接把还没下载完的地址塞过去，整窗会在那段加载期里空着——桌面轮播换张时看到的
+  // 「整个页面空一下」就是从这来的。先留旧图，新图就位才换（模糊背景上看不出硬切）。
+  const decoded = useDecodedUrl(sized);
   useEffect(() => {
-    setOverrideBackdrop(sized);
-    document.documentElement.classList.toggle("hero-window", Boolean(sized));
-  }, [sized, setOverrideBackdrop]);
+    setOverrideBackdrop(decoded);
+    document.documentElement.classList.toggle("hero-window", Boolean(decoded));
+  }, [decoded, setOverrideBackdrop]);
   useEffect(
     () => () => {
       setOverrideBackdrop(null);
@@ -85,11 +93,59 @@ export function useHeroWindowBackdrop(url: string | null | undefined) {
   );
 }
 
+/**
+ * 只交出「已经加载并解码完成」的地址。
+ *
+ * 换 URL 时先保留上一个已经解码好的地址，等新图加载+解码完成才换成新的；url 变成 null
+ * （离开沉浸页 / 手机上不需要）时立即交 null，让覆盖层照旧淡出。
+ *
+ * 为什么非要 decode：只等 onload 不够——首帧绘制要的是解码好的位图，没解码的图上去
+ * 就是一帧空白（detail-backdrop-slideshow、BackdropProvider 的覆盖层都是同一个规矩）。
+ */
+function useDecodedUrl(url: string | null): string | null {
+  const [decoded, setDecoded] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) {
+      setDecoded(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      void img
+        .decode()
+        .catch(() => {})
+        .then(() => {
+          if (!cancelled) setDecoded(url);
+        });
+    };
+    // 图坏了不能把上一张一直挂在窗口上：放行，让覆盖层自己走 onerror 的兜底
+    img.onerror = () => {
+      if (!cancelled) setDecoded(url);
+    };
+    img.src = url;
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+  return decoded;
+}
+
 /** 剧照推近的终点倍数（12 秒 1 → 1.1），取图宽度要把它算进去，推到底也不糊 */
 const HERO_ZOOM = 1.1;
 
 /** 默认每张停留时长（毫秒），同 iOS SubsHomeHero.interval */
 const DEFAULT_INTERVAL = 8000;
+
+/**
+ * 等目标帧的图就位的上限（毫秒）。
+ *
+ * 正常情况下下一张在停留的 8 秒里早就下载并解码完了，切换是「一张直接化进下一张」；
+ * 但手动跳到隔了几张的那张、或者图坏了/网很慢时，不能一直卡在上一张不换——
+ * 超时就照常切过去（帧底是深色，宁可空一下也不假装没响应）。
+ */
+const READY_TIMEOUT_MS = 1200;
 
 /** 滚动距离（px）：只算向上滚的部分，下拉回弹不参与 */
 const SCROLL = "max(var(--hero-scroll, 0), 0)";
@@ -147,6 +203,13 @@ export interface ImmersiveHeroProps<T> {
   indicatorLabel: (slide: T) => string;
   /** 每张停留时长（毫秒） */
   interval?: number;
+  /**
+   * 真正上台的那一张的下标（图解码就位、开始淡入的那一刻）。
+   *
+   * 页面的氛围色、整窗背景要跟着它走，而不是跟着传进来的 `index`（目标下标）走：
+   * 解码还没就位的那一两秒里，`index` 已经变了，但画面上还是上一张。
+   */
+  onPresented?: (index: number) => void;
   /** 追加到外框的类名：高度、圆角、外边距由调用方决定 */
   className?: string;
 }
@@ -162,25 +225,76 @@ export function ImmersiveHero<T>({
   activateLabel,
   indicatorLabel,
   interval = DEFAULT_INTERVAL,
+  onPresented,
   className = "",
 }: ImmersiveHeroProps<T>) {
   const count = slides.length;
   const current = count > 0 ? Math.min(index, count - 1) : 0;
-  // 页面从后台回到前台时 +1：重新计时、指示器从头填（后台期间不推进）
+  // 页面从后台回到前台时 +1：重新计时、指示器从头填（后台期间不推进）。
+  // 另外「待上台被取消」时也 +1：让计时器和进度条从同一个时刻一起重头跑（见下方 pendingSwitch）。
   const [cycle, setCycle] = useState(0);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
-  const indexRef = useRef(current);
-  indexRef.current = current;
   const changeRef = useRef(onIndexChange);
   changeRef.current = onIndexChange;
+  const onPresentedRef = useRef(onPresented);
+  onPresentedRef.current = onPresented;
 
-  // 轮播计时：index 变了（自动或手动）即重新计时；页面不可见时停表，回来后从头计
+  // 已经解码好图的幻灯片（只增不减）：只有它就位的那一张才允许上台。
+  // 单独记一份而不是“当前帧自己的 state”，是因为要提前决定“这一帧该不该淡入”，
+  // 而这个决定属于父层（指示器、文字、下一张预载都跟着它走）。
+  const [decodedKeys, setDecodedKeys] = useState<ReadonlySet<string | number>>(() => new Set());
+  const markDecoded = useCallback((key: string | number) => {
+    setDecodedKeys((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
+  }, []);
+  const targetKey = count > 0 ? slideKey(slides[current]) : null;
+  const targetReady = targetKey !== null && decodedKeys.has(targetKey);
+  // 实际上台的是哪一张（记 key 而不是下标：幻灯片会因为订阅数据刷新而重排，
+  // 同一个下标底下可能已经换成另一部片）。目标帧的图还没就位时先留着上一张，
+  // 等它解码完成再切（超时则照旧切，见 READY_TIMEOUT_MS）——切换中途不留空帧。
+  const [presentedKey, setPresentedKey] = useState<string | number | null>(targetKey);
+
+  // 正在展示的那张的下标与 key（它已经被从清单里拿掉时，退回目标张）
+  const presentedIndex =
+    presentedKey === null ? -1 : slides.findIndex((slide) => slideKey(slide) === presentedKey);
+  const visible = presentedIndex >= 0 ? presentedIndex : current;
+  const visibleKey = count > 0 ? slideKey(slides[visible]) : null;
+  // 目标张还没上台（等解码）：这期间计时器停着，不把上一张的剩余时间算到新张头上
+  const pendingSwitch = targetKey !== null && presentedKey !== null && targetKey !== presentedKey;
+  const presentedIndexRef = useRef(visible);
+  presentedIndexRef.current = visible;
+
+  // 告诉调用方「现在轮到哪一张了」：氛围色、整窗背景跟着它走
   useEffect(() => {
-    if (count <= 1) return;
+    onPresentedRef.current?.(visible);
+  }, [visible, visibleKey]);
+
+  // 待上台被取消（目标又回到正在展示的那张）时，把计时和进度条一起从头开始。
+  //
+  // 不这么做就会脱节：A 在展示 → 点未解码的 B（pendingSwitch，JS 计时器停了，
+  // A 的进度条动画还在跑）→ 又切回 A（pendingSwitch 变回 false），计时 effect 会重开
+  // 一个完整 interval，而进度条的 key 还是 A——动画既不暂停也不重启，条可能已经
+  // 填满甚至停在满格，实际停留却才刚开始。
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !pendingSwitch) setCycle((value) => value + 1);
+    wasPending.current = pendingSwitch;
+  }, [pendingSwitch]);
+
+  // 轮播计时：**从真正上台的那一刻**开始算满一个停留时长，不跟目标下标走。
+  //
+  // 跟 index 走的话，手动点隔了几张的圆点（或图还在解码）时，计时已经开跑、画面
+  // 却还没切，那一张只能停剩零头，而进度条是上台时从头跑满的——就成了「条没填满
+  // 就换张」。依赖里放的是上台的那张 key：订阅首页每 10/20 秒重排幻灯片时，同一个
+  // 下标可能已经换成另一部片，光看 count / current 不会重启计时，新片会被旧计时器切走。
+  useEffect(() => {
+    if (count <= 1 || pendingSwitch) return;
     let timer = 0;
     const start = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => changeRef.current((indexRef.current + 1) % count), interval);
+      timer = window.setTimeout(
+        () => changeRef.current((presentedIndexRef.current + 1) % count),
+        interval,
+      );
     };
     const onVisibility = () => {
       if (document.hidden) window.clearTimeout(timer);
@@ -192,15 +306,28 @@ export function ImmersiveHero<T>({
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [count, current, cycle, interval]);
+  }, [count, visibleKey, pendingSwitch, cycle, interval]);
 
   // 张数变少时把越界的 index 拉回 0
   useEffect(() => {
     if (count > 0 && index >= count) onIndexChange(0);
   }, [count, index, onIndexChange]);
 
+  // 上台的时机：目标帧已解码→立刻切；还没解码→留上一张，等就位（或超时兜底）。
+  // 预载本身在渲染时就开始了（下面 preload 里包含 current），不等这个 effect。
+  useEffect(() => {
+    if (count === 0 || targetKey === null || targetKey === presentedKey) return;
+    // 还什么都没有上台时没有「上一张」可留，直接展示（否则第一张要白等一个超时）
+    if (presentedKey === null || targetReady) {
+      setPresentedKey(targetKey);
+      return;
+    }
+    const timer = window.setTimeout(() => setPresentedKey(targetKey), READY_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [count, targetKey, presentedKey, targetReady]);
+
   if (count === 0) return null;
-  const next = (current + 1) % count;
+  const next = (visible + 1) % count;
 
   return (
     <div
@@ -225,13 +352,17 @@ export function ImmersiveHero<T>({
       {slides.map((slide, offset) => (
         <HeroFrame
           key={slideKey(slide)}
-          active={offset === current}
-          preload={offset === current || offset === next}
+          active={offset === visible}
+          // 当前 / 下一张照旧，另外把「正要切过去的那张」也算上：手动跳到隔了几张的那张时，
+          // 它得从点下去的那一刻就开始下载+解码（否则只能等到超时才切）。
+          preload={offset === visible || offset === next || offset === current}
+          slideId={slideKey(slide)}
+          onDecoded={markDecoded}
           image={imageOf(slide)}
           onActivate={onActivate ? () => onActivate(slide) : undefined}
           label={activateLabel?.(slide)}
         >
-          {renderContent(slide, offset === current)}
+          {renderContent(slide, offset === visible)}
         </HeroFrame>
       ))}
 
@@ -242,7 +373,7 @@ export function ImmersiveHero<T>({
           style={FADE_STYLE}
         >
           {slides.map((slide, offset) =>
-            offset === current ? (
+            offset === visible ? (
               // 当前格：26×5 胶囊，内层按停留时长从左到右线性填满
               <span
                 key={slideKey(slide)}
@@ -250,9 +381,13 @@ export function ImmersiveHero<T>({
                 className="relative h-[5px] w-[26px] overflow-hidden rounded-full bg-white/[0.26] transition-[width] duration-300"
               >
                 <span
-                  key={`${current}-${cycle}`}
+                  key={`${visibleKey === null ? "" : String(visibleKey)}-${cycle}`}
                   className="absolute inset-0 origin-left rounded-full bg-white/95"
-                  style={{ animation: `immersive-hero-fill ${interval}ms linear forwards` }}
+                  style={{
+                    animation: `immersive-hero-fill ${interval}ms linear forwards`,
+                    // 等目标张解码的那一小段先冻住：这张又还没走完，让它把条填满再回来会误导
+                    animationPlayState: pendingSwitch ? "paused" : "running",
+                  }}
                 />
               </span>
             ) : (
@@ -280,14 +415,20 @@ function HeroFrame({
   active,
   preload,
   image,
+  slideId,
+  onDecoded,
   onActivate,
   label,
   children,
 }: {
   active: boolean;
-  /** 是否该装载大图（当前帧或下一帧）；装载过一次就保持，淡出时不闪白 */
+  /** 是否该装载大图（当前 / 下一张 / 正要切过去的那张）；装载过一次就保持，淡出时不重拉 */
   preload: boolean;
   image: string | undefined;
+  /** 这张幻灯片在 slides 里的稳定标识（跟 key 同一个） */
+  slideId: string | number;
+  /** 大图已解码就位（父层据此决定什么时候让它上台） */
+  onDecoded: (slideId: string | number) => void;
   onActivate?: () => void;
   label?: string;
   children: ReactNode;
@@ -300,6 +441,34 @@ function HeroFrame({
   const [frameEl, setFrameEl] = useState<HTMLDivElement | null>(null);
   const width = useElementCoverWidth(frameEl, IMAGE_ASPECT.backdrop, HERO_ZOOM);
   const src = useUpgradedBackdrop(revealed, image, width);
+  // 预载期间就把解码做完（不是只写 src）。
+  //
+  // decoding=async 的规矩是：光栅化之前不解码，先把它那一片画成空白、后台解完再补画——
+  // 帧靠透明度淡入，于是切换那一瞬间新帧已经上台、图还没到，看到的就是一闪白。
+  // 这条 effect 在“轮到它装图”的那刻就把图加载并 decode 好，切换时是有位图可画的状态；
+  // 父层再把“上台”推迟到它解码之后（见 ImmersiveHero 的 presentedKey）。
+  useEffect(() => {
+    if (!src) return;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      void img
+        .decode()
+        .catch(() => {})
+        .then(() => {
+          if (!cancelled) onDecoded(slideId);
+        });
+    };
+    // 图坏了也要放行：否则这张永远等不到就位，只能白白卡到超时
+    img.onerror = () => {
+      if (!cancelled) onDecoded(slideId);
+    };
+    img.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [src, slideId, onDecoded]);
   // 首帧挂载时就是 active 的那张要从 1 起推：挂载完成后再认推近标记，否则一出生就是终态
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -328,7 +497,7 @@ function HeroFrame({
     >
       {/* 剧照层：渐隐遮罩固定在 Hero 框上（底边永远化开，视差不会把硬边带出来），
           画面在框里做视差与推近 */}
-      <div ref={setFrameEl} className="absolute inset-0 overflow-hidden [-webkit-mask-image:linear-gradient(to_bottom,#000_0%,#000_56%,rgba(0,0,0,0.6)_80%,transparent_100%)] [mask-image:linear-gradient(to_bottom,#000_0%,#000_56%,rgba(0,0,0,0.6)_80%,transparent_100%)]">
+      <div ref={setFrameEl} className="absolute inset-0 overflow-hidden bg-[#05070c] [-webkit-mask-image:linear-gradient(to_bottom,#000_0%,#000_56%,rgba(0,0,0,0.6)_80%,transparent_100%)] [mask-image:linear-gradient(to_bottom,#000_0%,#000_56%,rgba(0,0,0,0.6)_80%,transparent_100%)]">
         <div
           className="absolute inset-0"
           style={{ transform: `translate3d(0, calc(${SCROLL} * 0.4px), 0)` }}
@@ -337,9 +506,10 @@ function HeroFrame({
             <img
               src={src}
               alt=""
-              decoding="async"
+              // 同步解码：图早就预载解码好了，这里不该再有“先画空白、后台补画”的一帧
+              decoding="sync"
               referrerPolicy="no-referrer"
-              className="size-full object-cover"
+              className="size-full bg-[#05070c] object-cover"
               style={{
                 transform: `scale(${zooming ? HERO_ZOOM : 1})`,
                 // 推近 12 秒线性；离场时等淡出走完（0.8 秒）再无动画归位，看不到回缩

@@ -367,8 +367,29 @@ async def run_upgrade_round(
             )
         ).scalars()
     )
+    probed_units: set[tuple[int, int]] = set()
+    for f in (
+        await session.execute(
+            select(LibraryFile).where(
+                LibraryFile.media_item_id == subscription.media_item_id,
+                LibraryFile.in_place(),
+            )
+        )
+    ).scalars():
+        if f.subtitle_streams is not None:
+            probed_units.add((f.season_number, f.episode_number))
     pending_snapshot = [
-        w for w in rows if w.status == WantedStatus.IMPORTED and w.quality is None
+        w
+        for w in rows
+        if w.status == WantedStatus.IMPORTED
+        and (
+            w.quality is None
+            or (
+                bool(w.quality)
+                and not w.quality.get("subtitle_probed")
+                and (w.season_number, w.episode_number) in probed_units
+            )
+        )
     ]
     if pending_snapshot:
         await fill_snapshots(session, subscription.media_item_id, pending_snapshot)
@@ -413,7 +434,16 @@ async def run_upgrade_round(
         elif not wanted.quality:
             state = "not_comparable"
         else:
+            from movieclaw_matcher import subtitle_satisfied
+            from movieclaw_matcher.smart import SmartPolicy
+
             snapshot = QualitySnapshot.model_validate(wanted.quality)
+            if (
+                isinstance(spec, SmartPolicy)
+                and not subtitle_satisfied(snapshot, spec)
+                and (wanted.selection_state or {}).get("target_reached")
+            ):
+                wanted.selection_state = {**wanted.selection_state, "target_reached": False}
             current_label = render_value(quality_reference(snapshot, spec))
             if unit in in_flight:
                 state = "in_flight"
@@ -804,7 +834,7 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
 
         # 逐文件算快照，按**快照**找最优（名称来源：来自洗版投递的文件用
         # attempt.quality——文件行本身可能还没有片源信息）
-        from movieclaw_matcher import candidate_ladder_rank
+        from movieclaw_matcher import candidate_ladder_rank, subtitle_satisfied
 
         # 选最优用**规则组自己的阶梯**（拿不到 spec 时回落中性序）：与下面的
         # 判定同口径。此前固定按 (分辨率, 片源) 选，多维阶梯下会出现"选中的
@@ -812,7 +842,7 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
         rank_spec = spec or _NEUTRAL_SPEC
         best_file: LibraryFile | None = None
         best_snapshot: QualitySnapshot | None = None
-        best_key: tuple[tuple[int, ...], int] = ((), -1)
+        best_key: tuple[tuple[int, ...], int, int] = ((), -1, -1)
         snapshots_by_file: dict[int, QualitySnapshot] = {}
         for file in unit_files:
             name_attrs = None
@@ -834,17 +864,56 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
                     snapshot.media_source, snapshot.remux = None, False
             if file.id is not None:
                 snapshots_by_file[file.id] = snapshot
-            key = (candidate_ladder_rank(snapshot, rank_spec), file.id or 0)
+            key = (
+                candidate_ladder_rank(snapshot, rank_spec),
+                int(subtitle_satisfied(snapshot, rank_spec)),
+                file.id or 0,
+            )
             if key > best_key:
                 best_file, best_snapshot, best_key = file, snapshot, key
 
         if best_file is None or best_snapshot is None or spec is None:
             continue
 
+        replace_file_id = (
+            (attempt.submission or {}).get("replace_file_id") if attempt is not None else None
+        )
+        from_attempt = (
+            [f for f in unit_files if _file_from_attempt(f, attempt, stamps)]
+            if attempt is not None
+            else []
+        )
+        attempt_measured = [
+            snapshots_by_file[f.id] for f in from_attempt if f.id in snapshots_by_file
+        ]
+        replace_confirmed = False
+        # 单文件手动换源：只要新文件无空壳损坏且字幕不退步，即按用户意图替换目标文件
+        if (
+            replace_file_id is not None
+            and from_attempt
+            and attempt_measured
+            and all(
+                not m.subtitle_broken
+                and (subtitle_satisfied(m, spec) or not subtitle_satisfied(baseline, spec))
+                for m in attempt_measured
+            )
+        ):
+            chosen_file = max(
+                from_attempt,
+                key=lambda f: (
+                    candidate_ladder_rank(snapshots_by_file[f.id], rank_spec),
+                    int(subtitle_satisfied(snapshots_by_file[f.id], rank_spec)),
+                    f.id or 0,
+                ),
+            )
+            best_file = chosen_file
+            best_snapshot = snapshots_by_file[chosen_file.id]
+            replace_confirmed = True
+
         # 验证是不设停止线的纯序比较：实测新快照严格优于基线即确认——
         # 手工塞入超过洗版目标的版本同样是合法升级（quality-upgrade.md §6.3）
-        upgrade_enabled = spec.upgrade_source is not None
-        if _better(best_snapshot, baseline, spec):
+        upgrade_enabled = spec.upgrade_source is not None or replace_confirmed
+        if replace_confirmed or _better(best_snapshot, baseline, spec):
             if not upgrade_enabled:
                 # 未开洗版：只静默把基线刷新为实测最优（保持台账真实，日后
                 # 开洗版立即可用），**绝不**替换/移动用户的文件——删除性动作
@@ -929,10 +998,21 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
             # 「保留共存」（upgrade_keep_old，收藏家模式）：旧版本不进回收站，
             # 多版本并存——升级本身（基线/关联/活动）照常
             kept_in_place = 0
-            if not spec.upgrade_keep_old:
+            remaining_others = 0
+            removed_old = False
+            vacated_paths: set[str] = set()
+            if replace_file_id is not None or not spec.upgrade_keep_old:
                 for file in unit_files:
                     if file.id == best_file.id:
                         continue
+                    if (
+                        replace_file_id is not None
+                        and spec.upgrade_keep_old
+                        and file.id != replace_file_id
+                    ):
+                        remaining_others += 1
+                        continue
+                    old_path = file.file_path
                     outcome = await recycle_file(
                         session,
                         file,
@@ -946,11 +1026,28 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
                     )
                     if outcome == "already_gone":
                         await session.delete(file)  # 文件早没了：行删掉与磁盘一致
+                        removed_old = True
                     elif outcome == "moved_to_trash":
                         trash_paths.append(file.file_path)
-                    else:
+                        vacated_paths.add(old_path)
+                        removed_old = True
+                    elif outcome == "kept_in_place":
                         kept_in_place += 1  # 移动失败降级：原地待回收，照常倒计时
+                        remaining_others += 1
+                    else:
+                        remaining_others += 1
             await session.commit()
+            if (
+                (replace_file_id is not None or not spec.upgrade_keep_old)
+                and removed_old
+                and remaining_others == 0
+            ):
+                from movieclaw_api.services.library.organize import reclaim_canonical_name
+
+                if await reclaim_canonical_name(
+                    session, best_file, item=item, vacated_paths=vacated_paths
+                ):
+                    await session.commit()
             if item is not None:
                 # 「洗版完成」随下面这条动态一起提交（domain-events.md §8）：通知按订阅合并成一条
                 from movieclaw_api.services.subscription.events import publish_upgraded
@@ -1004,7 +1101,19 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
             trash_paths = []
             from_attempt = [f for f in unit_files if _file_from_attempt(f, attempt, stamps)]
             others = [f for f in unit_files if not _file_from_attempt(f, attempt, stamps)]
-            if attempt.manual:
+            manual_sub_defect = bool(
+                attempt_measured
+                and any(
+                    m.subtitle_broken
+                    or (
+                        replace_file_id is not None
+                        and not subtitle_satisfied(m, spec)
+                        and not subtitle_satisfied(baseline, spec)
+                    )
+                    for m in attempt_measured
+                )
+            )
+            if attempt.manual and replace_file_id is None and not manual_sub_defect:
                 # 手动选种（§13.8）：用户显式挑的文件绝不能被系统丢弃。
                 # 未能证明更优 → 新旧版本共存保留，不计熔断、不进排除清单。
                 # 基线刷新为实测最优——手选常常是给"无法确认"单元补一个
@@ -1051,10 +1160,9 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
             # 诚实资源不计熔断、不进排除清单、不写证伪活动——错误的惩罚会
             # 把好资源永久拉黑
             claimed = QualitySnapshot.model_validate(attempt.quality or {})
-            attempt_measured = [
-                snapshots_by_file[f.id] for f in from_attempt if f.id in snapshots_by_file
-            ]
-            honest = any(not _better(claimed, m, spec) for m in attempt_measured)
+            honest = not manual_sub_defect and any(
+                not _better(claimed, m, spec) for m in attempt_measured
+            )
             if honest:
                 attempt.status = DownloadAttemptStatus.CANCELLED
                 set_note(attempt, reference("subscription.attempt.upgradePreempted"))
@@ -1069,12 +1177,14 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
             attempt.status = DownloadAttemptStatus.FAILED
             set_note(attempt, reference("subscription.attempt.upgradeDisproved"))
             attempt.updated_at = now
-            wanted.upgrade_verify_failures += 1
-            fused = wanted.upgrade_verify_failures >= UPGRADE_FUSE_LIMIT
+            if not attempt.manual:
+                wanted.upgrade_verify_failures += 1
+            fused = not attempt.manual and wanted.upgrade_verify_failures >= UPGRADE_FUSE_LIMIT
             if fused:
                 wanted.next_search_at = now + UPGRADE_FUSE_COOLDOWN
             wanted.updated_at = now
             await session.commit()
+            measured_snapshot = attempt_measured[0] if attempt_measured else best_snapshot
             await repo.add_activity(
                 SubscriptionActivity(
                     subscription_id=wanted.subscription_id,
@@ -1085,9 +1195,9 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
                             "activity.subscription.upgradeRefuted",
                             unit=_unit_reference(wanted),
                             claimed=quality_reference(
-                                QualitySnapshot.model_validate(attempt.quality or {})
+                                QualitySnapshot.model_validate(attempt.quality or {}), spec
                             ),
-                            measured=quality_reference(best_snapshot),
+                            measured=quality_reference(measured_snapshot, spec),
                             fused="yes" if fused else "no",
                             count=wanted.upgrade_verify_failures,
                         )
@@ -1096,7 +1206,7 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
                         "site_id": attempt.site_id,
                         "torrent_id": attempt.torrent_id,
                         "claimed": attempt.quality,
-                        "measured": best_snapshot.model_dump(exclude_defaults=True),
+                        "measured": measured_snapshot.model_dump(exclude_defaults=True),
                         "verify_failures": wanted.upgrade_verify_failures,
                     },
                 )
@@ -1141,14 +1251,23 @@ def _better(snapshot, baseline, spec) -> bool:
     抓取端认定的合法升级，到验证端一律判否——文件进回收站，而"诚实资源"判定
     又不会把它拉黑，于是下一轮再抓同一个候选，下载 → 回收 → 再下载 无限循环。
     不可比（某位单侧未知）保持判否，与旧实现一致。
+    基线缺可用字幕而实测新快照修好字幕时，同档（``compare_ladder == 0``）同样构成有效升级；
+    新快照实测缺可用字幕时一律不判更优，防止把正常旧文件洗成空壳字幕版本。
     """
-    from movieclaw_matcher import compare_ladder, ladder_vector
+    from movieclaw_matcher import compare_ladder, ladder_vector, subtitle_satisfied
     from movieclaw_matcher.smart import SmartPolicy, is_upgrade
 
     if isinstance(spec, SmartPolicy):
         return is_upgrade(snapshot, baseline, spec)
 
-    return compare_ladder(ladder_vector(snapshot, spec), ladder_vector(baseline, spec)) == 1
+    baseline_sub_ok = subtitle_satisfied(baseline, spec)
+    snapshot_sub_ok = subtitle_satisfied(snapshot, spec)
+    if isinstance(snapshot, QualitySnapshot) and snapshot.subtitle_probed and not snapshot_sub_ok:
+        return False
+    cmp = compare_ladder(ladder_vector(snapshot, spec), ladder_vector(baseline, spec))
+    if cmp == 1:
+        return True
+    return cmp == 0 and not baseline_sub_ok and snapshot_sub_ok
 
 
 def _unit_reference(wanted: WantedItem) -> dict | str:

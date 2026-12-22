@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.ui.detail
 
+import io.movieclaw.androidtv.ui.shell.Route
 import io.movieclaw.core.model.generated.ActorView
 import io.movieclaw.core.model.generated.AudioStreamView
 import io.movieclaw.core.model.generated.DirectorView
@@ -212,14 +213,31 @@ class DetailLogicTest {
         val item = movie(meta = meta)
         val people = DetailLogic.castPeople(item)
         assertEquals(CastPerson("克里斯托弗·诺兰", "导演", "d.jpg", 525), people[0])
-        assertEquals(CastPerson("莱昂纳多", "饰 柯布", "a.jpg", 6193), people[1])
-        assertEquals(CastPerson("约瑟夫", null, null, null), people[2])
+        assertEquals(CastPerson("莱昂纳多", "饰 柯布", "a.jpg", 6193, actor = true), people[1])
+        assertEquals(CastPerson("约瑟夫", null, null, null, actor = true), people[2])
         assertEquals("克里斯托弗·诺兰" to listOf("莱昂纳多", "约瑟夫"), DetailLogic.stageCredits(item))
         // 没有结构化导演：退回姓名（去重），没有影人 id
         val names = movie(meta = LocalMetaView(directors = listOf("甲", "甲", "乙")))
         assertEquals(listOf(CastPerson("甲", "导演", null, null), CastPerson("乙", "导演", null, null)), DetailLogic.castPeople(names))
         assertEquals("甲" to emptyList<String>(), DetailLogic.stageCredits(names))
         assertEquals(emptyList<CastPerson>(), DetailLogic.castPeople(movie()))
+    }
+
+    @Test
+    fun castRouteSendsLocalActorsToTheLibraryWall() {
+        val meta = LocalMetaView(
+            directors = listOf("王导"),
+            actors = listOf(ActorView(" 张三 ", "主角"), ActorView("莱昂纳多", "柯布", "a.jpg", 6193), ActorView("  ")),
+        )
+        val people = DetailLogic.castPeople(movie(meta = meta))
+        // 导演没有影人 id：静态（按演员表筛，导演点进去是空墙）
+        assertNull(DetailLogic.castRoute(people[0], 7, 99))
+        // 没有影人 id 的演员：同库按演员名筛，名字去首尾空白
+        assertEquals(Route.Library(7, actor = "张三"), DetailLogic.castRoute(people[1], 7, 99))
+        // 有影人 id：影人页照旧
+        assertEquals(Route.Person(6193, "莱昂纳多", "a.jpg", 99), DetailLogic.castRoute(people[2], 7, 99))
+        // 没有名字的空格子哪儿也不去
+        assertNull(DetailLogic.castRoute(people[3], 7, 99))
     }
 
     @Test
@@ -252,6 +270,90 @@ class DetailLogicTest {
         // 下面的行露全即可，但不高于下半截的顶
         assertEquals(50f, spec.calculateScrollDistance(1000f, 100f, 1080f))
         assertEquals(0f, spec.calculateScrollDistance(-200f, 100f, 1080f))
+    }
+
+    // ---- 版本选择 ----
+
+    @Test
+    fun availableFilesFiltersInPlaceAndOrdersEpisodeVersions() {
+        val movieDetail = LibraryItemDetailView(
+            kind = "movie",
+            files = listOf(
+                LibraryFileView(id = 1, fileName = "a.mkv", state = "in_place"),
+                LibraryFileView(id = 2, fileName = "b.mkv", state = "missing"),
+                LibraryFileView(id = 3, fileName = "c.mkv", state = "trashed"),
+                LibraryFileView(id = 4, fileName = "d.mkv", state = "in_place"),
+            ),
+        )
+        assertEquals(listOf(1L, 4L), DetailLogic.availableFiles(movieDetail, null, null).map { it.id })
+
+        val tvDetail = LibraryItemDetailView(
+            kind = "tv",
+            seasons = listOf(1),
+            files = listOf(
+                LibraryFileView(id = 11, fileName = "s01e01-1080p.mkv", seasonNumber = 1, episodeNumber = 1, state = "in_place"),
+                LibraryFileView(id = 12, fileName = "s01e01-4k.mkv", seasonNumber = 1, episodeNumber = 1, state = "in_place"),
+                LibraryFileView(id = 13, fileName = "s01e01-missing.mkv", seasonNumber = 1, episodeNumber = 1, state = "missing"),
+                LibraryFileView(id = 21, fileName = "s01e02-1080p.mkv", seasonNumber = 1, episodeNumber = 2, state = "in_place"),
+            ),
+        )
+        // 按 episode.fileIds 排优先序（12 在 11 前），自动剔除 missing
+        val ep1 = EpisodeView(episodeNumber = 1, owned = true, fileIds = listOf(12, 11, 13))
+        assertEquals(listOf(12L, 11L), DetailLogic.availableFiles(tvDetail, 1, ep1).map { it.id })
+        // 切到第 2 集只返回第 2 集的文件
+        val ep2 = EpisodeView(episodeNumber = 2, owned = true, fileIds = listOf(21))
+        assertEquals(listOf(21L), DetailLogic.availableFiles(tvDetail, 1, ep2).map { it.id })
+        // 无季集匹配时按 fileIds 兜底
+        val fallbackDetail = LibraryItemDetailView(
+            kind = "tv",
+            files = listOf(
+                LibraryFileView(id = 91, fileName = "x.mkv", state = "in_place"),
+                LibraryFileView(id = 92, fileName = "y.mkv", state = "in_place"),
+            ),
+        )
+        val epFallback = EpisodeView(episodeNumber = 5, owned = true, fileIds = listOf(92, 91, 92))
+        assertEquals(listOf(92L, 91L), DetailLogic.availableFiles(fallbackDetail, 2, epFallback).map { it.id })
+        assertEquals(emptyList<LibraryFileView>(), DetailLogic.availableFiles(tvDetail, null, ep1))
+        assertEquals(emptyList<LibraryFileView>(), DetailLogic.availableFiles(tvDetail, 1, null))
+    }
+
+    @Test
+    fun versionOptionAndButtonLabels() {
+        assertEquals("4K — Movie.2160p.Remux.mkv", DetailLogic.versionOptionLabel(LibraryFileView(id = 1, fileName = "Movie.2160p.Remux.mkv", resolution = "2160p")))
+        assertEquals("8K — Demo.mkv", DetailLogic.versionOptionLabel(LibraryFileView(id = 2, fileName = "Demo.mkv", resolution = "4320p")))
+        assertEquals("2K — Demo.mkv", DetailLogic.versionOptionLabel(LibraryFileView(id = 3, fileName = "Demo.mkv", resolution = "1440")))
+        assertEquals("1080p — Show.S01E01.mkv", DetailLogic.versionOptionLabel(LibraryFileView(id = 4, fileName = "Show.S01E01.mkv", resolution = " 1080P ")))
+        assertEquals("720p — Show.mkv", DetailLogic.versionOptionLabel(LibraryFileView(id = 5, fileName = "Show.mkv", resolution = "720")))
+        assertEquals("Show.mkv", DetailLogic.versionOptionLabel(LibraryFileView(id = 6, fileName = "Show.mkv", resolution = null)))
+        assertEquals("Show.mkv", DetailLogic.versionOptionLabel(LibraryFileView(id = 7, fileName = "Show.mkv", resolution = "   ")))
+
+        assertEquals("版本", DetailLogic.versionButtonLabel(null))
+        assertEquals("版本 · 4K", DetailLogic.versionButtonLabel(LibraryFileView(id = 1, fileName = "a.mkv", resolution = "2160p")))
+        assertEquals("版本 · 1080p", DetailLogic.versionButtonLabel(LibraryFileView(id = 2, fileName = "b.mkv", resolution = "1080p")))
+        assertEquals("版本 · 已选", DetailLogic.versionButtonLabel(LibraryFileView(id = 3, fileName = "c.mkv", resolution = null)))
+    }
+
+    @Test
+    fun pickedVersionFileIdAndEpisodeCardScoping() {
+        val files = listOf(
+            LibraryFileView(id = 743, fileName = "1080p.mkv", state = "in_place"),
+            LibraryFileView(id = 4260, fileName = "2160p.mkv", state = "in_place"),
+        )
+        // 未选过：返回 null，交给服务端择优
+        assertNull(DetailLogic.pickedVersionFileId(null, files))
+        // 显式选了任意一个（包括第一项）：锁定
+        assertEquals(743L, DetailLogic.pickedVersionFileId(743L, files))
+        assertEquals(4260L, DetailLogic.pickedVersionFileId(4260L, files))
+        // 已选文件不在当前单元的在位列表中（切集或被删）：不锁
+        assertNull(DetailLogic.pickedVersionFileId(1795L, files))
+        assertNull(DetailLogic.pickedVersionFileId(743L, emptyList()))
+
+        // 分集横排卡片：同一季同一集才沿用，跨集或跨季为 null
+        assertEquals(4260L, DetailLogic.episodeCardFileId(1, 1, 1, 1, 4260L))
+        assertNull(DetailLogic.episodeCardFileId(1, 1, 1, 2, 4260L))
+        assertNull(DetailLogic.episodeCardFileId(1, 1, 2, 1, 4260L))
+        assertNull(DetailLogic.episodeCardFileId(1, 1, null, 1, 4260L))
+        assertNull(DetailLogic.episodeCardFileId(1, 1, 1, 1, null))
     }
 }
 

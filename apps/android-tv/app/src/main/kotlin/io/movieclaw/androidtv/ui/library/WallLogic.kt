@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.ui.library
 
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.shell.WallSource
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,6 +28,8 @@ data class WallQuery(
     val d: String? = null,
     val res: String? = null,
     val hdr: Boolean? = null,
+    /** 演员名（只有媒体库墙用：本地/NFO 库详情页点演员进来） */
+    val actor: String? = null,
 ) {
     enum class Endpoint { Library, MediaKind, Collection, Favorites }
 }
@@ -51,24 +54,25 @@ object WallLogic {
     }
 
     /** 「最近观看」只要播过的（w=seen）；只看未看是 w=unwatched；否则不带 */
-    fun watchParam(sort: String, unwatched: Boolean): String? = when {
+    fun watchParam(sort: String, unwatched: Boolean, unfinished: Boolean = false): String? = when {
         sort == "last_played" -> "seen"
+        unfinished -> "unfinished"
         unwatched -> "unwatched"
         else -> null
     }
 
     /** 不带库名的短标签（HomeRows.preset(sort).short） */
     fun shortLabel(sort: String, reversed: Boolean = false): String = when (sort) {
-        "release_date" -> if (reversed) "最早上映" else "最近上映"
-        "last_played" -> if (reversed) "很久没看" else "最近观看"
-        "rating" -> if (reversed) "评分最低" else "评分最高"
-        "random" -> "随便看看"
+        "release_date" -> if (reversed) TvStrings.homeSortEarliestReleased() else TvStrings.homeSortRecentlyReleased()
+        "last_played" -> if (reversed) TvStrings.homeSortLeastRecentlyWatched() else TvStrings.homeSortRecentlyWatched()
+        "rating" -> if (reversed) TvStrings.homeSortLowestRated() else TvStrings.homeSortHighestRated()
+        "random" -> TvStrings.homeSortShuffle()
         "title" -> if (reversed) "Z–A" else "A–Z"
-        else -> if (reversed) "最早添加" else "最近添加"
+        else -> if (reversed) TvStrings.homeSortEarliestAdded() else TvStrings.homeSortRecentlyAdded()
     }
 
     /** 媒体库墙右上角按钮上的字：「排序与筛选 · 最近添加」（条件写在标题旁的摘要里） */
-    fun sortButtonLabel(sort: String): String = "排序与筛选 · " + shortLabel(sort)
+    fun sortButtonLabel(sort: String): String = TvStrings.wallSortAndFilterButton(shortLabel(sort))
 
     /** 媒体库墙的请求：排序、反转才带 order，再带上筛选条件（墙、索引、计数、放宽建议同一份展开） */
     fun libraryQuery(libraryId: Long, sort: WallSort, filter: WallFilter = WallFilter()) = WallQuery(
@@ -81,13 +85,14 @@ object WallLogic {
         d = filter.d,
         res = filter.res,
         hdr = filter.hdr,
+        actor = filter.actor,
     )
 
     /** 合集墙提供的排序：「合集顺序」= 不传排序，由服务端按合集自己的顺序给 */
     const val COLLECTION_ORDER = "collection"
     val COLLECTION_SORTS = listOf(COLLECTION_ORDER, "added_at", "release_date", "rating", "title")
 
-    fun collectionLabel(sort: String): String = if (sort == COLLECTION_ORDER) "合集顺序" else shortLabel(sort)
+    fun collectionLabel(sort: String): String = if (sort == COLLECTION_ORDER) TvStrings.wallCollectionOrder() else shortLabel(sort)
 
     fun collectionQuery(collectionId: Long, sort: WallSort): WallQuery {
         val key = sort.sort.takeIf { it != COLLECTION_ORDER }
@@ -103,14 +108,14 @@ object WallLogic {
             id = source.id,
             sort = source.sort,
             order = orderParam(source.sort, source.reversed),
-            w = watchParam(source.sort, source.unwatched),
+            w = watchParam(source.sort, source.unwatched, source.unfinished),
         )
         is WallSource.MediaKind -> WallQuery(
             WallQuery.Endpoint.MediaKind,
             kind = source.kind,
             sort = source.sort,
             order = orderParam(source.sort, source.reversed),
-            w = watchParam(source.sort, source.unwatched),
+            w = watchParam(source.sort, source.unwatched, source.unfinished),
         )
         is WallSource.Collection -> WallQuery(
             WallQuery.Endpoint.Collection,
@@ -135,7 +140,7 @@ object WallLogic {
      * 标题旁的总数：只在确切知道时写——媒体库没加筛选（不是只看未看、不是最近观看）时用库的统计，收藏用接口给的总数，类型墙用色块上的部数。
      */
     fun rowCount(source: WallSource, libraryItemCount: Long?): Long? = when (source) {
-        is WallSource.Library -> if (source.unwatched || source.sort == "last_played") null else source.count ?: libraryItemCount
+        is WallSource.Library -> if (source.unfinished || source.unwatched || source.sort == "last_played") null else source.count ?: libraryItemCount
         is WallSource.Favorites -> source.total
         is WallSource.Genre -> source.count
         is WallSource.MediaKind, is WallSource.Collection -> null

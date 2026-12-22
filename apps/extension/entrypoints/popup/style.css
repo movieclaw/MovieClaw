@@ -55,6 +55,7 @@
 body {
   margin: 0;
   width: 328px;
+  overflow-x: hidden;
   font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI',
     'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 14px;
@@ -101,12 +102,14 @@ body {
 }
 
 .brand-logo {
+  flex: 0 0 auto;
   width: 16px;
   height: 16px;
   display: block;
 }
 
 .brand-name {
+  flex: 0 0 auto;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -115,18 +118,22 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
+  line-height: 1.3;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--muted);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .conn-chip::before {
   content: '';
+  flex: 0 0 auto;
   width: 5px;
   height: 5px;
   border-radius: 999px;
@@ -237,16 +244,20 @@ body {
   align-items: center;
   gap: 7px;
   align-self: flex-start;
+  max-width: 100%;
   padding: 5px 11px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.35;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--muted);
+  overflow-wrap: break-word;
 }
 
 .pill-dot {
+  flex: 0 0 auto;
   width: 6px;
   height: 6px;
   border-radius: 999px;
@@ -272,7 +283,10 @@ body {
   border-radius: var(--r-btn);
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
   cursor: pointer;
   transition: background 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease,
     transform 0.05s ease;
@@ -333,6 +347,7 @@ body {
   line-height: 1.4;
   color: var(--muted);
   text-align: center;
+  overflow-wrap: break-word;
 }
 
 .hint[data-kind='ok'] {
@@ -362,6 +377,7 @@ body {
   border-radius: var(--r-input);
   background: var(--bg);
   color: var(--fg);
+  font-family: inherit;
   font-size: 13px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }

@@ -16,6 +16,7 @@ kotlin {
 }
 
 dependencies {
+    api(project(":core:i18n"))
     api(project(":core:model"))
     api(shared.okhttp)
     api(shared.kotlinx.coroutines.core)

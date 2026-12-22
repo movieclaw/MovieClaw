@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
@@ -34,6 +35,14 @@ from movieclaw_kernel import RegistryKey, Stability
 from movieclaw_sdk.callbacks import CallbackRequest, CallbackResponse
 
 logger = logging.getLogger("movieclaw_sdk.channels")
+
+_ADAPTER_QUIESCE_TIMEOUT_S = 3.0
+
+
+def _consume_task_result(task: asyncio.Task[Any]) -> None:
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        task.result()
+
 
 # 与清单的 W3C 语言映射一致；未声明的语言保留作者原文。
 LocalizedText = dict[str, str | dict[str, str]]
@@ -142,6 +151,9 @@ class Capabilities:
     #: 靠平台回调收消息（实现了 ``webhook``）：绑定时中枢给这个账号发回调地址，用户填到平台后台
     #: （docs/design/plugin-callbacks.md §4.5）。插件包须在清单里声明 ``callbacks = ["webhook"]``
     webhook: bool = False
+    #: 图文 caption 上限。缺省时中枢用各通道里最紧的口径（1000）。
+    #: 飞书卡片可以更长，声明后超长文案仍走 ``send_photo``，其它通道不声明则行为不变。
+    photo_caption_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +177,10 @@ class Binding:
     - ``form``：按字段渲染表单，提交给 ``validate``；``pairing="code"`` 时中枢再生成 6 位配对码，
       用户私聊 bot 发码，发码人成为白名单（Telegram / Discord 这类 bot）；
     - ``flow``：插件维护的交互式流程（微信扫码），中枢渲染 ``FlowState`` 并轮询。
+
+    ``scan`` 不是第三种绑定。表单通道置真后，设置页可以另走一次已有的交互式流程
+    （飞书扫码创建应用）：只有字段里仅有 ``flow=1`` 时中枢才调用 ``begin_flow``，
+    普通表单提交仍走 ``validate``。为假时不写进线上 spec，旧驱动的报文保持不变。
     """
 
     kind: Literal["form", "flow"]
@@ -173,6 +189,7 @@ class Binding:
     #: 绑定对话框顶部的一句说明
     hint: str = ""
     hint_localized: LocalizedText = field(default_factory=dict)
+    scan: bool = False
 
     @classmethod
     def form(
@@ -182,6 +199,7 @@ class Binding:
         pairing: Literal["code", "none"] = "none",
         hint: str = "",
         hint_localized: LocalizedText | None = None,
+        scan: bool = False,
     ) -> Binding:
         return cls(
             kind="form",
@@ -189,6 +207,7 @@ class Binding:
             pairing=pairing,
             hint=hint,
             hint_localized=deepcopy(hint_localized or {}),
+            scan=scan,
         )
 
     @classmethod
@@ -208,6 +227,9 @@ class BindResult:
     bound_user: str | None = None
     #: 插件私有状态的初值
     state: dict[str, Any] = field(default_factory=dict)
+    #: 同一账号再次绑定时给用户看的说明。空串表示沿用静默覆盖；中枢只在账号已存在时展示。
+    rebind_message: str = ""
+    rebind_message_localized: LocalizedText = field(default_factory=dict)
 
 
 FlowStatus = Literal[
@@ -231,6 +253,13 @@ class FlowState:
     result: BindResult | None = None
     message_localized: LocalizedText = field(default_factory=dict)
     input_label_localized: LocalizedText = field(default_factory=dict)
+    #: need_input 时允许提交空字符串（飞书留空即推给扫码人）。缺省为假，微信等流程不变。
+    input_optional: bool = False
+    #: 可回填到表单的非机密字段（如 App ID）。密钥不放这里。
+    prefill: dict[str, str] = field(default_factory=dict)
+    #: 服务端暂存凭据的一次性续传令牌（随机、不进日志，不是 flow_id）。
+    #: 配合 prefill 让表单重试时不必把密钥交给页面。
+    resume_token: str = ""
 
     @property
     def terminal(self) -> bool:
@@ -244,8 +273,8 @@ class Account:
     """账号句柄：中枢构造，交给驱动的 ``run`` / ``send`` 等方法。
 
     驱动只读 ``credentials`` / ``state`` 等字段，经 ``inbound`` 把消息交给中枢、经 ``save_state``
-    持久化自己的私有状态（游标、会话令牌），中枢不解读它们。``stopping`` 置位表示中枢要停这个账号：
-    长轮询应尽快中断并退出 ``run``（宽限期过后中枢会直接取消）。
+    持久化自己的私有状态（游标、会话令牌），中枢不解读它们。``quiescing`` 置位表示先停收消息、
+    保留发送能力；``stopping`` 置位才表示最终关闭账号。
     """
 
     channel_id: str
@@ -254,6 +283,7 @@ class Account:
     bound_user: str | None
     credentials: dict[str, str]
     state: dict[str, Any]
+    quiescing: asyncio.Event
     stopping: asyncio.Event
 
     async def inbound(self, message: InboundMessage) -> None:
@@ -300,6 +330,10 @@ class ChannelDriver:
     async def run(self, account: Account) -> None:
         """收消息循环，直到 ``account.stopping`` 置位。只能推送的通道等着停即可（默认实现）。"""
         await account.stopping.wait()
+
+    async def quiesce(self, account: Account) -> None:
+        """停止接收新消息但保留发送能力；中枢已先封住账号的入站与游标写入。"""
+        account.quiescing.set()
 
     async def send(self, account: Account, reply: ReplyContext, text: str) -> None:
         """发一条文本（中枢已按 ``max_text_len`` 拆好）。失败抛异常，中枢会重试一次。"""
@@ -358,6 +392,7 @@ class AdapterDriver(ChannelDriver):
 
     def __init__(self) -> None:
         self._live: dict[tuple[str, str], tuple[Any, Any]] = {}
+        self._receive_controls: dict[tuple[str, str], tuple[asyncio.Event, asyncio.Event]] = {}
 
     def open(self, account: Account) -> tuple[Any, Any]:
         raise NotImplementedError
@@ -366,26 +401,85 @@ class AdapterDriver(ChannelDriver):
         client, adapter = self.open(account)
         key = (account.channel_id, account.id)
         entry = (client, adapter)
+        receive_stop = asyncio.Event()
+        receive_stopped = asyncio.Event()
+        account.quiescing.clear()
         self._live[key] = entry
+        self._receive_controls[key] = (receive_stop, receive_stopped)
 
         async def save_cursor(cursor: str) -> None:
             await account.save_state({"cursor": cursor})
 
+        async def stop_receiving_on_shutdown() -> None:
+            await account.stopping.wait()
+            receive_stop.set()
+
+        shutdown_relay = asyncio.create_task(stop_receiving_on_shutdown())
         try:
-            await adapter.run(
-                ChannelContext(
-                    account_id=account.id,
-                    on_inbound=account.inbound,
-                    save_cursor=save_cursor,
-                    initial_cursor=str(account.state.get("cursor") or ""),
-                    stop=account.stopping,
+            try:
+                await adapter.run(
+                    ChannelContext(
+                        account_id=account.id,
+                        on_inbound=account.inbound,
+                        save_cursor=save_cursor,
+                        initial_cursor=str(account.state.get("cursor") or ""),
+                        stop=receive_stop,
+                    )
                 )
-            )
+            finally:
+                receive_stopped.set()
+            # quiesce 只停收泵；发送 client 保持 live，直到 manager 完成 Agent
+            # 取消提示和出站排空后再置 account.stopping。
+            if receive_stop.is_set() and not account.stopping.is_set():
+                await account.stopping.wait()
         finally:
-            # 同一账号重新启动时新句柄可能已登记：只注销自己那份
-            if self._live.get(key) is entry:
-                del self._live[key]
-            await client.aclose()
+            shutdown_relay.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await shutdown_relay
+            try:
+                close_adapter = getattr(adapter, "close", None)
+                if close_adapter is not None:
+                    await close_adapter()
+            finally:
+                # 同一账号重新启动时新句柄可能已登记：只注销自己那份
+                if self._live.get(key) is entry:
+                    del self._live[key]
+                if self._receive_controls.get(key) == (receive_stop, receive_stopped):
+                    del self._receive_controls[key]
+                await client.aclose()
+
+    async def quiesce(self, account: Account) -> None:
+        account.quiescing.set()
+        control = self._receive_controls.get((account.channel_id, account.id))
+        if control is None:
+            return
+        receive_stop, receive_stopped = control
+        receive_stop.set()
+        waits: list[asyncio.Task[Any]] = [asyncio.create_task(receive_stopped.wait())]
+        entry = self._live.get((account.channel_id, account.id))
+        if entry is not None:
+            quiesce_adapter = getattr(entry[1], "quiesce", None)
+            if quiesce_adapter is not None:
+                waits.append(asyncio.create_task(quiesce_adapter()))
+        try:
+            done, pending = await asyncio.wait(waits, timeout=_ADAPTER_QUIESCE_TIMEOUT_S)
+        except asyncio.CancelledError:
+            # manager 的外层期限短于本层时会取消这里；必须把已经创建的
+            # adapter.quiesce / receive_stopped waiter 一并取消并消费。
+            for task in waits:
+                if not task.done():
+                    task.cancel()
+                task.add_done_callback(_consume_task_result)
+            raise
+        for task in pending:
+            task.cancel()
+            task.add_done_callback(_consume_task_result)
+        for task in done:
+            task.result()
+        if pending:
+            logger.warning(
+                "通道适配器 quiesce 超时 account=%s pending=%d", account.id, len(pending)
+            )
 
     def live(self, account: Account) -> tuple[Any, Any]:
         entry = self._live.get((account.channel_id, account.id))
@@ -405,7 +499,10 @@ class AdapterDriver(ChannelDriver):
 #: 通道插件往这个注册表贡献驱动（贡献 id 即通道 id；第三方插件自动带插件 id 前缀）
 IM_CHANNELS: RegistryKey[ChannelDriver] = RegistryKey(
     "im-channels",
-    version="1.2",  # 1.2：可选的名称、表单及绑定状态语言映射
+    # 1.4：Capabilities.photo_caption_limit、Binding.scan、FlowState 的 input_optional /
+    #      prefill / resume_token、BindResult.rebind_message（旧宿主不认识这些线上字段）；
+    # 1.3：两阶段停机 quiesce；1.2：可选的多语言元数据
+    version="1.4",
     stability=Stability.EXPERIMENTAL,
     schema=ChannelDriver,
     doc="IM 通道：插件贡献一个通道驱动（收发与绑定），中枢负责账号、对话与推送",
@@ -461,21 +558,25 @@ def _localized_fields(value: Any, *names: str) -> dict[str, LocalizedText]:
 def driver_spec(driver: ChannelDriver) -> dict[str, Any]:
     caps = driver.capabilities
     spec = driver.binding
+    capabilities: dict[str, Any] = {
+        "receive": caps.receive,
+        "photo": caps.photo,
+        "typing": caps.typing,
+        "max_text_len": caps.max_text_len,
+        "webhook": caps.webhook,
+    }
+    if isinstance(caps.photo_caption_limit, int) and caps.photo_caption_limit > 0:
+        capabilities["photo_caption_limit"] = caps.photo_caption_limit
     return {
         "title": driver.title,
         "description": driver.description,
         **_localized_fields(driver, "title_localized", "description_localized"),
-        "capabilities": {
-            "receive": caps.receive,
-            "photo": caps.photo,
-            "typing": caps.typing,
-            "max_text_len": caps.max_text_len,
-            "webhook": caps.webhook,
-        },
+        "capabilities": capabilities,
         "binding": {
             "kind": spec.kind,
             "pairing": spec.pairing,
             "hint": spec.hint,
+            **({"scan": True} if spec.scan else {}),
             **_localized_fields(spec, "hint_localized"),
             "fields": [
                 {
@@ -502,6 +603,7 @@ def spec_parts(data: dict[str, Any]) -> tuple[Capabilities, Binding]:
         pairing=b["pairing"],
         hint=b["hint"],
         hint_localized=deepcopy(b.get("hint_localized") or {}),
+        scan=bool(b.get("scan") or False),
         fields=tuple(FormField(**deepcopy(f)) for f in b["fields"]),
     )
 
@@ -566,13 +668,18 @@ def message_from(data: dict[str, Any]) -> InboundMessage:
 
 
 def bind_result_dict(result: BindResult) -> dict[str, Any]:
-    return {
+    data: dict[str, Any] = {
         "account_id": result.account_id,
         "display_name": result.display_name,
         "credentials": dict(result.credentials),
         "bound_user": result.bound_user,
         "state": dict(result.state),
     }
+    if result.rebind_message:
+        data["rebind_message"] = result.rebind_message
+    if result.rebind_message_localized:
+        data["rebind_message_localized"] = deepcopy(result.rebind_message_localized)
+    return data
 
 
 def bind_result_from(data: dict[str, Any]) -> BindResult:
@@ -582,10 +689,19 @@ def bind_result_from(data: dict[str, Any]) -> BindResult:
         credentials=dict(data["credentials"]),
         bound_user=data.get("bound_user"),
         state=dict(data.get("state") or {}),
+        rebind_message=str(data.get("rebind_message") or ""),
+        rebind_message_localized=deepcopy(data.get("rebind_message_localized") or {}),
     )
 
 
 def flow_dict(state: FlowState) -> dict[str, Any]:
+    extra: dict[str, Any] = {}
+    if state.input_optional:
+        extra["input_optional"] = True
+    if state.prefill:
+        extra["prefill"] = dict(state.prefill)
+    if state.resume_token:
+        extra["resume_token"] = state.resume_token
     return {
         "flow_id": state.flow_id,
         "status": state.status,
@@ -594,11 +710,13 @@ def flow_dict(state: FlowState) -> dict[str, Any]:
         "input_label": state.input_label,
         "result": bind_result_dict(state.result) if state.result is not None else None,
         **_localized_fields(state, "message_localized", "input_label_localized"),
+        **extra,
     }
 
 
 def flow_from(data: dict[str, Any]) -> FlowState:
     result = data.get("result")
+    prefill = data.get("prefill") or {}
     return FlowState(
         flow_id=data["flow_id"],
         status=data["status"],
@@ -608,4 +726,9 @@ def flow_from(data: dict[str, Any]) -> FlowState:
         result=bind_result_from(result) if result else None,
         message_localized=deepcopy(data.get("message_localized") or {}),
         input_label_localized=deepcopy(data.get("input_label_localized") or {}),
+        input_optional=bool(data.get("input_optional") or False),
+        prefill={str(key): str(value) for key, value in prefill.items()}
+        if isinstance(prefill, dict)
+        else {},
+        resume_token=str(data.get("resume_token") or ""),
     )

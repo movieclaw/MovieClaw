@@ -39,25 +39,30 @@ def check_manifest_sources(root: Path) -> list[str]:
             metadata = document.get(namespace, {})
             for field in fields:
                 source = metadata.get(field, "")
-                translated = metadata.get(field + "_localized", {}).get("en")
-                if isinstance(translated, dict):
-                    translated = translated.get("value")
+                localized_map = metadata.get(field + "_localized", {})
                 name = f"{source_file}:{namespace}.{field}"
-                if translated is None:
-                    if HAN.search(source) and source_file not in OLDER_HOST_PACKAGES:
-                        errors.append(f"Missing English plugin metadata: {name}")
-                    continue
-                if (
-                    not isinstance(translated, str)
-                    or not translated.strip()
-                    or HAN.search(translated)
-                ):
-                    errors.append(f"Invalid English plugin metadata: {name}")
-                expected = (
-                    ledger.get(source_file, {}).get(f"{namespace}.{field}", {}).get("sourceHash")
-                )
-                if expected != hashlib.sha256(source.encode()).hexdigest():
-                    errors.append(f"Stale English plugin metadata: {name}")
+                for lang, label in (("en", "English"), ("de", "German"), ("es", "Spanish")):
+                    translated = localized_map.get(lang)
+                    if isinstance(translated, dict):
+                        translated = translated.get("value")
+                    if translated is None:
+                        if HAN.search(source) and source_file not in OLDER_HOST_PACKAGES:
+                            errors.append(f"Missing {label} plugin metadata: {name}")
+                        continue
+                    if (
+                        not isinstance(translated, str)
+                        or not translated.strip()
+                        or HAN.search(translated)
+                    ):
+                        errors.append(f"Invalid {label} plugin metadata: {name}")
+                    if lang == "en":
+                        expected = (
+                            ledger.get(source_file, {})
+                            .get(f"{namespace}.{field}", {})
+                            .get("sourceHash")
+                        )
+                        if expected != hashlib.sha256(source.encode()).hexdigest():
+                            errors.append(f"Stale English plugin metadata: {name}")
     return errors
 
 

@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.net.toUri
+import io.movieclaw.android.i18n.MobileStrings
 
 /*
  * 后台运行引导：国产系统（vivo / OPPO / 小米 / 华为 / 荣耀…）默认会冻结、清理后台 App，
@@ -27,24 +28,24 @@ object BackgroundGuide {
     fun steps(): List<Step> {
         val maker = Build.MANUFACTURER.lowercase()
         val autostart = when {
-            isVivo() -> "i管家 → 应用管理 → 权限管理 → 自启动，打开 MovieClaw（新系统在「设置 → 应用与权限 → 权限管理 → 自启动」）"
-            maker == "xiaomi" || maker == "redmi" -> "安全中心 → 应用管理 → 权限 → 自启动管理，打开 MovieClaw"
-            maker == "oppo" || maker == "oneplus" || maker == "realme" -> "设置 → 应用 → 自启动管理，打开 MovieClaw"
-            maker == "huawei" || maker == "honor" -> "设置 → 应用和服务 → 应用启动管理，MovieClaw 改为手动管理并全部打开"
-            else -> "在系统的应用管理里允许 MovieClaw 自启动 / 后台启动"
+            isVivo() -> MobileStrings.coreBgGuideAutostartVivo()
+            maker == "xiaomi" || maker == "redmi" -> MobileStrings.coreBgGuideAutostartXiaomi()
+            maker == "oppo" || maker == "oneplus" || maker == "realme" -> MobileStrings.coreBgGuideAutostartOppo()
+            maker == "huawei" || maker == "honor" -> MobileStrings.coreBgGuideAutostartHuawei()
+            else -> MobileStrings.coreBgGuideAutostartOther()
         }
         val battery = when {
-            isVivo() -> "设置 → 电池 → 后台耗电管理 → MovieClaw → 允许后台高耗电"
-            maker == "xiaomi" || maker == "redmi" -> "设置 → 应用设置 → MovieClaw → 省电策略 → 无限制"
-            maker == "oppo" || maker == "oneplus" || maker == "realme" -> "设置 → 电池 → 应用耗电管理 → MovieClaw → 允许后台运行"
-            maker == "huawei" || maker == "honor" -> "设置 → 电池 → 更多电池设置 → 休眠时始终保持网络连接"
-            else -> "在电池设置里允许 MovieClaw 后台运行、不受限制"
+            isVivo() -> MobileStrings.coreBgGuideBatteryVivo()
+            maker == "xiaomi" || maker == "redmi" -> MobileStrings.coreBgGuideBatteryXiaomi()
+            maker == "oppo" || maker == "oneplus" || maker == "realme" -> MobileStrings.coreBgGuideBatteryOppo()
+            maker == "huawei" || maker == "honor" -> MobileStrings.coreBgGuideBatteryHuawei()
+            else -> MobileStrings.coreBgGuideBatteryOther()
         }
         return listOf(
-            Step("忽略电池优化", "在系统弹窗里选「允许」，熄屏后连接不会被断开", Action.BATTERY_OPTIMIZATION),
-            Step("允许自启动", autostart, Action.VENDOR_SETTINGS),
-            Step("允许后台运行", battery, Action.APP_DETAILS),
-            Step("锁定在最近任务", "打开多任务界面，下拉 MovieClaw 的卡片或长按选「锁定」，一键清理时不会被清掉", null),
+            Step(MobileStrings.coreBgGuideStepBatteryTitle(), MobileStrings.coreBgGuideStepBatteryDetail(), Action.BATTERY_OPTIMIZATION),
+            Step(MobileStrings.coreBgGuideStepAutostartTitle(), autostart, Action.VENDOR_SETTINGS),
+            Step(MobileStrings.coreBgGuideStepBackgroundTitle(), battery, Action.APP_DETAILS),
+            Step(MobileStrings.coreBgGuideStepLockTitle(), MobileStrings.coreBgGuideStepLockDetail(), null),
         )
     }
 

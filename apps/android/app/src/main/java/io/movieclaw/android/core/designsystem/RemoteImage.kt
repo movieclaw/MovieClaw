@@ -123,7 +123,7 @@ fun RemoteImage(
                         // 「图没了」这类问题只有 URL + 错误能定性（实机反馈：订阅 hero、订阅墙封面）。
                         android.util.Log.w(
                             "McImage",
-                            "加载失败 attempt=$attempt url=$resolved err=" +
+                            "加载失败 attempt=$attempt url=$resolved err=" + // i18n-ignore: developer log
                                 "${state.result.throwable::class.java.simpleName}: ${state.result.throwable.message}",
                         )
                     }

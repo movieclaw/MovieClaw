@@ -15,6 +15,8 @@ import {
 } from '../api/Models';
 import { DiscoverDetailParams } from './DiscoverDetailPage';
 import { DiscoverFilterSheet, DiscoverGenreCatalog, DiscoveryFilters } from './DiscoverFilter';
+import { shouldPaginateOnReachEnd, shouldPrefetchOnScrollIndex } from './DiscoverPrefetchGuard';
+import { SpatialMaterial } from '../common/SpatialMaterial';
 
 /**
  * 组合筛选结果网格（对应 iOS `DiscoverFilteredGrid`）：TMDB discover 原生分页，
@@ -367,7 +369,31 @@ export struct DiscoverFilteredGrid {
       .contentEndOffset(Theme.tabBarInset)
       .padding({ left: Theme.pagePadding, right: Theme.pagePadding })
       .onReachEnd(() => {
-        this.loadPage();
+        // 已有错误/防抖中/空列表时不自动续页（错误态只由用户点「重试」触发）
+        if (shouldPaginateOnReachEnd(
+          this.rowsSource.totalCount(),
+          this.hasMore,
+          this.loading,
+          this.error.length > 0,
+          this.debounceTimer >= 0
+        )) {
+          this.loadPage();
+        }
+      })
+      // 近底预取：扣除前置导航占位与 Header(2 项) 后距底 3 行开拉；错误/空列表/防抖期间绝不重入
+      .onScrollIndex((_first: number, last: number) => {
+        if (shouldPrefetchOnScrollIndex(
+          this.rowsSource.totalCount(),
+          last,
+          2,
+          3,
+          this.hasMore,
+          this.loading,
+          this.error.length > 0,
+          this.debounceTimer >= 0
+        )) {
+          this.loadPage();
+        }
       })
     }
     .width('100%')
@@ -377,6 +403,7 @@ export struct DiscoverFilteredGrid {
       height: SheetSize.LARGE,
       dragBar: true,
       showClose: false,
+      systemMaterial: SpatialMaterial.sheet(),
       backgroundColor: Theme.bg
     })
   }

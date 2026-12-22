@@ -18,8 +18,11 @@ PID 关联两边的轨道，绝不按数组下标猜测——播放列表裁剪�
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
-from collections.abc import Collection, Iterable
+from collections.abc import AsyncIterator, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -100,6 +103,24 @@ class MplsPlaylist:
         列表时间轴；标题恒 None（蓝光不给章节命名，展示层按序号补「第 N 章」）。
         """
         return [{"start_ms": start_ms, "end_ms": None, "title": None} for start_ms in self.marks]
+
+
+@dataclass(frozen=True)
+class MainPlaylistReadResult:
+    """主播放列表读取结果。
+
+    ``retryable`` 表示本轮没有可信结论、需要保留旧行后重试；没有
+    ``snapshot_changed`` 时是瞬时 I/O 失败，后者则明确表示读前、读后指纹均可取
+    但已确认换盘。``audit_failed`` 是字节完整读到、但有 MPLS 永久解析失败或没有
+    可用主片，可按文件指纹记账，避免坏盘每次启动都重读。``fingerprint`` 仅在完整
+    读取前后盘面一致时携带。
+    """
+
+    playlist: MplsPlaylist | None
+    retryable: bool = False
+    snapshot_changed: bool = False
+    audit_failed: bool = False
+    fingerprint: dict | None = None
 
 
 def parse_mpls_playlist(data: bytes, *, path: Path = Path("unknown.mpls")) -> MplsPlaylist:
@@ -208,36 +229,250 @@ def _parse_playlist_marks(data: bytes, items: tuple[MplsPlayItem, ...]) -> tuple
     return tuple(sorted(marks))
 
 
-#: 台账 ``library_file.disc_playlist`` 的结构版本。字段集变了就 +1，补探会把
-#: 旧版本的行重算一遍（与 CLPI 语言版本戳同一思路）。
-DISC_PLAYLIST_VERSION = 1
+#: 台账 ``library_file.disc_playlist`` 的版本。字段集或选主片的规则变了就 +1，
+#: 补探会把旧版本的行重算一遍（与 CLPI 语言版本戳同一思路）。
+#: 2 = 长度相近时比字节（见 ``select_main_playlist``），字段集没变。
+#: 3 = 用完整性状态重读 v2 清单，修正历史上部分读取落账的候选。
+DISC_PLAYLIST_VERSION = 3
+_AUDIT_KEY = "audit"
+_FINGERPRINT_UNSET = object()
+#: 同库锁只在有持有者或等待者时存在，用完即删：asyncio.Lock 首次争用会绑定
+#: 当时的事件循环，常驻会让后来的事件循环（测试每个用例一个）拿到旧循环的锁。
+_audit_mutexes: dict[int, tuple[asyncio.Lock, int]] = {}
 
 
-def disc_playlist_record(playlist: MplsPlaylist | None) -> dict:
+@asynccontextmanager
+async def disc_playlist_audit_mutex(library_id: int) -> AsyncIterator[None]:
+    """同一媒体库的启动自愈与手动扫描共用一把主片审计锁。"""
+    lock, users = _audit_mutexes.get(library_id, (asyncio.Lock(), 0))
+    _audit_mutexes[library_id] = (lock, users + 1)
+    try:
+        async with lock:
+            yield
+    finally:
+        lock, users = _audit_mutexes[library_id]
+        if users == 1:
+            del _audit_mutexes[library_id]
+        else:
+            _audit_mutexes[library_id] = (lock, users - 1)
+
+
+def disc_playlist_fingerprint(path: Path) -> dict | None:
+    """ISO 或 BDMV 选主片相关文件的 ``(size, mtime)`` 指纹。"""
+    try:
+        if path.is_file():
+            stat = path.stat()
+            return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+        if not (path / "BDMV").is_dir():
+            return None
+        rows: list[tuple[str, int, int]] = []
+        missing: list[str] = []
+        for subdir, suffix in (("PLAYLIST", ".mpls"), ("STREAM", ".m2ts")):
+            directory = path / "BDMV" / subdir
+            try:
+                children = sorted(directory.iterdir())
+            except FileNotFoundError:
+                missing.append(subdir)
+                continue
+            for child in children:
+                if not child.is_file() or child.suffix.lower() != suffix:
+                    continue
+                stat = child.stat()
+                rows.append((f"{subdir}/{child.name}", stat.st_size, stat.st_mtime_ns))
+    except OSError:
+        return None
+    digest = hashlib.sha256()
+    for subdir in missing:
+        digest.update(f"{subdir}\0missing\n".encode())
+    for name, size, mtime_ns in rows:
+        digest.update(f"{name}\0{size}\0{mtime_ns}\n".encode())
+    return {
+        "files": len(rows),
+        "size": sum(size for _name, size, _mtime in rows),
+        "digest": digest.hexdigest(),
+    }
+
+
+def disc_playlist_audit_failed(record: object) -> bool:
+    return isinstance(record, dict) and (record.get(_AUDIT_KEY) or {}).get("state") == "failed"
+
+
+def disc_playlist_probe_pending(record: object) -> bool:
+    return (
+        isinstance(record, dict) and (record.get(_AUDIT_KEY) or {}).get("state") == "pending_probe"
+    )
+
+
+def _disc_playlist_fingerprint(path: Path, fingerprint: object) -> dict | None:
+    if fingerprint is _FINGERPRINT_UNSET:
+        return disc_playlist_fingerprint(path)
+    return fingerprint if isinstance(fingerprint, dict) else None
+
+
+def disc_playlist_pending_matches(
+    record: object,
+    path: Path,
+    *,
+    fingerprint: object = _FINGERPRINT_UNSET,
+) -> bool:
+    """pending 台账是否仍属于当前这张盘；指纹取不到时也不能复用。"""
+    if not disc_playlist_probe_pending(record):
+        return False
+    assert isinstance(record, dict)
+    current = _disc_playlist_fingerprint(path, fingerprint)
+    return current is not None and current == (record.get(_AUDIT_KEY) or {}).get("fingerprint")
+
+
+def disc_playlist_audit_due(record: object, path: Path, *, force: bool = False) -> bool:
+    """失败指纹没变就不重做完整审计；显式重试可传 ``force=True``。"""
+    if force or not disc_playlist_audit_failed(record):
+        return True
+    assert isinstance(record, dict)
+    fingerprint = disc_playlist_fingerprint(path)
+    return fingerprint is None or fingerprint != (record.get(_AUDIT_KEY) or {}).get("fingerprint")
+
+
+def disc_playlist_failure_record(
+    record: object,
+    path: Path,
+    *,
+    fingerprint: object = _FINGERPRINT_UNSET,
+) -> dict | None:
+    """保留旧清单并记下永久审计失败；取不到指纹时按瞬时失败处理。"""
+    fingerprint = _disc_playlist_fingerprint(path, fingerprint)
+    if fingerprint is None:
+        return dict(record) if isinstance(record, dict) else None
+    failed = dict(record) if isinstance(record, dict) else {}
+    failed.pop("version", None)
+    failed[_AUDIT_KEY] = {
+        "state": "failed",
+        "version": DISC_PLAYLIST_VERSION,
+        "fingerprint": fingerprint,
+    }
+    return failed
+
+
+def disc_playlist_pending_record(
+    playlist: MplsPlaylist,
+    path: Path,
+    *,
+    fingerprint: object = _FINGERPRINT_UNSET,
+) -> dict:
+    """完整选主已成功、但新主片规格尚未探测成功。"""
+    record = disc_playlist_record(playlist)
+    return disc_playlist_pending_ledger(
+        record["name"], record["clips"], path, fingerprint=fingerprint
+    )
+
+
+def disc_playlist_pending_ledger(
+    name: str | None,
+    clips: list[dict],
+    path: Path,
+    *,
+    fingerprint: object = _FINGERPRINT_UNSET,
+) -> dict:
+    """任意完整主片读取结果 → 等待规格重探的台账。"""
+    return {
+        "name": name,
+        "clips": clips,
+        _AUDIT_KEY: {
+            "state": "pending_probe",
+            "version": DISC_PLAYLIST_VERSION,
+            "fingerprint": _disc_playlist_fingerprint(path, fingerprint),
+        },
+    }
+
+
+def disc_playlist_success_record(
+    record: object,
+    path: Path,
+    *,
+    fingerprint: object = _FINGERPRINT_UNSET,
+) -> dict | None:
+    """把 ``pending_probe`` 清单转为 v3 成功台账。"""
+    fingerprint = _disc_playlist_fingerprint(path, fingerprint)
+    if not disc_playlist_pending_matches(record, path, fingerprint=fingerprint):
+        return None
+    assert isinstance(record, dict)
+    return {
+        "version": DISC_PLAYLIST_VERSION,
+        "name": record.get("name"),
+        "clips": list(record.get("clips") or []),
+        _AUDIT_KEY: {
+            "state": "success",
+            "version": DISC_PLAYLIST_VERSION,
+            "fingerprint": fingerprint,
+        },
+    }
+
+
+def pending_disc_playlist(
+    record: object,
+    disc_dir: Path,
+    *,
+    fingerprint: object = _FINGERPRINT_UNSET,
+) -> MplsPlaylist | None:
+    """从已完整审计的 pending 台账恢复探测目标，不再重读全部 MPLS。"""
+    if not disc_playlist_pending_matches(record, disc_dir, fingerprint=fingerprint):
+        return None
+    assert isinstance(record, dict)
+    try:
+        items = tuple(
+            MplsPlayItem(
+                clip_id=str(clip["id"]), in_time=int(clip["in"]), out_time=int(clip["out"])
+            )
+            for clip in record.get("clips") or []
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not items:
+        return None
+    return MplsPlaylist(
+        path=disc_dir / "BDMV" / "PLAYLIST" / str(record.get("name") or ""), items=items
+    )
+
+
+def disc_playlist_record(playlist: MplsPlaylist | None, *, fingerprint: dict | None = None) -> dict:
     """主播放列表 → 台账 ``disc_playlist`` 列（docs/design/disc-playback.md §3.2）。
 
-    只落播放所需的最小事实：列表名、各剪辑 id 与 IN/OUT（45 kHz 整数）。播放
-    时据此构造 concat 清单与关键帧索引，不必再读盘上成百上千个 MPLS——诱饵盘
-    动辄上千个列表，NFS 上每次全读要一到三秒。
+    只落播放所需的最小事实：列表名、各剪辑 id 与 IN/OUT（45 kHz 整数）；扫描
+    路径可附带稳定读取指纹，供后续自愈识别换盘。播放时据此构造 concat 清单与
+    关键帧索引，不必再读盘上成百上千个 MPLS——诱饵盘动辄上千个列表，NFS 上
+    每次全读要一到三秒。
 
     ``playlist=None`` 写「读过但没有主播放列表」的哨兵（剪辑清单为空）：残缺盘
     不该每轮补探都重读一遍，播放时播放源解析器见到空清单会再试一次读盘。
     """
     if playlist is None:
-        return {"version": DISC_PLAYLIST_VERSION, "name": None, "clips": []}
-    return {
-        "version": DISC_PLAYLIST_VERSION,
-        "name": playlist.path.name,
-        "clips": [
-            {"id": item.clip_id, "in": item.in_time, "out": item.out_time}
-            for item in playlist.items
-        ],
-    }
+        record = {"version": DISC_PLAYLIST_VERSION, "name": None, "clips": []}
+    else:
+        record = {
+            "version": DISC_PLAYLIST_VERSION,
+            "name": playlist.path.name,
+            "clips": [
+                {"id": item.clip_id, "in": item.in_time, "out": item.out_time}
+                for item in playlist.items
+            ],
+        }
+    if fingerprint is not None:
+        record[_AUDIT_KEY] = {
+            "state": "success",
+            "version": DISC_PLAYLIST_VERSION,
+            "fingerprint": fingerprint,
+        }
+    return record
 
 
-def disc_playlist_stale(record: object) -> bool:
-    """台账里的 ``disc_playlist`` 是否缺失或版本落后，需要补探重算。"""
-    return not isinstance(record, dict) or record.get("version") != DISC_PLAYLIST_VERSION
+def disc_playlist_stale(record: object, path: Path | None = None) -> bool:
+    """清单是否缺失、版本落后，或成功审计指纹已变化，需要补探重算。"""
+    if not isinstance(record, dict) or record.get("version") != DISC_PLAYLIST_VERSION:
+        return True
+    audit = record.get(_AUDIT_KEY) or {}
+    if path is None or audit.get("state") != "success":
+        return False
+    fingerprint = audit.get("fingerprint")
+    return fingerprint is not None and disc_playlist_fingerprint(path) != fingerprint
 
 
 def read_main_playlist(disc_dir: Path) -> MplsPlaylist | None:
@@ -246,51 +481,116 @@ def read_main_playlist(disc_dir: Path) -> MplsPlaylist | None:
     候选必须引用实际存在的 STREAM 文件，且**不含循环剪辑**（``has_loops``，
     防拷贝诱饵列表的判据，与 Jellyfin/BDInfo 同口径）。按有效播放时长优先，
     同一剪辑序列只保留一个，避免不同语言/菜单入口的等价 MPLS 放大候选数量。
+    长度相近时字节明显更多的才是正片（见 ``select_main_playlist``）。
     """
+    return read_main_playlist_result(disc_dir).playlist
+
+
+def read_main_playlist_result(disc_dir: Path) -> MainPlaylistReadResult:
+    """读取主播放列表，只返回读前后盘面未变化的完整结论。"""
+    before = disc_playlist_fingerprint(disc_dir)
+    if before is None:
+        return MainPlaylistReadResult(None, retryable=True)
+    result = _read_main_playlist_result(disc_dir)
+    after = disc_playlist_fingerprint(disc_dir)
+    if after is None:
+        return MainPlaylistReadResult(None, retryable=True)
+    if after != before:
+        return MainPlaylistReadResult(None, retryable=True, snapshot_changed=True)
+    return replace(result, fingerprint=before)
+
+
+def _read_main_playlist_result(disc_dir: Path) -> MainPlaylistReadResult:
+    """读取主播放列表，区分瞬时 I/O 与稳定的坏盘结论。"""
     playlist_dir = disc_dir / "BDMV" / "PLAYLIST"
     stream_dir = disc_dir / "BDMV" / "STREAM"
     if not playlist_dir.is_dir() or not stream_dir.is_dir():
-        return None
+        return MainPlaylistReadResult(None, audit_failed=True)
     try:
         paths = sorted(
             path
             for path in playlist_dir.iterdir()
             if path.is_file() and path.suffix.lower() == ".mpls"
         )
-        streams = {
-            path.stem: path
+        stream_sizes = {
+            path.stem: path.stat().st_size
             for path in stream_dir.iterdir()
             if path.is_file() and path.suffix.lower() == ".m2ts"
         }
     except OSError:
-        return None
+        return MainPlaylistReadResult(None, retryable=True)
     playlists = []
+    retryable = False
+    parse_failed = False
     for path in paths:
         try:
-            playlists.append(parse_mpls_playlist(path.read_bytes(), path=path))
-        except (OSError, MplsParseError) as exc:
+            data = path.read_bytes()
+            if len(data) != path.stat().st_size:
+                retryable = True
+                logger.warning("蓝光 MPLS 短读，跳过候选：%s", path)
+                continue
+            playlists.append(parse_mpls_playlist(data, path=path))
+        except OSError as exc:
+            retryable = True
+            logger.warning("蓝光 MPLS 读取失败，跳过候选：%s（%s）", path, exc)
+        except MplsParseError as exc:
+            parse_failed = True
             logger.warning("蓝光 MPLS 解析失败，跳过候选：%s（%s）", path, exc)
-    return select_main_playlist(playlists, set(streams))
+    playlist = select_main_playlist(playlists, stream_sizes)
+    return MainPlaylistReadResult(
+        playlist,
+        retryable=retryable,
+        audit_failed=parse_failed or (not retryable and playlist is None),
+    )
+
+
+#: 长度差多少秒以内才比字节。NAS 上 186 张蓝光盘：同一部片的不同拷贝差 0～32 秒，
+#: 不同剪辑版至少差 310 秒（后者字节再多也不该改选，用户要的可能是加长版）
+_SIMILAR_LENGTH_S = 60
+#: 字节要到最长候选的多少倍才改选。同一部片的等价列表（语言分支、片头不同）字节只差 0.07% 以内，
+#: 解说版、分镜版只有正片的三分之一到五分之一
+_LARGER_COPY_RATIO = 1.5
 
 
 def select_main_playlist(
-    playlists: Iterable[MplsPlaylist], stream_ids: Collection[str]
+    playlists: Iterable[MplsPlaylist], stream_sizes: Mapping[str, int]
 ) -> MplsPlaylist | None:
-    """在已解析的候选里选主播放列表（原盘目录与光盘镜像共用的规则，见 ``read_main_playlist``）。"""
+    """在已解析的候选里选主播放列表（原盘目录与光盘镜像共用的规则，见 ``read_main_playlist``）。
+
+    只比时长会选错同一部片的小拷贝：《沉默的羔羊》盘上的 480i 画中画解说版比 1080p 正片长 6 秒，
+    吉卜力日版盘的全片分镜版与正片分秒不差、靠列表名排在后面才胜出，放出来全是铅笔稿。所以长度
+    相近的候选里，字节明显多的优先。
+
+    ``stream_sizes`` 是盘上各 m2ts 的字节数（读不出的记 0）。同一剪辑被引用多次只算一份。
+    """
     by_sequence: dict[tuple[str, ...], MplsPlaylist] = {}
     for playlist in playlists:
-        if not all(clip_id in stream_ids for clip_id in playlist.clip_ids):
+        if not all(clip_id in stream_sizes for clip_id in playlist.clip_ids):
             continue
         if playlist.has_loops:
             continue
         current = by_sequence.get(playlist.clip_ids)
         if current is None or playlist.duration_seconds > current.duration_seconds:
             by_sequence[playlist.clip_ids] = playlist
-    return max(
-        by_sequence.values(),
-        key=lambda row: (row.duration_seconds, len(row.items), row.path.name),
-        default=None,
+    if not by_sequence:
+        return None
+
+    def rank(row: MplsPlaylist) -> tuple[int, int, str]:
+        return (row.duration_seconds, len(row.items), row.path.name)
+
+    def size(row: MplsPlaylist) -> int:
+        return sum(stream_sizes[clip_id] for clip_id in set(row.clip_ids))
+
+    longest = max(by_sequence.values(), key=rank)
+    largest = max(
+        (
+            row
+            for row in by_sequence.values()
+            if longest.duration_seconds - row.duration_seconds <= _SIMILAR_LENGTH_S
+        ),
+        key=lambda row: (size(row), rank(row)),
     )
+    return largest if size(largest) >= size(longest) * _LARGER_COPY_RATIO else longest
 
 
 # 写进音轨/字幕 JSON 的内部版本戳。API 会显式投影公开字段，因此不会把它暴露

@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { UIContext, window } from '@kit.ArkUI';
+import { KeyboardAvoidMode, UIContext, window } from '@kit.ArkUI';
 import { Theme } from '../theme/AppTheme';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
 import { AppModel } from '../common/AppModel';
@@ -17,6 +17,7 @@ import { AgentCatalog, AgentThinking } from './AgentCatalog';
 import { AgentSessionsSignal } from './AgentSessionsSignal';
 import { AgentSkillText } from './AgentSkills';
 import { ChatParams } from './ChatParams';
+import { SpatialMaterial } from '../common/SpatialMaterial';
 
 /**
  * 「我的」页的 AI 快捷输入（对应 iOS `AgentQuickBar` + `AgentComposer` 新样式）。
@@ -183,7 +184,7 @@ export class AgentComposerStore {
   }
 
   /** 三种来源共用：选 → 压缩 → 上传 → 进托盘（逐张，失败只提示不打断其它） */
-  async addImages(source: string, context: common.UIAbilityContext): Promise<void> {
+  async addImages(source: string, context: common.Context): Promise<void> {
     this.uploadError = '';
     const client = AppModel.shared.client;
     if (client === null) {
@@ -291,14 +292,40 @@ export struct AgentQuickInput {
   /** 折叠态输入行的实测高：覆盖层（＋/发送）跟着它走，系统字号放大也不错位 */
   @Local private inputLineHeight: number = COLLAPSED_LINE;
   private keyboardWindow: window.Window | null = null;
+  /** 键盘高度回调的引用：off 必须带上它——不带会把同窗口其他组件（如会话页）的监听一并摘掉 */
+  private keyboardCallback: ((height: number) => void) | null = null;
+  /** 进入时记下的窗口键盘避让模式，失焦/销毁时还原（默认 OFFSET=整页上抬） */
+  private avoidDefault: KeyboardAvoidMode = KeyboardAvoidMode.OFFSET;
 
   aboutToAppear(): void {
+    try {
+      this.avoidDefault = this.getUIContext().getKeyboardAvoidMode();
+    } catch (error) {
+    }
     this.observeKeyboard();
   }
 
+  /**
+   * 只抬输入卡、不推整页：聚焦时把窗口键盘避让切成 NONE——系统不再上抬整页，
+   * 输入卡只用 bottom margin 自己贴到键盘顶；失焦/销毁还原默认。
+   * 还原带守卫：中途避让模式被别的页面改过（如会话页设 RESIZE）就不再动它。
+   */
+  private setBarAvoid(focusIn: boolean): void {
+    try {
+      if (focusIn) {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE);
+      } else if (this.getUIContext().getKeyboardAvoidMode() === KeyboardAvoidMode.NONE) {
+        this.getUIContext().setKeyboardAvoidMode(this.avoidDefault);
+      }
+    } catch (error) {
+    }
+  }
+
   aboutToDisappear(): void {
-    if (this.keyboardWindow !== null) {
-      this.keyboardWindow.off('keyboardHeightChange');
+    this.setBarAvoid(false);
+    if (this.keyboardWindow !== null && this.keyboardCallback !== null) {
+      this.keyboardWindow.off('keyboardHeightChange', this.keyboardCallback);
+      this.keyboardCallback = null;
       this.keyboardWindow = null;
     }
   }
@@ -313,17 +340,21 @@ export struct AgentQuickInput {
 
   /** 监听输入法高度：弹出把输入卡顶上去；收起且没内容时折回一行 */
   private observeKeyboard(): void {
-    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      return;
+    }
     window.getLastWindow(context).then((win: window.Window): void => {
       this.keyboardWindow = win;
-      win.on('keyboardHeightChange', (height: number): void => {
-        const inset: number = height > 0 ? px2vp(height) : 0;
+      this.keyboardCallback = (height: number): void => {
+        const inset: number = height > 0 ? this.getUIContext().px2vp(height) : 0;
         if (inset === 0 && this.store.draft.trim().length === 0 && this.store.attachments.length === 0
           && this.store.uploadError.length === 0) {
           this.expanded = false;
         }
         this.keyboardInset = inset;
-      });
+      };
+      win.on('keyboardHeightChange', this.keyboardCallback);
     }).catch((): void => {
     });
   }
@@ -369,7 +400,11 @@ export struct AgentQuickInput {
               this.store.draft = value;
             })
             .onFocus((): void => {
+              this.setBarAvoid(true);
               this.expanded = true;
+            })
+            .onBlur((): void => {
+              this.setBarAvoid(false);
             })
 
           if (this.expanded) {
@@ -415,6 +450,7 @@ export struct AgentQuickInput {
         height: SheetSize.FIT_CONTENT,
         dragBar: true,
         showClose: false,
+        systemMaterial: SpatialMaterial.sheet(),
         backgroundColor: Theme.bg
       })
     }
@@ -425,9 +461,13 @@ export struct AgentQuickInput {
     .border({ width: 1, color: 'rgba(255, 255, 255, 0.07)' })
     .margin({
       /*
-       * 键盘弹出时贴键盘；否则抬到官方贴底页签栏上方：栏高 56 + 手势区，再留 12 呼吸。
+       * 键盘定位：聚焦时窗口避让已切成 NONE（见 setBarAvoid），系统不上抬整页，
+       * 输入卡只用 bottom margin 贴到键盘顶——容器全屏铺满、底边即屏幕底，
+       * keyboardInset 就是键盘离屏底的高度。收起时回到贴底页签栏上方：栏高 56 + 手势区 + 12 呼吸。
        */
-      bottom: this.keyboardInset > 0 ? 8 : BAR_LIFT_DOCKED + 56 + (this.tabBarStyle.floating ? 12 : 0) + WindowInsets.shared().bottom
+      bottom: this.keyboardInset > 0
+        ? this.keyboardInset
+        : BAR_LIFT_DOCKED + 56 + (this.tabBarStyle.floating ? 12 : 0) + WindowInsets.shared().bottom
     })
     .id('app-more-ai-input')
     .visibility(this.visible() ? Visibility.Visible : Visibility.None)
@@ -666,8 +706,10 @@ export struct AgentQuickInput {
     .padding({ left: 10, right: 10, top: 10, bottom: 10 })
     .onClick((): void => {
       this.showComposerSheet = false;
-      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      this.store.addImages(source, context);
+      const context: common.Context | undefined = this.getUIContext().getHostContext();
+      if (context !== undefined) {
+        this.store.addImages(source, context);
+      }
     })
   }
 
@@ -866,21 +908,30 @@ export struct AgentComposerPanel {
   /** 键盘高度（vp）：弹出把面板顶到键盘上面（同底栏卡的手动避让） */
   @Local private keyboardInset: number = 0;
   private keyboardWindow: window.Window | null = null;
+  private keyboardListener: ((height: number) => void) | null = null;
 
   aboutToAppear(): void {
-    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      return;
+    }
     window.getLastWindow(context).then((win: window.Window): void => {
       this.keyboardWindow = win;
-      win.on('keyboardHeightChange', (height: number): void => {
-        this.keyboardInset = height > 0 ? px2vp(height) : 0;
-      });
+      const listener = (height: number): void => {
+        this.keyboardInset = height > 0 ? this.getUIContext().px2vp(height) : 0;
+      };
+      this.keyboardListener = listener;
+      win.on('keyboardHeightChange', listener);
     }).catch((): void => {
     });
   }
 
   aboutToDisappear(): void {
     if (this.keyboardWindow !== null) {
-      this.keyboardWindow.off('keyboardHeightChange');
+      if (this.keyboardListener !== null) {
+        this.keyboardWindow.off('keyboardHeightChange', this.keyboardListener);
+      }
+      this.keyboardListener = null;
       this.keyboardWindow = null;
     }
   }
@@ -1023,6 +1074,7 @@ export struct AgentComposerPanel {
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
           showClose: false,
+          systemMaterial: SpatialMaterial.sheet(),
           backgroundColor: Theme.bg
         })
       }
@@ -1174,8 +1226,10 @@ export struct AgentComposerPanel {
     .padding({ left: 10, right: 10, top: 10, bottom: 10 })
     .onClick((): void => {
       this.showPanel = false;
-      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      this.store.addImages(source, context);
+      const context: common.Context | undefined = this.getUIContext().getHostContext();
+      if (context !== undefined) {
+        this.store.addImages(source, context);
+      }
     })
   }
 

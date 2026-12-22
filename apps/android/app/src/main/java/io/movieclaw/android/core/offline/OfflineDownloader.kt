@@ -11,6 +11,7 @@ import io.movieclaw.android.core.network.ApiException
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.ServerRoutes
 import io.movieclaw.android.core.network.dataOrThrow
+import io.movieclaw.android.i18n.MobileStrings
 import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
@@ -104,9 +105,15 @@ class OfflineDownloader @Inject constructor(
     // ── 发起 ──
 
     sealed class StartError(message: String) : Exception(message) {
-        class Unsupported(device: String) : StartError("这台服务器还不支持下载到 $device，请先把服务器升级到最新版本")
+        class Unsupported(device: String) : StartError(MobileStrings.coreOfflineUnsupportedServer(device))
         class NoSpace(device: String, needed: Long, available: Long, estimated: Boolean) :
-            StartError("$device 空间不足：需要 ${if (estimated) "≈ " else ""}${OfflineFormat.bytes(needed)}（含预留 2 GB），只剩 ${OfflineFormat.bytes(available)}")
+            StartError(
+                MobileStrings.coreOfflineNoSpace(
+                    device,
+                    (if (estimated) "≈ " else "") + OfflineFormat.bytes(needed),
+                    OfflineFormat.bytes(available),
+                ),
+            )
         class Unavailable(reason: String) : StartError(reason)
     }
 
@@ -396,7 +403,7 @@ class OfflineDownloader @Inject constructor(
             when (status) {
                 400, 422 -> fail(unit.fileId, io.movieclaw.android.core.network.friendlyMessage(e), retryable = false)
                 403 -> fail(unit.fileId, NOT_ALLOWED, retryable = false)
-                404 -> fail(unit.fileId, "服务器上已没有这个文件", retryable = false)
+                404 -> fail(unit.fileId, MobileStrings.coreOfflineFileMissingOnServer(), retryable = false)
                 else -> fail(unit.fileId, if (e is java.io.IOException) networkMessage(e) else io.movieclaw.android.core.network.friendlyMessage(e), retryable = true)
             }
         }
@@ -455,7 +462,7 @@ class OfflineDownloader @Inject constructor(
                         offset = resumeWriteOffset(offset, resp.header("Content-Range")) ?: run {
                             // 服务端给的不是接着的那段：接不上，丢掉已下的，下一回不带 Range 从头下
                             part.delete()
-                            throw java.io.IOException("续传位置对不上")
+                            throw java.io.IOException(MobileStrings.coreOfflineResumeMismatch())
                         }
                         expected = parseContentRangeTotal(resp.header("Content-Range"))
                     } else {
@@ -486,7 +493,7 @@ class OfflineDownloader @Inject constructor(
                         }
                         out.fd.sync()
                         // 有长度却没收全：不当成完成
-                        if (expected != null && received != expected) throw java.io.IOException("下载中断")
+                        if (expected != null && received != expected) throw java.io.IOException(MobileStrings.coreOfflineInterrupted())
                     }
                     finished(unit, owner, part, target)
                 }
@@ -565,32 +572,32 @@ class OfflineDownloader @Inject constructor(
                 val note = transcodeWaitNote(exportWait, exportsAhead)
                 update(fileId) {
                     it.copy(
-                        state = OfflineUnit.State.failed, retryable = true, error = "服务器正在排队转码", transcodeWait = note,
+                        state = OfflineUnit.State.failed, retryable = true, error = MobileStrings.coreOfflineServerQueuingTranscode(), transcodeWait = note,
                         nextRetryAt = System.currentTimeMillis() + (retryAfter ?: 60) * 1000,
                     )
                 }
             }
             // 可重试：重新登录后会接着下（退避到最长一小时，不会一直打服务器）
-            401 -> fail(fileId, "这个账号在本机的登录已失效，重新登录后会接着下", retryable = true)
+            401 -> fail(fileId, MobileStrings.coreOfflineAccountExpired(), retryable = true)
             403 -> fail(fileId, NOT_ALLOWED, retryable = false)
             404, 410 -> {
                 val transcoded = store.state.value.units[fileId]?.profile != "original"
-                fail(fileId, "服务器上已没有这个文件（可能被删除、移动或回收了导出）", retryable = transcoded, resetExport = true)
+                fail(fileId, MobileStrings.coreOfflineFileOrExportMissing(), retryable = transcoded, resetExport = true)
             }
             416 -> {
                 // 续传的起点超出了服务端那份（换了文件）：从头下
                 update(fileId) { it.copy(etag = null) }
                 OfflineDisk.enqueue { store.unitDir(store.state.value.units[fileId] ?: return@enqueue)?.let { File(it, "media.part").delete() } }
-                fail(fileId, "服务器出错了（HTTP 416）", retryable = true)
+                fail(fileId, MobileStrings.coreOfflineServerErrorHttp(416), retryable = true)
             }
-            422 -> fail(fileId, message?.let(::errorMessage) ?: "服务器转码失败", retryable = false)
-            else -> fail(fileId, "服务器出错了（HTTP $status）", retryable = true)
+            422 -> fail(fileId, message?.let(::errorMessage) ?: MobileStrings.coreOfflineTranscodeFailed(), retryable = false)
+            else -> fail(fileId, MobileStrings.coreOfflineServerErrorHttp(status), retryable = true)
         }
     }
 
     private fun failedTransport(fileId: Long, error: java.io.IOException, noSpace: Boolean) {
         if (noSpace) {
-            fail(fileId, "${OfflineFormat.deviceName(context)} 空间不足，清理一些空间后点「重试」", retryable = false)
+            fail(fileId, MobileStrings.coreOfflineDeviceOutOfSpaceRetry(OfflineFormat.deviceName(context)), retryable = false)
             return
         }
         // 没有能下的网络了（Wi-Fi 断了、只剩蜂窝）：不算失败，作业按约束在网络回来后接着下
@@ -628,14 +635,15 @@ class OfflineDownloader @Inject constructor(
     }
 
     companion object {
-        private const val NOT_ALLOWED = "管理员未对你开放下载影片到设备"
+        private val NOT_ALLOWED: String
+            get() = MobileStrings.coreOfflineNotAllowed()
 
         /** 排队转码时界面上的一句话（服务端 503 的 x-export-wait / x-export-ahead；旧服务端没有，就只说在排队） */
         fun transcodeWaitNote(wait: String?, ahead: Int?): String = when {
-            wait == "transcoder" -> "等待转码器空闲"
-            ahead != null && ahead > 0 -> "等待转码，前面还有 $ahead 个"
-            wait == "queue" -> "即将开始转码"
-            else -> "等待转码"
+            wait == "transcoder" -> MobileStrings.coreOfflineWaitTranscoder()
+            ahead != null && ahead > 0 -> MobileStrings.coreOfflineWaitTranscodeAhead(ahead)
+            wait == "queue" -> MobileStrings.coreOfflineTranscodeStartingSoon()
+            else -> MobileStrings.coreOfflineWaitingTranscode()
         }
 
         fun fileExtension(container: String?): String {
@@ -647,9 +655,9 @@ class OfflineDownloader @Inject constructor(
         }
 
         private fun networkMessage(error: java.io.IOException): String = when (error) {
-            is java.net.SocketTimeoutException -> "连接超时，稍后自动重试"
-            is java.net.UnknownHostException, is java.net.ConnectException -> "连不上服务器，稍后自动重试"
-            else -> "下载中断"
+            is java.net.SocketTimeoutException -> MobileStrings.coreOfflineTimeoutRetry()
+            is java.net.UnknownHostException, is java.net.ConnectException -> MobileStrings.coreOfflineCannotConnectRetry()
+            else -> MobileStrings.coreOfflineInterrupted()
         }
 
         /** 422 的响应体是统一信封：取它的 message */

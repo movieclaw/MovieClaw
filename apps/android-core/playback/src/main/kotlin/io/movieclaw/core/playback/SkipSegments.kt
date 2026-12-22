@@ -1,5 +1,6 @@
 package io.movieclaw.core.playback
 
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.EpisodeView
 import io.movieclaw.core.model.generated.PlaybackSegmentView
 
@@ -67,19 +68,19 @@ object SkipSegments {
 
     /** 跳过后的提示里怎么称呼这一段：「已跳过片头」 */
     fun name(segment: PlaybackSegmentView): String = when (segment.type) {
-        "intro" -> "片头"
-        "outro" -> "片尾"
-        "ad" -> "广告"
-        "preview" -> "预告"
-        else -> "此段"
+        "intro" -> CoreStrings.playbackSegmentIntro()
+        "outro" -> CoreStrings.playbackSegmentOutro()
+        "ad" -> CoreStrings.playbackSegmentAd()
+        "preview" -> CoreStrings.playbackSegmentPreview()
+        else -> CoreStrings.playbackSegmentOther()
     }
 
     fun label(segment: PlaybackSegmentView): String = when (segment.type) {
-        "intro" -> "跳过片头"
-        "outro" -> "跳过片尾"
-        "ad" -> "跳过广告"
-        "preview" -> "跳过预告"
-        else -> "跳过此段"
+        "intro" -> CoreStrings.playbackSkipIntro()
+        "outro" -> CoreStrings.playbackSkipOutro()
+        "ad" -> CoreStrings.playbackSkipAd()
+        "preview" -> CoreStrings.playbackSkipPreview()
+        else -> CoreStrings.playbackSkipOther()
     }
 
     /** 手动跳过段优先于最后 40 秒的兜底卡片，不能让「下一集」盖住「跳过预告」。有没有下一集、关没关卡片由调用方判断 */
@@ -102,9 +103,9 @@ data class SkipNotice(val id: Long, val kind: Kind, val segment: PlaybackSegment
 
     val text: String
         get() = when (kind) {
-            Kind.Skipped -> "已跳过${segment?.let(SkipSegments::name) ?: "此段"}"
-            Kind.Learned -> "本剧以后自动跳过片头"
-            Kind.Forgot -> "本剧不再自动跳过片头"
+            Kind.Skipped -> CoreStrings.playbackSkipNoticeSkipped(segment?.let(SkipSegments::name) ?: CoreStrings.playbackSegmentOther())
+            Kind.Learned -> CoreStrings.playbackSkipNoticeLearned()
+            Kind.Forgot -> CoreStrings.playbackSkipNoticeForgot()
         }
 
     val durationMs: Long get() = if (kind == Kind.Forgot) SkipSegments.INFO_NOTICE_MS else SkipSegments.SKIP_NOTICE_MS
@@ -134,4 +135,42 @@ object EpisodeNavigation {
         val name = episode?.name
         return if (!name.isNullOrEmpty()) "$code · $name" else code
     }
+}
+
+/**
+ * 播放器选集面板（手机的抽屉、电视的剧照排）共用的文案与计算，与 Apple 端 `EpisodePicker` 同一套说法：
+ * 缺集 / 已看完（带对勾）/ 看到哪；分集接口不给片长，所以不写时长
+ */
+object EpisodePickerText {
+    /** 季名：0 是特别篇 */
+    fun seasonName(season: Long): String = if (season == 0L) CoreStrings.playbackEpisodeSpecials() else CoreStrings.playbackEpisodeSeasonNumber(season)
+
+    /** 集名下面那一行；都不是就不写。second = 带对勾 */
+    fun meta(episode: EpisodeView): Pair<String, Boolean>? = when {
+        !episode.owned -> CoreStrings.playbackEpisodeMissing() to false
+        episode.played -> CoreStrings.playbackEpisodeWatched() to true
+        episode.progressPercent != null && episode.positionMs > 0 -> CoreStrings.playbackEpisodeWatchedAt(PlayerFormat.clockMs(episode.positionMs)) to false
+        else -> null
+    }
+
+    /** 看了一半的进度（0..1）；没看、看完、缺集为 null */
+    fun partial(episode: EpisodeView): Float? {
+        val percent = episode.progressPercent ?: return null
+        if (!episode.owned || episode.played) return null
+        return percent / 100f
+    }
+
+    /** 正在放的那一集放到哪（0..1） */
+    fun fraction(positionMs: Long, durationMs: Long?): Float {
+        if (durationMs == null || durationMs <= 0) return 0f
+        return (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    }
+
+    /** 还剩几分钟：向上取整，最少写 1（剩 20 秒不写「剩 0 分钟」） */
+    fun minutesLeft(positionMs: Long, durationMs: Long): Int =
+        maxOf(1, kotlin.math.ceil((durationMs - positionMs).coerceAtLeast(0L) / 60_000.0).toInt())
+
+    /** 「第 3 集 · 潮汐表」；没有集名只写集号 */
+    fun caption(number: Long, name: String?): String =
+        if (name.isNullOrEmpty()) CoreStrings.playbackEpisodeNumberOnly(number) else CoreStrings.playbackEpisodeNumberAndName(number, name)
 }

@@ -2,7 +2,7 @@ import { Theme } from '../theme/AppTheme';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
 import { Formatters } from '../common/Formatters';
 import { RemoteImage } from '../common/RemoteImage';
-import { LibraryRecentAdditionView, LibraryView } from '../api/Models';
+import { LibraryRecentAdditionView } from '../api/Models';
 
 /**
  * 媒体库模块内共用的小工具与小组件（逐条对齐 iOS 端 Features/Library/LibraryShared.swift
@@ -153,39 +153,12 @@ export function episodeCode(season: number, episode: number): string {
   return `S${Formatters.pad2(season)}E${Formatters.pad2(episode)}`;
 }
 
-/** 媒体库首页摘要（Web libraryStatsSummary）：只聚合库列表随带的统计快照 */
-export function libraryStatsSummary(libraries: LibraryView[] | null): string {
-  if (libraries === null) {
-    return '正在汇总媒体库统计…';
-  }
-  if (libraries.length === 0) {
-    return '还没有媒体库，创建后会在这里显示库存统计';
-  }
-  let movieCount: number = 0;
-  let tvCount: number = 0;
-  let videoCount: number = 0;
-  let totalSize: number = 0;
-  for (const library of libraries) {
-    if (library.kind === 'movie') {
-      movieCount += library.stats.item_count;
-    } else if (library.kind === 'tv') {
-      tvCount += library.stats.item_count;
-    } else if (library.kind === 'video') {
-      videoCount += library.stats.item_count;
-    }
-    totalSize += library.stats.total_size_bytes;
-  }
-  const videoPart: string = videoCount > 0 ? ` · ${videoCount} 个其他视频` : '';
-  return `${libraries.length} 个媒体库 · ${movieCount} 部电影 · ${tvCount} 部剧集${videoPart}`
-    + ` · 共占用 ${libraryBytes(totalSize)} 存储空间`;
-}
-
 /** 首页 / 详情页的分区头：标题 + 右侧入口（「查看全部」或 ⋯ 菜单） */
 @Component
 export struct LibrarySectionHeader {
-  title: string = '';
+  @Prop title: string = '';
   /** 右侧入口文字（「查看全部」/「全部合集 ›」）；空串 = 没有 */
-  trailingText: string = '';
+  @Prop trailingText: string = '';
   onTrailing: (() => void) | null = null;
   /** 右侧 ⋯ 菜单的选项（「接下来继续」行的清空观看记录）；空数组 = 不显示 */
   menuItems: MenuElement[] = [];
@@ -193,7 +166,7 @@ export struct LibrarySectionHeader {
   build() {
     Row() {
       Text(this.title)
-        .fontSize(20)
+        .fontSize(17)
         .fontWeight(600)
         .fontColor(Theme.text)
         .maxLines(1)
@@ -231,17 +204,37 @@ export struct LibrarySectionHeader {
  * 框比例锁死、同一行等高；主图真实比例与框不一致时，用同一张图放大模糊铺底、
  * 中央按真实比例完整显示一张清晰图，而不是裁掉或把格子撑变形。
  */
+/*
+ * @Reusable：海报格在墙 / 横滚行里被 LazyForEach 复用，滚动同尺寸格子时
+ * 组件树整个复用、只换参数，省掉每次滑动的整树重建开销。
+ * 全部展示参数用 @Prop 并在 aboutToReuse 显式刷新（含缺省复位），保证池内复用与父更新同步重绘。
+ */
+@Reusable
 @Component
 export struct LibraryArtwork {
   /** 图片 URL；空串 = 无图（印兜底文字或占位底色） */
-  url: string = '';
+  @Prop url: string = '';
   /** 主图真实宽高比；null 视为与框一致 */
-  imageAspect: number | null = null;
+  @Prop imageAspect: number | null = null;
   /** 框的宽高比 */
-  frameAspect: number = Theme.posterAspect;
-  placeholderSymbol: Resource = $r('sys.symbol.film');
+  @Prop frameAspect: number = Theme.posterAspect;
+  @Prop placeholderSymbol: Resource = $r('sys.symbol.film');
   /** 无图时在占位底上印的字（例如集号、片名） */
-  fallbackText: string | null = null;
+  @Prop fallbackText: string | null = null;
+
+  aboutToReuse(params: Record<string, Object | undefined | null>): void {
+    const url: Object | undefined | null = params['url'];
+    this.url = typeof url === 'string' ? url : '';
+    const imageAspect: Object | undefined | null = params['imageAspect'];
+    this.imageAspect = typeof imageAspect === 'number' ? imageAspect : null;
+    const frameAspect: Object | undefined | null = params['frameAspect'];
+    this.frameAspect = typeof frameAspect === 'number' ? frameAspect : Theme.posterAspect;
+    const symbol: Object | undefined | null = params['placeholderSymbol'];
+    this.placeholderSymbol = symbol !== undefined && symbol !== null
+      ? symbol as Resource : $r('sys.symbol.film');
+    const fallback: Object | undefined | null = params['fallbackText'];
+    this.fallbackText = typeof fallback === 'string' ? fallback : null;
+  }
 
   build() {
     Stack() {
@@ -279,31 +272,76 @@ export struct LibraryArtwork {
  * 文件缺失是需要常显的异常，作为唯一例外在片名下单独点灯；
  * 文件全部缺失的「死条目」海报置灰；后台正在处理这一格时描边点亮并写出阶段。
  */
+/*
+ * @Reusable：墙 / 横滚行里滚出视区的海报格组件进池，滚入的同尺寸格子直接复用；
+ * 全部展示参数用 @Prop 并在 aboutToReuse 显式刷新（含缺省复位），防止复用残留旧片名/角标/海报。
+ */
+@Reusable
 @Component
 export struct LibraryPosterCell {
-  title: string = '';
-  year: number | null = null;
+  @Prop title: string = '';
+  @Prop year: number | null = null;
   /** 副行附加信息（按评分排序时的「★ 8.1」等） */
-  extent: string | null = null;
-  url: string = '';
-  imageAspect: number | null = null;
-  frameAspect: number = Theme.posterAspect;
+  @Prop extent: string | null = null;
+  @Prop url: string = '';
+  @Prop imageAspect: number | null = null;
+  @Prop frameAspect: number = Theme.posterAspect;
   /** 右上角收藏心 */
-  favorite: boolean = false;
+  @Prop favorite: boolean = false;
   /** 右上角已看对勾 */
-  played: boolean = false;
+  @Prop played: boolean = false;
   /** 死条目：文件全部缺失 */
-  dead: boolean = false;
+  @Prop dead: boolean = false;
   /** 片名下方的异常提示（如「2 个文件缺失」） */
-  abnormal: string | null = null;
+  @Prop abnormal: string | null = null;
   /** 后台正在处理这一格的阶段文案 */
-  working: string | null = null;
+  @Prop working: string | null = null;
   /** 海报左上角的角标（例如收藏层级、季集摘要） */
-  cornerLabel: string | null = null;
+  @Prop cornerLabel: string | null = null;
+  /** 左下角金色个人评分/杜比视界角标（如「★ 4.5」） */
+  @Prop goldBadge: string | null = null;
+  /** 共享元素一镜到底转场 ID（空串不挂 geometryTransition） */
+  @Prop geometryId: string = '';
   /** 只压暗海报图、不压暗片名（合集里库中还没有的那几部） */
-  artworkOpacity: number = 1;
+  @Prop artworkOpacity: number = 1;
   /** 无图时的占位符号（按条目类型区分，例如剧集/影片） */
-  placeholderSymbol: Resource = $r('sys.symbol.film');
+  @Prop placeholderSymbol: Resource = $r('sys.symbol.film');
+
+  aboutToReuse(params: Record<string, Object | undefined | null>): void {
+    const title: Object | undefined | null = params['title'];
+    this.title = typeof title === 'string' ? title : '';
+    const year: Object | undefined | null = params['year'];
+    this.year = typeof year === 'number' ? year : null;
+    const extent: Object | undefined | null = params['extent'];
+    this.extent = typeof extent === 'string' ? extent : null;
+    const url: Object | undefined | null = params['url'];
+    this.url = typeof url === 'string' ? url : '';
+    const imageAspect: Object | undefined | null = params['imageAspect'];
+    this.imageAspect = typeof imageAspect === 'number' ? imageAspect : null;
+    const frameAspect: Object | undefined | null = params['frameAspect'];
+    this.frameAspect = typeof frameAspect === 'number' ? frameAspect : Theme.posterAspect;
+    const favorite: Object | undefined | null = params['favorite'];
+    this.favorite = typeof favorite === 'boolean' ? favorite : false;
+    const played: Object | undefined | null = params['played'];
+    this.played = typeof played === 'boolean' ? played : false;
+    const dead: Object | undefined | null = params['dead'];
+    this.dead = typeof dead === 'boolean' ? dead : false;
+    const abnormal: Object | undefined | null = params['abnormal'];
+    this.abnormal = typeof abnormal === 'string' ? abnormal : null;
+    const working: Object | undefined | null = params['working'];
+    this.working = typeof working === 'string' ? working : null;
+    const cornerLabel: Object | undefined | null = params['cornerLabel'];
+    this.cornerLabel = typeof cornerLabel === 'string' ? cornerLabel : null;
+    const goldBadge: Object | undefined | null = params['goldBadge'];
+    this.goldBadge = typeof goldBadge === 'string' ? goldBadge : null;
+    const geometryId: Object | undefined | null = params['geometryId'];
+    this.geometryId = typeof geometryId === 'string' ? geometryId : '';
+    const artworkOpacity: Object | undefined | null = params['artworkOpacity'];
+    this.artworkOpacity = typeof artworkOpacity === 'number' ? artworkOpacity : 1;
+    const symbol: Object | undefined | null = params['placeholderSymbol'];
+    this.placeholderSymbol = symbol !== undefined && symbol !== null
+      ? symbol as Resource : $r('sys.symbol.film');
+  }
 
   private subLabel(): string {
     const parts: string[] = [];
@@ -326,6 +364,7 @@ export struct LibraryPosterCell {
           .border({ width: 1, color: Theme.line, radius: Theme.posterRadius })
           .saturate(this.dead ? 0 : 1)
           .opacity(this.dead ? 0.5 : this.artworkOpacity)
+          .geometryTransition(this.geometryId)
 
         Row({ space: 4 }) {
           if (this.played) {
@@ -362,6 +401,25 @@ export struct LibraryPosterCell {
             .backgroundColor('rgba(0, 0, 0, 0.6)')
             .borderRadius(10)
             .alignSelf(ItemAlign.Start)
+        }
+
+        if (this.goldBadge !== null && (this.goldBadge as string).length > 0 && this.working === null) {
+          Column() {
+            Text(this.goldBadge ?? '')
+              .fontSize(10)
+              .fontWeight(700)
+              .fontColor('#FDE68A')
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .backgroundColor('rgba(18, 14, 6, 0.78)')
+              .borderRadius(8)
+              .border({ width: 0.5, color: 'rgba(251, 191, 36, 0.42)' })
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.End)
+          .alignItems(HorizontalAlign.Start)
+          .padding(6)
+          .hitTestBehavior(HitTestMode.None)
         }
 
         if (this.working !== null) {

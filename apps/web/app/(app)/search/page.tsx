@@ -73,10 +73,20 @@ export default function SearchPage() {
   );
   // 一次性「要新结果」（快照条「重新搜索」带来，结果页发起搜索后即从地址栏抹掉）
   const fresh = params.get("fresh") === "1";
-    // 手动选种模式（订阅详情页「手动选种」跳入）：for_sub = 目标订阅 id
+    // 手动选种模式（订阅详情页「手动选种」或媒体库文件行「换源」跳入）：for_sub = 目标订阅 id
   const forSubRaw = params.get("for_sub");
   const grabForSubscriptionId =
     forSubRaw != null && /^\d+$/.test(forSubRaw) ? Number(forSubRaw) : null;
+  const replaceFileRaw = params.get("replace_file");
+  const replaceFileId =
+    replaceFileRaw != null && /^[1-9]\d*$/.test(replaceFileRaw) ? Number(replaceFileRaw) : null;
+  const replaceTitle = params.get("replace_title");
+  const replaceUnit = params.get("replace_unit");
+  const rawReturnTo = params.get("return_to");
+  const replaceReturnTo =
+    rawReturnTo && rawReturnTo.startsWith("/") && !rawReturnTo.startsWith("//")
+      ? rawReturnTo
+      : null;
   // 浏览模式（无关键词）的标题按范围来：「浏览电影」/「浏览站点资源」
   usePageTitle(
     query
@@ -116,8 +126,14 @@ export default function SearchPage() {
    */
   const switchScope = (scope: SearchScope) => {
     const path = buildSearchPath({ keyword: query.keyword, also: query.also, scope });
-    const forSub = grabForSubscriptionId != null ? `&for_sub=${grabForSubscriptionId}` : "";
-    router.push(`${path}${forSub}` as Route);
+    const extra = new URLSearchParams();
+    if (grabForSubscriptionId != null) extra.set("for_sub", String(grabForSubscriptionId));
+    if (replaceFileId != null) extra.set("replace_file", String(replaceFileId));
+    if (replaceTitle) extra.set("replace_title", replaceTitle);
+    if (replaceUnit) extra.set("replace_unit", replaceUnit);
+    if (replaceReturnTo) extra.set("return_to", replaceReturnTo);
+    const tail = extra.toString();
+    router.push(`${path}${tail ? `&${tail}` : ""}` as Route);
   };
 
   return (
@@ -129,6 +145,10 @@ export default function SearchPage() {
       // 浏览模式没有关键词，影视/媒体库两个垂直无从谈起，强制落在站点资源上
       vertical={query.keyword ? vertical : "torrent"}
       grabForSubscriptionId={grabForSubscriptionId}
+      replaceFileId={replaceFileId}
+      replaceTitle={replaceTitle}
+      replaceUnit={replaceUnit}
+      replaceReturnTo={replaceReturnTo}
       fresh={fresh}
       onSwitch={switchVertical}
       onScopeSwitch={switchScope}
@@ -148,6 +168,10 @@ function SearchVerticals({
   query,
   vertical,
   grabForSubscriptionId,
+  replaceFileId,
+  replaceTitle,
+  replaceUnit,
+  replaceReturnTo,
   fresh,
   onSwitch,
   onScopeSwitch,
@@ -156,6 +180,10 @@ function SearchVerticals({
   query: SearchQuery;
   vertical: SearchVertical;
   grabForSubscriptionId: number | null;
+  replaceFileId: number | null;
+  replaceTitle: string | null;
+  replaceUnit: string | null;
+  replaceReturnTo: string | null;
   fresh: boolean;
   onSwitch: (target: SearchVertical) => void;
   onScopeSwitch: (scope: SearchScope) => void;
@@ -340,6 +368,10 @@ function SearchVerticals({
             fresh={fresh}
             onResearch={onResearch}
             grabForSubscriptionId={grabForSubscriptionId}
+            replaceFileId={replaceFileId}
+            replaceTitle={replaceTitle}
+            replaceUnit={replaceUnit}
+            replaceReturnTo={replaceReturnTo}
           />
         </div>
       )}
@@ -395,7 +427,7 @@ function KeywordCapsule({ keyword, onClick }: { keyword: string; onClick: () => 
       type="button"
       onClick={onClick}
       aria-label={keyword ? t("search.page.keywordHint", { keyword }) : t("search.page.latestHint")}
-      className={`flex h-9 min-w-0 items-center gap-1.5 rounded-full border border-white/[0.09] bg-black/30 px-4 text-white/85 backdrop-blur-md transition active:scale-[0.97] pointer-coarse:h-11 ${locale === "en" ? "max-w-[min(240px,42vw)]" : "max-w-[240px]"}`}
+      className={`flex h-9 min-w-0 items-center gap-1.5 rounded-full border border-white/[0.09] bg-black/30 px-4 text-white/85 backdrop-blur-md transition active:scale-[0.97] pointer-coarse:h-11 ${locale !== "zh-Hans" ? "max-w-[min(240px,42vw)]" : "max-w-[240px]"}`}
     >
       <SearchIcon className="size-4 shrink-0 text-[var(--text-muted)]" />
       <span className="truncate text-body font-semibold text-[var(--text)]">
@@ -446,7 +478,7 @@ function ScopeMenu({
         <button
           type="button"
           aria-label={t("search.page.scopeHint", { scope: searchScopeLabel(scope, locale) ?? t("search.palette.allCategories") })}
-          className={`flex h-9 shrink-0 items-center gap-1 rounded-full border border-white/[0.09] bg-black/30 px-3.5 text-sub font-semibold text-white/85 backdrop-blur-md transition active:scale-[0.97] data-[state=open]:bg-black/50 pointer-coarse:h-11 ${locale === "en" ? "max-w-[31vw]" : "max-w-[8.5rem]"}`}
+          className={`flex h-9 shrink-0 items-center gap-1 rounded-full border border-white/[0.09] bg-black/30 px-3.5 text-sub font-semibold text-white/85 backdrop-blur-md transition active:scale-[0.97] data-[state=open]:bg-black/50 pointer-coarse:h-11 ${locale !== "zh-Hans" ? "max-w-[31vw]" : "max-w-[8.5rem]"}`}
         >
           <span className="truncate">{searchScopeLabel(scope, locale) ?? t("common.all")}</span>
           <ChevronDownIcon className="size-3 shrink-0 opacity-60" />

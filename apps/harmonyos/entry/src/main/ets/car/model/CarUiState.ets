@@ -13,7 +13,8 @@
 import { preferences } from '@kit.ArkData';
 import { Context } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { AvPlayerEngine, PlayRequest } from '../../common/AvPlayerEngine';
+import { PlayRequest } from '../../playback/PlayRequest';
+import { TvPlaybackHost } from '../../tv/playback/TvPlaybackHost';
 
 /** 路由基类：子类用 instanceof 分派（ArkTS 无带关联值的枚举） */
 export class CarRoute {
@@ -112,6 +113,7 @@ export class CarWallPrefs {
   sort: string = 'added_at';
   order: string = 'desc';
   unwatched: boolean = false;
+  unfinished: boolean = false;
   /** 筛选：类型/年代/分辨率/观看状态（对应 libraryItemsList 的 g/d/res/w 参数） */
   genre: string | null = null;
   decade: string | null = null;
@@ -131,6 +133,7 @@ export class CarWallPrefs {
       if (typeof parsed.order === 'string') {
         prefs.order = parsed.order;
       }
+      prefs.unfinished = parsed.unfinished === true;
       if (typeof parsed.unwatched === 'boolean') {
         prefs.unwatched = parsed.unwatched;
       }
@@ -322,7 +325,7 @@ export class CarUiState {
   /** 偏好存储初始化（CarIndex aboutToAppear 调一次） */
   init(context: Context): void {
     this.context = context;
-    AvPlayerEngine.appContext = context;
+    TvPlaybackHost.appContext = context;
     if (this.store !== null) {
       return;
     }

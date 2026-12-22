@@ -20,9 +20,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from typing import Literal
 
 from movieclaw_channel.adapter import ChannelAdapter
 from movieclaw_channel.types import InboundMessage, OutboundEnvelope, ReplyContext
@@ -44,6 +46,15 @@ _MAX_CONCURRENT_RUNS = 2
 #: 出站发送失败的重试次数与间隔
 _SEND_RETRIES = 1
 _SEND_RETRY_DELAY_S = 2.0
+#: 停机时先给 Agent 一小段时间执行取消收尾，再排空已经生成的渠道提示。
+#: 两段都有限时，避免上游或渠道发送挂起反过来拖死应用重启。
+_CLOSE_RUN_TIMEOUT_S = 1.0
+_CLOSE_FORCE_TIMEOUT_S = 0.25
+_CLOSE_FINALIZE_TIMEOUT_S = 3.0
+_CLOSE_OUTBOUND_TIMEOUT_S = 3.0
+USER_STOP_CANCEL_REASON = "user_cancelled"
+SERVICE_STOP_CANCEL_REASON = "service_interrupted"
+SERVICE_INTERRUPTED_TEXT = "服务更新中断了这次处理，请重新发送。"
 #: 图文消息的文案上限:Telegram caption 1024 字符是各平台里最紧的口径,
 #: 超过就放弃随图发送、退回纯文本分片(推送文案实际都很短,达不到)
 _PHOTO_CAPTION_LIMIT = 1000
@@ -90,13 +101,37 @@ def split_message(text: str, limit: int) -> list[str]:
 
 
 @dataclass(slots=True)
+class ChannelRunState:
+    """dispatcher 与服务层共享的一次运行状态，不依赖 CancelledError 参数传递语义。"""
+
+    cancel_reason: Literal["user_cancelled", "service_interrupted"] | None = None
+    invoke_started: bool = False
+    finalizing: bool = False
+    cancel_notice_pushed: bool = False
+    #: channel_agent 已完成所有可能产生出站消息的收尾；之后可安全排空发送队列。
+    outbound_finalized: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+_current_run_state: ContextVar[ChannelRunState | None] = ContextVar(
+    "movieclaw_channel_run_state", default=None
+)
+
+
+def current_channel_run_state() -> ChannelRunState | None:
+    return _current_run_state.get()
+
+
+@dataclass(slots=True)
 class _Session:
     """一条会话的运行时状态(队列 + worker + 当前运行)。"""
 
     queue: asyncio.Queue[InboundMessage]
     worker: asyncio.Task[None] | None = None
+    #: 已从队列取出、正在聚合/等并发槽/运行 Agent 的消息。
+    inflight: InboundMessage | None = None
     #: 正在执行的 Agent 运行任务(/stop 的取消目标)
     current_run: asyncio.Task[None] | None = None
+    run_state: ChannelRunState | None = None
 
 
 async def _noop_reset(_key: str) -> None:
@@ -126,6 +161,7 @@ class ChannelDispatcher:
         self._outbound: asyncio.Queue[OutboundEnvelope] = asyncio.Queue(
             maxsize=_OUTBOUND_QUEUE_SIZE
         )
+        self._shutdown_outbound: deque[OutboundEnvelope] = deque()
         self._run_sema = asyncio.Semaphore(_MAX_CONCURRENT_RUNS)
         self._pump_task: asyncio.Task[None] | None = None
         self._closing = False
@@ -139,21 +175,139 @@ class ChannelDispatcher:
         )
 
     async def close(self) -> None:
-        """停止全部 worker 与发送泵(不排空队列:进程要退了,快停优先)。"""
+        """取消运行、等待其渠道收尾发出，再停止 worker 与发送泵。"""
         self._closing = True
-        tasks: list[asyncio.Task[None]] = []
+        workers: list[asyncio.Task[None]] = []
+        active: list[tuple[asyncio.Task[None], ChannelRunState | None]] = []
         for session in self._sessions.values():
             if session.current_run and not session.current_run.done():
-                session.current_run.cancel()
-            if session.worker and not session.worker.done():
+                state = session.run_state
+                if state is None or not state.finalizing:
+                    if state is not None:
+                        state.cancel_reason = SERVICE_STOP_CANCEL_REASON
+                    session.current_run.cancel()
+                    # create_task 后、invoke_agent 首 tick 前取消时协程体及其
+                    # finally 都不会运行；dispatcher 必须同步补上唯一提示。
+                    if state is not None and not state.invoke_started:
+                        state.cancel_notice_pushed = self._push_shutdown_outbound(
+                            OutboundEnvelope(
+                                reply=session.inflight.reply,
+                                text=SERVICE_INTERRUPTED_TEXT,
+                                origin="system",
+                            )
+                        )
+                        state.outbound_finalized.set()
+                if session.worker and not session.worker.done():
+                    active.append((session.worker, state))
+            elif (
+                session.current_run is None
+                and session.inflight is not None
+                and session.worker
+                and not session.worker.done()
+            ):
+                if session.run_state is not None:
+                    session.run_state.cancel_reason = SERVICE_STOP_CANCEL_REASON
+                notice_queued = self._push_shutdown_outbound(
+                    OutboundEnvelope(
+                        reply=session.inflight.reply,
+                        text=SERVICE_INTERRUPTED_TEXT,
+                        origin="system",
+                    )
+                )
+                if session.run_state is not None:
+                    session.run_state.cancel_notice_pushed = notice_queued
+                    session.run_state.outbound_finalized.set()
                 session.worker.cancel()
-                tasks.append(session.worker)
+            while not session.queue.empty():
+                msg = session.queue.get_nowait()
+                self._push_shutdown_outbound(
+                    OutboundEnvelope(
+                        reply=msg.reply,
+                        text=SERVICE_INTERRUPTED_TEXT,
+                        origin="system",
+                    )
+                )
+            if session.worker and not session.worker.done():
+                workers.append(session.worker)
+                if all(session.worker is not worker for worker, _state in active):
+                    # 空闲 worker 正阻塞在 queue.get()，无需占用 Agent 收尾窗口。
+                    session.worker.cancel()
+
+        # worker 正在 await current_run；只取消运行一次，让它的 finally 有机会把
+        # 中断提示放进出站队列。直接再 cancel worker 会把收尾里的 await 补第二刀。
+        pending: set[asyncio.Task[None]] = set()
+        if active:
+            _done, pending = await asyncio.wait(
+                [worker for worker, _state in active], timeout=_CLOSE_RUN_TIMEOUT_S
+            )
+        if pending:
+            retry = [
+                worker
+                for worker, state in active
+                if worker in pending and not (state and state.finalizing)
+            ]
+            if retry:
+                logger.warning("渠道停机时 %d 个 Agent 尚未进入收尾，再次取消", len(retry))
+            for worker in retry:
+                worker.cancel()
+            await asyncio.wait(pending, timeout=_CLOSE_FORCE_TIMEOUT_S)
+
+        # finalizer 可能先发渠道提示、再做慢 recorder/typing 清理。确认它不再
+        # 产生出站后再 join；已经进入 finalizing 的任务绝不复投取消。
+        outbound_waiters = [
+            asyncio.create_task(state.outbound_finalized.wait())
+            for _worker, state in active
+            if state is not None and not state.outbound_finalized.is_set()
+        ]
+        if outbound_waiters:
+            _done, pending_outbound = await asyncio.wait(
+                outbound_waiters, timeout=_CLOSE_FINALIZE_TIMEOUT_S
+            )
+            if pending_outbound:
+                logger.warning(
+                    "渠道停机时 %d 个 Agent 未在 %.0f 秒内完成出站收尾",
+                    len(pending_outbound),
+                    _CLOSE_FINALIZE_TIMEOUT_S,
+                )
+                for waiter in pending_outbound:
+                    waiter.cancel()
+                await asyncio.gather(*pending_outbound, return_exceptions=True)
+
+        # 此时发送泵仍活着；排空 Agent 收尾刚放入的提示后才能关闭。渠道网络
+        # 挂起时限时放弃，最终仍由应用级强制退出兜底。
+        try:
+            await asyncio.wait_for(self._outbound.join(), timeout=_CLOSE_OUTBOUND_TIMEOUT_S)
+        except TimeoutError:
+            logger.warning("渠道停机时出站消息未在 %.0f 秒内发完", _CLOSE_OUTBOUND_TIMEOUT_S)
+
+        # 中断提示排空后仍保留发送 client，等待 recorder / typing 等 finalizer；
+        # 超过应用级收尾期限才强制取消，不能无界拖住账号/应用停机。
+        if active:
+            _done, pending_finalizers = await asyncio.wait(
+                [worker for worker, _state in active], timeout=_CLOSE_FINALIZE_TIMEOUT_S
+            )
+            if pending_finalizers:
+                logger.warning(
+                    "渠道停机时 %d 个 Agent finalizer 未在 %.0f 秒内结束，强制取消",
+                    len(pending_finalizers),
+                    _CLOSE_FINALIZE_TIMEOUT_S,
+                )
+                for worker in pending_finalizers:
+                    worker.cancel()
+                await asyncio.wait(pending_finalizers, timeout=_CLOSE_FORCE_TIMEOUT_S)
+
         if self._pump_task and not self._pump_task.done():
             self._pump_task.cancel()
-            tasks.append(self._pump_task)
-        for t in tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await t
+        tasks = [*workers, *([self._pump_task] if self._pump_task is not None else [])]
+        if tasks:
+            done, still_pending = await asyncio.wait(tasks, timeout=0.1)
+            for task in done:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    task.result()
+            if still_pending:
+                logger.warning(
+                    "渠道停机后仍有 %d 个任务未退出，交由进程退出回收", len(still_pending)
+                )
 
     # ------------------------------------------------------------------
     # 入站
@@ -221,6 +375,8 @@ class ChannelDispatcher:
             session = self._sessions.get(msg.session_key)
             run = session.current_run if session else None
             if run and not run.done():
+                if session.run_state is not None:
+                    session.run_state.cancel_reason = USER_STOP_CANCEL_REASON
                 run.cancel()
                 text = "已取消当前处理。"
             else:
@@ -240,36 +396,78 @@ class ChannelDispatcher:
     async def _session_worker(self, session_key: str, session: _Session) -> None:
         """会话 worker:串行消费本会话队列,每条消息驱动一次 Agent 运行。"""
         while not self._closing:
-            msg = await self._aggregate(session, await session.queue.get())
+            msg = await session.queue.get()
+            session.inflight = msg
+            run_state = ChannelRunState()
+            session.run_state = run_state
+            try:
+                msg = await self._aggregate(session, msg)
+                session.inflight = msg
 
-            async def emit(text: str, *, _reply: ReplyContext = msg.reply) -> None:
-                await self.push_outbound(OutboundEnvelope(reply=_reply, text=text))
+                async def emit(
+                    text: str,
+                    *,
+                    _reply: ReplyContext = msg.reply,
+                    _state: ChannelRunState = run_state,
+                ) -> None:
+                    env = OutboundEnvelope(reply=_reply, text=text)
+                    if (
+                        text == SERVICE_INTERRUPTED_TEXT
+                        and _state.cancel_reason == SERVICE_STOP_CANCEL_REASON
+                    ):
+                        self._push_shutdown_outbound(env)
+                        _state.cancel_notice_pushed = True
+                    else:
+                        await self.push_outbound(env)
 
-            async with self._run_sema:
-                run_task = asyncio.create_task(
-                    self._deps.run_agent(msg, emit),
-                    name=f"channel-run-{session_key}",
-                )
-                session.current_run = run_task
-                try:
-                    await run_task
-                except asyncio.CancelledError:
-                    if run_task.cancelled() and not self._closing:
-                        # /stop 取消的是运行而非 worker(命令处理已回执过,
-                        # 这里不再重复发消息),继续消费下一条
-                        continue
-                    raise
-                except Exception:
-                    logger.exception("Agent 运行异常 session=%s", session_key)
-                    await self.push_outbound(
-                        OutboundEnvelope(
-                            reply=msg.reply,
-                            text="⚠️ 处理出错了,请稍后再试。",
-                            origin="system",
-                        )
+                async with self._run_sema:
+
+                    async def invoke_agent(
+                        *, _state: ChannelRunState = run_state, _msg: InboundMessage = msg
+                    ) -> None:
+                        _state.invoke_started = True
+                        token = _current_run_state.set(_state)
+                        try:
+                            await self._deps.run_agent(_msg, emit)
+                        finally:
+                            try:
+                                if (
+                                    _state.cancel_reason == SERVICE_STOP_CANCEL_REASON
+                                    and not _state.cancel_notice_pushed
+                                ):
+                                    await emit(SERVICE_INTERRUPTED_TEXT)
+                            finally:
+                                _state.outbound_finalized.set()
+                                _current_run_state.reset(token)
+
+                    run_task = asyncio.create_task(
+                        invoke_agent(),
+                        name=f"channel-run-{session_key}",
                     )
-                finally:
-                    session.current_run = None
+                    session.current_run = run_task
+                    try:
+                        await run_task
+                    except asyncio.CancelledError:
+                        if run_task.cancelled() and not self._closing:
+                            # /stop 取消的是运行而非 worker(命令处理已回执过,
+                            # 这里不再重复发消息),继续消费下一条
+                            continue
+                        raise
+                    except Exception:
+                        logger.exception("Agent 运行异常 session=%s", session_key)
+                        await self.push_outbound(
+                            OutboundEnvelope(
+                                reply=msg.reply,
+                                text="⚠️ 处理出错了,请稍后再试。",
+                                origin="system",
+                            )
+                        )
+                    finally:
+                        session.current_run = None
+            finally:
+                session.current_run = None
+                session.run_state = None
+                session.inflight = None
 
     @staticmethod
     async def _aggregate(session: _Session, first: InboundMessage) -> InboundMessage:
@@ -299,6 +497,7 @@ class ChannelDispatcher:
                 reply=extra.reply,
                 timestamp_ms=extra.timestamp_ms or msg.timestamp_ms,
             )
+            session.inflight = msg
         return msg
 
     # ------------------------------------------------------------------
@@ -308,14 +507,29 @@ class ChannelDispatcher:
         """出站统一入口(Agent 回复 / 命令回执 / 未来的主动推送)。"""
         await self._outbound.put(env)
 
+    def _push_shutdown_outbound(self, env: OutboundEnvelope) -> bool:
+        """停机提示非阻塞入队；主队列满时保留到优先待发区，不能丢。"""
+        try:
+            self._outbound.put_nowait(env)
+        except asyncio.QueueFull:
+            self._shutdown_outbound.append(env)
+        return True
+
     async def _outbound_pump(self) -> None:
         """发送泵:串行取信封 → 图文优先 → 分片 → 调 adapter 发送(带一次重试)。"""
         while True:
-            env = await self._outbound.get()
-            if env.photo is not None and await self._try_send_photo(env):
-                continue
-            for chunk in split_message(env.text, self._adapter.max_text_len):
-                await self._send_with_retry(env.reply, chunk, env.origin)
+            from_main_queue = not self._shutdown_outbound
+            env = (
+                await self._outbound.get() if from_main_queue else self._shutdown_outbound.popleft()
+            )
+            try:
+                if env.photo is not None and await self._try_send_photo(env):
+                    continue
+                for chunk in split_message(env.text, self._adapter.max_text_len):
+                    await self._send_with_retry(env.reply, chunk, env.origin)
+            finally:
+                if from_main_queue:
+                    self._outbound.task_done()
 
     async def _try_send_photo(self, env: OutboundEnvelope) -> bool:
         """图文一体发送,返回是否成功。
@@ -325,7 +539,10 @@ class ChannelDispatcher:
         文字不能丢。
         """
         send_photo = getattr(self._adapter, "send_photo", None)
-        if send_photo is None or len(env.text) > _PHOTO_CAPTION_LIMIT:
+        limit = getattr(self._adapter, "photo_caption_limit", None)
+        if not isinstance(limit, int) or limit <= 0:
+            limit = _PHOTO_CAPTION_LIMIT
+        if send_photo is None or len(env.text) > limit:
             return False
         try:
             await send_photo(env.reply, env.photo, env.text)

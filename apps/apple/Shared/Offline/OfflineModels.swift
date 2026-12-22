@@ -71,6 +71,9 @@ nonisolated struct OfflineUnit: Codable, Sendable, Hashable, Identifiable {
     var completedAt: Date?
     /// 本机打不开（引擎读不了）：提示重新下载
     var damaged = false
+    /// `damaged` 是否经严格容器校验确认（文件缺失 / 截断 / 本机容器打开失败）。
+    /// 旧版曾把隔空播放超时、临时缓存不足等播放期回退一律写成 `damaged = true`（此字段为空），启动读快照时自动自愈
+    var damageVerified: Bool?
     /// 服务器还在排队转码（导出接口回 503）时它说的在等什么：「等待转码，前面还有 2 个」/「等待转码器空闲」。
     /// 内部仍按失败到点重试走（后台会话的定时开始），界面当成正常排队显示，不写「下载中断」
     var transcodeWait: String?

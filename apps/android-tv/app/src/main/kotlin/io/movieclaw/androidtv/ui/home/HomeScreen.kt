@@ -54,6 +54,7 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.androidtv.LocalSession
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.UpNextItemView
 import io.movieclaw.androidtv.ui.components.CaptionMode
 import io.movieclaw.androidtv.ui.components.LandscapeCard
@@ -78,6 +79,7 @@ import io.movieclaw.androidtv.ui.stage.StageBlock
 import io.movieclaw.androidtv.ui.stage.StageInfo
 import io.movieclaw.androidtv.ui.stage.episodeLine
 import io.movieclaw.androidtv.ui.theme.Formatters
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
 import io.movieclaw.androidtv.ui.theme.McMetrics
 import io.movieclaw.androidtv.ui.theme.McType
 import io.movieclaw.androidtv.ui.theme.pt
@@ -136,7 +138,8 @@ fun HomeScreen() {
     LaunchedEffect(store, router.playbackClosed, pageVisible) { if (pageVisible) store.reload() }
     // 接下来继续变了就同步到系统首页的「继续观看」
     val graph = io.movieclaw.androidtv.LocalGraph.current
-    LaunchedEffect(store.upNext) { store.upNext?.let { graph.watchNext.publish(it, session.server, session.token) } }
+    val activeLocale = LocalAppLocale.current
+    LaunchedEffect(store.upNext, activeLocale) { store.upNext?.let { graph.watchNext.publish(it, session.server, session.token) } }
     // 开机直达 MovieClaw 时 Wi-Fi 常比 App 晚几秒连上：一次都没加载成功时，网络一连上就重试，不等下面每分钟的定时刷新；
     // 加载成功后不再订阅。重试放在页面的作用域里跑：媒体库一到 failed 就变、这个 effect 随之重启，不能把还没回来的内容行请求一起取消
     LaunchedEffect(store, store.failed) {
@@ -155,7 +158,12 @@ fun HomeScreen() {
     val libraries = store.libraries
     if (libraries == null) {
         if (store.failed) {
-            StateView(McIcons.WifiError, "连不上服务器", message = "首页加载失败，请检查网络后重试。", action = "重试") { scope.launch { store.reload() } }
+            StateView(
+                McIcons.WifiError,
+                TvStrings.welcomeUnreachableTitle(),
+                message = TvStrings.homeUnreachableBody(),
+                action = TvStrings.commonRetry(),
+            ) { scope.launch { store.reload() } }
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
         }
@@ -177,7 +185,7 @@ fun HomeScreen() {
         else -> store.itemsByKey[HomeRows.fetchKey(row)].isNullOrEmpty()
     }
     if (rows.all(::rowEmpty)) {
-        StateView(McIcons.FilmStack, "媒体库里还没有内容", message = "在网页或手机上添加媒体库并扫描后，影片会出现在这里。")
+        StateView(McIcons.FilmStack, TvStrings.homeEmptyLibraryTitle(), message = TvStrings.homeEmptyLibraryBody())
         return
     }
 
@@ -292,12 +300,12 @@ fun HomeScreen() {
                             actions = {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.pt)) {
                                     HeroButton(
-                                        if (stage.positionMs > 0) "继续播放" else "播放",
+                                        if (stage.positionMs > 0) TvStrings.homeContinuePlaying() else TvStrings.homePlay(),
                                         McIcons.Play,
                                         Modifier.focusRequester(playFocus).onFocusChanged { if (it.isFocused) onFocusChange(HomeFocus.Play) },
                                     ) { resume(stage) }
                                     HeroButton(
-                                        "详情",
+                                        TvStrings.homeDetailsShort(),
                                         McIcons.Info,
                                         Modifier.onFocusChanged { if (it.isFocused) onFocusChange(HomeFocus.Details) },
                                     ) { router.push(Route.Item(stage.libraryId, stage.mediaItemId)) }
@@ -351,8 +359,8 @@ fun HomeScreen() {
     menuFor?.let { item ->
         ActionMenu(
             listOf(
-                MenuAction(if (item.positionMs > 0) "继续播放" else "播放", McIcons.Play) { resume(item) },
-                MenuAction("查看详情", McIcons.Info) { router.push(Route.Item(item.libraryId, item.mediaItemId)) },
+                MenuAction(if (item.positionMs > 0) TvStrings.homeContinuePlaying() else TvStrings.homePlay(), McIcons.Play) { resume(item) },
+                MenuAction(TvStrings.homeViewDetails(), McIcons.Info) { router.push(Route.Item(item.libraryId, item.mediaItemId)) },
             ),
             onDismiss = { menuFor = null },
         )
@@ -391,7 +399,7 @@ private fun UpNextRow(
         }
     }
     Shelf(
-        "接下来继续",
+        TvStrings.homeUpNext(),
         // 从按钮往下回到这一行：落在大图正讲的那张卡上
         modifier = Modifier
             .graphicsLayer { translationY = yieldOffset() }
@@ -413,7 +421,7 @@ private fun UpNextRow(
                     onClick = { onPlay(item) },
                     modifier = Modifier.focusRequester(requester),
                     caption = CaptionMode.Always,
-                    badge = if (item.advanced) "下一集" else null,
+                    badge = if (item.advanced) TvStrings.homeNextEpisodeBadge() else null,
                     progress = (item.progressPercent ?: 0L) / 100f,
                     detail = upNextBand(item),
                     onLongClick = { onMenu(item) },
@@ -506,7 +514,11 @@ fun upNextBand(item: UpNextItemView): String? {
     val duration = item.durationMs
     if (item.positionMs > 0 && duration != null && duration > 0) {
         val minutes = maxOf(1L, (duration - item.positionMs) / 60_000)
-        parts += if (minutes >= 60) "剩 ${minutes / 60} 小时 ${minutes % 60} 分" else "剩 $minutes 分钟"
+        parts += if (minutes >= 60) {
+            TvStrings.formatRemainingHoursMinutes(minutes / 60, minutes % 60)
+        } else {
+            TvStrings.formatRemainingMinutes(minutes)
+        }
     } else if (duration != null && duration >= 60_000) {
         parts += Formatters.duration(duration)
     }
@@ -577,13 +589,13 @@ private fun HomeRow(
             }
             LaunchedEffect(entries.map { it.id }) { store.loadShowcase(entries.map { it.id }) }
             val source = when (kind) {
-                is HomeRows.Kind.Library -> WallSource.Library(kind.library.id, kind.sort, kind.reversed, kind.unwatched, kind.library.stats.itemCount)
-                is HomeRows.Kind.MediaKind -> WallSource.MediaKind(kind.kind, kind.sort, kind.reversed, kind.unwatched)
+                is HomeRows.Kind.Library -> WallSource.Library(kind.library.id, kind.sort, kind.reversed, kind.unwatched, kind.library.stats.itemCount, kind.unfinished)
+                is HomeRows.Kind.MediaKind -> WallSource.MediaKind(kind.kind, kind.sort, kind.reversed, kind.unwatched, kind.unfinished)
                 is HomeRows.Kind.Collection -> WallSource.Collection(kind.collection.id, kind.sort, kind.reversed)
                 else -> null
             }
             // 「查看全部」上写的总数：只在确切知道时写（媒体库没加筛选时用库的统计）
-            val total = (kind as? HomeRows.Kind.Library)?.takeIf { !it.unwatched && it.sort != "last_played" }?.library?.stats?.itemCount
+            val total = (kind as? HomeRows.Kind.Library)?.takeIf { !it.unfinished && !it.unwatched && it.sort != "last_played" }?.library?.stats?.itemCount
             ShowcaseShelf(row.title, entries, store.showcase, onOpen = { e -> e.libraryId?.let { router.push(Route.Item(it, e.id)) } }, onRowFocus = onRowFocus) { seeAll ->
                 if (source != null) {
                     item("see-all") { SeeAllCard(total?.toInt(), modifier = seeAll, onClick = { router.push(Route.RowWall(row.title, source)) }) }

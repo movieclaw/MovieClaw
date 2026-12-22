@@ -101,6 +101,7 @@ import io.movieclaw.android.core.designsystem.Warning
 import io.movieclaw.android.core.model.SubscriptionView
 import io.movieclaw.android.core.designsystem.mcCards
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 下一集英雄 —— 实测：高 500、整幅剧照铺满，图片带遮罩
@@ -184,7 +185,7 @@ private fun ArrivalHero(
                     .padding(horizontal = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("查看订阅", style = McType.subSemibold, color = Color.White)
+                Text(MobileStrings.subsHomeViewSubscription(), style = McType.subSemibold, color = Color.White)
             }
         }
     }
@@ -213,12 +214,12 @@ private fun ScheduleSection(
 
     Spacer(Modifier.height(22.dp))
     SectionHeaderLarge(
-        title = "日程",
+        title = MobileStrings.subsHomeSchedule(),
         counter = buildString {
             val list = arrivalByDay[selected].orEmpty()
-            append("%d月%d日".format(selected.monthValue, selected.dayOfMonth))
+            append(MobileStrings.subsCommonMonthDay(selected.monthValue, selected.dayOfMonth))
             append(" · ")
-            append("${list.size} 部")
+            append(MobileStrings.subsCommonTitleCount(list.size))
         },
     )
     Spacer(Modifier.height(12.dp))
@@ -282,7 +283,7 @@ private fun ScheduleSection(
             ) {
                 Column(Modifier.width(62.dp)) {
                     Text(
-                        if (first.status == "wanted") "待定" else "即将",
+                        if (first.status == "wanted") MobileStrings.subsTimeTbd() else MobileStrings.subsTimeImminent(),
                         style = McType.title3.copy(fontWeight = FontWeight.Normal),
                         color = TextFaint,
                     )
@@ -290,7 +291,7 @@ private fun ScheduleSection(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.62f)))
                         Spacer(Modifier.width(5.dp))
-                        Text("预计入库", style = McType.microSemibold, color = Color.White.copy(alpha = 0.62f), maxLines = 1)
+                        Text(MobileStrings.subsStageExpectedImport(), style = McType.microSemibold, color = Color.White.copy(alpha = 0.62f), maxLines = 1)
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -328,7 +329,7 @@ private fun SubscriptionRow(
     origin: String?,
     onOpen: (Long) -> Unit,
 ) {
-    SectionHeaderLarge(title = title, counter = "共 ${items.size} 部")
+    SectionHeaderLarge(title = title, counter = MobileStrings.subsHomeTotalTitlesCount(items.size))
     Spacer(Modifier.height(16.dp))
     LazyRow(
         contentPadding = PaddingValues(horizontal = mcCards.pagePadding),
@@ -353,7 +354,7 @@ private fun SubscriptionPosterCard(
     onClick: () -> Unit,
 ) {
     val searching = sub.status == "wanted" || sub.status == "searching"
-    val pillText = if (searching) "找资源中" else "已入库"
+    val pillText = if (searching) MobileStrings.subsStatusFindingRelease() else MobileStrings.subsStatusInLibrary()
     Column(Modifier.width(mcCards.posterWidth).clickable(onClick = onClick)) {
         Box(
             Modifier
@@ -415,9 +416,9 @@ private fun subLine(sub: SubscriptionView): String {
     val p = sub.progress
     return if (sub.media.kind == "tv") {
         val season = sub.selectedSeasons.firstOrNull()
-        if (season != null) "第 $season 季 · ${p.imported} / ${p.total}" else "已入库 ${p.imported} / ${p.total}"
+        if (season != null) MobileStrings.subsHomeSeasonProgressMeta(season, p.imported, p.total) else MobileStrings.subsSheetImportedOfTotal(p.imported, p.total)
     } else {
-        sub.media.year?.toString() ?: "已入库 ${p.imported}"
+        sub.media.year?.toString() ?: MobileStrings.subsSheetImportedCount(p.imported)
     }
 }
 
@@ -445,10 +446,10 @@ private fun EmptySubscriptions(onDiscover: () -> Unit) {
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Color.White.copy(alpha = 0.06f)))
         }
         Spacer(Modifier.height(20.dp))
-        Text("从一部想看的作品开始", style = McType.bodySemibold, color = TextPrimary)
+        Text(MobileStrings.subsHomeEmptyTitle(), style = McType.bodySemibold, color = TextPrimary)
         Spacer(Modifier.height(11.dp))
         Text(
-            "去发现页挑选一部剧集或电影，打开详情并点击「订阅追踪」，有合适资源时会自动下载入库。",
+            MobileStrings.subsHomeEmptyBody(),
             style = McType.sub,
             color = TextMuted,
             textAlign = TextAlign.Center,
@@ -460,7 +461,7 @@ private fun EmptySubscriptions(onDiscover: () -> Unit) {
             shape = RoundedCornerShape(999.dp),
             colors = ButtonDefaults.buttonColors(containerColor = AccentStrong, contentColor = Color(0xFF141821)),
             modifier = Modifier.height(44.dp),
-        ) { Text("去发现剧集", style = McType.subSemibold) }
+        ) { Text(MobileStrings.subsHomeEmptyAction(), style = McType.subSemibold) }
     }
 }
 
@@ -487,21 +488,28 @@ private fun parseDay(raw: String?): LocalDate? = try {
 }
 
 private fun formatMonthDay(raw: String?): String {
-    val d = parseDay(raw) ?: return "待定"
-    return "%d月%d日".format(d.monthValue, d.dayOfMonth)
+    val d = parseDay(raw) ?: return MobileStrings.subsTimeTbd()
+    return MobileStrings.subsCommonMonthDay(d.monthValue, d.dayOfMonth)
 }
 
 private fun weekdayLabel(raw: String?): String {
-    val d = parseDay(raw) ?: return "待定"
+    val d = parseDay(raw) ?: return MobileStrings.subsTimeTbd()
     return chineseWeekday(d)
 }
 
 /** 今天/周四/周五…（实测日期条与英雄区都是这套中文星期） */
 private fun dayLabel(today: LocalDate, day: LocalDate): String =
-    if (day == today) "今天" else chineseWeekday(day)
+    if (day == today) MobileStrings.subsCommonToday() else chineseWeekday(day)
 
-private fun chineseWeekday(d: LocalDate): String =
-    listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[d.dayOfWeek.value - 1]
+private fun chineseWeekday(d: LocalDate): String = when (d.dayOfWeek.value) {
+    1 -> MobileStrings.subsWeekdayMon()
+    2 -> MobileStrings.subsWeekdayTue()
+    3 -> MobileStrings.subsWeekdayWed()
+    4 -> MobileStrings.subsWeekdayThu()
+    5 -> MobileStrings.subsWeekdayFri()
+    6 -> MobileStrings.subsWeekdaySat()
+    else -> MobileStrings.subsWeekdaySun()
+}
 
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -560,7 +568,7 @@ fun SubscribeScreen(
                             Text(seedTitle, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                listOfNotNull(seedYear?.toString(), if (seedKind == "tv") "剧集" else "电影").joinToString(" · "),
+                                listOfNotNull(seedYear?.toString(), if (seedKind == "tv") MobileStrings.subsCommonSeries() else MobileStrings.subsCommonMovie()).joinToString(" · "),
                                 fontSize = 11.5.sp,
                                 color = TextFaint,
                             )
@@ -586,7 +594,7 @@ fun SubscribeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "关闭",
+                        MobileStrings.subsCommonClose(),
                         fontSize = 16.sp,
                         color = TextMuted,
                         modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { onBack() }.padding(4.dp),
@@ -596,7 +604,7 @@ fun SubscribeScreen(
                         val canSubmit = !state.creating && submitBlockReason(state) == null
                         // 移动端网页实测：确认键就在头部右侧（文字「确认订阅」，不是底部整宽栏）
                         Text(
-                            if (state.creating) "提交中…" else "确认订阅",
+                            if (state.creating) MobileStrings.subsSheetSubmitting() else MobileStrings.subsSheetConfirmSubscribe(),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (canSubmit) Accent else TextFaint,
@@ -627,26 +635,26 @@ fun SubscribeScreen(
                         }
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text(preview.media?.title ?: "未找到", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(preview.media?.title ?: MobileStrings.subsSheetNotFound(), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 listOfNotNull(
                                     preview.media?.year?.toString(),
-                                    if (preview.media?.kind == "tv") "剧集" else "电影",
+                                    if (preview.media?.kind == "tv") MobileStrings.subsCommonSeries() else MobileStrings.subsCommonMovie(),
                                 ).joinToString(" · "),
                                 fontSize = 11.5.sp,
                                 color = TextFaint,
                             )
                             Spacer(Modifier.height(8.dp))
                             when (preview.status) {
-                                "not_found" -> Text("未在 TMDB/豆瓣找到该作品", fontSize = 12.sp, color = Warning)
-                                "ambiguous" -> Text("身份不唯一,请在网页端确认后订阅", fontSize = 12.sp, color = Warning)
+                                "not_found" -> Text(MobileStrings.subsSheetNotFoundInCatalog(), fontSize = 12.sp, color = Warning)
+                                "ambiguous" -> Text(MobileStrings.subsSheetAmbiguousIdentity(), fontSize = 12.sp, color = Warning)
                                 else -> {
                                     if (preview.movieOwned) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text("✓", fontSize = 12.sp, color = Success)
                                             Spacer(Modifier.width(4.dp))
-                                            Text("媒体库已有，订阅后不会重复下载", fontSize = 13.sp, color = Success)
+                                            Text(MobileStrings.subsSheetMovieAlreadyOwned(), fontSize = 13.sp, color = Success)
                                         }
                                     }
                                 }
@@ -693,7 +701,7 @@ fun SubscribeScreen(
                     // —— 表单态（未订阅）：网页 `!existing_subscription_id` 才渲染这一段 ——
                     if (state.existing == null && preview.seasons.isNotEmpty()) {
                         Spacer(Modifier.height(18.dp))
-                        Text("选择要收录的季", fontSize = 13.sp, color = TextFaint)
+                        Text(MobileStrings.subsSheetChooseSeasons(), fontSize = 13.sp, color = TextFaint)
                         Spacer(Modifier.height(8.dp))
                         preview.seasons.sortedBy { it.seasonNumber }.forEach { season ->
                             val selected = season.seasonNumber in state.selectedSeasons
@@ -719,17 +727,17 @@ fun SubscribeScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        "第 ${season.seasonNumber} 季" + (season.name?.let { " · $it" } ?: ""),
+                                        MobileStrings.subsCommonSeasonNumber(season.seasonNumber) + (season.name?.let { " · $it" } ?: ""),
                                         fontSize = 13.sp,
                                     )
                                     // 季行子文案（HTML 规范）：全 N 集已播完 / 已播 a/b 集 / 未播出
                                     val totalEpisodes = season.episodeCount ?: 0
                                     Text(
                                         when {
-                                            aired <= 0 -> "未播出"
-                                            totalEpisodes > 0 && aired >= totalEpisodes -> "全 $totalEpisodes 集已播完"
-                                            totalEpisodes > 0 -> "已播 $aired/$totalEpisodes 集"
-                                            else -> "已播 $aired 集"
+                                            aired <= 0 -> MobileStrings.subsSheetNotAired()
+                                            totalEpisodes > 0 && aired >= totalEpisodes -> MobileStrings.subsSheetAllEpisodesAired(totalEpisodes)
+                                            totalEpisodes > 0 -> MobileStrings.subsSheetAiredOfTotalEpisodes(aired, totalEpisodes)
+                                            else -> MobileStrings.subsSheetAiredEpisodes(aired)
                                         },
                                         fontSize = 10.5.sp,
                                         color = TextFaint,
@@ -738,7 +746,7 @@ fun SubscribeScreen(
                                 // 整季已在库（绿签）：已播的都入库了才给
                                 if (aired > 0 && season.ownedCount >= aired) {
                                     Text(
-                                        "整季已在库",
+                                        MobileStrings.subsSheetEntireSeasonInLibrary(),
                                         fontSize = 10.sp,
                                         color = Success,
                                         modifier = Modifier
@@ -750,7 +758,7 @@ fun SubscribeScreen(
                             }
                             Spacer(Modifier.height(6.dp))
                         }
-                        Text("勾选即要整季（含未播出的集）", fontSize = 12.sp, color = TextFaint)
+                        Text(MobileStrings.subsSheetSelectEntireSeasonHint(), fontSize = 12.sp, color = TextFaint)
                         submitBlockReason(state)?.let { reason ->
                             Spacer(Modifier.height(6.dp))
                             Text(reason, fontSize = 12.5.sp, color = Warn)
@@ -780,8 +788,8 @@ fun SubscribeScreen(
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("自动续订", fontSize = 15.sp)
-                            Text("之后播出的新集、新一季自动加入追踪", fontSize = 12.sp, color = TextMuted)
+                            Text(MobileStrings.subsCommonAutoRenew(), fontSize = 15.sp)
+                            Text(MobileStrings.subsSheetAutoRenewDesc(), fontSize = 12.sp, color = TextMuted)
                         }
                         androidx.compose.material3.Switch(
                             checked = state.followFuture,
@@ -803,16 +811,16 @@ fun SubscribeScreen(
                         Spacer(Modifier.height(10.dp))
                         Box(Modifier.testTag("subscribe-mode")) {
                             SheetChoiceRow(
-                                label = "选择方式",
-                                value = if (state.selectionMode == "smart") "智能选择" else "规则模式",
+                                label = MobileStrings.subsSheetSelectionMode(),
+                                value = if (state.selectionMode == "smart") MobileStrings.subsSmartTitle() else MobileStrings.subsSheetRuleMode(),
                                 onClick = { modePicker = true },
                             )
                         }
                     }
                     if (modePicker) {
                         PickerSheet(
-                            title = "选择方式",
-                            options = listOf("智能选择" to 0L, "规则模式" to 1L),
+                            title = MobileStrings.subsSheetSelectionMode(),
+                            options = listOf(MobileStrings.subsSmartTitle() to 0L, MobileStrings.subsSheetRuleMode() to 1L),
                             current = if (state.selectionMode == "smart") 0L else 1L,
                             onPick = { vm.setSelectionMode(if (it == 1L) "rules" else "smart"); modePicker = false },
                             onDismiss = { modePicker = false },
@@ -824,23 +832,23 @@ fun SubscribeScreen(
                         val picked = state.ruleSets.firstOrNull { it.id == state.ruleSetId }
                             ?: state.ruleSets.firstOrNull { it.isDefault }
                         SheetChoiceRow(
-                            label = "资源规则",
+                            label = MobileStrings.subsSheetReleaseRules(),
                             // 网页实测：这一行下面是**规格摘要**（`specSummary(spec)` 的芯片用 · 连接），
                             // 不是我拼的文案；空 spec 就只显示组名
                             value = picked?.let { rs ->
                                 val chips = specSummary(parseRuleSetSpec(rs.spec))
-                                listOf(rs.name + if (rs.isDefault) "（默认）" else "") + chips
-                            }?.joinToString(" · ") ?: "默认",
+                                listOf(if (rs.isDefault) MobileStrings.subsSheetNameWithDefault(rs.name) else rs.name) + chips
+                            }?.joinToString(" · ") ?: MobileStrings.subsCommonDefaultLabel(),
                             onClick = { rulePicker = true },
                         )
                     }
                     if (state.existing == null && state.libraries.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         SheetChoiceRow(
-                            label = "入库到",
+                            label = MobileStrings.subsSheetImportTo(),
                             value = state.routing?.libraryName
                                 ?: state.libraries.firstOrNull { it.id == state.libraryId }?.name
-                                ?: "默认库",
+                                ?: MobileStrings.subsSheetDefaultLibrary(),
                             onClick = { libraryPicker = true },
                         )
                     }
@@ -850,7 +858,7 @@ fun SubscribeScreen(
                         routing.routeReason?.takeIf { it.isNotBlank() }?.let { reason ->
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "自动选库：$reason",
+                                MobileStrings.subsSheetAutoLibraryReason(reason),
                                 fontSize = 12.sp,
                                 color = Accent,
                             )
@@ -866,10 +874,10 @@ fun SubscribeScreen(
                     }
                     if (rulePicker) {
                         PickerSheet(
-                            title = "资源规则",
+                            title = MobileStrings.subsSheetReleaseRules(),
                             options = buildList<Pair<String, Long?>> {
-                                add("默认" to null)
-                                state.ruleSets.forEach { add((it.name + if (it.isDefault) "（默认组）" else "") to it.id) }
+                                add(MobileStrings.subsCommonDefaultLabel() to null)
+                                state.ruleSets.forEach { add((if (it.isDefault) MobileStrings.subsSheetNameWithDefaultGroup(it.name) else it.name) to it.id) }
                             },
                             current = state.ruleSetId,
                             onPick = { vm.setRuleSet(it); rulePicker = false },
@@ -878,9 +886,9 @@ fun SubscribeScreen(
                     }
                     if (libraryPicker) {
                         PickerSheet(
-                            title = "入库到",
+                            title = MobileStrings.subsSheetImportTo(),
                             options = buildList<Pair<String, Long?>> {
-                                add("默认库" to null)
+                                add(MobileStrings.subsSheetDefaultLibrary() to null)
                                 state.libraries.forEach { add(it.name to it.id) }
                             },
                             current = state.libraryId,
@@ -900,7 +908,7 @@ fun SubscribeScreen(
                                 Text("✓", fontSize = 14.sp, color = Success)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "该片已在订阅中，movieclaw 正在持续追踪资源。",
+                                    MobileStrings.subsSheetAlreadySubscribedHint(),
                                     fontSize = 14.sp,
                                     color = TextPrimary.copy(alpha = 0.85f),
                                 )
@@ -912,7 +920,7 @@ fun SubscribeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TextButton(onClick = { onOpenSubscription(existing.id) }) {
-                                    Text("查看订阅详情", fontSize = 14.sp, color = Accent, fontWeight = FontWeight.Bold)
+                                    Text(MobileStrings.subsHomeViewSubscriptionDetails(), fontSize = 14.sp, color = Accent, fontWeight = FontWeight.Bold)
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Box(
@@ -922,34 +930,34 @@ fun SubscribeScreen(
                                         .clickable { cancelOpen = true }
                                         .padding(horizontal = 16.dp, vertical = 8.dp),
                                 ) {
-                                    Text("取消订阅", fontSize = 14.sp, color = Danger)
+                                    Text(MobileStrings.subsCommonUnsubscribe(), fontSize = 14.sp, color = Danger)
                                 }
                             }
                         }
                         if (cancelOpen) {
                             androidx.compose.material3.AlertDialog(
                                 onDismissRequest = { cancelOpen = false },
-                                title = { Text("取消订阅？", color = TextPrimary) },
+                                title = { Text(MobileStrings.subsSheetConfirmUnsubscribeTitle(), color = TextPrimary) },
                                 text = {
                                     Text(
-                                        "将停止为《${preview.media?.title.orEmpty()}》寻找与追更资源；已入库的文件不受影响。",
+                                        MobileStrings.subsSheetConfirmUnsubscribeBody(preview.media?.title.orEmpty()),
                                         color = TextMuted,
                                     )
                                 },
                                 confirmButton = {
                                     TextButton(onClick = { cancelOpen = false; vm.cancelExisting(onDone = onBack) }) {
-                                        Text("取消订阅", color = Danger)
+                                        Text(MobileStrings.subsCommonUnsubscribe(), color = Danger)
                                     }
                                 },
                                 dismissButton = {
-                                    TextButton(onClick = { cancelOpen = false }) { Text("再想想", color = TextMuted) }
+                                    TextButton(onClick = { cancelOpen = false }) { Text(MobileStrings.subsSheetThinkAgain(), color = TextMuted) }
                                 },
                                 containerColor = Color(0xFF15161A),
                             )
                         }
                     } else {
                         Text(
-                            "下载完成后自动整理入库。",
+                            MobileStrings.subsSheetAutoOrganizePeriod(),
                             fontSize = 12.sp,
                             color = TextFaint,
                             modifier = Modifier.padding(vertical = 4.dp),
@@ -964,7 +972,7 @@ fun SubscribeScreen(
     }
 }
 
-/** 弹层里的一行"选择项"：标签 + 当前值 + 右侧箭头 */
+/** 弹层里的一行「选择项」：标签 + 当前值 + 右侧箭头 */
 @Composable
 private fun SheetChoiceRow(label: String, value: String, onClick: () -> Unit) {
     Row(

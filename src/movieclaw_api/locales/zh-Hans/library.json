@@ -152,6 +152,8 @@
       "fallback": "规格没探全，最近入库"
     },
     "recycleFailed": "移入回收站失败：{detail}",
+    "readOnly": "文件在只读的来源上，不能从这里清理",
+    "strmTarget": "留的是 strm，它可能正指着这份网盘文件，不能从这里清理",
     "unitChanged": "这个单元已经没有重复文件（可能刚被扫描或洗版改动过），请刷新列表",
     "episodeRequired": "按文件「留这个」必须指定到集",
     "fileChanged": "要保留的文件已不在这个单元里（文件集合已变化），请刷新列表",
@@ -358,6 +360,7 @@
     "incompleteTitle": "参考字幕不完整",
     "unusable": "文本字幕无法解析，或对白数量、时间覆盖不足。",
     "chooseComplete": "换用与当前片源匹配、内容完整的文本字幕",
+    "chooseAudio": "改用第 {index} 条音轨{hasLanguage, select, yes {（{language}）} other {}}进行本地语音识别（手动选择 {source}）",
     "noUsableTitle": "现有字幕无法用于翻译",
     "noUsable": "检测到 {count} 条字幕{hasGraphic, select, yes {，其中 {graphic} 条是图形字幕} other {}}；其余为强制片段或目标语言字幕。",
     "waitingLanguage": "待确认语言",
@@ -492,6 +495,7 @@
     "cancelledSaved": "任务被用户取消（已完成块已暂存，可续传）",
     "ocrStopped": "图片字幕识别完成，已按你的请求停止后续 AI 翻译",
     "circuitBreaker": "本次已有 {failed}/{total} 块翻译失败，超过熔断阈值，任务中止（成功块已暂存，换用输出预算更充裕的模型后重新发起可从断点续译失败块）",
+    "circuitBreakerValidation": "本次已有 {failed}/{total} 块翻译的返回内容未通过校验，重试用尽并超过熔断阈值，任务中止（成功块已暂存，换用能稳定遵循输出格式的模型后重新发起可从断点续译失败块）",
     "enqueued": "任务已入队",
     "rateLimitPaused": "模型服务持续限流，任务已暂停（已完成块已保存，稍后重新发起可继续）",
     "bilingualLabel": "{primary} + {secondary}双语",
@@ -509,7 +513,10 @@
     "asrWriteFailed": "台词已识别，但无法保存外挂字幕：{path}（{detail}）",
     "asrSource": "{source}（本地语音识别）",
     "completedAsr": "已识别出 {filename}（{count} 条台词，本地语音模型，未调用 AI）",
-    "asrRefused": "不能从音轨识别：{reason}"
+    "asrRefused": "不能从音轨识别：{reason}",
+    "waitingProvider": "排队等待当前字幕翻译完成后继续",
+    "paced": "正在按每 {seconds} 秒 1 块的节奏稳速翻译",
+    "rateLimitRetry": "模型服务持续限流，已完成的字幕块已保存，稍后将自动继续"
   },
   "duplicateScan": {
     "queued": "等待扫描重复文件",
@@ -660,6 +667,7 @@
   "cloud": {
     "listFailed": "网盘文件夹「{path}」没列出来：{detail}",
     "onePrimary": "主根只能有一个",
+    "readOnlyPrimary": "「{name}」是只读的，不能当主根：主根是新片上传的去处",
     "missingId": "网盘目录缺少 id",
     "scopeOutside": "「{path}」不在这个库挂的网盘文件夹里",
     "scopeNotFound": "网盘上找不到文件夹「{path}」",
@@ -724,7 +732,7 @@
     "queued": "等待自动整理入库",
     "upgradeActor": "MovieClaw 升级补偿",
     "sweepActor": "监听导入巡检",
-    "listActor": "监听导入清单",
+    "listActor": "自动入库清单",
     "baselineIgnored": "规则生效时已存在于源目录，按「跳过存量」设置未处理；可在清单中恢复处理",
     "progress": {
       "checking": "正在检查「{name}」是否完整",
@@ -748,7 +756,7 @@
     "probeFailed": "主视频「{name}」探测失败——可能尚未下载完成或已损坏，文件变化后自动重试",
     "claimRebuildFailed": "按认领身份重建条目失败（{error}）；将自动重试",
     "identifyInterrupted": "识别中断：{reason}；将自动重试",
-    "unidentified": "无法自动识别「{name}」对应的影视条目；可在监听导入清单中搜索认领，或把条目改名为「标题 (年份)」形式自动重试",
+    "unidentified": "无法自动识别「{name}」对应的影视条目；可在自动入库清单中搜索认领，或把条目改名为「标题 (年份)」形式自动重试",
     "routeSubscription": "入库到订阅指定的「{name}」",
     "routeManual": "入库到手动下载时确认的「{name}」",
     "noRouteLibrary": "没有可用的{kind}媒体库，无法自动路由入库；请先到「媒体库」创建",
@@ -761,6 +769,11 @@
     "noSeason": "「{name}」解析不出季号，未入库",
     "noSeasonBecause": "「{name}」解析不出季号，未入库（{reason}）",
     "seasonRejected": "推断出第 {season} 季，但该条目在 TMDB 没有这一季",
+    "episodeOutOfRange": "文件标注 S{season}E{episode}，但集号越出台账区间，无法唯一对应到 TMDB 集",
+    "episodeAmbiguous": "文件标注 S{season}E{episode}，但该集号可同时落入多个 TMDB 季区间",
+    "deliveryTargetUsed": "「{name}」文件名集号 {parsed}，按投递目标入库为 {target}",
+    "deliveryUnitConflict": "文件标注 {file_unit} 与投递目标 {target_unit} 冲突",
+    "deliveryUnitAmbiguous": "候选季集存在歧义：{candidates}，无法自动选择",
     "strmSkipped": "「{name}」用不了：{problem}；未入库，文件变化后自动重试",
     "probeSkipped": "「{name}」探测失败（可能不完整），未入库；文件变化后自动重试",
     "importedFiles": "已识别为《{title}》，{strategy, select, hardlink {硬链接} other {复制}} {count} 个文件到 {path}",
@@ -831,15 +844,15 @@
       "done": "监听条目已完成入库"
     },
     "blocked": {
-      "identity": "无法自动识别该条目，请到监听导入清单认领",
+      "identity": "无法自动识别该条目，请到自动入库清单认领",
       "review": "监听条目需要人工确认"
     },
     "action": {
-      "view": "查看监听导入",
-      "claim": "去监听导入认领"
+      "view": "查看自动入库",
+      "claim": "去自动入库认领"
     },
     "ignoredManually": "已手动忽略；如需处理可在清单中恢复",
-    "cancelIgnored": "条目已在监听导入清单中手动忽略，任务随之取消；如需处理可在清单中恢复",
+    "cancelIgnored": "条目已在自动入库清单中手动忽略，任务随之取消；如需处理可在清单中恢复",
     "cancelIgnoredStartup": "监听导入条目已被忽略，系统在启动对账时自动收口遗留任务",
     "batchSuperseded": "该条目所有文件已完整入库，本批次任务被新一轮入库取代，系统自动收口",
     "cancelDiscSegment": "原盘流分段不是独立视频，本批次由升级后的入库逻辑自动收口",
@@ -916,5 +929,8 @@
     "en": "英语",
     "ja": "日语",
     "ko": "韩语"
+  },
+  "episodes": {
+    "siteSeasonNote": "第 {start}–{end} 集：站点按「第 {site_season} 季」发布，已自动归入本季"
   }
 }

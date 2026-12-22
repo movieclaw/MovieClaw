@@ -18,12 +18,17 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import os
 import re
+import stat
 import time
+import weakref
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
+from http.cookiejar import CookieJar
 from pathlib import Path
 from secrets import token_hex
 from typing import TypeVar
@@ -31,10 +36,23 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 import anyio
 import httpx
-from starlette.datastructures import MutableHeaders
-from starlette.responses import FileResponse, Response
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import (
+    FileResponse,
+    MalformedRangeHeader,
+    PlainTextResponse,
+    RangeNotSatisfiable,
+    Response,
+)
 from starlette.types import Message, Receive, Scope, Send
 
+from movieclaw_playback.credential_redirects import (
+    REDIRECT_CHAIN_TIMEOUT,
+    final_status,
+    open_followed_stream,
+    open_media_stream,
+    resolve_ffmpeg_input,
+)
 from movieclaw_playback.mp4_sample_entry import (
     BytePatch,
     apply_byte_patches,
@@ -68,10 +86,14 @@ STRM_PROTOCOL_WHITELIST = "http,https,httpproxy,tcp,tls,crypto,rtsp,rtp,udp"
 #: 读直链的断线续读：网盘 CDN 中途断开是常态，不续读就会被 ffmpeg 当成读到了片尾。
 #: ``rw_timeout``（微秒）让卡死的连接按超时断开后走续读，而不是让会话永远挂着。
 _STRM_HTTP_OPTIONS = (
-    "-reconnect", "1",
-    "-reconnect_on_network_error", "1",
-    "-reconnect_delay_max", "10",
-    "-rw_timeout", "30000000",
+    "-reconnect",
+    "1",
+    "-reconnect_on_network_error",
+    "1",
+    "-reconnect_delay_max",
+    "10",
+    "-rw_timeout",
+    "30000000",
 )
 
 # 一个播放器设备在停止播放后，可能仍保留若干 HTTP Range 连接。它们不一定马上
@@ -213,6 +235,15 @@ class DisconnectAwareFileResponse(FileResponse):
         先用中文说明原因。
 
     断开时最多多读一个已在途的块。
+
+    整个响应流程（stat、If-Range/Range 判定、三种发送路径）由本类自己的 ``__call__`` 驱动，
+    **不调** ``FileResponse.__call__``、也不覆盖它的 ``_handle_*`` 私有方法（2026-12-20 CI
+    全线失败的教训）：Starlette 1.11.2 把"打开文件"挪进父类 ``__call__``，并把打开的
+    文件对象按位置塞进 ``_handle_*`` 原来 ``send_header_only`` 的参数位，旧的覆盖写法因此
+    把每个 GET 都当成 HEAD 发空 body，而 HEAD 反倒去读盘发 body；父类先开文件也让"断连后
+    不再打开文件"失效。父类只沿用 ``__init__``（响应头）、``set_stat_headers``、
+    ``_parse_range_header``、``_should_use_range`` 和 ``generate_multipart``，这几个从
+    0.44 到 1.11.2 签名都没变过。
     """
 
     chunk_size = 1024 * 1024
@@ -234,8 +265,7 @@ class DisconnectAwareFileResponse(FileResponse):
         self._on_close = on_close
         # 响应没发完就结束（客户端断开 / 播放器上报停止 / 读盘出错）时调一次；发完不调。
         # 转码会话的分片响应借它告诉会话「取流断了」，见 SessionManager.note_stream_disconnect。
-        # 不能拿 ``_stopped_early`` 判：Starlette 新版的 FileResponse 自己盯着 receive，
-        # 客户端一走就直接取消发送，根本走不到 ``_should_stop_reading``
+        # 不能拿 ``_stopped_early`` 判：读盘出错、外层取消等路径也走不到 ``_should_stop_reading``
         self._on_disconnect = on_disconnect
         #: 最后一块（more_body=False）是否已交给服务器
         self._completed = False
@@ -299,18 +329,6 @@ class DisconnectAwareFileResponse(FileResponse):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """无论正常结束、客户端断开还是会话取消，都回收设备流登记与监听任务。"""
-        # pathsend 会把文件路径交给 ASGI 服务器，之后应用层既不能观察 Stopped，
-        # 也无法中止服务器的持续读盘。视频流必须由本响应逐块读取和检查。
-        extensions = scope.get("extensions")
-        if extensions and "http.response.pathsend" in extensions:
-            scope = {
-                **scope,
-                "extensions": {
-                    key: value
-                    for key, value in extensions.items()
-                    if key != "http.response.pathsend"
-                },
-            }
 
         async def tracked_send(message: Message) -> None:
             await send(message)
@@ -319,7 +337,7 @@ class DisconnectAwareFileResponse(FileResponse):
 
         watcher = asyncio.ensure_future(self._watch_disconnect(receive))
         try:
-            await super().__call__(scope, receive, tracked_send)
+            await self._respond(scope, receive, tracked_send)
         finally:
             watcher.cancel()
             if self._probe is not None:
@@ -328,6 +346,57 @@ class DisconnectAwareFileResponse(FileResponse):
                 self._on_disconnect()
             if self._on_close is not None:
                 self._on_close()
+
+    async def _respond(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Range 判定与分发，规则同 Starlette ``FileResponse``。
+
+        从不发 ``http.response.pathsend``：pathsend 会把文件路径交给 ASGI 服务器，之后
+        应用层既不能观察 Stopped，也无法中止服务器的持续读盘。视频流必须由本响应逐块
+        读取和检查。
+        """
+        method = scope["method"].upper()
+        send_header_only = method == "HEAD"
+        if self.stat_result is None:
+            try:
+                stat_result = await anyio.to_thread.run_sync(os.stat, self.path)
+            except FileNotFoundError:
+                raise RuntimeError(f"File at path {self.path} does not exist.") from None
+            if not stat.S_ISREG(stat_result.st_mode):
+                raise RuntimeError(f"File at path {self.path} is not a file.")
+            self.set_stat_headers(stat_result)
+        else:
+            stat_result = self.stat_result
+
+        headers = Headers(scope=scope)
+        http_range = headers.get("range")
+        http_if_range = headers.get("if-range")
+        ranges: list[tuple[int, int]] = []
+        if (
+            self.status_code == 200
+            and http_range is not None
+            and method in ("GET", "HEAD")
+            and (http_if_range is None or self._should_use_range(http_if_range))
+        ):
+            try:
+                ranges = self._parse_range_header(http_range, stat_result.st_size)
+            except MalformedRangeHeader as exc:
+                return await PlainTextResponse(exc.content, status_code=400)(scope, receive, send)
+            except RangeNotSatisfiable as exc:
+                response = PlainTextResponse(
+                    status_code=416, headers={"Content-Range": f"bytes */{exc.max_size}"}
+                )
+                return await response(scope, receive, send)
+
+        if len(ranges) == 0:
+            await self._serve_whole(send, send_header_only)
+        elif len(ranges) == 1:
+            start, end = ranges[0]
+            await self._serve_single_range(send, start, end, stat_result.st_size, send_header_only)
+        else:
+            await self._serve_multiple_ranges(send, ranges, stat_result.st_size, send_header_only)
+
+        if self.background is not None:
+            await self.background()
 
     async def _send_span(self, file, send: Send, start: int, end: int | None) -> None:
         """把文件 ``[start, end)`` 区间逐块发出，中途停止则直接返回。
@@ -354,9 +423,7 @@ class DisconnectAwareFileResponse(FileResponse):
             more_body = len(chunk) == self.chunk_size and (end is None or start < end)
             await send({"type": "http.response.body", "body": chunk, "more_body": more_body})
 
-    async def _handle_simple(
-        self, send: Send, send_header_only: bool, _send_pathsend: bool
-    ) -> None:
+    async def _serve_whole(self, send: Send, send_header_only: bool) -> None:
         await send(
             {
                 "type": "http.response.start",
@@ -372,7 +439,7 @@ class DisconnectAwareFileResponse(FileResponse):
         async with await anyio.open_file(self.path, mode="rb") as file:
             await self._send_span(file, send, 0, None)
 
-    async def _handle_single_range(
+    async def _serve_single_range(
         self, send: Send, start: int, end: int, file_size: int, send_header_only: bool
     ) -> None:
         headers = MutableHeaders(raw=list(self.raw_headers))
@@ -393,7 +460,7 @@ class DisconnectAwareFileResponse(FileResponse):
         async with await anyio.open_file(self.path, mode="rb") as file:
             await self._send_span(file, send, start, end)
 
-    async def _handle_multiple_ranges(
+    async def _serve_multiple_ranges(
         self,
         send: Send,
         ranges: list[tuple[int, int]],
@@ -659,7 +726,7 @@ def parse_strm(file_path: str | Path) -> StrmLink | Path:
             option, _, value = candidate[len("#EXTVLCOPT:") :].partition("=")
             name = _VLC_HEADER_OPTIONS.get(option.strip().lower())
             if name is not None:
-                _add_header(headers, name, value.strip())
+                add_header(headers, name, value.strip())
             continue
         if not candidate or candidate.startswith("#"):
             continue
@@ -681,7 +748,7 @@ def parse_strm(file_path: str | Path) -> StrmLink | Path:
         except (ValueError, httpx.InvalidURL) as exc:
             raise StrmError(f"strm 里的地址格式不对（{exc}）：{url}") from exc
         for name, value in parse_qsl(suffix, keep_blank_values=False):
-            _add_header(headers, name.strip(), value.strip())
+            add_header(headers, name.strip(), value.strip())
         return StrmLink(url=url, headers=headers)
     raise StrmError("strm 文件里没有播放地址")
 
@@ -731,7 +798,8 @@ def resolve_strm(file_path: str | Path) -> StrmLink | Path | None:
         return None
 
 
-def _add_header(headers: dict[str, str], name: str, value: str) -> None:
+def add_header(headers: dict[str, str], name: str, value: str) -> None:
+    """收一个请求头：头名只收字母数字与连字符，值里不许有换行（值会原样进 ffmpeg）。"""
     if _HEADER_NAME.match(name) and value and not any(c in value for c in "\r\n"):
         headers[name] = value
 
@@ -781,10 +849,14 @@ def media_input(file_path: str) -> tuple[str, list[str]] | None:
 
 
 def strm_source_input(source: StrmLink | Path) -> tuple[str, list[str]]:
-    """``parse_strm`` 的结果 → ffmpeg / ffprobe 的（输入地址, ``-i`` 前的输入选项）。"""
+    """``parse_strm`` 的结果 → ffmpeg / ffprobe 的（输入地址, ``-i`` 前的输入选项）。
+
+    带凭据时使用宿主转发地址，每次实际取流都由宿主逐跳处理凭据；这里不访问网络。
+    """
     if isinstance(source, Path):
         return str(source), []
-    return source.url, strm_input_args(source.url, source.headers)
+    url, headers = resolve_ffmpeg_input(source.url, source.headers)
+    return url, strm_input_args(url, headers)
 
 
 def strm_link_status(link: StrmLink) -> int | None:
@@ -794,15 +866,7 @@ def strm_link_status(link: StrmLink) -> int | None:
     """
     if urlsplit(link.url).scheme.lower() not in {"http", "https"}:
         return None
-    headers = {**link.headers, "Range": "bytes=0-0"}
-    try:
-        with (
-            httpx.Client(follow_redirects=True, timeout=5.0) as client,
-            client.stream("GET", link.url, headers=headers) as response,
-        ):
-            return response.status_code
-    except httpx.HTTPError:
-        return None
+    return final_status(link.url, {**link.headers, "Range": "bytes=0-0"})
 
 
 def open_strm_range(file_path: str | Path) -> RemoteRangeFile | LocalRangeFile | None:
@@ -861,10 +925,18 @@ _MAX_REDIRECT_HOPS = 5
 #: 网盘直链的时效以小时计，一分钟内复用不会过期
 _REDIRECT_TTL_S = 60.0
 _REDIRECT_CACHE_MAX = 256
+_REDIRECT_PROBE_TIMEOUT = 10.0
+_PROBE_RETRY_ERRORS = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError)
 _redirect_cache: dict[tuple[str, str | None], tuple[float, str | None]] = {}
 
 
-async def strm_redirect_target(link: StrmLink, user_agent: str | None) -> str | None:
+def relay_open_deadline() -> float:
+    return asyncio.get_running_loop().time() + REDIRECT_CHAIN_TIMEOUT
+
+
+async def strm_redirect_target(
+    link: StrmLink, user_agent: str | None, *, deadline: float | None = None
+) -> str | None:
     """直出 strm 时把播放器 302 到哪；None 表示要由服务端转发（``RemoteRelayResponse``）。
 
     播放器连得上的地址原样 302。内网地址（``strm_needs_relay``）多半是网盘 302 服务
@@ -873,7 +945,8 @@ async def strm_redirect_target(link: StrmLink, user_agent: str | None) -> str | 
     过去，整片不经服务器——go-emby2openlist、MediaWarp 一类 302 反代同一思路。一路都是
     内网、或者内网服务自己出字节（alist 本地代理、CD2 ``/static``）才转发。strm 写了请求头
     的一律转发：302 出去的播放器不会带这些头。只取响应头：带 ``Range: bytes=0-0``，
-    自己出字节的服务也只回一个字节。结论按（地址, UA）记一分钟。
+    自己出字节的服务也只回一个字节。稳定结论按（地址, UA）记一分钟。若调用方会回落到
+    中继，将同一个 deadline 传给响应，探测至多占用其中 10 秒。
     """
     if not strm_needs_relay(link.url, link.headers):
         return link.url
@@ -883,34 +956,52 @@ async def strm_redirect_target(link: StrmLink, user_agent: str | None) -> str | 
     cached = _redirect_cache.get(key)
     if cached is not None and cached[0] > time.monotonic():
         return cached[1]
-    target = await _follow_to_reachable(link, user_agent)
+    probe_deadline = asyncio.get_running_loop().time() + _REDIRECT_PROBE_TIMEOUT
+    if deadline is not None:
+        probe_deadline = min(probe_deadline, deadline)
+    try:
+        async with asyncio.timeout_at(probe_deadline):
+            try:
+                target = await _follow_to_reachable(relay_client(), link, user_agent)
+            except _PROBE_RETRY_ERRORS:
+                async with _make_relay_client() as client:
+                    target = await _follow_to_reachable(client, link, user_agent)
+    except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        logger.info(
+            "替播放器跟跳转失败，改由服务端转发：%s（%s）",
+            urlsplit(link.url).hostname,
+            type(exc).__name__,
+        )
+        return None
     if len(_redirect_cache) >= _REDIRECT_CACHE_MAX:
         _redirect_cache.clear()
     _redirect_cache[key] = (time.monotonic() + _REDIRECT_TTL_S, target)
     return target
 
 
-async def _follow_to_reachable(link: StrmLink, user_agent: str | None) -> str | None:
+async def _follow_to_reachable(
+    client: httpx.AsyncClient, link: StrmLink, user_agent: str | None
+) -> str | None:
     headers = {"Range": "bytes=0-0"}
     if user_agent:
         headers["User-Agent"] = user_agent
     url = httpx.URL(link.url)
-    client = httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=5.0)
-    async with client:
-        for _ in range(_MAX_REDIRECT_HOPS):
-            try:
-                async with client.stream("GET", url, headers=headers) as response:
-                    location = response.headers.get("location") if response.is_redirect else None
-                if not location:
-                    return None
-                url = url.join(location)
-                if url.scheme not in ("http", "https"):
-                    return None
-                if not strm_needs_relay(str(url)):
-                    return str(url)
-            except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
-                logger.info("替播放器跟跳转失败，改由服务端转发：%s（%s）", link.url, exc)
-                return None
+    for _ in range(_MAX_REDIRECT_HOPS):
+        response = await open_media_stream(client, url, headers)
+        try:
+            location = response.headers.get("location") if response.is_redirect else None
+            # 瞬时拒绝或故障不缓存，下一次 Range 请求仍可探测。
+            if response.status_code in {401, 403, 408, 429} or response.status_code >= 500:
+                response.raise_for_status()
+        finally:
+            await response.aclose()
+        if not location:
+            return None
+        url = url.join(location)
+        if url.scheme not in ("http", "https"):
+            return None
+        if not strm_needs_relay(str(url)):
+            return str(url)
     return None
 
 
@@ -926,6 +1017,112 @@ _RELAY_HEADERS = (
 )
 
 
+def _content_range_start(content_range: str | None) -> int | None:
+    """``Content-Range: bytes 100-999/1000`` → 100；没有或形态不对返回 None。"""
+    if not content_range:
+        return None
+    match = re.match(r"bytes\s+(\d+)-", content_range, re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+#: 状态 >= 400 时不透传的响应头：上游 body 不转发，声明了的长度就不能带（否则 uvicorn
+#: 报 "Response content shorter than Content-Length" 再回 500 截断）
+_ERROR_NO_RELAY = frozenset({"content-length", "content-encoding"})
+
+#: 上游打不开时给播放器的错误体，与接口错误体同形（success / code / message）
+_RETRY_AFTER = "2"
+_UPSTREAM_UNAVAILABLE_BODY = json.dumps(
+    {
+        "success": False,
+        "code": "UPSTREAM_UNAVAILABLE",
+        "message": "网盘直链暂时打不开（连接或跳转超时），请稍后重试",
+    },
+    ensure_ascii=False,
+).encode()
+
+
+def _unavailable_headers(body: bytes, *, head: bool, status: int) -> list[tuple[bytes, bytes]]:
+    """HEAD 不回 body，也就不声明长度。Retry-After 只用于播放中继的 503。"""
+    headers = [(b"content-type", b"application/json; charset=utf-8")]
+    if status == 503:
+        headers.append((b"retry-after", _RETRY_AFTER.encode()))
+    if not head:
+        headers.append((b"content-length", str(len(body)).encode()))
+    return headers
+
+
+#: 中继共用的上游客户端：连接、TLS 会话与 DNS 都复用，不为每条 Range 请求重建（115 直链
+#: 建连 + 握手要几百毫秒到几秒，拖一次进度条就是几条 Range 请求）。按事件循环分开缓存：
+#: 客户端绑在创建它的循环上，而测试里每个 ``asyncio.run`` 都是一个新循环。
+_RELAY_MAX_CONNECTIONS = 64
+_RELAY_MAX_KEEPALIVE = 16
+_relay_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+class _NoStoreCookieJar(CookieJar):
+    """只发不收：上游的 Set-Cookie 不落进共享客户端，免得一个播放器的会话 cookie 跟着
+    另一个播放器的请求发到同一个 CDN 域名上。strm 请求头里显式写的 Cookie 照常发。"""
+
+    def extract_cookies(self, response, request) -> None:  # noqa: ANN001 — http.cookiejar 的接口
+        return
+
+
+def _make_relay_client() -> httpx.AsyncClient:
+    """建一个跟中继用的客户端：不跟跳转（跨源要去掉厂商令牌头）、不走代理（中继的都是内网地址）。"""
+    return httpx.AsyncClient(
+        follow_redirects=False,
+        trust_env=False,
+        timeout=httpx.Timeout(30.0, read=60.0),
+        cookies=_NoStoreCookieJar(),
+        limits=httpx.Limits(
+            max_connections=_RELAY_MAX_CONNECTIONS,
+            max_keepalive_connections=_RELAY_MAX_KEEPALIVE,
+            keepalive_expiry=30.0,
+        ),
+    )
+
+
+def relay_client() -> httpx.AsyncClient:
+    """当前事件循环共用的上游客户端（首次用到时建）。"""
+    loop = asyncio.get_running_loop()
+    client = _relay_clients.get(loop)
+    if client is None or client.is_closed:
+        client = _make_relay_client()
+        _relay_clients[loop] = client
+    return client
+
+
+async def aclose_relay_clients() -> None:
+    """应用关闭时关掉共享客户端（不关就是一堆没释放的连接和 socket 警告）。"""
+    for loop, client in list(_relay_clients.items()):
+        del _relay_clients[loop]
+        # 循环已经关了的话连接随循环一起没了，没什么可收
+        with suppress(RuntimeError):
+            await client.aclose()
+
+
+#: 115 直链所在的域名后缀：主站与 CDN（2026-11-30 真机看到的最终地址是
+#: ``cdnfhnfile.115cdn.net``，不是 115.com）
+_115_HOST_SUFFIXES = ("115.com", "115cdn.net", "115cdn.com")
+
+
+def _mapped_status(upstream: httpx.Response) -> int:
+    """把上游状态码调成播放器该看到的那个。
+
+    115 对同一条签名直链同一时刻只容约一条连接，并发 Range 会回 403（2026-11-30 真机：
+    12 条并发 9 条 403、3 条 206）。转成 503 表达暂时不可用：SourceProbe 把
+    401/403 视为源可达，503 则走探测失败路径。
+    """
+    host = (upstream.url.host or "").lower().rstrip(".")
+    if upstream.status_code == 403 and any(
+        host == suffix or host.endswith("." + suffix) for suffix in _115_HOST_SUFFIXES
+    ):
+        return 503
+    return upstream.status_code
+
+
 class RemoteRelayResponse(Response):
     """把网盘直链按播放器的 Range 原样转发（不起 ffmpeg）——Jellyfin 的
     ``GetStaticRemoteStreamResult`` 同一思路。
@@ -934,9 +1131,27 @@ class RemoteRelayResponse(Response):
     后台任务等 ``http.disconnect``，每块只做一次同步检查；上游的 Content-Length 原样透传，提前
     停止时不补结束帧、交给服务器关连接。上游一律用 GET（预签名直链常常只签了 GET），播放器
     发的 HEAD 只回响应头。上游不走代理：要转发的都是内网地址。
+
+    2026-11-17 真机取证：续播/暂停恢复这类「从中间拉」的 Range 请求，网盘 CDN 常给成
+    停顿/低速（15~120KB/s）的坏连接，而换一条新连接（重新跟跳转、换节点）常就恢复
+    200KB/s+——histreamer 等不起，画面冻结。所以逐块转发时做窗口测速：窗口内字节不够
+    就关掉这条上游、带 ``Range: bytes=<已收字节之后>-`` 重连续传（重连响应的
+    Content-Range 起点必须对上断点，对不上宁可截断也不错位喂）；重连额度用尽后最后
+    一条只转发、不再掐。只把等上游的时间计入窗口（发给播放器的阻塞不算），客户端
+    缓冲反压不会误判成上游过慢。
     """
 
     chunk_size = 1024 * 1024
+
+    #: 打开后的首窗：给足重定向+首块时间；窗口内至少要到这么多字节，否则换连接
+    _FIRST_WINDOW_S = 8.0
+    _FIRST_WINDOW_MIN_BYTES = 1024 * 1024
+    #: 后续窗口：5 秒内至少 640KB（约 128KB/s 底线；块是 1MB 时实际门槛是一条
+    #: 整块 5 秒内到不到，即 200KB/s）
+    _WINDOW_S = 5.0
+    _WINDOW_MIN_BYTES = 640 * 1024
+    #: 过慢/停顿最多重连次数（一条播放器请求最多开 3 条上游连接）
+    _MAX_RECONNECTS = 2
 
     def __init__(
         self,
@@ -948,6 +1163,8 @@ class RemoteRelayResponse(Response):
         on_close: Callable[[], None] | None = None,
         byte_sink: Callable[[int], None] | None = None,
         probe=None,  # noqa: ANN001 — qoe.serve_probe 的返回值
+        open_deadline: float | None = None,
+        unavailable_status: int = 503,
     ) -> None:
         super().__init__()
         self._url = url
@@ -957,8 +1174,11 @@ class RemoteRelayResponse(Response):
         self._on_close = on_close
         self._byte_sink = byte_sink
         self._probe = probe
+        self._open_deadline = open_deadline
+        self._unavailable_status = unavailable_status
         self._disconnected = asyncio.Event()
         self._bytes = 0
+        self._reconnects = 0
         self._stopped_early = False
 
     def _should_stop(self) -> bool:
@@ -978,50 +1198,241 @@ class RemoteRelayResponse(Response):
                 return
             await asyncio.sleep(0)
 
+    def _resume_ok(self, upstream: httpx.Response, absolute_start: int | None) -> bool:
+        """重连响应必须从断点字节接着给：Content-Range 起点对上才继续喂，对不上
+        宁可截断也不能错位——错位喂出去就是花屏坏帧，比停了更糟。"""
+        if upstream.status_code >= 400:
+            logger.warning("网盘中继重连被上游拒绝（HTTP %d），停止转发", upstream.status_code)
+            return False
+        expected = None if absolute_start is None else absolute_start + self._bytes
+        start = _content_range_start(upstream.headers.get("content-range"))
+        if start is not None:
+            if expected is not None and start != expected:
+                logger.warning(
+                    "网盘中继重连位置不符：Content-Range 从 %d 开始，期望 %d，停止转发",
+                    start,
+                    expected,
+                )
+                return False
+            return True
+        if upstream.status_code == 200 and expected == 0:
+            return True
+        logger.warning(
+            "网盘中继重连响应没有 Content-Range（HTTP %d，已转 %d 字节），停止转发",
+            upstream.status_code,
+            self._bytes,
+        )
+        return False
+
+    async def _relay_body(self, send: Send, upstream: httpx.Response, *, watch: bool) -> str:
+        """逐块转发上游响应体，返回 ``"complete"`` / ``"stopped"`` / ``"slow"``。
+
+        ``watch=True`` 时做窗口测速：只累计等上游的时间（发给播放器的阻塞不计入），
+        首窗 ``_FIRST_WINDOW_S`` 内至少 ``_FIRST_WINDOW_MIN_BYTES``、后续窗口
+        ``_WINDOW_S`` 内至少 ``_WINDOW_MIN_BYTES``，不够返回 ``"slow"`` 交调用方换
+        连接续传；``watch=False``（重连额度用尽 / 定位不到续传起点）只转发不掐。
+        """
+        loop = asyncio.get_running_loop()
+        window_min = self._FIRST_WINDOW_MIN_BYTES
+        window_budget = self._FIRST_WINDOW_S
+        window_bytes = 0
+        upstream_wait = 0.0
+        chunks = upstream.aiter_raw(self.chunk_size)
+        while True:
+            if self._should_stop():
+                return "stopped"
+            began = loop.time()
+            try:
+                chunk = await asyncio.wait_for(
+                    anext(chunks),
+                    timeout=max(window_budget - upstream_wait, 0.05) if watch else None,
+                )
+            except StopAsyncIteration:
+                return "complete"
+            except TimeoutError:
+                return "slow"
+            except httpx.HTTPError:
+                if watch:
+                    return "slow"
+                raise
+            upstream_wait += loop.time() - began
+            if self._probe is not None:
+                self._probe.first_chunk()
+            self._bytes += len(chunk)
+            window_bytes += len(chunk)
+            if self._byte_sink is not None:
+                self._byte_sink(len(chunk))
+            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+            if not watch:
+                continue
+            if window_bytes >= window_min:
+                window_min = self._WINDOW_MIN_BYTES
+                window_budget = self._WINDOW_S
+                window_bytes = 0
+                upstream_wait = 0.0
+            elif upstream_wait >= window_budget:
+                return "slow"
+
+    async def _send_unavailable(self, scope: Scope, send: Send) -> None:
+        """播放返回 503；原文件离线下载返回 502，保留 503 给转码队列。
+
+        Retry-After 提供 HTTP 重试提示；Web、Apple、Android 的 SourceProbe
+        根据状态码判断媒体流可达性，不读取这个响应头。
+        """
+        head = scope.get("method") == "HEAD"
+        body = _UPSTREAM_UNAVAILABLE_BODY
+        await send(
+            {
+                "type": "http.response.start",
+                "status": self._unavailable_status,
+                "headers": _unavailable_headers(body, head=head, status=self._unavailable_status),
+            }
+        )
+        await send(
+            {
+                "type": "http.response.body",
+                "body": b"" if head else body,
+                "more_body": False,
+            }
+        )
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         watcher = asyncio.ensure_future(self._watch_disconnect(receive))
         started = False
+        absolute_start: int | None = None
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        open_deadline = (
+            self._open_deadline if self._open_deadline is not None else relay_open_deadline()
+        )
         try:
-            headers = dict(self._upstream_headers)
+            # 先让监听器处理 ASGI 已经排队的断开消息。
+            await asyncio.sleep(0)
+            base_headers = dict(self._upstream_headers)
             if self._range:
-                headers["Range"] = self._range
-            client = httpx.AsyncClient(
-                follow_redirects=True, trust_env=False, timeout=httpx.Timeout(30.0, read=60.0)
-            )
-            async with client, client.stream("GET", self._url, headers=headers) as upstream:
-                relayed = [
-                    (name.encode(), value.encode())
-                    for name in _RELAY_HEADERS
-                    if (value := upstream.headers.get(name)) is not None
-                ]
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": upstream.status_code,
-                        "headers": relayed,
-                    }
-                )
-                started = True
-                if scope.get("method") == "HEAD" or upstream.status_code >= 400:
-                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+                base_headers["Range"] = self._range
+            for attempt in range(self._MAX_RECONNECTS + 1):
+                if self._should_stop():
                     return
-                async for chunk in upstream.aiter_raw(self.chunk_size):
-                    if self._should_stop():
-                        return
-                    if self._probe is not None:
-                        self._probe.first_chunk()
-                    self._bytes += len(chunk)
-                    if self._byte_sink is not None:
-                        self._byte_sink(len(chunk))
-                    await send({"type": "http.response.body", "body": chunk, "more_body": True})
-                await send({"type": "http.response.body", "body": b"", "more_body": False})
+                headers = dict(base_headers)
+                if attempt and absolute_start is not None and self._bytes:
+                    headers["Range"] = f"bytes={absolute_start + self._bytes}-"
+                # 共用连接池（DNS / TLS 复用）；下面偶尔换一条独占客户端，用 private 标明
+                client = relay_client()
+                private = False
+                try:
+                    try:
+                        timeout = REDIRECT_CHAIN_TIMEOUT if started else open_deadline - loop.time()
+                        if timeout <= 0:
+                            raise httpx.ReadTimeout("relay opening deadline exceeded")
+                        upstream = await open_followed_stream(
+                            client, self._url, headers, timeout=timeout
+                        )
+                    except httpx.HTTPError as exc:
+                        if started:
+                            if attempt < self._MAX_RECONNECTS and absolute_start is not None:
+                                logger.warning(
+                                    "网盘中继重连打开失败，再换一条连接：%s", type(exc).__name__
+                                )
+                                continue
+                            raise
+                        # 还没往播放器发过一个字节：换一条新连接（重新 DNS、换节点）再要一次，
+                        # 两次都打不开才放弃。共享池里的旧连接可能正是刚超时的那一条。
+                        if self._should_stop():
+                            return
+                        timeout = open_deadline - loop.time()
+                        if timeout <= 0:
+                            raise
+                        logger.warning(
+                            "网盘中继打开上游失败，换一条新连接重试一次：%s", type(exc).__name__
+                        )
+                        client, private = _make_relay_client(), True
+                        upstream = await open_followed_stream(
+                            client, self._url, headers, timeout=timeout
+                        )
+                    try:
+                        if attempt == 0:
+                            status = _mapped_status(upstream)
+                            if self._should_stop():
+                                return
+                            if status != upstream.status_code or (
+                                status == 503 and self._unavailable_status != 503
+                            ):
+                                logger.info(
+                                    "上游 %d 暂时不可用，回 %d：%s",
+                                    upstream.status_code,
+                                    self._unavailable_status,
+                                    upstream.url.host,
+                                )
+                                await self._send_unavailable(scope, send)
+                                return
+                            # 状态 >= 400 时上游 body 不转发：Content-Length 一律不透传，否则
+                            # 声明了长度却不发 body，uvicorn 报 "Response content shorter than
+                            # Content-Length" 再回 500 截断（115 并发 403 就是这么坏的）
+                            upstream_error = upstream.status_code >= 400
+                            relayed = [
+                                (name.encode(), value.encode())
+                                for name in _RELAY_HEADERS
+                                if not (upstream_error and name in _ERROR_NO_RELAY)
+                                and (value := upstream.headers.get(name)) is not None
+                            ]
+                            await send(
+                                {
+                                    "type": "http.response.start",
+                                    "status": status,
+                                    "headers": relayed,
+                                }
+                            )
+                            started = True
+                            if scope.get("method") == "HEAD" or upstream.status_code >= 400:
+                                await send(
+                                    {
+                                        "type": "http.response.body",
+                                        "body": b"",
+                                        "more_body": False,
+                                    }
+                                )
+                                return
+                            absolute_start = _content_range_start(
+                                upstream.headers.get("content-range")
+                            )
+                            if upstream.status_code == 200 and absolute_start is None:
+                                absolute_start = 0
+                        elif not self._resume_ok(upstream, absolute_start):
+                            return
+                        watch = attempt < self._MAX_RECONNECTS and absolute_start is not None
+                        outcome = await self._relay_body(send, upstream, watch=watch)
+                        if outcome == "complete":
+                            await send(
+                                {"type": "http.response.body", "body": b"", "more_body": False}
+                            )
+                            return
+                        if outcome == "stopped":
+                            return
+                        self._reconnects += 1
+                        logger.warning(
+                            "网盘中继上游过慢/停顿，换连接续传：已转 %d 字节（第 %d/%d 次重连）",
+                            self._bytes,
+                            self._reconnects,
+                            self._MAX_RECONNECTS,
+                        )
+                    finally:
+                        await upstream.aclose()
+                finally:
+                    if private:
+                        await client.aclose()
         except httpx.HTTPError as exc:
-            logger.warning("转发网盘直链失败：%s", exc)
-            if not started:
-                await send({"type": "http.response.start", "status": 502, "headers": []})
-                await send({"type": "http.response.body", "body": b"", "more_body": False})
+            logger.warning("转发网盘直链失败：%s", type(exc).__name__)
+            if not started and not self._should_stop():
+                await self._send_unavailable(scope, send)
         finally:
             watcher.cancel()
+            logger.info(
+                "网盘中继结束：转发了 %d 字节，用时 %.1f 秒，重连 %d 次",
+                self._bytes,
+                asyncio.get_running_loop().time() - began,
+                self._reconnects,
+            )
             if self._probe is not None:
                 self._probe.finish(self._bytes, disconnected=self._stopped_early)
             if self._on_close is not None:

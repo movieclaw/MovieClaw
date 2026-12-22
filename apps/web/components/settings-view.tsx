@@ -13,6 +13,10 @@ import { AppPushSection } from "@/components/app-push-section";
 import { AppStorageSection } from "@/components/app-storage-section";
 import { PluginDetailView } from "@/components/plugin-detail";
 import { PluginsPage } from "@/components/plugins-section";
+import {
+  ReelClipsPreferenceRow,
+  ReelClipsPreferenceSection,
+} from "@/components/reel-clips-preference-row";
 import { ReelClipsToggleRow } from "@/components/reel-clips-toggle-section";
 import { ScheduledTasksSection } from "@/components/scheduled-tasks-section";
 import { AppUpdateDot, usePendingUpdate } from "@/components/app-update-entry";
@@ -30,6 +34,7 @@ import { MembersSection } from "@/components/members-section";
 import { AiSettingsSection } from "@/components/ai-settings-section";
 import { LlmConfigSection } from "@/components/llm-config-section";
 import { CloudStreamModeSection } from "@/components/cloud-stream-mode-section";
+import { PlaybackCompletionSection } from "@/components/playback-completion-section";
 import { DrivesSection } from "@/components/drives-section";
 import { ImPushSection } from "@/components/im-push-section";
 import { NetworkConfigSection } from "@/components/network-config-section";
@@ -327,6 +332,8 @@ function ProfileSection() {
         </SettingsList>
       </SettingsSection>
 
+      <ReelClipsPreferenceSection />
+
       <SettingsSection title={t("settings.profile.security")}>
         <ChangePasswordCard />
       </SettingsSection>
@@ -446,7 +453,7 @@ function NicknameRow() {
   };
 
   return (
-    <SettingsRow label={t("settings.profile.nickname")} error={error} stackOnMobile={locale === "en"}>
+    <SettingsRow label={t("settings.profile.nickname")} error={error} stackOnMobile={locale !== "zh-Hans"}>
       <input
         type="text"
         aria-label={t("settings.profile.nickname")}
@@ -467,7 +474,7 @@ function NicknameRow() {
         }}
         maxLength={32}
         disabled={busy}
-        className={`${SETTINGS_INPUT_CLASS} w-48${locale === "en" ? " max-sm:w-full" : ""}`}
+        className={`${SETTINGS_INPUT_CLASS} w-48${locale !== "zh-Hans" ? " max-sm:w-full" : ""}`}
       />
     </SettingsRow>
   );
@@ -714,8 +721,10 @@ function AppSection() {
 function PlaybackSection() {
   const t = useTranslations();
   const router = useRouter();
+  const [reelClipsAllowed, setReelClipsAllowed] = useState<boolean | null>(null);
   return (
     <div className="space-y-10">
+      <PlaybackCompletionSection />
       {/* 进度条预览与转码缓存各只有一颗开关：同属「拿服务器资源换播放体验」，并成一组 */}
       <SettingsSection
         title={t("settings.playback.experience")}
@@ -724,7 +733,8 @@ function PlaybackSection() {
         <SettingsList>
           <TrickplayToggleRow />
           <TranscodeCacheToggleRow />
-          <ReelClipsToggleRow />
+          <ReelClipsToggleRow onEnabledChange={setReelClipsAllowed} />
+          <ReelClipsPreferenceRow allowed={reelClipsAllowed} />
         </SettingsList>
       </SettingsSection>
       <CloudStreamModeSection />

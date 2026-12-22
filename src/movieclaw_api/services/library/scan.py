@@ -71,17 +71,24 @@ from movieclaw_api.services.foreground import yield_to_foreground
 from movieclaw_api.services.library import acquisition
 from movieclaw_api.services.library import cloud as library_cloud
 from movieclaw_api.services.library.bluray import (
+    MplsPlaylist,
+    disc_playlist_audit_mutex,
+    disc_playlist_failure_record,
+    disc_playlist_fingerprint,
+    disc_playlist_pending_record,
     disc_playlist_record,
     disc_playlist_stale,
     enrich_spec_with_clpi,
     read_clpi_languages,
     read_main_playlist,
+    read_main_playlist_result,
     streams_have_clpi_metadata,
 )
 from movieclaw_api.services.library.layout import (
     SCAN_VIDEO_EXTS,
     STRM_EXT,
     VIDEO_EXTS,
+    anime_episode,
     entry_dirs,
     explicit_episode,
     explicit_unit,
@@ -146,6 +153,7 @@ from movieclaw_enrich import enrich
 from movieclaw_enrich.models import TorrentAttrs
 from movieclaw_enrich.structure import title_candidates
 from movieclaw_matcher import DISC_SOURCE
+from movieclaw_matcher.seasons import SeasonMapping, normalize_unit
 from movieclaw_media.models import MediaKind
 from movieclaw_scheduler.registry import register_task
 
@@ -1026,6 +1034,7 @@ async def scan_library(
     cloud_scopes: list[library_cloud.CloudScope] | None = None,
     job_context: jobs.JobContext | None = None,
     raise_unexpected: bool = False,
+    force_disc_playlist_audit: bool = False,
 ) -> ScanSummary:
     """扫描一个库的全部根路径（后台任务入口；自开会话，不向外抛异常）。
 
@@ -1040,6 +1049,9 @@ async def scan_library(
     暂时性探测失败（挂载抖动/半截文件）由此自动到点重试，无 watch 的网络
     挂载库不再只能靠用户手动扫描补救。与 backfill_existing_specs=True 同给
     时后者优先（全量补探已覆盖）。
+
+    ``force_disc_playlist_audit`` 只给任务中心的显式“重试”使用：忽略稳定坏盘
+    记下的失败指纹，再完整审计一次；普通手动扫描与启动自愈仍遵守指纹退避。
 
     ``reprobe_paths``：需要重探的在位行点名集合，来自 watchdog 的"内容被
     修改过"事件（jellyfin-subtitle.md §2.4）与定期对账的失败记忆到点名单
@@ -1150,6 +1162,7 @@ async def scan_library(
             cloud_folder_ids=cloud_folder_ids,
             cloud_only=cloud_only,
             cloud_scopes=cloud_scopes,
+            force_disc_playlist_audit=force_disc_playlist_audit,
         )
         finished_normally = True
         return result
@@ -1192,6 +1205,7 @@ async def _run_scan_job(
     db = get_database()
     async with db.session() as session:
         library = await session.get(Library, library_id)
+        job = await session.get(Job, context.job_id)
     if library is None:
         raise jobs.JobFailed(message_key="library.scan.libraryMissingJob", code="LIBRARY_NOT_FOUND")
     running = _scan_tasks.state_of(library_id)
@@ -1211,6 +1225,9 @@ async def _run_scan_job(
         "job_context": context,
         "raise_unexpected": True,
     }
+    if job is not None and job.retry_of_job_id is not None:
+        # 任务中心点“重试”是显式要求：即使坏盘指纹没变，也允许再做一次完整审计。
+        scan_kwargs["force_disc_playlist_audit"] = True
     scope = input_data.get("scope_paths")
     if isinstance(scope, list) and scope:
         scan_kwargs["scope_paths"] = {str(path) for path in scope}
@@ -1351,6 +1368,7 @@ async def _scan(
     cloud_folder_ids: set[int] | None = None,
     cloud_only: bool = False,
     cloud_scopes: list[library_cloud.CloudScope] | None = None,
+    force_disc_playlist_audit: bool = False,
 ) -> ScanSummary:
     db = get_database()
     async with db.session() as session:
@@ -1375,9 +1393,9 @@ async def _scan(
         episodes_cache: dict[Path, int | None] = {}
         # 下载线索：手动下载提交时锚定的「条目目录 → 副标题」（拼音名种子的救赎）
         hints = await _load_hints(session)
-        # 原地下载的来源种子：下载记录的「保存目录/内容名」→ 下载器任务（plugin-phase2a.md §5.1），
-        # 由获取领域给（library-boundary.md §10）
-        downloads = await acquisition.current().download_roots(session)
+        # 原地下载的来源种子（plugin-phase2a.md §5.1 / library-boundary.md §10）：
+        # 惰性加载——cloud_only、全秒过或无新文件时不查库也不碰下载器
+        downloads: dict[str, object] | None = None
         # 一轮扫描里首次发现的所有文件共享批次号。已存在/回归的台账行不会
         # 覆盖原批次，因此「最近添加」只描述真正的新入账，不把重扫冒充新增。
         added_batch_id = uuid4().hex
@@ -1577,7 +1595,7 @@ async def _scan(
         downloader = _DownloaderEvidence()  # 惰性：本轮没有疑似写入中的文件就一次也不问
         deferred_dirs: set[str] = set()
         mtime_backfilled = 0
-        rows_refreshed = 0  # 秒过行的外挂字幕/规格刷新计数（批量一次 commit）
+        rows_refreshed = 0  # 秒过行的季集/外挂字幕/规格刷新计数（批量一次 commit）
         identity_refreshed = 0  # 秒过行吸收了新出现的 sidecar NFO（同样批量一次 commit）
 
         async def advance(done: int) -> None:
@@ -1664,6 +1682,13 @@ async def _scan(
                 and existing.media_item_id is not None
                 and existing.unidentified_code is None
             ):
+                # 待回收行（含本轮刚被洗版确认移入回收站、主名已被新版占回的旧行）
+                # 绝不能再落进下方 mtime/规格/外挂字幕/NFO 刷新，否则会把占回主名的新版
+                # 文件规格覆写到回收站旧行上
+                if existing.state != FileState.IN_PLACE or existing.file_path != path_str:
+                    summary.skipped_known += 1
+                    await advance(done)
+                    continue
                 # 身份对账：识别器升级后（版本戳落后）重走识别链复核——
                 # 人工认领的身份永不复核；结论不一致只写建议不改身份。
                 # 本地来源的库没有识别链可复核
@@ -1714,6 +1739,13 @@ async def _scan(
                         mtime_backfilled += 1
                     except OSError:
                         pass
+                # 旧版改名归并只迁路径，可能留下已识别的 S0E0；只补这类
+                # 未定位单元，不重识别作品，也不改人工结论或已有的有效单元。
+                if (
+                    (existing.season_number, existing.episode_number) == (0, 0)
+                    and await _refresh_episode_unit(existing, kind, file)
+                ):
+                    rows_refreshed += 1
                 # 外挂字幕重发现 + 视频变化重探（jellyfin-subtitle.md §2.4）。
                 # 前者纯内存匹配 + 对命中的少数字幕文件 stat，每轮都做；
                 # 后者要对视频本体 stat，只在手动扫描（backfill 开启）或
@@ -1789,6 +1821,30 @@ async def _scan(
                     await advance(done)
                     continue
             try:
+                if cloud_entry is not None:
+                    torrent = None
+                else:
+                    if downloads is None:
+                        remaining_local = [
+                            candidate_file
+                            for _r, candidate_file, _d in pending[done - 1 :]
+                            if (cloud is None or str(candidate_file) not in cloud.entries)
+                            and (
+                                (row := known.get(str(candidate_file))) is None
+                                or (
+                                    row.ignored_at is None
+                                    and (
+                                        row.state == FileState.MISSING
+                                        or row.media_item_id is None
+                                        or row.unidentified_code is not None
+                                    )
+                                )
+                            )
+                        ]
+                        downloads = await acquisition.current().download_roots(
+                            session, paths=remaining_local
+                        )
+                    torrent = _download_for(file, downloads)
                 await _ingest_file(
                     session,
                     repo,
@@ -1802,7 +1858,7 @@ async def _scan(
                     summary,
                     is_disc=is_disc,
                     hint=_hint_for(file, hints),
-                    torrent=_download_for(file, downloads),
+                    torrent=torrent,
                     existing=existing,
                     dir_names=dir_files.get(str(file.parent)),
                     added_batch_id=added_batch_id,
@@ -1836,7 +1892,7 @@ async def _scan(
             await session.commit()
         if rows_refreshed:
             logger.info(
-                "媒体库 #%s：%d 个在位文件的外挂字幕/介质规格已刷新",
+                "媒体库 #%s：%d 个在位文件的季集/外挂字幕/介质规格已刷新",
                 library_id,
                 rows_refreshed,
             )
@@ -1970,7 +2026,14 @@ async def _scan(
         # 没有这一步，「装好 ffmpeg 再重新扫描」这个最直觉的动作就是无效的，
         # 用户只能一个条目一个条目点开、靠详情页那点限量补探慢慢磨。
         if backfill_existing_specs:
-            await _probe_backfill(session, library_id, summary, state, bridge=bridge)
+            await _probe_backfill(
+                session,
+                library_id,
+                summary,
+                state,
+                bridge=bridge,
+                force_disc_playlist_audit=force_disc_playlist_audit,
+            )
         elif probe_retry_limit:
             # 定期对账的限量自愈：只补「从未探测成功且失败退避到点」的行，
             # 上限 probe_retry_limit 个，见 _probe_backfill 的 limit 说明
@@ -2657,9 +2720,16 @@ def scanned_media_source(attrs: TorrentAttrs, container: str | None = None) -> s
     return attrs.media_source
 
 
-def disc_main_stream(disc_dir: Path) -> Path | None:
+_PLAYLIST_UNREAD = object()
+
+
+def disc_main_stream(
+    disc_dir: Path, *, playlist: MplsPlaylist | None | object = _PLAYLIST_UNREAD
+) -> Path | None:
     """原盘主流文件（探测用）：蓝光优先按 MPLS 主播放列表，损坏盘降级取最大流。"""
-    playlist = read_main_playlist(disc_dir)
+    if playlist is _PLAYLIST_UNREAD:
+        playlist = read_main_playlist(disc_dir)
+    assert playlist is None or isinstance(playlist, MplsPlaylist)
     if playlist is not None:
         stream_dir = disc_dir / "BDMV" / "STREAM"
         try:
@@ -3491,9 +3561,55 @@ async def _ingest_file(
     # 直接跳过——去探 strm 内部的 URL 既慢又不可靠（直链多带时效鉴权），
     # 还违背 strm"扫库零流量"的初衷，规格列留空即可
     is_strm = not is_disc and file.suffix.lower() == STRM_EXT
-    probe_target = (
-        None if is_strm or cloud is not None else (disc_main_stream(file) if is_disc else file)
-    )
+    is_bluray = is_disc and (file / "BDMV").is_dir()
+    playlist: MplsPlaylist | None = None
+    playlist_retryable = False
+    playlist_audit_failed = False
+    bluray_snapshot_changed = False
+    disc_playlist: dict | None = None
+
+    async def discard_changed_bluray_snapshot() -> None:
+        nonlocal playlist_retryable, playlist_audit_failed, bluray_snapshot_changed
+        nonlocal playlist, spec, disc_playlist
+        if not is_bluray:
+            return
+        if playlist_result.snapshot_changed:
+            playlist_retryable = True
+            playlist_audit_failed = False
+            bluray_snapshot_changed = True
+            playlist = None
+            spec = None
+            disc_playlist = None
+            return
+        if playlist_retryable:
+            return
+        current_fingerprint = await asyncio.to_thread(disc_playlist_fingerprint, file)
+        if current_fingerprint != playlist_result.fingerprint:
+            playlist_retryable = True
+            playlist_audit_failed = False
+            bluray_snapshot_changed = True
+            playlist = None
+            spec = None
+            disc_playlist = None
+
+    if is_bluray:
+        playlist_result = await asyncio.to_thread(read_main_playlist_result, file)
+        playlist_retryable = playlist_result.retryable
+        playlist_audit_failed = playlist_result.audit_failed
+        if not playlist_retryable and not playlist_audit_failed:
+            playlist = playlist_result.playlist
+        # 瞬时残缺不能退化选最大 m2ts：它可能正是 480p 画中画/花絮，落下的规格
+        # 会在后续 fill-empty 补探中永久压住真正主片。稳定坏盘仍保留原有降级能力，
+        # 但以 audit=failed 而非 v3 成功戳记账。
+        probe_target = (
+            None
+            if playlist_retryable
+            else await asyncio.to_thread(disc_main_stream, file, playlist=playlist)
+        )
+    elif is_disc:
+        probe_target = await asyncio.to_thread(disc_main_stream, file)
+    else:
+        probe_target = None if is_strm or cloud is not None else file
     if probe_target is None:
         spec = None
     elif prefetched_probe is not None:
@@ -3501,6 +3617,7 @@ async def _ingest_file(
         spec = await prefetched_probe
     else:
         spec = await asyncio.to_thread(probe_media, probe_target)
+    await discard_changed_bluray_snapshot()
     # 失败记忆（media_probe）：ffprobe 在位却探不出来（半截文件/挂载抖动/
     # 坏文件）要记账，之后由定期对账带退避限量重试，不再只能等手动扫描；
     # 成功则抹掉记录，退避从头起算
@@ -3509,27 +3626,42 @@ async def _ingest_file(
             note_probe_failure(str(file))
         else:
             note_probe_success(str(file))
-    disc_playlist: dict | None = None
-    if spec is not None and is_disc and (file / "BDMV").is_dir():
+    if is_bluray and playlist_audit_failed and not playlist_retryable:
+        disc_playlist = await asyncio.to_thread(
+            disc_playlist_failure_record,
+            existing.disc_playlist if existing is not None else None,
+            file,
+            fingerprint=playlist_result.fingerprint,
+        )
+        await discard_changed_bluray_snapshot()
+    elif is_bluray and playlist is not None and playlist.duration_seconds > 0:
+        disc_playlist = (
+            disc_playlist_record(playlist, fingerprint=playlist_result.fingerprint)
+            if spec is not None
+            else disc_playlist_pending_record(
+                playlist, file, fingerprint=playlist_result.fingerprint
+            )
+        )
+    if spec is not None and is_bluray:
         # m2ts 常常不带语言描述符；同编号 CLPI 用 PID 补齐，已有 ffprobe
         # 语言保持不动。缺失/损坏 CLPI 只降级，不影响原盘入账。
         languages = await asyncio.to_thread(read_clpi_languages, probe_target)
-        if languages is not None:
+        await discard_changed_bluray_snapshot()
+        if spec is not None and languages is not None:
             spec = enrich_spec_with_clpi(spec, languages)
-        playlist = await asyncio.to_thread(read_main_playlist, file)
         if playlist is not None and playlist.duration_seconds > 0:
             # 时长与章节都以主播放列表为准：m2ts 没有章节，单个剪辑的时长也
             # 不等于正片（多剪辑主片 / 播放列表只用剪辑的一截）
             spec = replace(
                 spec, duration_seconds=playlist.duration_seconds, chapters=playlist.chapters()
             )
-            disc_playlist = disc_playlist_record(playlist)
     if cloud is not None:
         size_bytes = cloud.remote.size
         file_mtime_ns = None
         container = file.suffix.lstrip(".").lower() or None
     elif is_disc:
         size_bytes = await asyncio.to_thread(_disc_total_size, file)
+        await discard_changed_bluray_snapshot()
         container = "bluray" if (file / "BDMV").is_dir() else "dvd"
         # 原盘条目 file_path 是目录，取目录 mtime——语义同样是"变了就变"
         try:
@@ -3548,11 +3680,9 @@ async def _ingest_file(
     # strm 不参与归并：指纹靠"尺寸 + 时长"，而 strm 只有几百字节且无时长，
     # 同剧各集的 URL 长度往往完全相同，尺寸毫无区分度——错并会把身份锚
     # 挂到另一集头上，宁可当新文件重走识别链
-    if (
-        existing is None
-        and not is_strm
-        and cloud is None
-        and await _try_relink(
+    relinked = False
+    if existing is None and not is_strm and cloud is None:
+        relinked = await _try_relink(
             repo,
             library,
             file,
@@ -3560,7 +3690,8 @@ async def _ingest_file(
             container=container,
             duration_seconds=spec.duration_seconds if spec else None,
         )
-    ):
+        await discard_changed_bluray_snapshot()
+    if relinked:
         summary.relinked += 1
         return
 
@@ -3596,7 +3727,9 @@ async def _ingest_file(
             spec=spec,
             hint=hint,
             is_disc=is_disc,
+            torrent=torrent,
         )
+        await discard_changed_bluray_snapshot()
         provisional = identified.provisional
         unidentified_reason, candidates = identified.reason, identified.candidates
         unidentified_message = identified.reason_message
@@ -3631,6 +3764,7 @@ async def _ingest_file(
                 (existing.media_item_id, existing.season_number, existing.episode_number),
                 (item_id, season, episode),
             )
+            await discard_changed_bluray_snapshot()
             summary.reanchored_item_ids.add(existing.media_item_id)
             logger.info(
                 "「%s」身份已从条目 #%s 改挂到 #%s（观看状态随迁）",
@@ -3648,6 +3782,7 @@ async def _ingest_file(
         if is_disc or cloud is not None
         else await discover_external_subtitles_async(file, dir_names)
     )
+    await discard_changed_bluray_snapshot()
     assert library.id is not None
     new_row = LibraryFile(
         library_id=library.id,
@@ -3696,6 +3831,14 @@ async def _ingest_file(
         review_suggestion=review_suggestion,
         local_bytes=cloud is None,
     )
+    if (playlist_retryable or playlist_audit_failed) and existing is not None:
+        # 缺失回归遇到不可信审计时保留全部旧规格；识别期间确认换盘则整组丢弃，
+        # 绝不能把 existing 所属旧盘的清单与规格恢复回来。
+        if playlist_retryable and not bluray_snapshot_changed:
+            new_row.disc_playlist = existing.disc_playlist
+        if not bluray_snapshot_changed:
+            for column in _SPEC_COLUMNS:
+                setattr(new_row, column, getattr(existing, column))
     if cloud is not None and existing is not None:
         # 纳管文件重走识别链（识别重试、缺失回归）时本轮没探测：后台补探过的规格原样保留
         for column in _SPEC_COLUMNS:
@@ -3826,6 +3969,32 @@ async def _probe_backfill(
     *,
     bridge: _ScanJobBridge | None = None,
     limit: int | None = None,
+    force_disc_playlist_audit: bool = False,
+) -> None:
+    """串行同库的启动自愈与扫描补探，并在拿锁后重新读取台账。"""
+    async with disc_playlist_audit_mutex(library_id):
+        await session.commit()
+        session.expire_all()
+        await _probe_backfill_locked(
+            session,
+            library_id,
+            summary,
+            state,
+            bridge=bridge,
+            limit=limit,
+            force_disc_playlist_audit=force_disc_playlist_audit,
+        )
+
+
+async def _probe_backfill_locked(
+    session,
+    library_id: int,
+    summary: ScanSummary,
+    state: ScanState,
+    *,
+    bridge: _ScanJobBridge | None = None,
+    limit: int | None = None,
+    force_disc_playlist_audit: bool = False,
 ) -> None:
     """补齐未探测规格，并给存量 BDMV 回填 CLPI 语言。
 
@@ -3860,7 +4029,7 @@ async def _probe_backfill(
 
     if not ffprobe_available():
         return
-    rows = list(
+    fetched = list(
         (
             await session.execute(
                 select(LibraryFile).where(
@@ -3884,33 +4053,70 @@ async def _probe_backfill(
         .scalars()
         .all()
     )
-    # 普通文件仍只补 audio_streams=NULL；蓝光旧行即使已有流数组，也要在
-    # CLPI 版本戳缺失时做一次 PID 级重探。版本写进 JSON，后续手动扫描秒过。
-    rows = [
-        row
-        for row in rows
-        if row.audio_streams is None
-        or (row.probe_version or 0) < PROBE_SCHEMA_VERSION
-        or (row.container == "iso" and row.video_codec is None)
-        or (
-            row.container == "bluray"
-            and (
-                not streams_have_clpi_metadata(row.audio_streams, row.subtitle_streams)
-                # 主播放列表清单缺失/版本落后：播放链路要靠它，且选主片规则
-                # 修过（排除循环诱饵列表）后时长与章节都要重算
-                or disc_playlist_stale(row.disc_playlist)
-            )
-        )
-    ]
-    # strm 占位文件永远探不出规格（本体没有媒体流），不进分母——否则
-    # strm 库每轮扫描都会报"待补 N、探测 0"，像坏了一样
-    rows = [row for row in rows if not row.file_path.lower().endswith(STRM_EXT)]
     if limit is not None:
         # 限量自愈：只挑从未探测成功且退避到点的行，取前 limit 个。ffprobe
-        # 后装的存量库也借此每轮慢慢补上一小批，而不是干等手动扫描
+        # 后装的存量库也借此每轮慢慢补上一小批，而不是干等手动扫描。
+        # 不在这里重读已是最新版本的原盘：十个名额是给瞬时失败收敛的。
         rows = [
-            row for row in rows if row.audio_streams is None and probe_retry_due(row.file_path)
+            row
+            for row in fetched
+            if row.audio_streams is None
+            and not row.file_path.lower().endswith(STRM_EXT)
+            and probe_retry_due(row.file_path)
         ][:limit]
+    else:
+        # 普通文件仍只补 audio_streams=NULL；蓝光旧行即使已有流数组，也要在
+        # CLPI 版本戳缺失时做一次 PID 级重探。手动全量模式才按路径检查成功台账是否换盘。
+        rows = []
+        for row in fetched:
+            needs_probe = (
+                row.audio_streams is None
+                or (row.probe_version or 0) < PROBE_SCHEMA_VERSION
+                or (row.container == "iso" and row.video_codec is None)
+            )
+            if row.container == "bluray" and not needs_probe:
+                needs_probe = not streams_have_clpi_metadata(
+                    row.audio_streams, row.subtitle_streams
+                ) or disc_playlist_stale(row.disc_playlist)
+                if (
+                    not needs_probe
+                    and (row.disc_playlist.get("audit") or {}).get("state") == "success"
+                ):
+                    needs_probe = await asyncio.to_thread(
+                        disc_playlist_stale, row.disc_playlist, Path(row.file_path)
+                    )
+            if needs_probe and not row.file_path.lower().endswith(STRM_EXT):
+                rows.append(row)
+        # ISO 与启动自愈共用同一个完整性审计入口；只审计版本落后的行。
+        from movieclaw_api.services.library.disc_main_playlists import (
+            audit_disc_image_playlist,
+        )
+
+        seen = {row.id for row in rows}
+        image_stamped = False
+        for row in fetched:
+            if (
+                row.container != "iso"
+                or row.id is None
+                or not await asyncio.to_thread(
+                    disc_playlist_stale, row.disc_playlist, Path(row.file_path)
+                )
+            ):
+                continue
+            summary.yield_seconds += await yield_to_foreground()
+            if bridge is not None:
+                await bridge.raise_if_cancelled()
+            if _scan_tasks.stop_requested(library_id):
+                return
+            verified, reprobe = await audit_disc_image_playlist(
+                row, force=force_disc_playlist_audit
+            )
+            image_stamped |= verified
+            if reprobe and row.id not in seen:
+                rows.append(row)
+                seen.add(row.id)
+        if image_stamped:
+            await session.commit()
     if not rows:
         return
     state.phase = ScanPhase.PROBING
@@ -3937,6 +4143,7 @@ async def _probe_backfill(
         limit=None,
         on_processed=_tick,
         on_checkpoint=_checkpoint,
+        force_disc_playlist_audit=force_disc_playlist_audit,
     )
     logger.info(
         "媒体库 #%s 介质规格补探结束：探测 %d / 待补 %d%s",
@@ -4067,8 +4274,29 @@ async def _try_relink(
     old = candidates[0]
     assert old.id is not None
     old_path = old.file_path
+    await _refresh_episode_unit(old, MediaKind(library.kind), file)
     await repo.relocate(old.id, file_path=path_str, container=container)
     logger.info("检测到文件改名，台账已随迁（身份保留）：%s → %s", old_path, path_str)
+    return True
+
+
+async def _refresh_episode_unit(row: LibraryFile, kind: MediaKind, file: Path) -> bool:
+    """按当前路径/NFO 刷新机器推断的季集；解析失败时保留原单元与身份。"""
+    if (
+        kind is not MediaKind.TV
+        or row.identity_source == IdentitySource.MANUAL
+        or row.ignored_at is not None
+        or row.state == FileState.TRASHED
+        or row.container in DISC_CONTAINERS
+    ):
+        return False
+    season, episode = await asyncio.to_thread(_unit_for, kind, file)
+    if season is None or season < 0 or episode <= 0:
+        return False
+    if (row.season_number, row.episode_number) == (season, episode):
+        return False
+    row.season_number, row.episode_number = season, episode
+    row.updated_at = utcnow()
     return True
 
 
@@ -4120,6 +4348,7 @@ async def _identify_with_fallback(
     duration_seconds: int | None = None,
     hint: _SubtitleHint | None = None,
     is_disc: bool = False,
+    torrent: object | None = None,
 ) -> _Identified:
     """识别策略分派（docs/design/library-other-kind.md 4.1 / 4.2）。
 
@@ -4149,7 +4378,7 @@ async def _identify_with_fallback(
             is_disc=is_disc,
         )
         if identified.item is not None and kind is MediaKind.TV and not is_disc:
-            identified = await _with_unit(media_service, file, identified)
+            identified = await _with_unit(media_service, file, identified, torrent=torrent)
         if identified.item is not None or identified.code == UnidentifiedCode.KIND_MISMATCH:
             return identified
         evidence = identified.evidence
@@ -4180,7 +4409,11 @@ async def _identify_with_fallback(
 
 
 async def _with_unit(
-    media_service: MediaLibraryService, file: Path, identified: _Identified
+    media_service: MediaLibraryService,
+    file: Path,
+    identified: _Identified,
+    *,
+    torrent: object | None = None,
 ) -> _Identified:
     """剧集认出作品后，按作品的季台账解季集号；季号定不下来就改判为待识别。
 
@@ -4193,7 +4426,10 @@ async def _with_unit(
     item = identified.item
     assert item is not None and item.id is not None
     known = {season.season_number for season in await media_service.seasons(item.id)}
-    season, episode = await asyncio.to_thread(_unit_for, MediaKind.TV, file, known)
+    # 站点季号映射（issue #1155）：库扫描也要认站点 S02 的目录/文件名，
+    # 否则同一批文件走监听导入能归位、走扫描却挂在"解析不出季号"
+    mapping = acquisition.current().season_mapping(torrent, item.season_mapping)
+    season, episode = await asyncio.to_thread(_unit_for, MediaKind.TV, file, known, mapping)
     if season is not None:
         return replace(identified, unit=(season, episode))
     regular = sum(1 for number in known if number > 0)
@@ -4901,11 +5137,18 @@ def _stem_episode(stem: str) -> int | None:
     所以结论在进程内始终有效。
     """
     attrs = enrich(stem)
-    return attrs.episodes[0] if attrs.episodes else trailing_index_episode(stem)
+    return (
+        attrs.episodes[0]
+        if attrs.episodes
+        else (anime_episode(stem) or trailing_index_episode(stem))
+    )
 
 
 def _unit_for(
-    kind: MediaKind, file: Path, known_seasons: set[int] | None = None
+    kind: MediaKind,
+    file: Path,
+    known_seasons: set[int] | None = None,
+    season_mapping: SeasonMapping | None = None,
 ) -> tuple[int | None, int]:
     """期望单元：电影 (0,0)；剧集优先信分集 NFO，其次走确定性季集解析层。
 
@@ -4921,13 +5164,20 @@ def _unit_for(
     不传条目名；``known_seasons`` 是已认出作品的季台账（见 ``_with_unit``），
     作为推断季号的守卫与唯一季兜底。季号求解失败返回 None，由调用方决定
     是改判待识别（认出了作品）还是落 0（本来就待识别）。
+
+    ``season_mapping``：条目的站点季号映射（issue #1155），透传给
+    ``resolve_units`` 把站点 S02 翻译成 TMDB 第 1 季的顺延集号。
     """
     if kind is not MediaKind.TV:
         return 0, 0
     episode_nfo = read_episode_metadata(file.with_suffix(".nfo"))
     if episode_nfo and episode_nfo.season is not None and episode_nfo.episode is not None:
-        return episode_nfo.season, episode_nfo.episode
-    unit = resolve_units([file], known_seasons=known_seasons)[file]
+        # 分集 NFO 里写的也是站点的季号时同样要翻译——NFO 多半由我们上一版
+        # 写出去（或发布组自带），不是 TMDB 口径。口径同 resolve_units：只做
+        # 能唯一落到 TMDB 单元的换算；E00 与越界集号保持未决
+        translated = normalize_unit(season_mapping, episode_nfo.season, episode_nfo.episode)
+        return translated.unit or (None, episode_nfo.episode)
+    unit = resolve_units([file], known_seasons=known_seasons, season_mapping=season_mapping)[file]
     return unit.season, unit.episode
 
 

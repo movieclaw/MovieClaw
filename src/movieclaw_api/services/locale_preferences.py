@@ -70,4 +70,4 @@ async def member_locale(member_id: int) -> str:
                 return "zh-Hans"
             preference = (member.ui_prefs or {}).get("language", "auto")
             last = member.last_locale
-    return preference if preference in ("en", "zh-Hans") else last or "zh-Hans"
+    return preference if preference in ("en", "zh-Hans", "de", "es") else last or "zh-Hans"

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.androidtv.ui.components.Text
 import io.movieclaw.core.model.generated.LibraryItemShowcaseView
 import io.movieclaw.androidtv.ui.components.ModulatedCrossfade
@@ -289,13 +290,13 @@ private fun ShowcaseInfo(entry: ShowcaseEntry, detail: LibraryItemShowcaseView?)
 fun showcaseMeta(entry: ShowcaseEntry, detail: LibraryItemShowcaseView?): String {
     val parts = mutableListOf<String>()
     when (entry.kind) {
-        "movie" -> parts += "电影"
-        "tv" -> parts += "剧集"
+        "movie" -> parts += TvStrings.mediaKindMovieSingle()
+        "tv" -> parts += TvStrings.mediaKindTvSingle()
     }
     parts += detail?.genres.orEmpty().take(2)
     entry.year?.let { parts += it.toString() }
     if (entry.kind == "tv") {
-        if (entry.seasonCount > 0) parts += "${entry.seasonCount} 季"
+        if (entry.seasonCount > 0) parts += TvStrings.showcaseSeasonCount(entry.seasonCount)
     } else {
         detail?.runtimeMinutes?.takeIf { it > 0 }?.let { parts += Formatters.runtime(it.toInt()) }
     }

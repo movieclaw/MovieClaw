@@ -39,6 +39,7 @@ from movieclaw_matcher.smart import (
     SmartPolicy,
     is_upgrade,
     quality_vector,
+    smart_subtitle_satisfied,
     target_met,
     verified_target_met,
 )
@@ -365,6 +366,39 @@ def compare_ladder(
     return compare_ladder_at(left, right)[0]
 
 
+def subtitle_satisfied(
+    snapshot: object, spec: RuleSetSpec | SmartPolicy | None = None
+) -> bool:
+    """已入库快照的实测字幕是否达标（三态：未探过字幕流或候选属性对象均视作未证伪=True）。"""
+    if not isinstance(snapshot, QualitySnapshot) or not snapshot.subtitle_probed:
+        return True
+    if snapshot.subtitle_broken:
+        return False
+    if isinstance(spec, SmartPolicy):
+        return smart_subtitle_satisfied(snapshot, spec)
+    if isinstance(spec, RuleSetSpec) and spec.subtitle_languages_require:
+        from movieclaw_matcher.rules import _any_lang_match
+
+        return _any_lang_match(spec.subtitle_languages_require, snapshot.subtitle_languages)
+    return True
+
+
+def _strictly_better_than_current(
+    incoming: QualitySnapshot | TorrentAttrs,
+    incoming_vector: tuple[int | None, ...],
+    current: QualitySnapshot,
+    spec: RuleSetSpec,
+) -> bool:
+    cmp = compare_ladder(incoming_vector, ladder_vector(current, spec))
+    current_sub_ok = subtitle_satisfied(current, spec)
+    incoming_sub_ok = subtitle_satisfied(incoming, spec)
+    if isinstance(incoming, QualitySnapshot) and incoming.subtitle_probed and not incoming_sub_ok:
+        return False
+    if cmp == 1:
+        return True
+    return cmp == 0 and not current_sub_ok and incoming_sub_ok
+
+
 def covered_by_existing(
     existing: Iterable[QualitySnapshot],
     incoming: QualitySnapshot | TorrentAttrs,
@@ -378,27 +412,25 @@ def covered_by_existing(
     阶梯手写二元组比较，规则组把 1080p 排在 2160p 前面时，抓取端认定的
     洗版升级到入库端被当成"低档重复"丢弃，洗版验证永远看不到新文件。
 
-    口径与验证端一致——**只有能证明严格更优的来件才不是重复**：
-    - ``True``：至少一个在位版本让来件无法被证明严格更优（等价、更低、
+    口径与验证端一致——**只有能证明严格更优（或同档修复了缺可用字幕）的来件才不是重复**：
+    - ``True``：至少一个在位版本让来件无法被证明更优（等价且字幕无改善、更低、
       或单侧未知不可比）——重复内容，跳过即是完成；
-    - ``False``：来件严格优于每一个在位版本——真升级，放行入库，最终
+    - ``False``：来件优于每一个在位版本——真升级，放行入库，最终
       由洗版验证实测裁决；
     - ``None``：无从判定——没有在位版本，或来件分辨率未知（探测失败且
       名称也没标）。对来件一无所知时不做猜测性丢弃，交给调用方按"宁可
       进待处理"处理。
     """
+    rows = list(existing)
     if isinstance(spec, SmartPolicy):
-        rows = list(existing)
         return any(not is_upgrade(incoming, row, spec) for row in rows) if rows else None
-    if incoming.resolution is None:
+    if incoming.resolution is None or not rows:
         return None
     incoming_vector = ladder_vector(incoming, spec)
-    verdicts = [
-        compare_ladder(incoming_vector, ladder_vector(current, spec)) for current in existing
-    ]
-    if not verdicts:
-        return None
-    return any(verdict != 1 for verdict in verdicts)
+    return any(
+        not _strictly_better_than_current(incoming, incoming_vector, current, spec)
+        for current in rows
+    )
 
 
 def candidate_ladder_rank(
@@ -484,16 +516,19 @@ def quality_label(
         head = f"{resolution} 最低档（人工标注）"
     else:
         head = f"{resolution} {snapshot.media_source or '片源未知'}"
-    if spec is None:
-        return head
     parts = [head]
-    dims = effective_ladder(spec)
-    if "hdr" in dims and snapshot.hdr:
-        parts.append("/".join(snapshot.hdr))
-    if "video_codec" in dims and snapshot.video_codec:
-        parts.append(snapshot.video_codec)
-    if "platform" in dims and snapshot.platforms:
-        parts.append("/".join(snapshot.platforms))
+    if spec is not None:
+        dims = effective_ladder(spec)
+        if "hdr" in dims and snapshot.hdr:
+            parts.append("/".join(snapshot.hdr))
+        if "video_codec" in dims and snapshot.video_codec:
+            parts.append(snapshot.video_codec)
+        if "platform" in dims and snapshot.platforms:
+            parts.append("/".join(snapshot.platforms))
+    if isinstance(snapshot, QualitySnapshot) and (
+        snapshot.subtitle_broken or (spec is not None and not subtitle_satisfied(snapshot, spec))
+    ):
+        parts.append("缺可用字幕")
     return " · ".join(parts)
 
 
@@ -520,18 +555,20 @@ def provably_below_cutoff(snapshot: QualitySnapshot | None, spec: RuleSetSpec) -
 
     只有可证明"还差着"的单元才参与洗版排期——证明不了的（快照缺失、
     分辨率位次未知、同分辨率但片源未知）一律安静，不打扰站点。
+    已达画质目标但实测缺可用字幕（空壳占位轨或未满足要求字幕语言）的单元同样留在排期中。
     """
     if isinstance(spec, SmartPolicy):
         return bool(
             spec.allow_upgrade
             and snapshot
             and None not in quality_vector(snapshot)
-            and not target_met(snapshot, spec)
+            and (not target_met(snapshot, spec) or not subtitle_satisfied(snapshot, spec))
         )
     target = target_vector(spec)
     if target is None or snapshot is None:
         return False
-    return compare_ladder(ladder_vector(snapshot, spec), target) == -1
+    cmp = compare_ladder(ladder_vector(snapshot, spec), target)
+    return cmp == -1 or (cmp in (0, 1) and not subtitle_satisfied(snapshot, spec))
 
 
 def provably_at_cutoff(snapshot: QualitySnapshot | None, spec: RuleSetSpec) -> bool:
@@ -546,7 +583,9 @@ def provably_at_cutoff(snapshot: QualitySnapshot | None, spec: RuleSetSpec) -> b
     target = target_vector(spec)
     if target is None or snapshot is None:
         return False
-    return compare_ladder(ladder_vector(snapshot, spec), target) in (0, 1)
+    return compare_ladder(ladder_vector(snapshot, spec), target) in (0, 1) and subtitle_satisfied(
+        snapshot, spec
+    )
 
 
 def compare_upgrade(
@@ -564,8 +603,8 @@ def compare_upgrade(
         accepted = is_upgrade(candidate.attrs, snapshot, spec)
         return UpgradeVerdict(
             accepted=accepted,
-            current_label=quality_label(snapshot),
-            candidate_label=quality_label(candidate.attrs),
+            current_label=quality_label(snapshot, spec),
+            candidate_label=quality_label(candidate.attrs, spec),
             reason_code=None if accepted else "smart_not_upgrade",
             reason_text=None
             if accepted
@@ -584,17 +623,18 @@ def compare_upgrade(
     snapshot_vector = ladder_vector(snapshot, spec)
     candidate_vector = ladder_vector(candidate.attrs, spec)
 
-    # 停止线：当前版本已达洗版目标
+    # 停止线：当前版本已达洗版目标且字幕无缺陷
     target = target_vector(spec)
-    if target is not None and compare_ladder(snapshot_vector, target) in (0, 1):
+    sub_ok = subtitle_satisfied(snapshot, spec)
+    if target is not None and compare_ladder(snapshot_vector, target) in (0, 1) and sub_ok:
         return reject(
             "upgrade_at_cutoff",
             f"当前版本 {current_label} 已达到洗版目标（{upgrade_target_label(spec)}），不再洗版",
         )
 
-    # 升级判定：字典序严格更优才算升级
+    # 升级判定：字典序严格更优，或在当前版本缺可用字幕时允许同档替换
     result, position = compare_ladder_at(candidate_vector, snapshot_vector)
-    if result == 1:
+    if result == 1 or (result == 0 and not sub_ok):
         return UpgradeVerdict(
             accepted=True, current_label=current_label, candidate_label=candidate_label
         )
@@ -656,6 +696,211 @@ _PROBE_HDR_TO_VOCAB = {
 }
 
 
+_ISO3_TO_BCP47: dict[str, str] = {
+    "chi": "zh",
+    "zho": "zh",
+    "cmn": "zh",
+    "yue": "yue",
+    "eng": "en",
+    "jpn": "ja",
+    "kor": "ko",
+    "fre": "fr",
+    "fra": "fr",
+    "ger": "de",
+    "deu": "de",
+    "spa": "es",
+    "rus": "ru",
+    "ita": "it",
+    "por": "pt",
+    "tha": "th",
+    "hin": "hi",
+    "ara": "ar",
+    "vie": "vi",
+    "ind": "id",
+    "may": "ms",
+    "msa": "ms",
+    "tur": "tr",
+    "pol": "pl",
+    "dut": "nl",
+    "nld": "nl",
+    "swe": "sv",
+    "dan": "da",
+    "nor": "no",
+    "fin": "fi",
+    "cze": "cs",
+    "ces": "cs",
+    "hun": "hu",
+    "gre": "el",
+    "ell": "el",
+    "heb": "he",
+    "ukr": "uk",
+    "rum": "ro",
+    "ron": "ro",
+    "per": "fa",
+    "fas": "fa",
+}
+_UNKNOWN_STREAM_LANGS = {"", "und", "unk", "mis", "mul", "zxx", "qaa"}
+
+
+def _is_forced_subtitle(raw: dict) -> bool:
+    if raw.get("forced"):
+        return True
+    title = str(raw.get("title") or "").lower()
+    return any(mark in title for mark in ("forced", "强制", "強制"))
+
+
+def _is_ai_external(entry: dict) -> bool:
+    marker = f"{entry.get('title') or ''}.{entry.get('filename') or ''}".lower()
+    return (
+        "ai-bilingual-" in marker
+        or ".ai-" in marker
+        or marker.startswith("ai-")
+        or ".ai." in marker
+        or marker.startswith("asr.")
+        or ".asr." in marker
+    )
+
+
+def _normalize_subtitle_codes(language: object, title: object) -> list[str]:
+    tag = str(language or "").strip().lower().replace("_", "-")
+    text = str(title or "").lower()
+    codes: list[str] = []
+
+    def add(code: str) -> None:
+        if code and code not in codes:
+            codes.append(code)
+
+    if tag in {"chs", "zhs", "zh-cn", "zh-sg", "zh-hans"} or (
+        tag in (_UNKNOWN_STREAM_LANGS | {"chi", "zho", "zh", "cmn", "chinese"})
+        and any(w in text for w in ("简", "簡", "simplified", "chs"))
+    ):
+        add("zh-Hans")
+    elif tag in {"cht", "zht", "zh-tw", "zh-hk", "zh-mo", "zh-hant"} or (
+        tag in (_UNKNOWN_STREAM_LANGS | {"chi", "zho", "zh", "cmn", "chinese"})
+        and any(w in text for w in ("繁", "traditional", "cht", "big5"))
+    ):
+        add("zh-Hant")
+    elif tag in {"chi", "zho", "zh", "cmn", "chinese"} or any(
+        w in text for w in ("中文", "中字", "chinese")
+    ):
+        add("zh")
+    elif tag == "yue" or any(w in text for w in ("粤", "粵", "cantonese")):
+        add("yue")
+        add("zh")
+    else:
+        base = tag.split("-", 1)[0]
+        if base in _UNKNOWN_STREAM_LANGS:
+            if "english" in text:
+                add("en")
+            elif "japanese" in text:
+                add("ja")
+            elif "korean" in text:
+                add("ko")
+        else:
+            add(_ISO3_TO_BCP47.get(base, base))
+
+    if any(w in text for w in ("中英", "简英", "簡英", "繁英", "english", "bilingual")):
+        add("en")
+    return codes
+
+
+def _normalize_audio_code(language: object, title: object) -> str | None:
+    tag = str(language or "").strip().lower().replace("_", "-")
+    text = str(title or "").lower()
+    if tag == "yue" or any(w in text for w in ("粤语", "粵語", "粤", "粵", "cantonese")):
+        return "yue"
+    if tag in {"cmn", "chi", "zho", "zh", "chs", "cht", "mandarin", "chinese"} or any(
+        w in text for w in ("国语", "國語", "普通话", "普通話", "mandarin")
+    ):
+        return "cmn"
+    base = tag.split("-", 1)[0]
+    if base in _UNKNOWN_STREAM_LANGS:
+        return None
+    return _ISO3_TO_BCP47.get(base, base)
+
+
+def probe_subtitle_facts(
+    subtitle_streams: list[dict] | None,
+    external_subtitles: list[dict] | None = None,
+    audio_streams: list[dict] | None = None,
+    *,
+    name_subtitle_languages: list[str] | None = None,
+    name_subtitle_carriers: list[str] | None = None,
+    name_audio_languages: list[str] | None = None,
+) -> dict[str, object]:
+    """把实测字幕流、外挂字幕与音轨折算成洗版基线的字幕健康度事实。
+
+    - 排除 ``empty=True`` 空壳占位轨、``forced`` 局部字幕轨与 AI/ASR 衍生外挂字幕；
+    - 当容器根本不含软字幕流（``subtitle_streams == []``）且无原始外挂字幕时，
+      ffprobe 无法推翻烧录进画面的内嵌硬字幕，保留名称声明的 ``subtitle_languages``；
+    - 当容器内含软字幕流（非空列表）且未声明 ``hardcoded`` 硬字幕时，严格以实测轨道为准，
+      任何空壳中文轨或纯外语轨都会如实暴露。
+    """
+    if subtitle_streams is None:
+        return {
+            "subtitle_probed": False,
+            "subtitle_languages": list(name_subtitle_languages or []),
+            "subtitle_carriers": list(name_subtitle_carriers or []),
+            "audio_languages": list(name_audio_languages or []),
+            "subtitle_broken": False,
+        }
+
+    usable_subs: list[str] = []
+    has_empty_non_forced = False
+    has_empty_zh = False
+    for raw in subtitle_streams:
+        if not isinstance(raw, dict) or _is_forced_subtitle(raw):
+            continue
+        codes = _normalize_subtitle_codes(raw.get("language"), raw.get("title"))
+        if raw.get("empty"):
+            has_empty_non_forced = True
+            if any(c == "zh" or c.startswith("zh-") for c in codes):
+                has_empty_zh = True
+            continue
+        for code in codes:
+            if code not in usable_subs:
+                usable_subs.append(code)
+
+    for entry in external_subtitles or []:
+        if not isinstance(entry, dict) or _is_forced_subtitle(entry) or _is_ai_external(entry):
+            continue
+        title = f"{entry.get('title') or ''} {entry.get('filename') or ''}"
+        for code in _normalize_subtitle_codes(entry.get("language"), title):
+            if code not in usable_subs:
+                usable_subs.append(code)
+
+    carriers = list(name_subtitle_carriers or [])
+    if "hardcoded" in carriers:
+        for code in name_subtitle_languages or []:
+            if code not in usable_subs:
+                usable_subs.append(code)
+    elif not subtitle_streams and not usable_subs and name_subtitle_languages:
+        usable_subs = list(name_subtitle_languages)
+
+    has_usable_zh = any(c == "zh" or c.startswith("zh-") for c in usable_subs)
+    subtitle_broken = (has_empty_non_forced and not usable_subs) or (
+        has_empty_zh and not has_usable_zh
+    )
+
+    audio_langs: list[str] = []
+    for raw in audio_streams or []:
+        if not isinstance(raw, dict):
+            continue
+        code = _normalize_audio_code(raw.get("language"), raw.get("title"))
+        if code and code not in audio_langs:
+            audio_langs.append(code)
+    if not audio_langs and name_audio_languages:
+        audio_langs = list(name_audio_languages)
+
+    return {
+        "subtitle_probed": True,
+        "subtitle_languages": usable_subs,
+        "subtitle_carriers": carriers,
+        "audio_languages": audio_langs,
+        "subtitle_broken": subtitle_broken,
+    }
+
+
 def build_snapshot(
     name_attrs: TorrentAttrs | QualitySnapshot | None,
     *,
@@ -664,6 +909,9 @@ def build_snapshot(
     probe_hdr_label: str | None = None,
     probe_video_codec: str | None = None,
     probe_bit_rate: int | None = None,
+    probe_subtitle_streams: list[dict] | None = None,
+    probe_external_subtitles: list[dict] | None = None,
+    probe_audio_streams: list[dict] | None = None,
 ) -> QualitySnapshot:
     """按"可实测性分层"构造质量快照。
 
@@ -691,6 +939,14 @@ def build_snapshot(
             or codec_family(video_codec) != codec_family(probe_video_codec)
         ):
             video_codec = probe_video_codec
+    sub_facts = probe_subtitle_facts(
+        probe_subtitle_streams,
+        probe_external_subtitles,
+        probe_audio_streams,
+        name_subtitle_languages=list(getattr(name_attrs, "subtitle_languages", None) or []),
+        name_subtitle_carriers=list(getattr(name_attrs, "subtitle_carriers", None) or []),
+        name_audio_languages=list(getattr(name_attrs, "audio_languages", None) or []),
+    )
     return QualitySnapshot(
         v=SNAPSHOT_VERSION,
         resolution=resolution,
@@ -701,4 +957,5 @@ def build_snapshot(
         video_codec=video_codec,
         platforms=list(name_attrs.platforms) if name_attrs else [],
         bit_rate=probe_bit_rate,
+        **sub_facts,
     )

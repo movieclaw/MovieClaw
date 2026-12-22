@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
+import importlib.util
+import io
 import json
 import re
 import subprocess
@@ -39,22 +42,42 @@ def flatten(value: dict, prefix: str = "") -> dict[str, str]:
     return result
 
 
-def parameters(message: str) -> set[str]:
-    def visit(nodes):
-        result = set()
-        for node in nodes:
-            if isinstance(node, dict):
-                result.add(node["name"])
-                result.update(visit(node.get("contents", [])))
-                for option in node.get("options", {}).values():
-                    result.update(visit(option))
-        return result
-
+def parse_message(message: str) -> list:
     try:
-        return visit(Parser({"allow_tags": True}).parse(message))
+        return Parser({"allow_tags": True}).parse(message)
     except SyntaxError:
         # Server messages render without rich-text tags, so "<placeholder>" is literal text there.
-        return visit(Parser().parse(message))
+        return Parser().parse(message)
+
+
+def message_parameters(nodes: list) -> set[str]:
+    result = set()
+    for node in nodes:
+        if isinstance(node, dict):
+            result.add(node["name"])
+            result.update(message_parameters(node.get("contents", [])))
+            for option in node.get("options", {}).values():
+                result.update(message_parameters(option))
+    return result
+
+
+def parameters(message: str) -> set[str]:
+    return message_parameters(parse_message(message))
+
+
+def message_variations(nodes: list) -> frozenset:
+    """Keep ICU branch structure, allowing repeated selectors for translated word order."""
+    result = set()
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        if "options" in node:
+            branches = frozenset(
+                (key, message_variations(value)) for key, value in node["options"].items()
+            )
+            result.add((node["name"], node["type"], node.get("offset", 0), branches))
+        result.update(message_variations(node.get("contents", [])))
+    return frozenset(result)
 
 
 def call_parameters(node: ast.Call) -> tuple[str, set[str]] | None:
@@ -89,24 +112,36 @@ def call_parameters(node: ast.Call) -> tuple[str, set[str]] | None:
     return None
 
 
-def check_catalogs() -> list[str]:
+TARGET_LOCALES = (("en", "English"), ("de", "German"), ("es", "Spanish"))
+
+
+def check_catalogs(warnings: list[str] | None = None) -> list[str]:
     errors = []
-    all_english = {}
+    all_translations: dict[str, dict[str, str]] = {lang: {} for lang, _ in TARGET_LOCALES}
     web_source = {}
     server_source = {}
-    web_english = {}
+    web_locales: dict[str, dict[str, str]] = {lang: {} for lang, _ in TARGET_LOCALES}
     web_parameters = {}
     terms_path = ROOT / "scripts/i18n/terms.json"
     terms = json.loads(terms_path.read_text()) if terms_path.exists() else {}
     for directory in (ROOT / "apps/web/locales", ROOT / "src/movieclaw_api/locales"):
         paths = list((directory / "zh-Hans").glob("*.json"))
-        if {p.name for p in paths} != {p.name for p in (directory / "en").glob("*.json")}:
-            errors.append(f"{directory}: namespace sets differ")
+        is_web = directory.parts[-2] == "web"
+        for lang, _ in TARGET_LOCALES:
+            if {p.name for p in paths} != {p.name for p in (directory / lang).glob("*.json")}:
+                errors.append(f"{directory}: namespace sets differ ({lang})")
         for path in paths:
             source = flatten(json.loads(path.read_text()))
-            english = flatten(json.loads((directory / "en" / path.name).read_text()))
             meta = json.loads((directory / "_meta" / path.name).read_text())
-            if source.keys() != english.keys() or source.keys() != meta.keys():
+            per_lang = {}
+            for lang, _ in TARGET_LOCALES:
+                lang_path = directory / lang / path.name
+                per_lang[lang] = (
+                    flatten(json.loads(lang_path.read_text())) if lang_path.exists() else {}
+                )
+            if source.keys() != meta.keys() or any(
+                source.keys() != per_lang[lang].keys() for lang, _ in TARGET_LOCALES
+            ):
                 errors.append(f"{path}: message/metadata key sets differ")
             for key, text in source.items():
                 name = f"{path.stem}.{key}"
@@ -114,26 +149,41 @@ def check_catalogs() -> list[str]:
                     errors.append(f"Invalid semantic key: {name}")
                 if meta.get(key, {}).get("sourceHash") != hashlib.sha256(text.encode()).hexdigest():
                     errors.append(f"Stale English: {name}")
-                translated = english.get(key, "")
-                allowed_terms = terms.get(name, terms.get(text))
-                if allowed_terms is not None and translated.lower() not in allowed_terms:
-                    errors.append(f"Glossary mismatch: {name}")
-                if directory.parts[-2] == "web":
-                    web_english[name] = translated
-                if HAN.search(translated) or re.search(r"[，。！？：；「」《》、]", translated):
-                    errors.append(f"English contains Chinese text/punctuation: {name}")
+                source_parameters = None
                 try:
                     source_parameters = parameters(text)
-                    if directory.parts[-2] == "web":
+                    if is_web:
                         web_parameters[name] = source_parameters
-                    if source_parameters != parameters(translated):
-                        errors.append(f"Parameter mismatch: {name}")
                 except (ValueError, SyntaxError) as exc:
                     errors.append(f"Invalid ICU: {name}: {exc}")
-                if name in all_english and all_english[name] != translated:
-                    errors.append(f"Cross-platform English mismatch: {name}")
-                all_english[name] = translated
-                (web_source if directory.parts[-2] == "web" else server_source)[name] = text
+                for lang, label in TARGET_LOCALES:
+                    translated = per_lang[lang].get(key, "")
+                    if text.strip() and not translated.strip():
+                        errors.append(f"{label} translation is empty: {name}")
+                    if lang == "en":
+                        allowed_terms = terms.get(name, terms.get(text))
+                        if allowed_terms is not None and translated.lower() not in allowed_terms:
+                            errors.append(f"Glossary mismatch: {name}")
+                    if is_web:
+                        web_locales[lang][name] = translated
+                    if HAN.search(translated) or re.search(r"[，。！？：；「」《》、]", translated):
+                        errors.append(f"{label} contains Chinese text/punctuation: {name}")
+                    if source_parameters is not None:
+                        try:
+                            nodes = parse_message(translated)
+                            if source_parameters != message_parameters(nodes):
+                                suffix = "" if lang == "en" else f" ({lang})"
+                                errors.append(f"Parameter mismatch{suffix}: {name}")
+                        except (ValueError, SyntaxError) as exc:
+                            errors.append(f"Invalid ICU ({lang}): {name}: {exc}")
+                    if (
+                        lang == "en"
+                        and name in all_translations[lang]
+                        and all_translations[lang][name] != translated
+                    ):
+                        errors.append(f"Cross-platform {label} mismatch: {name}")
+                    all_translations[lang][name] = translated
+                (web_source if is_web else server_source)[name] = text
     errors.extend(check_builtin_sources(ROOT, server_source))
     errors.extend(check_manifest_sources(ROOT))
     errors.extend(check_channel_sources(ROOT))
@@ -173,7 +223,12 @@ def check_catalogs() -> list[str]:
                 arguments = call_parameters(node)
                 if arguments and arguments[0] in server_source:
                     name, supplied = arguments
-                    for locale, catalog in (("zh-Hans", server_source), ("en", all_english)):
+                    for locale, catalog in (
+                        ("zh-Hans", server_source),
+                        ("en", all_translations["en"]),
+                        ("de", all_translations["de"]),
+                        ("es", all_translations["es"]),
+                    ):
                         expected = parameters(catalog[name])
                         for keyword in node.keywords:
                             if (
@@ -239,7 +294,149 @@ def check_catalogs() -> list[str]:
             value = catalog["strings"].get(key, {}).get("localizations", {}).get("zh-Hans", {})
             if value.get("stringUnit", {}).get("value") != original:
                 errors.append(f"Apple Chinese changed during migration: {key}")
-    errors.extend(check_apple(ROOT, web_english, web_parameters, terms))
+    errors.extend(
+        check_apple(
+            ROOT,
+            web_locales["en"],
+            web_parameters,
+            terms,
+            warnings=warnings,
+            web_locales=web_locales,
+        )
+    )
+    errors.extend(check_client_catalogs())
+    return errors
+
+
+def _parse_desktop_locale_js(path: Path) -> dict[str, str]:
+    match = re.search(
+        r"root\.MOVIECLAW_LOCALES\[['\"][^'\"]+['\"]\]\s*=\s*(\{.*\})\s*;",
+        path.read_text(encoding="utf-8"),
+        re.S,
+    )
+    if not match:
+        raise ValueError(f"{path}: missing MOVIECLAW_LOCALES assignment")
+    data = json.loads(match.group(1))
+    if not isinstance(data, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in data.items()
+    ):
+        raise ValueError(f"{path}: locale catalog must map strings to strings")
+    return data
+
+
+def check_client_catalogs() -> list[str]:
+    errors: list[str] = []
+    gen_script = ROOT / "apps/android-core/scripts/gen_i18n.py"
+    if gen_script.is_file():
+        spec = importlib.util.spec_from_file_location("android_gen_i18n", gen_script)
+        if spec and spec.loader:
+            gen_mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(gen_mod)
+            core_kt = (
+                "apps/android-core/i18n/src/main/kotlin/"
+                "io/movieclaw/core/i18n/generated/CoreStrings.kt"
+            )
+            tv_kt = (
+                "apps/android-tv/core/session/src/main/kotlin/"
+                "io/movieclaw/androidtv/i18n/generated/TvStrings.kt"
+            )
+            mob_kt = (
+                "apps/android/app/src/main/java/"
+                "io/movieclaw/android/i18n/generated/MobileStrings.kt"
+            )
+            android_targets = (
+                (
+                    ROOT / "apps/android-core/i18n/locales",
+                    ROOT / core_kt,
+                    "io.movieclaw.core.i18n",
+                    "CoreStrings",
+                    None,
+                ),
+                (
+                    ROOT / "apps/android-tv/locales",
+                    ROOT / tv_kt,
+                    "io.movieclaw.androidtv.i18n",
+                    "TvStrings",
+                    ROOT / "apps/android-tv/app/src/main/res",
+                ),
+                (
+                    ROOT / "apps/android/locales",
+                    ROOT / mob_kt,
+                    "io.movieclaw.android.i18n",
+                    "MobileStrings",
+                    ROOT / "apps/android/app/src/main/res",
+                ),
+            )
+            for locales_dir, kotlin_out, pkg, obj, res_dir in android_targets:
+                if (locales_dir / "zh-Hans.json").is_file():
+                    try:
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            gen_mod.generate_target(
+                                locales_dir, kotlin_out, pkg, obj, res_dir, check=True
+                            )
+                    except (ValueError, FileNotFoundError, SystemExit) as exc:
+                        errors.append(f"Android i18n ({obj}): {exc}")
+
+    desktop_locales_dir = ROOT / "apps/desktop/ui/locales"
+    if desktop_locales_dir.is_dir():
+        zh_path = desktop_locales_dir / "zh-Hans.js"
+        if not zh_path.is_file():
+            errors.append("Desktop UI missing zh-Hans.js")
+        else:
+            try:
+                zh_desktop = _parse_desktop_locale_js(zh_path)
+            except ValueError as exc:
+                errors.append(str(exc))
+                zh_desktop = {}
+            for lang, label in TARGET_LOCALES:
+                lang_path = desktop_locales_dir / f"{lang}.js"
+                if not lang_path.is_file():
+                    errors.append(f"Desktop UI missing {lang}.js")
+                    continue
+                try:
+                    catalog = _parse_desktop_locale_js(lang_path)
+                except ValueError as exc:
+                    errors.append(str(exc))
+                    continue
+                if catalog.keys() != zh_desktop.keys():
+                    errors.append(f"Desktop UI key sets differ ({lang})")
+                for key, zh_text in zh_desktop.items():
+                    translated = catalog.get(key, "")
+                    if HAN.search(translated) or re.search(r"[，。！？：；「」《》、]", translated):
+                        errors.append(
+                            f"Desktop UI {label} contains Chinese text/punctuation: {key}"
+                        )
+                    try:
+                        if parameters(zh_text) != parameters(translated):
+                            errors.append(f"Desktop UI parameter mismatch ({lang}): {key}")
+                    except (ValueError, SyntaxError) as exc:
+                        errors.append(f"Desktop UI invalid ICU ({lang}): {key}: {exc}")
+
+    ext_locales_dir = ROOT / "apps/extension/public/_locales"
+    if ext_locales_dir.is_dir():
+        ext_catalogs: dict[str, dict] = {}
+        for folder in ("zh_CN", "zh_TW", "en", "de", "es"):
+            msg_path = ext_locales_dir / folder / "messages.json"
+            if not msg_path.is_file():
+                errors.append(f"Extension _locales missing {folder}/messages.json")
+                continue
+            ext_catalogs[folder] = json.loads(msg_path.read_text(encoding="utf-8"))
+        if "zh_CN" in ext_catalogs:
+            base = ext_catalogs["zh_CN"]
+            if "zh_TW" in ext_catalogs and ext_catalogs["zh_TW"] != base:
+                errors.append("Extension _locales zh_TW must mirror zh_CN")
+            for lang, label in TARGET_LOCALES:
+                if lang not in ext_catalogs:
+                    continue
+                cat = ext_catalogs[lang]
+                if cat.keys() != base.keys():
+                    errors.append(f"Extension _locales key sets differ ({lang})")
+                for key, entry in cat.items():
+                    msg = entry.get("message", "") if isinstance(entry, dict) else ""
+                    if HAN.search(msg) or re.search(r"[，。！？：；「」《》、]", msg):
+                        errors.append(
+                            f"Extension _locales {label} contains Chinese text/punctuation: {key}"
+                        )
     return errors
 
 
@@ -442,25 +639,112 @@ def excluded_nodes(tree: ast.AST) -> set[int]:
     return found
 
 
+def _c_style_cjk_count(source: str, *, log_pattern: str | None = None) -> int:
+    """Count bare-Chinese literals in Kotlin / JS sources, ignoring comments and logs."""
+    i, n = 0, len(source)
+    count = 0
+    lines = source.splitlines()
+    log_re = re.compile(log_pattern) if log_pattern else None
+    while i < n:
+        if source.startswith("/*", i):
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if source.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif source.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            continue
+        if source.startswith("//", i):
+            nl = source.find("\n", i)
+            i = n if nl < 0 else nl + 1
+            continue
+        if source.startswith('"""', i):
+            start = i
+            i += 3
+            while i < n and not source.startswith('"""', i):
+                i += 1
+            end = min(n, i + 3)
+            lit = source[start + 3 : i]
+            i = end
+            if HAN.search(lit):
+                lineno = source[:start].count("\n") + 1
+                end_lineno = source[:end].count("\n") + 1
+                window = lines[max(0, lineno - 2) : min(len(lines), end_lineno)]
+                if not any("i18n-ignore" in ln for ln in window):
+                    count += 1
+            continue
+        if source[i] in ('"', "'", "`"):
+            quote = source[i]
+            start = i
+            i += 1
+            buf = []
+            while i < n and source[i] != quote and (quote == "`" or source[i] != "\n"):
+                if source[i] == "\\" and i + 1 < n:
+                    buf.append(source[i + 1])
+                    i += 2
+                else:
+                    buf.append(source[i])
+                    i += 1
+            if i < n and source[i] == quote:
+                i += 1
+            end = i
+            lit = "".join(buf)
+            if HAN.search(lit):
+                lineno = source[:start].count("\n") + 1
+                end_lineno = source[:end].count("\n") + 1
+                window = lines[max(0, lineno - 2) : min(len(lines), end_lineno)]
+                line_text = lines[lineno - 1] if lineno - 1 < len(lines) else ""
+                if not any("i18n-ignore" in ln for ln in window) and not (
+                    log_re and log_re.search(line_text)
+                ):
+                    count += 1
+            continue
+        i += 1
+    return count
+
+
+def _python_cjk_count(path: Path) -> int:
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    docstrings = excluded_nodes(tree)
+    lines = source.splitlines()
+    return sum(
+        1
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in docstrings
+        and HAN.search(node.value)
+        and not any("i18n-ignore" in line for line in lines[max(0, node.lineno - 2) : node.lineno])
+    )
+
+
+def _swift_cjk_count(path: Path) -> int:
+    source = path.read_text(encoding="utf-8")
+    count = 0
+    for literal in swift_literals(source):
+        line_start = source.rfind("\n", 0, literal.start) + 1
+        previous_start = source.rfind("\n", 0, max(0, line_start - 1)) + 1
+        line_end = source.find("\n", literal.end)
+        if (
+            HAN.search(literal.text)
+            and "i18n-ignore" not in source[previous_start : line_end if line_end >= 0 else None]
+        ):
+            count += 1
+    return count
+
+
 def baseline() -> dict[str, int]:
     counts = json.loads(
         subprocess.check_output(["node", str(ROOT / "scripts/i18n/web-baseline.mjs")])
     )
     for path in (ROOT / "src/movieclaw_api").rglob("*.py"):
-        tree = ast.parse(path.read_text())
-        docstrings = excluded_nodes(tree)
-        lines = path.read_text().splitlines()
-        count = sum(
-            1
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and id(node) not in docstrings
-            and HAN.search(node.value)
-            and not any(
-                "i18n-ignore" in line for line in lines[max(0, node.lineno - 2) : node.lineno]
-            )
-        )
+        count = _python_cjk_count(path)
         if count:
             counts[str(path.relative_to(ROOT))] = count
     for path in (ROOT / "apps/apple").rglob("*.swift"):
@@ -468,25 +752,59 @@ def baseline() -> dict[str, int]:
             part.endswith("Tests") for part in path.parts
         ):
             continue
-        source = path.read_text()
-        count = 0
-        for literal in swift_literals(source):
-            line_start = source.rfind("\n", 0, literal.start) + 1
-            previous_start = source.rfind("\n", 0, max(0, line_start - 1)) + 1
-            line_end = source.find("\n", literal.end)
-            if (
-                HAN.search(literal.text)
-                and "i18n-ignore"
-                not in source[previous_start : line_end if line_end >= 0 else None]
-            ):
-                count += 1
+        count = _swift_cjk_count(path)
         if count:
             counts[str(path.relative_to(ROOT))] = count
+    for android_base in ("apps/android-core", "apps/android-tv", "apps/android"):
+        base_dir = ROOT / android_base
+        if not base_dir.is_dir():
+            continue
+        for path in base_dir.rglob("*.kt"):
+            if set(path.parts) & {"test", "androidTest", "build", "generated"}:
+                continue
+            count = _c_style_cjk_count(
+                path.read_text(encoding="utf-8"), log_pattern=r"\bLog\.[vdiwe]\s*\("
+            )
+            if count:
+                counts[str(path.relative_to(ROOT))] = count
+    desktop_ui_dir = ROOT / "apps/desktop/ui"
+    if desktop_ui_dir.is_dir():
+        for path in desktop_ui_dir.rglob("*.js"):
+            if "locales" in path.parts:
+                continue
+            count = _c_style_cjk_count(
+                path.read_text(encoding="utf-8"),
+                log_pattern=r"\bconsole\.(?:log|info|warn|error|debug)\s*\(",
+            )
+            if count:
+                counts[str(path.relative_to(ROOT))] = count
+    mac_transcoder_dir = ROOT / "macos/MovieClawTranscoder/Sources"
+    if mac_transcoder_dir.is_dir():
+        for path in mac_transcoder_dir.rglob("*.swift"):
+            if path.name.startswith("I18nCatalog"):
+                continue
+            count = _swift_cjk_count(path)
+            if count:
+                counts[str(path.relative_to(ROOT))] = count
+    for win_sub in (
+        "windows/MovieClawTranscoder/movieclaw_transcoder",
+        "windows/MovieClawTranscoder/app",
+    ):
+        win_dir = ROOT / win_sub
+        if not win_dir.is_dir():
+            continue
+        for path in win_dir.rglob("*.py"):
+            if path.name == "i18n.py":
+                continue
+            count = _python_cjk_count(path)
+            if count:
+                counts[str(path.relative_to(ROOT))] = count
     return dict(sorted(counts.items()))
 
 
 def main() -> int:
-    errors = check_catalogs()
+    warnings = []
+    errors = check_catalogs(warnings)
     current = baseline()
     baseline_path = ROOT / "scripts/i18n/baseline.json"
     if "--write-baseline" in sys.argv:
@@ -496,6 +814,8 @@ def main() -> int:
         for path, count in current.items():
             if count > previous.get(path, 0):
                 errors.append(f"Bare Chinese increased: {path}: {previous.get(path, 0)} -> {count}")
+    for warning in warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

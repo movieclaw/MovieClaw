@@ -92,7 +92,7 @@ function harness(options = {}) {
     requestAnimationFrame(fn) { fn(); },
     atob: data => Buffer.from(data, 'base64').toString('binary'),
   });
-  for (const file of ['player.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/desktop', file), 'utf8'), context);
+  for (const file of ['../locales/zh-Hans.js', '../i18n.js', 'player.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/desktop', file), 'utf8'), context);
   vm.runInContext('globalThis.P = Player; globalThis.A = App; globalThis.readBrowserCapability = getCapabilitySnapshot; getCapabilitySnapshot = async () => ({video:[],audio:[],containers:["mp4"]});', context);
   const P = context.P, A = context.A;
   P.init();
@@ -209,6 +209,50 @@ test('explicit zero remains zero in negotiation and does not reuse an old video 
   await h.A.startPlayback(item({ startMs: 0 }));
   assert.equal(h.calls.find(c => c[0] === 'request')[2].body.start_ms, 0);
   assert.equal(h.video.currentTime, 0);
+});
+
+test('native playback sends a selected embedded ASS reference in the first session', async () => {
+  const h = harness({ request: () => Promise.resolve(session({
+    decision: { tier: 0, file_id: 81, subtitles: [{ track_ref: 'embedded:1', kind: 'ass' }] },
+    subtitle_urls: ['/playback/subs/1'],
+  })) });
+  h.A.hasEmbeddedPlayer = async () => true;
+  const opened = [];
+  h.A.openEmbeddedPlayer = async (...args) => opened.push(args);
+  await h.A.startPlayback(item({ file_id: 81, subtitle_track: 'embedded:1',
+    files: [{ id: 81, container: 'mkv', video_codec: 'hevc', subtitle_streams: [{}, { codec: 'ass' }] }] }));
+  const body = h.calls.find(c => c[0] === 'request' && c[1] === '/playback/sessions')[2].body;
+  assert.equal(body.capability.universal, true);
+  assert.equal(body.capability.pgs_overlay, false);
+  assert.equal(body.subtitle_track, 'embedded:1');
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0][2].length, 0);
+});
+
+test('native playback defers a selected embedded PGS until direct play is known', async () => {
+  const h = harness({ request: () => Promise.resolve(session({
+    decision: { tier: 0, file_id: 81, subtitles: [{ track_ref: 'embedded:1', kind: 'pgs' }] },
+    subtitle_urls: ['/playback/subs/1'],
+  })) });
+  h.A.hasEmbeddedPlayer = async () => true;
+  const opened = [];
+  h.A.openEmbeddedPlayer = async (...args) => opened.push(args);
+  await h.A.startPlayback(item({ file_id: 81, subtitle_track: 'embedded:1',
+    files: [{ id: 81, container: 'mp4', video_codec: 'h264', subtitle_streams: [{}, { codec: 'hdmv_pgs_subtitle' }] }] }));
+  const body = h.calls.find(c => c[0] === 'request' && c[1] === '/playback/sessions')[2].body;
+  assert.equal(body.capability.universal, true);
+  assert.equal(body.capability.pgs_overlay, false);
+  assert.equal(body.subtitle_track, undefined);
+  assert.equal(opened.length, 1);
+});
+
+test('explicit PGS renegotiation restores the selected embedded reference', async () => {
+  const h = harness();
+  h.A.hasEmbeddedPlayer = async () => true;
+  await h.A.startPlayback(item({ file_id: 81, subtitle_track: 'embedded:1', __pgsNegotiated: true,
+    files: [{ id: 81, container: 'mp4', video_codec: 'h264', subtitle_streams: [{}, { codec: 'pgs' }] }] }));
+  const body = h.calls.find(c => c[0] === 'request' && c[1] === '/playback/sessions')[2].body;
+  assert.equal(body.subtitle_track, 'embedded:1');
 });
 
 test('authentication and context transitions block old playback buttons before mutating playback state', async () => {
@@ -669,6 +713,34 @@ test('remembered watch tracks take precedence, global languages choose only when
   assert.equal(h.P.snapshot().extras.subtitle_track, undefined);
 });
 
+test('native HLS initializes a burned PGS on the replacement session without renegotiating again', async () => {
+  const h = harness();
+  const context = item({ subtitle_track: 'embedded:0', __pgsNegotiated: true });
+  const view = burned => session({ timeline: 'session', start_ms: 100000,
+    decision: { tier: 3, file_id: 81, video: burned ? { burn_subtitle: 'embedded:0' } : {},
+      subtitles: [{ track_ref: 'embedded:0', kind: 'pgs' }] }, subtitle_urls: ['/playback/pgs.sup'] });
+  h.win.__MOVIECLAW_MPV_ACTIVE = true;
+  h.P.mpvInstanceId = 51;
+  h.P.mpvState = { time: 20, properties: {}, sid: 'no' };
+  const restarts = [];
+  h.A.restartPlaybackAt = position => { restarts.push(position); };
+
+  h.P.adoptSession('Native HLS', view(false), context, 'mpv');
+  await h.P.initializeTracks();
+  assert.deepEqual(restarts, [120000]);
+
+  h.P.adoptSession('Native HLS', view(true), h.P.context, 'mpv');
+  h.P.mpvInstanceId = 52;
+  h.P.mpvState = { time: 0, properties: {}, sid: 19 };
+  await h.P.initializeTracks();
+
+  assert.deepEqual(restarts, [120000]);
+  assert.equal(h.P.selectedSubtitle, 0);
+  assert.equal(h.P.mpvState.sid, 'no');
+  const commands = h.calls.filter(c => c[1] === 'send_mpv_command_embedded').map(c => Array.from(c[2].command));
+  assert.ok(commands.some(c => c[1] === 'sid' && c[2] === 'no'));
+});
+
 test('HTML5 audio and PGS controls renegotiate the common context at file position', async () => {
   const h = harness();
   h.P.open('Title', 'https://server.invalid/a.mp4', [], 0, session({ timeline: 'session', start_ms: 100000,
@@ -682,6 +754,7 @@ test('HTML5 audio and PGS controls renegotiate the common context at file positi
   assert.equal(restarted[0].position, 120000); assert.equal(restarted[0].overrides.audio_track, 'embedded:1');
   await h.P.selectSubtitle(0);
   assert.equal(restarted[1].position, 120000); assert.equal(restarted[1].ref, 'embedded:0');
+  assert.equal(h.P.context.__pgsNegotiated, true);
   h.P.sessionData.decision.video.burn_subtitle = 'embedded:0';
   await h.P.adjustSubtitleOffset(1); assert.equal(h.P.subtitleOffset, 0);
   await h.P.selectSubtitle(-1); assert.equal(restarted[2].ref, 'off');
@@ -896,6 +969,7 @@ test('browser codec decode probes never claim HDR output; HDR source prefers nat
   assert.equal(h.A.needsNativePlayer({ container: 'mp4', video_codec: 'hevc', hdr: 'HDR10' }, []), true);
   assert.equal(h.context.getUniversalCapabilitySnapshot().disc_image, false);
   assert.equal(h.context.getUniversalCapabilitySnapshot().disc_folder, false);
+  assert.equal(h.context.getUniversalCapabilitySnapshot().pgs_overlay, false);
 });
 
 test('known ISO and DVD request server remux without disc-reader claims; legacy raw discs never reach an engine', async () => {

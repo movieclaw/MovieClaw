@@ -184,6 +184,7 @@ async def _smart_plan_view(
     )
     return SmartPlanView(
         configured=True,
+        allow_upgrade=prefs.allow_upgrade,
         profile_revision=plan.profile.revision,
         memory_revision=plan.memory.revision,
         resolution=resolved.resolution,
@@ -1306,21 +1307,37 @@ async def grab_subscription_torrent(
     成员手动选种（member-permissions-v2.md §3.3）：与一键下载同属「绕过规则组
     直接落盘」，所以要订阅与一键下载两项能力，且只能投给自己发起的订阅（与
     立即搜索同一条归属校验）。落盘位置仍由订阅的自动路由决定，成员碰不到路径。"""
+    from movieclaw_api.services.library.access import visible_library_ids
     from movieclaw_api.services.site_visibility import (
         assert_download_url_on_site,
         assert_site_usable,
     )
-    from movieclaw_api.services.subscription.manual_grab import grab_manual
-
-    await _service(session).assert_can_manage(
-        subscription_id, None if principal.is_admin else principal.member_id
+    from movieclaw_api.services.subscription.manual_grab import (
+        grab_manual,
+        resolve_replace_target,
     )
+
+    member_id = None if principal.is_admin else principal.member_id
+    target_sub_id = subscription_id
+    if payload.replace_file_id is not None:
+        visible = await visible_library_ids(session, principal)
+        resolved_sub, _ = await resolve_replace_target(
+            session,
+            subscription_id,
+            payload.replace_file_id,
+            visible_libraries=set(visible),
+            member_id=member_id,
+        )
+        assert resolved_sub.id is not None
+        target_sub_id = resolved_sub.id
+    else:
+        await _service(session).assert_can_manage(subscription_id, member_id)
     await assert_site_usable(session, principal, payload.site_id)
     await assert_download_url_on_site(principal, payload.site_id, payload.download_url)
 
     covered = await grab_manual(
         session,
-        subscription_id,
+        target_sub_id,
         site_id=payload.site_id,
         torrent_id=payload.torrent_id,
         title=payload.title,
@@ -1336,6 +1353,7 @@ async def grab_subscription_torrent(
         douban_id=payload.douban_id,
         publish_time=payload.publish_time,
         actor_member_id=principal.owner_id,
+        replace_file_id=payload.replace_file_id,
     )
     units = [
         DownloadUnitView(season_number=w.season_number, episode_number=w.episode_number)

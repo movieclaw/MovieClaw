@@ -166,6 +166,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.LocalAppLocale
+import io.movieclaw.android.i18n.MobileStrings
 
 @HiltViewModel
 class ItemDetailViewModel @Inject constructor(
@@ -299,10 +301,10 @@ class ItemDetailViewModel @Inject constructor(
         }
     }
 
-    /** 点入口：运行中 / 有终态问题 → 状态弹层；未接 AI → 由界面跳「模型接入」；否则开预检 */
-    fun openSubtitleGen(fileId: Long, onNeedLlmSettings: () -> Unit) {
+    /** 点入口：运行中 / 展示未完成态 → 状态弹层；未接 AI → 由界面跳「模型接入」；否则开预检 */
+    fun openSubtitleGen(fileId: Long, generated: Boolean, onNeedLlmSettings: () -> Unit) {
         val job = _subtitleGen.value.job
-        if (job != null && (job.status in SUBTITLE_RUNNING_STATUSES || job.status in SUBTITLE_ISSUE_STATUSES)) {
+        if (subtitleGenOpenMode(job, generated) == SubtitleGenMode.STATUS) {
             _subtitleGen.update { it.copy(mode = SubtitleGenMode.STATUS) }
             return
         }
@@ -451,7 +453,7 @@ class ItemDetailViewModel @Inject constructor(
             _subtitleGen.update { it.copy(agentStarting = false) }
             created.onSuccess { accepted -> _agentHandoff.value = accepted.sessionId }
                 .onFailure { e ->
-                    _subtitleGen.update { it.copy(requestError = "无法启动 Agent：${friendlyMessage(e)}") }
+                    _subtitleGen.update { it.copy(requestError = MobileStrings.detailSubgenAgentStartFailed(friendlyMessage(e))) }
                 }
         }
     }
@@ -480,20 +482,23 @@ class ItemDetailViewModel @Inject constructor(
 
     private suspend fun refreshSubtitleJob(fileId: Long) {
         val origin = origin ?: return
-        val job = runCatching {
+        val items = runCatching {
             apiFactory.forOrigin(origin).jobs(
                 jobType = "subtitle.generate",
                 resourceType = "library_file",
                 resourceId = fileId,
                 limit = 5,
-            ).dataOrThrow().items.maxByOrNull { it.updatedAt.orEmpty() }
-        }.getOrNull() ?: return
+            ).dataOrThrow().items
+        }.getOrElse { return }
+        val job = selectLatestSubtitleJob(items)
         val wasActive = sawActiveJob
-        if (job.status in SUBTITLE_RUNNING_STATUSES) sawActiveJob = true
+        if (job != null && job.status in SUBTITLE_RUNNING_STATUSES) sawActiveJob = true
         _subtitleGen.update { it.copy(job = job) }
-        if (wasActive && job.status == "succeeded") {
+        if (wasActive && job?.status == "succeeded") {
             sawActiveJob = false
             onSubtitleChanged?.invoke()
+        } else if (job == null) {
+            sawActiveJob = false
         }
     }
 
@@ -516,9 +521,9 @@ class ItemDetailViewModel @Inject constructor(
             ?.takeIf { it.isNotBlank() && it != "null" } ?: s.sourceKey
         val running = job != null && job.status in SUBTITLE_RUNNING_STATUSES
         val reason = if (running) {
-            job?.progress?.message?.takeIf { it.isNotBlank() } ?: "任务未完成"
+            job?.progress?.message?.takeIf { it.isNotBlank() } ?: MobileStrings.detailSubgenAgentTaskIncomplete()
         } else {
-            s.requestError ?: s.preview?.blocker?.message ?: "字幕生成预检没有通过"
+            s.requestError ?: s.preview?.blocker?.message ?: MobileStrings.detailSubgenAgentPreflightFailed()
         }
         val output = SubtitleGenText.outputLabel(target, secondary)
         val args = buildString {
@@ -528,20 +533,20 @@ class ItemDetailViewModel @Inject constructor(
         }
         val pgs = s.preview?.pgsConversion
         val lines = buildList {
-            add("请帮我处理 MovieClaw 的 AI 字幕生成问题。")
-            add("文件：${file?.fileName.orEmpty()}")
-            add("文件台账 ID：$fileId")
-            add("文件路径：${file?.filePath.orEmpty()}")
-            add("期望输出：$output")
-            add("对应参数：$args")
-            add("当前问题：$reason")
+            add(MobileStrings.detailSubgenAgentIntro())
+            add(MobileStrings.detailSubgenAgentFile(file?.fileName.orEmpty()))
+            add(MobileStrings.detailSubgenAgentFileId(fileId))
+            add(MobileStrings.detailSubgenAgentFilePath(file?.filePath.orEmpty()))
+            add(MobileStrings.detailSubgenAgentExpectedOutput(output))
+            add(MobileStrings.detailSubgenAgentCliArgs(args))
+            add(MobileStrings.detailSubgenAgentCurrentIssue(reason))
             pgs?.let {
-                val engine = it.engine ?: "未找到可用识别引擎"
-                add("预检环境：${it.platform} ${it.architecture} · $engine")
-                if (it.message.isNotBlank()) add("预检诊断：${it.message}")
+                val engine = it.engine ?: MobileStrings.detailSubgenAgentNoOcrEngine()
+                add(MobileStrings.detailSubgenAgentPreflightEnv(it.platform, it.architecture, engine))
+                if (it.message.isNotBlank()) add(MobileStrings.detailSubgenAgentPreflightDiag(it.message))
             }
-            s.preview?.blocker?.suggestions?.forEach { add("已有建议：$it") }
-            add("请先判断原因；如果能通过 MovieClaw 的工具安全解决，请按上面的「对应参数」直接执行（不要换回默认参数），否则给出明确的操作步骤。不要修改影片原文件。")
+            s.preview?.blocker?.suggestions?.forEach { add(MobileStrings.detailSubgenAgentExistingSuggestion(it)) }
+            add(MobileStrings.detailSubgenAgentInstructions())
         }
         return lines.joinToString("\n")
     }
@@ -593,13 +598,13 @@ class ItemDetailViewModel @Inject constructor(
             if (isOffline) {
                 if (local == null && _state.value !is Loadable.Ready) {
                     _minimal.value = offlineStore.state.value.items[itemId] != null
-                    _state.value = Loadable.Failed("离线时只能看已下载的内容")
+                    _state.value = Loadable.Failed(MobileStrings.detailOfflineOnlyDownloaded())
                 }
                 return@launch
             }
             val origin = repository.ui.value.origin
             if (origin == null) {
-                if (_state.value !is Loadable.Ready) _state.value = Loadable.Failed("尚未连接服务器")
+                if (_state.value !is Loadable.Ready) _state.value = Loadable.Failed(MobileStrings.detailNotConnectedToServer())
                 return@launch
             }
             try {
@@ -713,7 +718,7 @@ class ItemDetailViewModel @Inject constructor(
     fun selectSeason(season: Int) {
         _selectedSeason.value = season
         val picked = anchorsBySeason[season]
-        if (picked != null) _selectedEpisode.value = SelectedUnit(season, picked)
+        _selectedEpisode.value = picked?.let { SelectedUnit(season, it) }
     }
 
     /** 手动换段：段里有锚点选锚点，否则段首（段跟着选中集走，不单独存） */
@@ -742,12 +747,12 @@ class ItemDetailViewModel @Inject constructor(
     /** 播出日历的「补缺集」：订阅立即搜索已经能搜的缺口（同订阅详情页的「立即搜索」） */
     suspend fun searchMissing(subscriptionId: Long): Result<String> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             val data = apiFactory.forOrigin(origin).searchMissingResources(subscriptionId).dataOrThrow()
             val count = (data as? kotlinx.serialization.json.JsonObject)?.get("reset_count")
                 ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() } ?: 0
-            "$count 个缺口已重新排队，正在搜索"
+            MobileStrings.detailAirRequeuedMissing(count)
         }
     }
 
@@ -915,7 +920,7 @@ class ItemDetailViewModel @Inject constructor(
         options: String? = null,
     ): Result<io.movieclaw.android.core.model.ItemDeleteResultView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).deleteLibraryFile(libraryId, itemId, fileId, options).dataOrThrow()
         }.onSuccess { io.movieclaw.android.core.model.LibraryMarksBus.bump() }
@@ -924,7 +929,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 删除前预览（附加选项）；取不到不挡删除，只是这次没有附加选项 */
     suspend fun deletePreview(fileId: Long): Result<io.movieclaw.android.core.model.ItemDeletePreviewView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).deletePreview(libraryId, itemId, fileId).dataOrThrow()
         }
@@ -933,14 +938,14 @@ class ItemDetailViewModel @Inject constructor(
     /** 后续任务的当前状态 */
     suspend fun job(jobId: String): Result<io.movieclaw.android.core.model.JobView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).job(jobId).dataOrThrow() }
     }
 
     /** 把待回收的文件恢复为在位版本 */
     suspend fun restoreFile(fileId: Long): Result<Unit> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).restoreLibraryFile(libraryId, itemId, fileId).dataOrThrow()
         }.map { io.movieclaw.android.core.model.LibraryMarksBus.bump() }
@@ -949,7 +954,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 立即清理一个待回收的文件（真删磁盘，不等保留期） */
     suspend fun purgeFile(fileId: Long): Result<Unit> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).purgeLibraryFile(libraryId, itemId, fileId).dataOrThrow()
         }.map { io.movieclaw.android.core.model.LibraryMarksBus.bump() }
@@ -976,7 +981,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 删除整个条目（⋯ 菜单的「删除影片」）：目录连 NFO/海报/字幕一起清掉 */
     suspend fun deleteItem(): Result<io.movieclaw.android.core.model.ItemDeleteResultView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).deleteLibraryItem(libraryId, itemId).dataOrThrow()
         }.onSuccess { io.movieclaw.android.core.model.LibraryMarksBus.bump() }
@@ -985,21 +990,21 @@ class ItemDetailViewModel @Inject constructor(
     /** 刷新元数据（后台作业，202）：受理成功界面自己进「正在刷新」态（服务端 `scraping` 也会置位） */
     suspend fun refreshMetadata(): Result<io.movieclaw.android.core.model.ItemJobView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).refreshItemMetadata(libraryId, itemId).dataOrThrow() }
     }
 
     /** 重新生成章节图（后台作业） */
     suspend fun regenerateChapters(): Result<io.movieclaw.android.core.model.ItemJobView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).regenerateItemChapters(libraryId, itemId).dataOrThrow() }
     }
 
     /** 重新识别预览（打开面板时重走一遍识别链，只读不落库） */
     suspend fun reidentifyPreview(): Result<io.movieclaw.android.core.model.ReidentifyPreviewView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).reidentifyPreview(libraryId, itemId).dataOrThrow() }
     }
 
@@ -1009,7 +1014,7 @@ class ItemDetailViewModel @Inject constructor(
         titleRef: String,
     ): Result<Unit> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).assignFilesToTitle(
                 io.movieclaw.android.core.model.ClaimBatchPayload(fileIds = fileIds, titleRef = titleRef),
@@ -1020,7 +1025,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 标为非独立作品（花絮/预告类，不动磁盘） */
     suspend fun markFilesAsExtras(fileIds: List<Long>): Result<Unit> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).markFilesAsExtras(
                 io.movieclaw.android.core.model.DetachPayload(fileIds = fileIds),
@@ -1031,7 +1036,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 面板里「自己搜…」用：按片名搜上游条目（不写搜索历史） */
     suspend fun searchTitlesForReidentify(query: String): Result<List<io.movieclaw.android.core.model.DiscoveredTitle>> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin)
                 .searchTitles(
@@ -1048,14 +1053,14 @@ class ItemDetailViewModel @Inject constructor(
     /** 换图候选 */
     suspend fun artworkCandidates(): Result<io.movieclaw.android.core.model.ArtworkCandidatesView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).artworkCandidates(libraryId, itemId).dataOrThrow() }
     }
 
     /** 选定一张图（`filePath = null` = 恢复自动选图）；选完详情页要重拉（海报/背景换了） */
     suspend fun selectArtwork(kind: String, filePath: String?): Result<Unit> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).selectArtwork(
                 libraryId,
@@ -1068,7 +1073,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 转移预览（只读） */
     suspend fun transferPreview(targetLibraryId: Long): Result<io.movieclaw.android.core.model.TransferPreviewView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).transferPreview(libraryId, itemId, targetLibraryId).dataOrThrow()
         }
@@ -1077,7 +1082,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 提交转移（后台作业） */
     suspend fun startTransfer(targetLibraryId: Long): Result<Unit> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).transferItem(
                 libraryId,
@@ -1090,14 +1095,14 @@ class ItemDetailViewModel @Inject constructor(
     /** 转移状态（源库一份） */
     suspend fun transferStatus(): Result<io.movieclaw.android.core.model.TransferStatusView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).transferStatus(libraryId).dataOrThrow() }
     }
 
     /** 清除本条目的观看记录；返回服务端给的结论文案（信封 message） */
     suspend fun clearHistory(): Result<String> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             val env = apiFactory.forOrigin(origin).clearPlaybackHistory(scope = "item", mediaItemId = itemId)
             env.dataOrThrow()
@@ -1108,7 +1113,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 可加入的合集（名单驱动 + 自己能动的；面板再按这个二次过滤） */
     suspend fun collectionsForPicker(): Result<List<io.movieclaw.android.core.model.CollectionView>> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).collections(libraryId = libraryId, includeEmpty = true).dataOrThrow()
         }
@@ -1116,7 +1121,7 @@ class ItemDetailViewModel @Inject constructor(
 
     suspend fun addToCollection(collectionId: Long): Result<io.movieclaw.android.core.model.CollectionView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).collectionAddItems(
                 collectionId,
@@ -1128,7 +1133,7 @@ class ItemDetailViewModel @Inject constructor(
     /** 新建手动合集并把这一个条目放进去（一次请求，同 iOS） */
     suspend fun createCollectionAndAdd(name: String): Result<io.movieclaw.android.core.model.CollectionView> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             apiFactory.forOrigin(origin).createCollection(
                 io.movieclaw.android.core.model.CollectionPayload(
@@ -1146,13 +1151,13 @@ class ItemDetailViewModel @Inject constructor(
      */
     suspend fun existingShare(): Result<io.movieclaw.android.core.model.ShareView?> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             val env = apiFactory.forOrigin(origin).libraryItemShare(libraryId, itemId)
             if (!env.success) {
                 throw io.movieclaw.android.core.network.ApiException(
                     code = env.code.ifEmpty { "FAILED" },
-                    message = env.message.ifEmpty { "请求失败" },
+                    message = env.message.ifEmpty { MobileStrings.detailRequestFailed() },
                 )
             }
             env.data
@@ -1165,7 +1170,7 @@ class ItemDetailViewModel @Inject constructor(
         password: String?,
     ): Result<Pair<io.movieclaw.android.core.model.ShareView, Boolean>> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching {
             val env = apiFactory.forOrigin(origin).createLibraryItemShare(
                 libraryId,
@@ -1178,7 +1183,7 @@ class ItemDetailViewModel @Inject constructor(
 
     suspend fun revokeShare(): Result<Unit> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).revokeLibraryItemShare(libraryId, itemId).dataOrThrow() }
             .map { }
     }
@@ -1186,14 +1191,14 @@ class ItemDetailViewModel @Inject constructor(
     /** 「洗版…」按条目类型找现成的订阅（找到就把订阅详情页跑一轮洗版） */
     suspend fun subscriptionsOfKind(kind: String): Result<List<io.movieclaw.android.core.model.SubscriptionView>> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).subscriptions(kind = kind).dataOrThrow() }
     }
 
     /** 「转移到其他库…」的目标库候选（同类型、可见的库；面板再排掉本库） */
     suspend fun librariesForTransfer(): Result<List<io.movieclaw.android.core.model.LibraryView>> {
         val origin = repository.ui.value.origin
-            ?: return Result.failure(IllegalStateException("尚未连接服务器"))
+            ?: return Result.failure(IllegalStateException(MobileStrings.detailNotConnectedToServer()))
         return runCatching { apiFactory.forOrigin(origin).libraries().dataOrThrow() }
     }
 }
@@ -1206,6 +1211,8 @@ fun ItemDetailScreen(
     onPlay: (PlayTarget) -> Unit,
     /** 演职员点进「库内影人页」（iOS `LibraryItemDetailView` 的 `AppRoute.person` 同款） */
     onOpenPerson: (Int) -> Unit = {},
+    /** 没有 TMDB 影人 id 的演员（本地/NFO 库）→ 同库按演员名筛的海报墙（库 id, 演员名） */
+    onOpenActorInLibrary: (Long, String) -> Unit = { _, _ -> },
     /** 文件区「处理重复」→ 媒体库管理的「重复文件」页签（iOS `.libraryManage(tab: "duplicates")`） */
     onOpenDuplicates: () -> Unit = {},
     /** 「去接入」→ 设置里的「模型接入」（iOS `.settingsSection(.llm)`） */
@@ -1260,6 +1267,7 @@ fun ItemDetailScreen(
     ItemDownloadHost(
         detail = readyItem,
         episodes = (state as? Loadable.Ready)?.value?.episodes.orEmpty(),
+        selectedSeason = selectedSeason,
         selected = selectedUnit,
         target = downloadSheet,
         onDismiss = { downloadSheet = null },
@@ -1267,9 +1275,9 @@ fun ItemDetailScreen(
     if (cancelAllConfirm) {
         val active = activeByItem[itemId].orEmpty()
         io.movieclaw.android.feature.offline.OfflineConfirmDialog(
-            title = "取消这部剧正在进行的下载？",
-            message = "已下完的集会保留。",
-            action = "取消 ${active.size} 集的下载",
+            title = MobileStrings.detailOfflineCancelSeriesTitle(),
+            message = MobileStrings.detailOfflineCancelSeriesBody(),
+            action = MobileStrings.detailOfflineCancelSeriesAction(active.size),
             onDismiss = { cancelAllConfirm = false },
             onConfirm = { active.forEach { vm.downloader.delete(it.fileId) } },
         )
@@ -1407,7 +1415,7 @@ fun ItemDetailScreen(
                         )
                     }
                     if (goneOnServer) {
-                        Text("服务器上已没有这个条目，下面是${io.movieclaw.android.feature.offline.deviceName()}上的副本，仍可播放与删除。", style = McType.footnote, color = io.movieclaw.android.core.designsystem.Warning)
+                        Text(MobileStrings.detailOfflineGoneOnServer(io.movieclaw.android.feature.offline.deviceName()), style = McType.footnote, color = io.movieclaw.android.core.designsystem.Warning)
                     }
                 },
                 readOnly = readOnly,
@@ -1415,7 +1423,7 @@ fun ItemDetailScreen(
                 subtitleGen = subtitleGen,
                 isAdmin = permissions.isAdmin,
                 subtitleGenActions = SubtitleGenActions(
-                    onEntryClick = { id -> vm.openSubtitleGen(id, onNeedLlmSettings = onOpenLlmSettings) },
+                    onEntryClick = { id, generated -> vm.openSubtitleGen(id, generated, onNeedLlmSettings = onOpenLlmSettings) },
                     onTrack = { id -> vm.checkLlmGate(); vm.trackSubtitleJob(id) },
                     onDismiss = { vm.closeSubtitleGen() },
                     onTargetLanguage = { id, token -> vm.setTargetLanguage(id, token) },
@@ -1464,7 +1472,7 @@ fun ItemDetailScreen(
                             onPrioritize = { vm.downloader.prioritize(listOf(it)) },
                             canDownload = permissions.canDownloadVideo && offlineState.serverSupported && !readOnly,
                             onDownload = { season, episode, fileId ->
-                                downloadSheet = DownloadSheetTarget.File(fileId, "${s.value.item.title} 第 $season 季第 $episode 集")
+                                downloadSheet = DownloadSheetTarget.File(fileId, MobileStrings.detailTitleSeasonEpisode(s.value.item.title, season, episode))
                             },
                             onPause = { vm.downloader.pause(it) },
                             onResume = { vm.downloader.resume(it) },
@@ -1472,7 +1480,12 @@ fun ItemDetailScreen(
                         ),
                     )
                 }
-                CastSection(detail = s.value.item, origin = origin, onOpenPerson = onOpenPerson)
+                CastSection(
+                    detail = s.value.item,
+                    origin = origin,
+                    onOpenPerson = onOpenPerson,
+                    onOpenActorInLibrary = { name -> onOpenActorInLibrary(libraryId, name) },
+                )
                 // 演职员 → 相似推荐 → 系列（iOS / Apple TV / Mac / Web 同一个顺序）；只读时不显示
                 if (!readOnly) SimilarSection(items = related.similar, libraryId = libraryId, origin = origin, onOpenItem = onOpenItem)
                 related.series?.takeIf { !readOnly }?.let { series ->
@@ -1494,7 +1507,7 @@ fun ItemDetailScreen(
                         files = sectionFiles,
                         // 本机下完的副本（iOS `localIds`）：排在最前，标「本机」；展开、删除、长按改下其他画质
                         localUnits = sectionFiles.map { it.id }.filter { it in doneFileIds }.mapNotNull { offlineState.units[it] },
-                        localTitle = if (s.value.item.kind == "tv") selectedUnit?.let { "${s.value.item.title} 第 ${it.season} 季第 ${it.episode} 集" } ?: s.value.item.title else s.value.item.title,
+                        localTitle = if (s.value.item.kind == "tv") selectedUnit?.let { MobileStrings.detailTitleSeasonEpisode(s.value.item.title, it.season, it.episode) } ?: s.value.item.title else s.value.item.title,
                         canChangeQuality = !readOnly && permissions.canDownloadVideo,
                         onChangeQuality = { fileId, title -> downloadSheet = DownloadSheetTarget.File(fileId, title) },
                         canManage = permissions.canManageLibraries && !readOnly,
@@ -1504,7 +1517,7 @@ fun ItemDetailScreen(
                             scope.launch {
                                 vm.restoreFile(file.id)
                                     .onSuccess {
-                                        feedback.show(McNotice("「${file.fileName}」已恢复为在位版本", FeedbackTone.Success))
+                                        feedback.show(McNotice(MobileStrings.detailFileRestoredToast(file.fileName), FeedbackTone.Success))
                                         vm.load()
                                     }
                                     .onFailure { feedback.show(McNotice(friendlyMessage(it), FeedbackTone.Error)) }
@@ -1516,7 +1529,7 @@ fun ItemDetailScreen(
                             if (path.isNotEmpty()) {
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("path", path))
-                                feedback.show(McNotice("已拷贝路径", FeedbackTone.Success))
+                                feedback.show(McNotice(MobileStrings.detailFilePathCopied(), FeedbackTone.Success))
                             }
                         },
                     )
@@ -1538,7 +1551,7 @@ fun ItemDetailScreen(
         val tmdb = airReady.item.tmdbId ?: 0L
         AirScheduleSheet(
             title = airReady.item.title,
-            seasonLabel = if (season == 0) "特别篇" else "第 $season 季",
+            seasonLabel = if (season == 0) MobileStrings.detailSpecials() else MobileStrings.detailSeasonNumber(season),
             episodes = airReady.episodes[season].orEmpty(),
             schedule = airSchedule,
             canSubscribe = permissions.canSubscribe,
@@ -1588,7 +1601,7 @@ fun ItemDetailScreen(
                 scope.launch {
                     vm.purgeFile(file.id)
                         .onSuccess {
-                            feedback.show(McNotice("「${file.fileName}」已清理", FeedbackTone.Success))
+                            feedback.show(McNotice(MobileStrings.detailFilePurgedToast(file.fileName), FeedbackTone.Success))
                             vm.load()
                         }
                         .onFailure { feedback.show(McNotice(friendlyMessage(it), FeedbackTone.Error)) }
@@ -1726,7 +1739,7 @@ fun ItemDetailScreen(
                         scope.launch {
                             vm.regenerateChapters()
                                 .onSuccess {
-                                    feedback.show(McNotice("已开始重新生成章节", FeedbackTone.Success))
+                                    feedback.show(McNotice(MobileStrings.detailChaptersStartedToast(), FeedbackTone.Success))
                                     vm.load()
                                 }
                                 .onFailure { feedback.show(McNotice(friendlyMessage(it), FeedbackTone.Error)) }
@@ -1883,8 +1896,9 @@ private fun Hero(
 
     /* ---------- 音轨 / 字幕的选择 ---------- */
 
-    val audioOptions = remember(file?.id, file?.audioStreams) { trackOptions(file?.audioStreams.orEmpty(), false) }
-    val subtitleOptions = remember(file?.id, file?.subtitleStreams) { trackOptions(file?.subtitleStreams.orEmpty(), true) }
+    val activeLocale = LocalAppLocale.current
+    val audioOptions = remember(file?.id, file?.audioStreams, activeLocale) { trackOptions(file?.audioStreams.orEmpty(), false) }
+    val subtitleOptions = remember(file?.id, file?.subtitleStreams, activeLocale) { trackOptions(file?.subtitleStreams.orEmpty(), true) }
     // 初始选中 = 服务端记忆的那条（本集记着的 > 沿用上一集 > 默认轨策略），用户点过就以用户为准
     var pickedAudio by remember(file?.id) { mutableStateOf<String?>(null) }
     var pickedSubtitle by remember(file?.id) { mutableStateOf<String?>(null) }
@@ -1897,12 +1911,12 @@ private fun Hero(
         ?: resume?.subtitleTrack?.takeIf { it.isNotBlank() && it != "off" }
     var sheet by remember { mutableStateOf<String?>(null) }   // "audio" | "subtitle"
     val audioText = audioOptions.firstOrNull { it.ref == effectiveAudio }?.label
-        ?: file?.audioStreams?.firstOrNull()?.let { "${it.language ?: "未标语言"} ${it.codec?.uppercase().orEmpty()}".trim() }
-        ?: "尚未探测"
+        ?: file?.audioStreams?.firstOrNull()?.let { "${it.language ?: MobileStrings.detailTrackUnlabeledLanguage()} ${it.codec?.uppercase().orEmpty()}".trim() }
+        ?: MobileStrings.detailNotProbed()
     val subtitleText = when {
-        subtitleOptions.isEmpty() -> "无内封或外挂字幕"
-        effectiveSubtitle == null -> "${subtitleOptions.size} 条字幕 · 未开启"
-        else -> subtitleOptions.firstOrNull { it.ref == effectiveSubtitle }?.label ?: "${subtitleOptions.size} 条字幕"
+        subtitleOptions.isEmpty() -> MobileStrings.detailTrackNoSubtitles()
+        effectiveSubtitle == null -> MobileStrings.detailTrackSubtitlesOffCount(subtitleOptions.size)
+        else -> subtitleOptions.firstOrNull { it.ref == effectiveSubtitle }?.label ?: MobileStrings.detailTrackSubtitlesCount(subtitleOptions.size)
     }
 
     // 播放键三态（iOS `LibraryItemDetailView`，v0.31 起同一口径）：继续 / 重新播放 / 播放。
@@ -1914,10 +1928,10 @@ private fun Hero(
     // 剧集写明续的是哪一集（iOS 42c1751d：只写「继续 46:56」看不出续的第几集）
     val playLabel = when {
         resumable -> if (detail.kind == "tv") {
-            "继续 第 ${resumeSeason} 季第 ${resumeEpisode} 集 · ${McFormat.clock(resumeMs)}"
-        } else "继续 ${McFormat.clock(resumeMs)}"
-        finished -> "重新播放"
-        else -> "播放"
+            MobileStrings.detailPlayResumeEpisode(resumeSeason, resumeEpisode, McFormat.clock(resumeMs))
+        } else MobileStrings.detailPlayResume(McFormat.clock(resumeMs))
+        finished -> MobileStrings.detailPlayReplay()
+        else -> MobileStrings.detailPlay()
     }
     val remainingMs = resume?.durationMs?.takeIf { it > 0 }?.minus(resumeMs)?.takeIf { it > 0 }
 
@@ -1941,10 +1955,10 @@ private fun Hero(
     @androidx.compose.runtime.Composable
     fun tracksBlock() {
         Spacer(Modifier.height(13.dp))
-        TrackRow("音轨", audioText, onClick = if (audioOptions.isEmpty()) null else {{ sheet = "audio" }})
+        TrackRow(MobileStrings.detailTrackAudio(), audioText, onClick = if (audioOptions.isEmpty()) null else {{ sheet = "audio" }})
         Spacer(Modifier.height(13.dp))
         TrackRow(
-            "字幕",
+            MobileStrings.detailTrackSubtitle(),
             subtitleText,
             dim = subtitleOptions.isEmpty(),
             onClick = if (subtitleOptions.isEmpty()) null else {{ sheet = "subtitle" }},
@@ -1953,15 +1967,16 @@ private fun Hero(
         // iOS 把它放在 `wideExtras`（大图下方的轨道区），所以跟着音轨/字幕一起走。
         // 三态：未接 AI = 「接入… 去接入」引导；运行中 / 有终态问题 = 状态徽章；空闲 = 「AI 生成字幕」。
         if (isAdmin && file != null && !file.missing) {
+            val generated = file.subtitleStreams.any { it.external && SubtitleGenText.isAiSubtitle(it.fileName.orEmpty()) }
             Spacer(Modifier.height(12.dp))
             SubtitleGenEntry(
-                generated = file.subtitleStreams.any { it.external && SubtitleGenText.isAiSubtitle(it.fileName.orEmpty()) },
+                generated = generated,
                 gate = subtitleGen.gate,
                 job = subtitleGen.job,
                 previewing = subtitleGen.previewing,
                 targetLanguage = subtitleGen.targetLanguage,
                 secondaryLanguage = subtitleGen.secondaryLanguage.takeIf { subtitleGen.bilingual },
-                onClick = { subtitleGenActions.onEntryClick(file.id) },
+                onClick = { subtitleGenActions.onEntryClick(file.id, generated) },
             )
         }
     }
@@ -2100,7 +2115,7 @@ private fun Hero(
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                McNavButton(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", onClick = onBack)
+                McNavButton(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = MobileStrings.detailBack(), onClick = onBack)
                 // 网页/iOS 这里只有一颗「更多操作」（搜索资源 / 加入合集 / 分享 / 洗版 /
                 // 修正识别 / 刷新元数据 / 重新生成章节 / 更换图片 / 转移 / 删除 / 清除观看记录），
                 // 判定与显隐照 iOS `actionsMenu`——见 ItemActionsMenu.kt
@@ -2159,7 +2174,7 @@ private fun Hero(
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        McNavButton(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", onClick = onBack)
+                        McNavButton(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = MobileStrings.detailBack(), onClick = onBack)
                         Spacer(Modifier.weight(1f))
                         trailingActions()
                     }
@@ -2255,7 +2270,7 @@ private fun Hero(
             // 轨选择面板：列出这个文件的全部音轨/字幕，选中的打勾（与播放器菜单同一套对勾约定）
             sheet?.let { kind ->
                 TrackPickerSheet(
-                    title = if (kind == "audio") "音轨" else "字幕",
+                    title = if (kind == "audio") MobileStrings.detailTrackAudio() else MobileStrings.detailTrackSubtitle(),
                     options = if (kind == "audio") audioOptions else subtitleOptions,
                     selectedRef = if (kind == "audio") effectiveAudio else effectiveSubtitle,
                     // 服务端给的原因原话（"沿用上一集" / "上次换的" / "影片原声"…）
@@ -2306,8 +2321,8 @@ private fun Hero(
                         ?: pickResumeEpisode(detail, episodes)
                     android.util.Log.i(
                         "McPlayer",
-                        "详情页起播 音轨=$effectiveAudio 字幕=$effectiveSubtitle" +
-                            "（服务端默认：音轨=${defaults?.audioTrack} 字幕=${defaults?.subtitleTrack}）",
+                        "详情页起播 音轨=$effectiveAudio 字幕=$effectiveSubtitle" + // i18n-ignore: developer log
+                            "（服务端默认：音轨=${defaults?.audioTrack} 字幕=${defaults?.subtitleTrack}）", // i18n-ignore: developer log
                     )
                     onPlay(
                         PlayTarget(
@@ -2349,7 +2364,7 @@ private fun Hero(
                 // 宽屏：看过一段时多一颗「从头播放」（iOS `wideActions`：`state.resumable` 时那颗
                 // `.glass` 钮）。`PlayTarget.startMs = 0` 让服务端别按续播点接，而是从 0 起。
                 if (wideHero && resumable) {
-                    GlassPill("从头播放", Icons.Rounded.Replay, false) {
+                    GlassPill(MobileStrings.detailPlayFromStart(), Icons.Rounded.Replay, false) {
                         val (season, episode, subtitle) = detailEpisodeOf(detail, episodes, unit)
                             ?: pickResumeEpisode(detail, episodes)
                         onPlay(
@@ -2375,26 +2390,26 @@ private fun Hero(
                 } else if (wideHero) {
                     McNavButton(
                         if (marks.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = if (marks.isFavorite) "取消收藏" else "收藏",
+                        contentDescription = if (marks.isFavorite) MobileStrings.detailUnfavorite() else MobileStrings.detailFavorite(),
                         onClick = { onToggleFavorite() },
                     )
                     McNavButton(
                         // 未看/已看要看得出区别：之前图标恒为 CheckCircle，点了也不变
                         // （状态其实变了，只是画面上没反馈）。两个图标依赖里都有。
                         if (marks.played) Icons.Rounded.CheckCircle else Icons.Rounded.Check,
-                        contentDescription = if (marks.played) "标记为未看" else "标记为已看",
+                        contentDescription = if (marks.played) MobileStrings.detailMarkUnwatched() else MobileStrings.detailMarkWatched(),
                         onClick = {
                             onTogglePlayed(resumeSeason.takeIf { it > 0 }, resumeEpisode.takeIf { it > 0 })
                         },
                     )
                 } else {
                     GlassPill(
-                        "收藏",
+                        MobileStrings.detailFavorite(),
                         if (marks.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         marks.isFavorite,
                     ) { onToggleFavorite() }
                     // 已看时换文案（iOS / 网页同口径）：选中色与正文白几乎一样，只靠颜色看不出点没点上
-                    GlassPill(if (marks.played) "已看完" else "标为已看", Icons.Rounded.CheckCircle, marks.played) {
+                    GlassPill(if (marks.played) MobileStrings.detailWatched() else MobileStrings.detailSetWatched(), Icons.Rounded.CheckCircle, marks.played) {
                         onTogglePlayed(resumeSeason.takeIf { it > 0 }, resumeEpisode.takeIf { it > 0 })
                     }
                 }
@@ -2403,7 +2418,7 @@ private fun Hero(
                 if (wideHero) {
                     remainingMs?.let {
                         Text(
-                            "剩余 " + McFormat.clock(it),
+                            MobileStrings.detailRemainingClock(McFormat.clock(it)),
                             style = McType.footnote,
                             color = Color.White.copy(alpha = 0.65f),
                             modifier = Modifier.padding(start = 4.dp),
@@ -2433,7 +2448,7 @@ private fun Hero(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clickable { expanded = !expanded },
                 ) {
-                    Text(if (expanded) "收起" else "展开全文", style = McType.sub, color = TextPrimary)
+                    Text(if (expanded) MobileStrings.detailCollapsePlot() else MobileStrings.detailExpandPlot(), style = McType.sub, color = TextPrimary)
                     Icon(
                         if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
@@ -2458,8 +2473,8 @@ private fun Hero(
                             Modifier.align(Alignment.BottomEnd).padding(bottom = 6.dp),
                             horizontalAlignment = Alignment.End,
                         ) {
-                            if (directors.isNotEmpty()) stageCreditLine("导演", directors.joinToString(" / "))
-                            if (actors.isNotEmpty()) stageCreditLine("主演", actors.take(3).joinToString(" / "))
+                            if (directors.isNotEmpty()) stageCreditLine(MobileStrings.detailDirector(), directors.joinToString(" / "))
+                            if (actors.isNotEmpty()) stageCreditLine(MobileStrings.detailStarring(), actors.take(3).joinToString(" / "))
                         }
                     }
                 }
@@ -2489,7 +2504,7 @@ private fun Hero(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.clickable { expanded = !expanded },
                         ) {
-                            Text(if (expanded) "收起" else "展开全文", style = McType.sub, color = TextPrimary)
+                            Text(if (expanded) MobileStrings.detailCollapsePlot() else MobileStrings.detailExpandPlot(), style = McType.sub, color = TextPrimary)
                             Icon(
                                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = null,
@@ -2538,7 +2553,7 @@ private fun metaLine(detail: LibraryItemDetailView): String {
     val file = detail.files.firstOrNull()
     return buildList {
         detail.year?.let { add(it.toString()) }
-        detail.localMeta?.runtimeMinutes?.let { add("$it 分钟") }
+        detail.localMeta?.runtimeMinutes?.let { add(MobileStrings.detailRuntimeMinutes(it)) }
         file?.resolution?.let { add(it) }
         file?.videoCodec?.let { add(it.uppercase()) }
         file?.hdr?.let { add(it) }
@@ -2661,7 +2676,7 @@ private fun TrackPickerSheet(
                             maxLines = 2,
                         )
                         if (option.isDefault) {
-                            Text("片源默认轨", style = McType.caption2, color = TextFaint)
+                            Text(MobileStrings.detailTrackSourceDefault(), style = McType.caption2, color = TextFaint)
                         }
                     }
                 }
@@ -2736,7 +2751,7 @@ private fun detailEpisodeOf(
     return Triple(
         unit.season,
         unit.episode,
-        "第 ${unit.episode} 集" + (episode.name?.let { " · $it" } ?: ""),
+        MobileStrings.detailEpisodeNumber(unit.episode) + (episode.name?.let { " · $it" } ?: ""),
     )
 }
 
@@ -2750,7 +2765,7 @@ private fun pickResumeEpisode(
         val candidate = list.firstOrNull { !it.played && it.owned }
             ?: list.firstOrNull { it.owned }
         if (candidate != null) {
-            return Triple(season, candidate.episodeNumber, "第 ${candidate.episodeNumber} 集" + (candidate.name?.let { " · $it" } ?: ""))
+            return Triple(season, candidate.episodeNumber, MobileStrings.detailEpisodeNumber(candidate.episodeNumber) + (candidate.name?.let { " · $it" } ?: ""))
         }
     }
     return Triple(0, 0, null)
@@ -2762,21 +2777,26 @@ private fun pickResumeEpisode(
  * `<thumb>`；没有照片就渲染姓名首字。
  */
 @Composable
-private fun CastSection(detail: LibraryItemDetailView, origin: String?, onOpenPerson: (Int) -> Unit) {
+internal fun CastSection(
+    detail: LibraryItemDetailView,
+    origin: String?,
+    onOpenPerson: (Int) -> Unit,
+    onOpenActorInLibrary: (String) -> Unit = {},
+) {
     val meta = detail.localMeta ?: return
-    // 一格 = 姓名 / 身份 / 头像 / 影人 id（id 非空才可点，进库内影人页——iOS 同款）
-    data class Person(val name: String, val role: String, val avatar: String?, val personId: Int?)
+    // 一格 = 姓名 / 身份 / 头像 / 影人 id（id 非空进库内影人页——iOS 同款）/ 是否演员
+    data class Person(val name: String, val role: String, val avatar: String?, val personId: Int?, val actor: Boolean = false)
     val people = buildList {
         // 导演：库内人物关系（带头像）优先；老条目没有关系表就退回 NFO 里的姓名占位
         if (meta.directorCredits.isNotEmpty()) {
             meta.directorCredits.forEach { director ->
                 if (director.name.isNotBlank()) {
-                    add(Person(director.name, "导演", director.thumbUrl, director.tmdbPersonId))
+                    add(Person(director.name, MobileStrings.detailDirector(), director.thumbUrl, director.tmdbPersonId))
                 }
             }
         } else {
             meta.directors.forEach { name ->
-                if (name.isNotBlank()) add(Person(name, "导演", null, null))
+                if (name.isNotBlank()) add(Person(name, MobileStrings.detailDirector(), null, null))
             }
         }
         meta.actors.forEach { actor ->
@@ -2784,10 +2804,11 @@ private fun CastSection(detail: LibraryItemDetailView, origin: String?, onOpenPe
                 add(
                     Person(
                         name,
-                        actor.role?.takeIf { it.isNotBlank() }?.let { "饰 $it" } ?: "演员",
+                        actor.role?.takeIf { it.isNotBlank() }?.let { MobileStrings.detailCharacterAs(it) } ?: MobileStrings.detailActor(),
                         // 服务端给的是 `thumb_url`（TMDB 图床的绝对地址）
                         actor.thumbUrl,
                         actor.tmdbPersonId,
+                        actor = true,
                     ),
                 )
             }
@@ -2796,7 +2817,7 @@ private fun CastSection(detail: LibraryItemDetailView, origin: String?, onOpenPe
     if (people.isEmpty()) return
     Column(Modifier.padding(top = 18.dp)) {
         Text(
-            "演职员",
+            MobileStrings.detailCastAndCrew(),
             style = McType.title3,
             color = TextPrimary,
             modifier = Modifier.padding(horizontal = mcCards.pagePadding),
@@ -2811,8 +2832,15 @@ private fun CastSection(detail: LibraryItemDetailView, origin: String?, onOpenPe
                 Column(
                     Modifier
                         .width(mcCards.castWidth)
-                        // 有 TMDB 影人 id 才可点（进库内影人页）；老条目只有姓名时保持静态（iOS 同款）
-                        .clickable(enabled = person.personId != null) { person.personId?.let(onOpenPerson) },
+                        // 有 TMDB 影人 id 进库内影人页（iOS 同款）；没有的演员（本地/NFO 库）进同库按演员筛的
+                        // 海报墙（网页 CastRow 同款）；导演没有 id 时保持静态——后端按演员表筛，导演点进去是空墙
+                        .clickable(
+                            enabled = person.personId != null || person.actor,
+                            onClickLabel = if (person.personId == null && person.actor) MobileStrings.detailViewActorInLibrary(person.name) else null,
+                        ) {
+                            val id = person.personId
+                            if (id != null) onOpenPerson(id) else onOpenActorInLibrary(person.name.trim())
+                        },
                 ) {
                     val initials: @Composable () -> Unit = {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -2873,7 +2901,7 @@ private fun SimilarSection(
     onOpenItem: (Long, Long) -> Unit,
 ) {
     if (items.isEmpty()) return
-    RelatedRow(title = "相似推荐") {
+    RelatedRow(title = MobileStrings.detailSimilarTitles()) {
         items(items, key = { it.mediaItemId }) { item ->
             PosterCard(
                 imageUrl = item.posterUrl ?: item.backdropUrl,
@@ -2901,13 +2929,16 @@ private fun SeriesSection(
     onOpenItem: (Long, Long) -> Unit,
     onOpenTitle: (String) -> Unit,
 ) {
-    RelatedRow(title = series.seriesName ?: "系列", detail = "已有 ${series.ownedCount} / 共 ${series.total}") {
+    RelatedRow(
+        title = series.seriesName ?: MobileStrings.detailSeriesFallback(),
+        detail = MobileStrings.detailSeriesOwnedRatio(series.ownedCount, series.total),
+    ) {
         items(series.parts, key = { it.tmdbId }) { part ->
             val owned = part.mediaItemId
             val year = part.releaseDate?.take(4)
             val note = when {
-                owned == itemId -> "本片"
-                owned == null -> if (part.subscribed) "追踪中" else "未入库"
+                owned == itemId -> MobileStrings.detailCurrentTitleBadge()
+                owned == null -> if (part.subscribed) MobileStrings.detailTrackingBadge() else MobileStrings.detailNotInLibraryBadge()
                 else -> null
             }
             PosterCard(
@@ -2962,7 +2993,7 @@ private fun ExternalLinks(detail: LibraryItemDetailView) {
             add("TMDB ↗" to "https://www.themoviedb.org/${if (detail.kind == "tv") "tv" else "movie"}/$it")
         }
         detail.imdbId?.takeIf { it.isNotBlank() }?.let { add("IMDb ↗" to "https://www.imdb.com/title/$it/") }
-        detail.doubanId?.takeIf { it.isNotBlank() }?.let { add("豆瓣 ↗" to "https://movie.douban.com/subject/$it/") }
+        detail.doubanId?.takeIf { it.isNotBlank() }?.let { add(MobileStrings.detailDoubanLink() to "https://movie.douban.com/subject/$it/") }
     }
     if (links.isEmpty()) return
     val ctx = LocalContext.current
@@ -2970,7 +3001,7 @@ private fun ExternalLinks(detail: LibraryItemDetailView) {
         Modifier.padding(start = mcCards.pagePadding, end = mcCards.pagePadding, top = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("相关链接", style = McType.sub, color = TextFaint)
+        Text(MobileStrings.detailRelatedLinks(), style = McType.sub, color = TextFaint)
         Spacer(Modifier.width(12.dp))
         links.forEach { (label, url) ->
             Text(
@@ -3018,8 +3049,8 @@ private fun SeasonSection(
     onOpenSchedule: () -> Unit = {},
 ) {
     val seasonLabel = { season: Int ->
-        val name = if (season == 0) "特别篇" else "第 $season 季"
-        if (season in ownedSeasons) name else "$name · 未入库"
+        val name = if (season == 0) MobileStrings.detailSpecials() else MobileStrings.detailSeasonNumber(season)
+        if (season in ownedSeasons) name else MobileStrings.detailSeasonNotOwned(name)
     }
     // 长剧分段（docs/design/long-season-episode-ranges.md §4）：本季超过 50 集才分段，
     // 当前段 = 选中那一集所在的段（换段总会连带选中段里的一集，所以不必单独存）
@@ -3034,7 +3065,7 @@ private fun SeasonSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         ) {
-            Text("分集", style = McType.title3)
+            Text(MobileStrings.detailEpisodes(), style = McType.title3)
             Spacer(Modifier.width(10.dp))
             // 季选择器（iOS `SeasonEpisodesSection` 同款）：多季才给胶囊菜单（每项标「未入库」），
             // 只有一季时就是一行小字——单选的下拉菜单没有意义；缺省落在当前季，不再有「选择季」占位
@@ -3052,14 +3083,14 @@ private fun SeasonSection(
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text(
-                            activeSeason?.let(seasonLabel) ?: "第 1 季",
+                            activeSeason?.let(seasonLabel) ?: MobileStrings.detailSeasonNumber(1),
                             style = McType.subSemibold,
                             color = TextPrimary,
                         )
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             Icons.Rounded.UnfoldMore,
-                            contentDescription = "选择季",
+                            contentDescription = MobileStrings.detailSelectSeason(),
                             tint = TextMuted,
                             modifier = Modifier.size(15.dp),
                         )
@@ -3094,7 +3125,7 @@ private fun SeasonSection(
             if (segmented) {
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "全部 ${seasonEpisodes.size} 集 ›",
+                    MobileStrings.detailAllEpisodesCount(seasonEpisodes.size),
                     style = McType.caption,
                     color = TextMuted,
                     modifier = Modifier
@@ -3106,7 +3137,7 @@ private fun SeasonSection(
             } else if (schedule != null) {
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "播出日历 ›",
+                    MobileStrings.detailAirScheduleLink(),
                     style = McType.caption,
                     color = TextMuted,
                     modifier = Modifier
@@ -3118,7 +3149,7 @@ private fun SeasonSection(
             } else if (seasonEpisodes.isNotEmpty()) {
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "在库 ${seasonEpisodes.count { it.owned }} / ${seasonEpisodes.size} 集",
+                    MobileStrings.detailOwnedEpisodeCount(seasonEpisodes.count { it.owned }, seasonEpisodes.size),
                     style = McType.sub,
                     color = TextFaint,
                 )
@@ -3172,7 +3203,7 @@ private fun SeasonSection(
             modifier = Modifier.fillMaxWidth(),
         ) {
             prevRange?.let { range ->
-                item(key = "prev") { RangeEdgeCard("← 上一段", range, "ep-edge-prev") { onPickRange(range) } }
+                item(key = "prev") { RangeEdgeCard(MobileStrings.detailPreviousRange(), range, "ep-edge-prev") { onPickRange(range) } }
             }
             items(shown, key = { it.episodeNumber }) { episode ->
                 EpisodeCard(
@@ -3187,7 +3218,7 @@ private fun SeasonSection(
                 )
             }
             nextRange?.let { range ->
-                item(key = "next") { RangeEdgeCard("下一段 →", range, "ep-edge-next") { onPickRange(range) } }
+                item(key = "next") { RangeEdgeCard(MobileStrings.detailNextRange(), range, "ep-edge-next") { onPickRange(range) } }
             }
         }
     }
@@ -3283,7 +3314,7 @@ private fun EpisodeCard(
             if (unaired && schedule != null) UnairedStill(episode, schedule, today = airsToday) else RemoteImage(
                 url = episode.stillUrl,
                 origin = origin,
-                contentDescription = "第 ${episode.episodeNumber} 集剧照",
+                contentDescription = MobileStrings.detailEpisodeStillDesc(episode.episodeNumber),
                 modifier = Modifier.fillMaxSize(),
                 fallback = {
                     // 没有剧照就退回大大的集号（网页同款兜底）
@@ -3308,7 +3339,7 @@ private fun EpisodeCard(
                     if (download?.playable == true) io.movieclaw.android.feature.offline.OfflineDownloadedBadge()
                     if (!episode.owned && !unaired) {
                         Text(
-                            "缺",
+                            MobileStrings.detailMissingBadge(),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Warning,
@@ -3326,7 +3357,7 @@ private fun EpisodeCard(
                                 .background(Success),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Check, contentDescription = "已看完", tint = Color(0xFF07120C), modifier = Modifier.size(13.dp))
+                            Icon(Icons.Rounded.Check, contentDescription = MobileStrings.detailWatched(), tint = Color(0xFF07120C), modifier = Modifier.size(13.dp))
                         }
                     }
                 }
@@ -3371,7 +3402,7 @@ private fun EpisodeCard(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "${episode.episodeNumber}. " + (episode.name?.takeIf { it.isNotBlank() } ?: "第 ${episode.episodeNumber} 集"),
+            "${episode.episodeNumber}. " + (episode.name?.takeIf { it.isNotBlank() } ?: MobileStrings.detailEpisodeNumber(episode.episodeNumber)),
             style = if (selected) McType.subSemibold else McType.sub,
             color = if (selected) Color.White else TextPrimary,
             maxLines = 1,
@@ -3397,23 +3428,29 @@ private fun EpisodeDownloadMenu(
             if (unit.state != io.movieclaw.android.core.offline.OfflineUnit.State.done &&
                 io.movieclaw.android.core.offline.OfflineQueue.canPrioritize(unit.fileId, offline.queue)
             ) {
-                androidx.compose.material3.DropdownMenuItem(text = { Text("优先下载") }, onClick = { onDismiss(); offline.onPrioritize(unit.fileId) })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(MobileStrings.detailOfflinePrioritize()) }, onClick = { onDismiss(); offline.onPrioritize(unit.fileId) })
             }
             if (unit.state == io.movieclaw.android.core.offline.OfflineUnit.State.queued || unit.state == io.movieclaw.android.core.offline.OfflineUnit.State.downloading) {
-                androidx.compose.material3.DropdownMenuItem(text = { Text("暂停") }, onClick = { onDismiss(); offline.onPause(unit.fileId) })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(MobileStrings.detailOfflinePause()) }, onClick = { onDismiss(); offline.onPause(unit.fileId) })
             }
             // 排队等服务器转码不是出错：没有「继续下载」可点（到点自己会再去问）
             if (unit.state == io.movieclaw.android.core.offline.OfflineUnit.State.paused ||
                 (unit.state == io.movieclaw.android.core.offline.OfflineUnit.State.failed && !unit.waitingForTranscode)
             ) {
-                androidx.compose.material3.DropdownMenuItem(text = { Text("继续下载") }, onClick = { onDismiss(); offline.onResume(unit.fileId) })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(MobileStrings.detailOfflineResume()) }, onClick = { onDismiss(); offline.onResume(unit.fileId) })
             }
             androidx.compose.material3.DropdownMenuItem(
-                text = { Text(if (unit.state == io.movieclaw.android.core.offline.OfflineUnit.State.done) "删除下载" else "取消下载", color = io.movieclaw.android.core.designsystem.Danger) },
+                text = {
+                    Text(
+                        if (unit.state == io.movieclaw.android.core.offline.OfflineUnit.State.done) MobileStrings.detailOfflineDeleteDownload()
+                        else MobileStrings.detailMenuCancelDownload(),
+                        color = io.movieclaw.android.core.designsystem.Danger,
+                    )
+                },
                 onClick = { onDismiss(); offline.onDelete(unit.fileId) },
             )
         } else if (file != null) {
-            androidx.compose.material3.DropdownMenuItem(text = { Text("下载这一集") }, onClick = { onDismiss(); offline.onDownload(season, episode.episodeNumber, file) })
+            androidx.compose.material3.DropdownMenuItem(text = { Text(MobileStrings.detailOfflineDownloadEpisode()) }, onClick = { onDismiss(); offline.onDownload(season, episode.episodeNumber, file) })
         }
     }
 }
@@ -3423,8 +3460,8 @@ private fun EpisodeDownloadMenu(
 /**
  * 文件区要显示的文件（iOS `isMovie ? detail.files : (selectedEpisode?.files ?? [])`）：
  * 电影 = 整条的文件；剧集 = 当前选中那一集（没选中 → 空，整区不显示）。
- * 注意与 Hero 里给音轨/字幕用的 `unitFiles`（取不到时回落整条）不同：那是"至少能显示点东西"，
- * 这里是"显示的就该是这一集的"。
+ * 注意与 Hero 里给音轨/字幕用的 `unitFiles`（取不到时回落整条）不同：那是「至少能显示点东西」，
+ * 这里是「显示的就该是这一集的」。
  */
 private fun sectionFilesFor(
     detail: LibraryItemDetailView,
@@ -3468,16 +3505,16 @@ private fun FilesSection(
     val duplicateUnits = inPlace.groupBy { "${it.seasonNumber}:${it.episodeNumber}" }.values.count { it.size > 1 }
     val duplicateLabel = when {
         duplicateUnits == 0 -> null
-        detail.kind == "tv" -> "$duplicateUnits 集有重复"
-        else -> "${inPlace.size} 个版本"
+        detail.kind == "tv" -> MobileStrings.detailFileDuplicateEpisodes(duplicateUnits)
+        else -> MobileStrings.detailFileVersionCount(inPlace.size)
     }
     Column(Modifier.padding(horizontal = mcCards.pagePadding, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("文件", style = McType.subheadlineSemibold, color = TextMuted)
+            Text(MobileStrings.detailFiles(), style = McType.subheadlineSemibold, color = TextMuted)
             Text("${files.size + localUnits.size}", fontSize = 12.sp, color = TextFaint)
             if (canManage && duplicateLabel != null) {
                 Text(
-                    "$duplicateLabel · 处理重复",
+                    MobileStrings.detailFileHandleDuplicates(duplicateLabel),
                     fontSize = 12.sp,
                     color = Warning,
                     modifier = Modifier
@@ -3569,22 +3606,22 @@ private fun FileRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (file.missing) FileTag("文件缺失", Warning)
+            if (file.missing) FileTag(MobileStrings.detailFileMissingTag(), Warning)
             if (trashed) {
-                FileTag("待回收", TextFaint)
+                FileTag(MobileStrings.detailFileAwaitingRecycle(), TextFaint)
                 if (canManage) {
                     TextButton(
                         onClick = onRestore,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) { Text("恢复", fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(MobileStrings.detailFileRestore(), fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold) }
                     TextButton(
                         onClick = onPurge,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) { Text("立即清理", fontSize = 12.sp, color = Danger, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(MobileStrings.detailFilePurgeNow(), fontSize = 12.sp, color = Danger, fontWeight = FontWeight.SemiBold) }
                 }
             } else if (canManage) {
                 IconButton(onClick = onTrash) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "删除此文件", tint = TextFaint, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Delete, contentDescription = MobileStrings.detailFileDeleteFileDesc(), tint = TextFaint, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -3609,20 +3646,20 @@ private fun FileDetails(file: LibraryFileView) {
         Modifier.padding(start = 34.dp, end = 14.dp, top = 2.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        FileDetailRow("保存目录", directoryOf(file.filePath.orEmpty()), mono = true)
-        FileDetailRow("入库时间", if (addedAt.isNullOrEmpty()) "—" else "${McFormat.dateTime(addedAt)} · ${McFormat.relative(addedAt)}")
-        FileDetailRow("来源", file.origin?.label ?: "—", note = file.origin?.detail)
+        FileDetailRow(MobileStrings.detailFileSaveDirectory(), directoryOf(file.filePath.orEmpty()), mono = true)
+        FileDetailRow(MobileStrings.detailFileAddedAt(), if (addedAt.isNullOrEmpty()) "—" else "${McFormat.dateTime(addedAt)} · ${McFormat.relative(addedAt)}")
+        FileDetailRow(MobileStrings.detailFileSource(), file.origin?.label ?: "—", note = file.origin?.detail)
         file.keptAt?.let {
-            FileDetailRow("多版本", "你留下的 · ${McFormat.dateTime(it)}（不会再列为重复文件）")
+            FileDetailRow(MobileStrings.detailFileVersions(), MobileStrings.detailFileKeptVersion(McFormat.dateTime(it)))
         }
-        FileDetailRow("文件尺寸", McFormat.bytes(file.sizeBytes))
-        FileDetailRow("片源", mediaSourceLabel(file))
-        FileDetailRow("画面规格", picture.ifEmpty { "未能探测（文件不可达或尚未扫描）" })
-        FileDetailRow("视频编码", codecLabel(file.videoCodec) ?: "尚未探测")
-        FileDetailRow("色深", file.bitDepth?.let { "$it-bit" } ?: "尚未探测")
-        FileDetailRow("帧率", frameRateLabel(file.frameRate) ?: "尚未探测")
-        FileDetailRow("色彩空间", file.colorSpace ?: "尚未探测")
-        FileDetailRow("视频码率", file.bitRate?.let { "%.1f Mbps".format(it / 1_000_000.0) } ?: "尚未探测")
+        FileDetailRow(MobileStrings.detailFileFileSize(), McFormat.bytes(file.sizeBytes))
+        FileDetailRow(MobileStrings.detailFileReleaseSource(), mediaSourceLabel(file))
+        FileDetailRow(MobileStrings.detailFileVideoSpec(), picture.ifEmpty { MobileStrings.detailFileProbeUnavailable() })
+        FileDetailRow(MobileStrings.detailFileVideoCodec(), codecLabel(file.videoCodec) ?: MobileStrings.detailNotProbed())
+        FileDetailRow(MobileStrings.detailFileBitDepth(), file.bitDepth?.let { "$it-bit" } ?: MobileStrings.detailNotProbed())
+        FileDetailRow(MobileStrings.detailFileFrameRate(), frameRateLabel(file.frameRate) ?: MobileStrings.detailNotProbed())
+        FileDetailRow(MobileStrings.detailFileColorSpace(), file.colorSpace ?: MobileStrings.detailNotProbed())
+        FileDetailRow(MobileStrings.detailFileVideoBitrate(), file.bitRate?.let { "%.1f Mbps".format(it / 1_000_000.0) } ?: MobileStrings.detailNotProbed())
     }
 }
 
@@ -3630,13 +3667,13 @@ private fun FileDetails(file: LibraryFileView) {
 private fun fileSpecRows(file: LibraryFileView): List<Pair<String, String>> {
     val picture = listOfNotNull(file.resolution?.let { resolutionLabel(it) }, file.hdr).joinToString(" · ")
     return listOf(
-        "片源" to mediaSourceLabel(file),
-        "画面规格" to picture.ifEmpty { "未能探测（文件不可达或尚未扫描）" },
-        "视频编码" to (codecLabel(file.videoCodec) ?: "尚未探测"),
-        "色深" to (file.bitDepth?.let { "$it-bit" } ?: "尚未探测"),
-        "帧率" to (frameRateLabel(file.frameRate) ?: "尚未探测"),
-        "色彩空间" to (file.colorSpace ?: "尚未探测"),
-        "视频码率" to (file.bitRate?.let { "%.1f Mbps".format(it / 1_000_000.0) } ?: "尚未探测"),
+        MobileStrings.detailFileReleaseSource() to mediaSourceLabel(file),
+        MobileStrings.detailFileVideoSpec() to picture.ifEmpty { MobileStrings.detailFileProbeUnavailable() },
+        MobileStrings.detailFileVideoCodec() to (codecLabel(file.videoCodec) ?: MobileStrings.detailNotProbed()),
+        MobileStrings.detailFileBitDepth() to (file.bitDepth?.let { "$it-bit" } ?: MobileStrings.detailNotProbed()),
+        MobileStrings.detailFileFrameRate() to (frameRateLabel(file.frameRate) ?: MobileStrings.detailNotProbed()),
+        MobileStrings.detailFileColorSpace() to (file.colorSpace ?: MobileStrings.detailNotProbed()),
+        MobileStrings.detailFileVideoBitrate() to (file.bitRate?.let { "%.1f Mbps".format(it / 1_000_000.0) } ?: MobileStrings.detailNotProbed()),
     )
 }
 
@@ -3739,13 +3776,13 @@ private fun DeleteFileSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Delete, contentDescription = null, tint = Danger, modifier = Modifier.size(18.dp))
-                Text("删除文件", style = McType.bodySemibold, color = TextPrimary)
+                Text(MobileStrings.detailDeleteFileTitle(), style = McType.bodySemibold, color = TextPrimary)
             }
             Spacer(Modifier.height(12.dp))
             val done = result
             if (done != null) {
                 Text(
-                    if (done.errors.isEmpty()) "已从磁盘删除" else "删除失败",
+                    if (done.errors.isEmpty()) MobileStrings.detailDeleteFileDeleted() else MobileStrings.detailDeleteFileFailed(),
                     style = McType.bodySemibold,
                     color = if (done.errors.isEmpty()) TextPrimary else Danger,
                 )
@@ -3759,7 +3796,7 @@ private fun DeleteFileSheet(
                             .padding(14.dp),
                     ) {
                         Text(
-                            "没有删除任何磁盘路径" + if (file.missing) "（文件本就缺失，仅清除了台账记录）" else "",
+                            if (file.missing) MobileStrings.detailDeleteFileNoPathsAlreadyMissing() else MobileStrings.detailDeleteNoPathsDeleted(),
                             fontSize = 13.sp,
                             color = TextMuted,
                         )
@@ -3785,20 +3822,20 @@ private fun DeleteFileSheet(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("已清理 ${done.rowsDeleted} 条台账，释放 ${McFormat.bytes(done.freedBytes)}。", fontSize = 13.sp, color = TextMuted)
+                Text(MobileStrings.detailDeleteResultSummary(done.rowsDeleted, McFormat.bytes(done.freedBytes)), fontSize = 13.sp, color = TextMuted)
                 done.followUps.orEmpty().forEach { item ->
                     Spacer(Modifier.height(10.dp))
                     DeleteFollowUpRow(item, loadJob)
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    DangerButton("完成") { onFinished(isLast && done.errors.isEmpty()) }
+                    DangerButton(MobileStrings.detailDone()) { onFinished(isLast && done.errors.isEmpty()) }
                 }
                 Spacer(Modifier.height(12.dp))
             } else {
                 Text(
-                    if (file.missing) "该文件在磁盘上已缺失，删除只会清掉这条台账记录。"
-                    else "将把下列文件从磁盘彻底删除，同名的 NFO/字幕/图片附属文件一并清除。此操作不可恢复。",
+                    if (file.missing) MobileStrings.detailDeleteFileMissingHint()
+                    else MobileStrings.detailDeleteFileWarning(),
                     fontSize = 14.sp,
                     color = Color.White.copy(alpha = 0.8f),
                     lineHeight = 20.sp,
@@ -3852,7 +3889,7 @@ private fun DeleteFileSheet(
                             .padding(14.dp),
                     ) {
                         Text(
-                            "这是「${detail.title}」在本库的最后一个文件——删除将升级为整条目删除，整个刮削目录（含 NFO/海报）一并清除，条目将从库存消失。",
+                            MobileStrings.detailDeleteFileLastFileWarning(detail.title),
                             fontSize = 13.sp,
                             color = Warning,
                             lineHeight = 19.sp,
@@ -3861,7 +3898,7 @@ private fun DeleteFileSheet(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "若该作品有订阅且删除后此单元不再有其他拷贝，订阅会将其视为缺失并自动重新下载。",
+                    MobileStrings.detailDeleteFileRedownloadHint(),
                     fontSize = 11.sp,
                     color = TextFaint,
                     lineHeight = 16.sp,
@@ -3884,7 +3921,7 @@ private fun DeleteFileSheet(
                         colors = CheckboxDefaults.colors(checkedColor = Danger, uncheckedColor = TextFaint),
                     )
                     Text(
-                        "我已明白：${if (isLast) "整个条目目录及其中全部文件" else "该文件及其同名附属文件"}将被永久删除，无法恢复。",
+                        if (isLast) MobileStrings.detailDeleteAckDirectory() else MobileStrings.detailDeleteAckFile(),
                         fontSize = 13.sp,
                         color = Color.White.copy(alpha = 0.8f),
                         lineHeight = 19.sp,
@@ -3896,7 +3933,7 @@ private fun DeleteFileSheet(
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    DangerButton("删除", enabled = confirmed, busy = busy) {
+                    DangerButton(MobileStrings.detailDeleteAction(), enabled = confirmed, busy = busy) {
                         scope.launch {
                             busy = true
                             error = null
@@ -3927,16 +3964,16 @@ private fun DeleteOptionsSection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when {
-            failed -> Text("附加选项暂时加载不出来，这次只删除媒体库文件。", fontSize = 11.sp, color = TextFaint)
+            failed -> Text(MobileStrings.detailDeleteOptionsUnavailable(), fontSize = 11.sp, color = TextFaint)
             preview == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = TextFaint)
                 Spacer(Modifier.width(8.dp))
-                Text("正在检查关联的下载任务…", fontSize = 11.sp, color = TextFaint)
+                Text(MobileStrings.detailDeleteOptionsChecking(), fontSize = 11.sp, color = TextFaint)
             }
             else -> {
                 if (preview.linkedBytes > 0) {
                     Text(
-                        "其中 ${McFormat.bytes(preview.linkedBytes)} 与别处的文件是同一份数据（硬链接）：只删媒体库文件不会释放这部分空间。",
+                        MobileStrings.detailDeleteOptionsHardlinkHint(McFormat.bytes(preview.linkedBytes)),
                         fontSize = 13.sp,
                         color = Color.White.copy(alpha = 0.7f),
                         lineHeight = 19.sp,
@@ -3980,7 +4017,7 @@ private fun DeleteOptionsSection(
                                     )
                                 }
                             } else {
-                                Text("这次不能勾选：${option.reason ?: "不可用"}", fontSize = 12.sp, color = TextMuted)
+                                Text(MobileStrings.detailDeleteOptionsDisabledReason(option.reason ?: MobileStrings.detailUnavailable()), fontSize = 12.sp, color = TextMuted)
                             }
                         }
                     }
@@ -4003,10 +4040,10 @@ private fun DeleteFollowUpRow(item: DeleteFollowUpView, loadJob: suspend (String
     }
     val current = job
     val message = when (current?.status) {
-        "succeeded" -> (current.result?.get("message") as? JsonPrimitive)?.contentOrNull ?: "已完成"
-        "failed" -> "没能完成：${current.error?.message?.ifEmpty { null } ?: "未知原因"}。可在「活动 → 任务」里重试"
-        "cancelled" -> "已取消"
-        else -> "正在处理…"
+        "succeeded" -> (current.result?.get("message") as? JsonPrimitive)?.contentOrNull ?: MobileStrings.detailDeleteFollowUpCompleted()
+        "failed" -> MobileStrings.detailDeleteFollowUpFailedRetry(current.error?.message?.ifEmpty { null } ?: MobileStrings.detailUnknownReason())
+        "cancelled" -> MobileStrings.detailDeleteFollowUpCancelled()
+        else -> MobileStrings.detailDeleteFollowUpProcessing()
     }
     Column(
         Modifier.fillMaxWidth()
@@ -4028,17 +4065,17 @@ private fun PurgeFileDialog(file: LibraryFileView, onDismiss: () -> Unit, onConf
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF171A23),
-        title = { Text("立即清理「${file.fileName}」？", style = McType.bodySemibold, color = TextPrimary) },
+        title = { Text(MobileStrings.detailPurgeDialogTitle(file.fileName), style = McType.bodySemibold, color = TextPrimary) },
         text = {
             Text(
-                if (seeding) "该文件留在原位置（原盘目录或没能移入回收站），清理会直接从磁盘删除，此操作不可恢复。若它仍被下载器做种，清理会中断做种任务（PT 站请留意保种要求）。"
-                else "将立即从回收站删除该文件，不再等待保留期，此操作不可恢复。",
+                if (seeding) MobileStrings.detailPurgeDialogOriginalHint()
+                else MobileStrings.detailPurgeDialogTrashHint(),
                 style = McType.sub,
                 color = TextMuted,
             )
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("立即清理", color = Danger) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = TextMuted) } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(MobileStrings.detailFilePurgeNow(), color = Danger) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(MobileStrings.detailCancel(), color = TextMuted) } },
     )
 }
 
@@ -4077,29 +4114,29 @@ private fun frameRateLabel(raw: Float?): String? = raw?.takeIf { it > 0 }?.let {
 
 /** 片源标注（iOS `source` 映射）：原盘 / 最低档（人工标注）/ 人工标注后缀 / 未识别 */
 private fun mediaSourceLabel(file: LibraryFileView): String {
-    val source = file.mediaSource?.takeIf { it.isNotEmpty() } ?: return "未识别"
+    val source = file.mediaSource?.takeIf { it.isNotEmpty() } ?: return MobileStrings.detailMediaSourceUnrecognized()
     val label = when (source) {
-        "user-lowest" -> "最低档（人工标注）"
-        "Disc" -> "原盘"
+        "user-lowest" -> MobileStrings.detailMediaSourceLowestManual()
+        "Disc" -> MobileStrings.detailMediaSourceDisc()
         else -> source
     }
-    return label + if (file.mediaSourceManual && source != "user-lowest") "（人工标注）" else ""
+    return label + if (file.mediaSourceManual && source != "user-lowest") MobileStrings.detailMediaSourceManualSuffix() else ""
 }
 
 /** 待回收的清理倒计时（iOS `purgeCountdown` 逐字同款）：null = 不自动清理（旧数据） */
 private fun purgeCountdown(raw: String?): String {
-    if (raw == null) return "不自动清理"
+    if (raw == null) return MobileStrings.detailPurgeNever()
     val instant = runCatching { java.time.OffsetDateTime.parse(raw).toInstant() }
         .recoverCatching { java.time.Instant.parse(raw) }
-        .getOrNull() ?: return "即将自动清理"
+        .getOrNull() ?: return MobileStrings.detailPurgeSoon()
     val ms = instant.toEpochMilli() - System.currentTimeMillis()
-    if (ms <= 0) return "即将自动清理"
+    if (ms <= 0) return MobileStrings.detailPurgeSoon()
     val days = (ms / 86_400_000).toInt()
     val hours = ((ms % 86_400_000) / 3_600_000).toInt()
     return when {
-        days > 0 -> "预计 $days 天 $hours 小时后自动清理"
-        hours > 0 -> "预计 $hours 小时后自动清理"
-        else -> "预计 1 小时内自动清理"
+        days > 0 -> MobileStrings.detailPurgeInDaysHours(days, hours)
+        hours > 0 -> MobileStrings.detailPurgeInHours(hours)
+        else -> MobileStrings.detailPurgeWithinHour()
     }
 }
 

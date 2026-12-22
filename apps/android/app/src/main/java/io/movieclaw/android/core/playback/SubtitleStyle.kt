@@ -26,7 +26,7 @@ private val Context.subtitleStyleStore by preferencesDataStore(name = "mc_subtit
 /**
  * 字幕外观（iOS `SubtitleStyle` 的对应物，存本机）：
  *   · 字号 = 相对画面高度的百分比（iOS 5.2%，本机按实测调成 2.8%——同一份字幕
- *     在手机上 5.2% 明显偏大，用户连着报过两次"字号太大"）
+ *     在手机上 5.2% 明显偏大，用户连着报过两次「字号太大」）
  *   · 时间轴微调（秒），**正数 = 字幕延后**（跟 iOS 一致）
  *   · 位置 = 字幕底边距画面底部的百分比（iOS 8%）
  *   · 背景 = 要不要整行底框（默认关：靠一层柔和投影压住亮画面，不做描边）
@@ -47,7 +47,7 @@ data class SubtitleStyle(
         /** 人耳能分辨的最小对不齐量级（iOS 同值） */
         const val OFFSET_STEP = 0.1f
 
-        /** 超过 ±30 秒基本不是"没对齐"而是拿错了字幕文件（iOS 同值） */
+        /** 超过 ±30 秒基本不是「没对齐」而是拿错了字幕文件（iOS 同值） */
         const val OFFSET_MAX = 30f
         const val FONT_STEP = 0.2f
         const val FONT_MIN = 1.0f

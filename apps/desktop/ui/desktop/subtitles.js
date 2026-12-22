@@ -1,19 +1,32 @@
 // Detail-page tracks and NAS subtitle jobs share the page's account/request lifetime.
 window.DesktopSubtitles = (() => {
   const unwrap = value => value?.data ?? value;
-  const languages = [['chs','简体中文'],['cht','繁体中文'],['eng','英语'],['jpn','日语'],['kor','韩语'],['fre','法语'],['ger','德语'],['spa','西班牙语'],['ita','意大利语'],['por','葡萄牙语'],['rus','俄语'],['tha','泰语']];
+  const languageCodes = ['chs','cht','eng','jpn','kor','fre','ger','spa','ita','por','rus','tha'];
+  const getLanguages = () => languageCodes.map(code => [code, t('languages.' + code)]);
   const active = new Set(['queued','running','retry_wait','waiting','cancelling','blocked']);
-  const states = {queued:'排队中',running:'正在生成',retry_wait:'等待重试',waiting:'等待处理',blocked:'需要处理',cancelling:'正在取消',cancelled:'已取消',failed:'生成失败',succeeded:'生成完成'};
-  const language = value => ({zh:'中文',chi:'中文',zho:'中文',cmn:'中文',en:'英语',ja:'日语',ko:'韩语',fr:'法语',fra:'法语',de:'德语',deu:'德语'}[value] || languages.find(([code]) => code === value)?.[1] || value || '未知语言');
+  const stateKeys = new Set(['queued','running','retry_wait','waiting','blocked','cancelling','cancelled','failed','succeeded']);
+  const stateText = status => stateKeys.has(status) ? t('subtitles.state.' + status) : '';
+  const langKeyMap = {
+    zh:'zh', chi:'zh', zho:'zh', cmn:'zh', chs:'chs', cht:'cht', yue:'yue',
+    en:'eng', eng:'eng', ja:'jpn', jpn:'jpn', ko:'kor', kor:'kor',
+    fr:'fre', fre:'fre', fra:'fre', de:'ger', ger:'ger', deu:'ger',
+    es:'spa', spa:'spa', it:'ita', ita:'ita', pt:'por', por:'por',
+    ru:'rus', rus:'rus', th:'tha', tha:'tha', hi:'hin', hin:'hin',
+  };
+  const language = value => {
+    const mapped = langKeyMap[value];
+    if (mapped) return t('languages.' + mapped);
+    return value || t('languages.unknown');
+  };
   const aiSubtitle = stream => /(?:^|[ ._-])ai(?:$|[ ._-])/i.test([stream.title,stream.file_name].filter(Boolean).join(' '));
   function tracks(file) {
     return {
       audio: (file?.audio_streams || []).map((stream,index) => ({
-        ref:`embedded:${index}`, label:[language(stream.language),stream.profile || stream.codec?.toUpperCase(),stream.channel_layout || (stream.channels ? `${stream.channels} 声道` : null),stream.title].filter(Boolean).join(' · '),
+        ref:`embedded:${index}`, label:[language(stream.language),stream.profile || stream.codec?.toUpperCase(),stream.channel_layout || (stream.channels ? t('units.channels', { count: stream.channels }) : null),stream.title].filter(Boolean).join(' · '),
       })),
       subtitles: (file?.subtitle_streams || []).map((stream,index) => ({
         ref:stream.external ? (stream.file_name ? `external:${stream.file_name}` : null) : `embedded:${index}`,
-        label:[language(stream.language),stream.codec?.toUpperCase(),stream.external ? '外挂' : '内封',aiSubtitle(stream) ? 'AI' : null,stream.forced ? '强制' : null,stream.title || stream.file_name].filter(Boolean).join(' · '),
+        label:[language(stream.language),stream.codec?.toUpperCase(),stream.external ? t('player.tracks.external') : t('player.tracks.embedded'),aiSubtitle(stream) ? 'AI' : null,stream.forced ? t('player.tracks.forced') : null,stream.title || stream.file_name].filter(Boolean).join(' · '),
       })).filter(track => track.ref),
     };
   }
@@ -55,12 +68,16 @@ window.DesktopSubtitles = (() => {
       if (!this.current() || !this.host) return;
       if (!this.file) { this.host.innerHTML = ''; return; }
       const available = tracks(this.file), defaults = this.file.playback_defaults;
-      this.host.innerHTML = `<h2 class="shelf-title">音轨与字幕</h2><div class="detail-track-card">
-        <label>播放版本<select class="settings-select" id="detailFile" aria-label="播放版本">${this.files.map(file => option(String(file.id),[file.resolution,file.hdr,file.video_codec?.toUpperCase(),file.file_name || `版本 ${file.id}`].filter(Boolean).join(' · '),String(this.file.id))).join('')}</select></label>
-        <div class="detail-track-grid"><label>音轨<select class="settings-select" id="detailAudio" aria-label="音轨">${option('','自动选择',this.audio)}${available.audio.map(track => option(track.ref,track.label + (defaults?.audio_track === track.ref ? ' · 默认' : ''),this.audio)).join('')}</select><small>${escapeHtml(defaults?.audio_note || (this.file.audio_streams == null ? '音轨尚未探测，播放时自动识别' : available.audio.length ? '播放后也可切换音轨' : '未发现音轨'))}</small></label>
-        <label>字幕<select class="settings-select" id="detailSubtitle" aria-label="字幕">${option('','自动选择',this.subtitle)}${option('off','关闭字幕',this.subtitle)}${available.subtitles.map(track => option(track.ref,track.label + (defaults?.subtitle_track === track.ref ? ' · 默认' : ''),this.subtitle)).join('')}</select><small>${escapeHtml(defaults?.subtitle_note || '内封和外挂字幕均可选择')}</small></label></div>
-        <div class="subtitle-job-summary">${this.admin ? `<button class="btn-secondary" id="subtitleGenerate" ${this.busy ? 'disabled' : ''}>${escapeHtml(this.job ? states[this.job.status] || 'AI 字幕' : 'AI 生成字幕')}</button><span id="subtitleJobSummary">${escapeHtml(this.jobError || this.job?.progress?.message || '在服务器上生成，可选择单语或双语字幕')}</span>` : '<span>AI 字幕生成需要管理员账号</span>'}</div>
-        <div class="generated-subtitles">${available.subtitles.filter(track => aiSubtitle((this.file.subtitle_streams || []).find((stream,index) => (stream.external ? `external:${stream.file_name}` : `embedded:${index}`) === track.ref) || {})).map(track => `<button class="text-button" data-use-subtitle="${escapeHtml(track.ref)}">使用 ${escapeHtml(track.label)}</button>`).join('')}</div>
+      const defaultSuffix = t('catalog.defaultBadgeSuffix');
+      const playbackVer = escapeHtml(t('subtitles.playbackVersion'));
+      const audioLbl = escapeHtml(t('subtitles.audioLabel'));
+      const subLbl = escapeHtml(t('subtitles.subtitleLabel'));
+      this.host.innerHTML = `<h2 class="shelf-title">${escapeHtml(t('subtitles.sectionHeading'))}</h2><div class="detail-track-card">
+        <label>${playbackVer}<select class="settings-select" id="detailFile" aria-label="${playbackVer}">${this.files.map(file => option(String(file.id),[file.resolution,file.hdr,file.video_codec?.toUpperCase(),file.file_name || t('subtitles.versionFallback', { id: file.id })].filter(Boolean).join(' · '),String(this.file.id))).join('')}</select></label>
+        <div class="detail-track-grid"><label>${audioLbl}<select class="settings-select" id="detailAudio" aria-label="${audioLbl}">${option('',t('subtitles.autoSelect'),this.audio)}${available.audio.map(track => option(track.ref,track.label + (defaults?.audio_track === track.ref ? defaultSuffix : ''),this.audio)).join('')}</select><small>${escapeHtml(defaults?.audio_note || (this.file.audio_streams == null ? t('subtitles.audioNotProbed') : available.audio.length ? t('subtitles.audioSwitchDuringPlay') : t('subtitles.noAudioFound')))}</small></label>
+        <label>${subLbl}<select class="settings-select" id="detailSubtitle" aria-label="${subLbl}">${option('',t('subtitles.autoSelect'),this.subtitle)}${option('off',t('subtitles.subtitleOff'),this.subtitle)}${available.subtitles.map(track => option(track.ref,track.label + (defaults?.subtitle_track === track.ref ? defaultSuffix : ''),this.subtitle)).join('')}</select><small>${escapeHtml(defaults?.subtitle_note || t('subtitles.subtitleHint'))}</small></label></div>
+        <div class="subtitle-job-summary">${this.admin ? `<button class="btn-secondary" id="subtitleGenerate" ${this.busy ? 'disabled' : ''}>${escapeHtml(this.job ? stateText(this.job.status) || t('subtitles.aiShort') : t('subtitles.aiGenerateBtn'))}</button><span id="subtitleJobSummary">${escapeHtml(this.jobError || this.job?.progress?.message || t('subtitles.aiSummaryIdle'))}</span>` : `<span>${escapeHtml(t('subtitles.aiAdminOnly'))}</span>`}</div>
+        <div class="generated-subtitles">${available.subtitles.filter(track => aiSubtitle((this.file.subtitle_streams || []).find((stream,index) => (stream.external ? `external:${stream.file_name}` : `embedded:${index}`) === track.ref) || {})).map(track => `<button class="text-button" data-use-subtitle="${escapeHtml(track.ref)}">${escapeHtml(t('subtitles.useGeneratedTrack', { label: track.label }))}</button>`).join('')}</div>
       </div>`;
       this.host.querySelector('#detailFile').addEventListener('change', event => {
         const id = Number(event.target.value);
@@ -77,9 +94,9 @@ window.DesktopSubtitles = (() => {
     renderJob() {
       if (!this.current()) return;
       const button = this.host.querySelector('#subtitleGenerate');
-      if (button) { button.textContent = this.job ? states[this.job.status] || 'AI 字幕' : 'AI 生成字幕'; button.disabled = !!this.busy; }
+      if (button) { button.textContent = this.job ? stateText(this.job.status) || t('subtitles.aiShort') : t('subtitles.aiGenerateBtn'); button.disabled = !!this.busy; }
       const summary = this.host.querySelector('#subtitleJobSummary');
-      if (summary) summary.textContent = this.jobError || this.job?.progress?.message || '在服务器上生成，可选择单语或双语字幕';
+      if (summary) summary.textContent = this.jobError || this.job?.progress?.message || t('subtitles.aiSummaryIdle');
     }
     async useSubtitle(ref) {
       this.subtitle = ref; this.render();
@@ -87,7 +104,7 @@ window.DesktopSubtitles = (() => {
         const index = Player.sessionData?.decision?.subtitles?.findIndex(plan => plan.track_ref === ref) ?? -1;
         if (index >= 0) await Player.selectSubtitle(index);
         else await App.restartPlaybackAt(Math.floor(Player.engPos()*1000), {file_id:this.file.id,subtitle_track:ref,__subtitleTouched:true});
-      } else App.notice('已选择字幕，播放时使用');
+      } else App.notice(t('subtitles.selectedNotice'));
     }
     async restoreJob() {
       const revision = this.revision, request = this.jobRequest = (this.jobRequest || 0)+1;
@@ -95,9 +112,10 @@ window.DesktopSubtitles = (() => {
         const response = unwrap(await this.api.subtitleJobs(this.file.id));
         if (!this.current(revision) || request !== this.jobRequest) return;
         const jobs = (response?.items || []).filter(job => job.job_type === 'subtitle.generate' &&
+          !job.dismissed_at &&
           (Number(job.input_data?.file_id) === Number(this.file.id) || job.resources?.some(resource => resource.resource_type === 'library_file' && String(resource.resource_id) === String(this.file.id))));
         this.setJob(jobs.find(job => active.has(job.status)) || jobs[0] || null);
-      } catch(error) { if (this.current(revision) && request === this.jobRequest && error.name !== 'AbortError') { this.jobError = '暂时无法读取生成任务：' + error.message; this.render(); } }
+      } catch(error) { if (this.current(revision) && request === this.jobRequest && error.name !== 'AbortError') { this.jobError = t('subtitles.loadJobFailed', { reason: error.message }); this.render(); } }
     }
     setJob(job) {
       const previous = this.job;
@@ -107,7 +125,7 @@ window.DesktopSubtitles = (() => {
       if (job?.status === 'succeeded' && previous?.id === job.id && previous.status !== 'succeeded' && !this.refreshed.has(job.id)) {
         this.refreshed.add(job.id);
         const revision = this.revision;
-        this.refresh().catch(error => { if (this.current(revision)) { this.jobError = '字幕已生成，列表刷新失败：' + error.message; this.render(); } });
+        this.refresh().catch(error => { if (this.current(revision)) { this.jobError = t('subtitles.refreshAfterDoneFailed', { reason: error.message }); this.render(); } });
       }
       if (job && active.has(job.status)) this.schedulePoll();
     }
@@ -121,7 +139,7 @@ window.DesktopSubtitles = (() => {
           if (this.current(revision) && this.job?.id === id && this.jobEpoch === epoch) this.setJob(job);
         } catch(error) {
           if (!this.current(revision) || this.jobEpoch !== epoch || error.name === 'AbortError') return;
-          this.jobError = '进度暂时无法更新：' + error.message;
+          this.jobError = t('subtitles.progressPollFailed', { reason: error.message });
           this.renderJob(); if (this.mode === 'status') this.renderDialog(); this.schedulePoll();
         }
       },2000);
@@ -130,7 +148,7 @@ window.DesktopSubtitles = (() => {
       if (!this.file || !this.admin || this.busy || this.dialog) return;
       this.dialog = document.createElement('dialog');
       this.dialog.id = 'subtitleDialog'; this.dialog.className = 'subtitle-dialog';
-      this.dialog.setAttribute('aria-label','AI 字幕');
+      this.dialog.setAttribute('aria-label', t('subtitles.aiShort'));
       document.body.appendChild(this.dialog);
       this.dialog.addEventListener('cancel', event => { event.preventDefault(); this.closeDialog(); });
       this.dialog.addEventListener('click', event => { if (event.target === this.dialog) this.closeDialog(); });
@@ -159,7 +177,7 @@ window.DesktopSubtitles = (() => {
         this.source = this.previewData.selected_source_key || this.previewData.chosen_key || '';
         this.ocrLanguage = this.previewData.pgs_conversion?.ocr_language || '';
         if (this.previewData.pending) this.previewTimer = setTimeout(() => { if (valid()) this.preview(); },Math.max(1000,Math.min(10000,this.previewData.pending.retry_after_ms || 2500)));
-      } catch(error) { if (valid()) this.error = [404,405].includes(error.status) ? '服务器暂不支持 AI 字幕接口，请升级服务器后重试。' : error.message; }
+      } catch(error) { if (valid()) this.error = [404,405].includes(error.status) ? t('subtitles.serverUnsupported') : error.message; }
       finally { if (valid()) { this.loading = false; this.renderDialog(); } }
     }
     canStart() {
@@ -171,26 +189,32 @@ window.DesktopSubtitles = (() => {
     renderDialog() {
       if (!this.current() || !this.dialog) return;
       if (this.dialog.contains(DesktopSelect.trigger)) DesktopSelect.close();
+      this.dialog.setAttribute('aria-label', t('subtitles.aiShort'));
+      const langs = getLanguages();
       const p = this.previewData, job = this.job, status = this.mode === 'status';
       const percent = Number(job?.progress?.percent), hasPercent = job?.progress?.percent != null && Number.isFinite(percent);
-      const body = status ? `<div class="subtitle-status" role="status"><h3>${escapeHtml(states[job?.status] || '生成任务')}</h3>
-        <p>${escapeHtml(job?.progress?.message || '')}</p><progress ${hasPercent ? `value="${Math.max(0,Math.min(100,percent))}"` : ''} max="100" aria-label="字幕生成进度"></progress>
+      const targetLbl = escapeHtml(t('subtitles.targetLanguage'));
+      const outputLbl = escapeHtml(t('subtitles.outputStyle'));
+      const refLbl = escapeHtml(t('subtitles.referenceSource'));
+      const ocrLbl = escapeHtml(t('subtitles.ocrSourceLang'));
+      const body = status ? `<div class="subtitle-status" role="status"><h3>${escapeHtml(stateText(job?.status) || t('subtitles.jobFallbackTitle'))}</h3>
+        <p>${escapeHtml(job?.progress?.message || '')}</p><progress ${hasPercent ? `value="${Math.max(0,Math.min(100,percent))}"` : ''} max="100" aria-label="${escapeHtml(t('subtitles.progressAria'))}"></progress>
         ${hasPercent ? `<span>${Math.round(percent)}%</span>` : ''}
         <p>${escapeHtml(job?.error?.message || this.jobError || '')}</p>
-        ${job?.status === 'succeeded' ? '<p>字幕已保存到服务器，关闭窗口后可在字幕列表中选择。</p>' : '<p>关闭此窗口后，任务仍在服务器上执行。</p>'}
+        ${job?.status === 'succeeded' ? `<p>${escapeHtml(t('subtitles.savedHint'))}</p>` : `<p>${escapeHtml(t('subtitles.backgroundHint'))}</p>`}
         </div>` : `<div class="subtitle-options">
-        <label>目标语言<select class="settings-select" id="subtitleTarget" aria-label="目标语言">${languages.map(([code,name]) => option(code,name,this.target)).join('')}</select></label>
-        <label>输出形式<select class="settings-select" id="subtitleSecondary" aria-label="输出形式">${option('','单语字幕',this.secondary)}${languages.map(([code,name]) => option(code,'双语 · '+name,this.secondary,code===this.target)).join('')}</select></label>
-        <label class="subtitle-source">参考字幕<select class="settings-select" id="subtitleSource" aria-label="参考字幕" ${this.loading ? 'disabled' : ''}>${!p?.candidates?.length ? option('','暂无可用参考字幕','') : p.candidates.map(candidate => option(`${candidate.kind}:${candidate.key}`,[language(candidate.language),candidate.format,candidate.requires_ocr ? '需要 OCR' : null,candidate.excluded, ...(candidate.reasons || [])].filter(Boolean).join(' · '),this.source,!candidate.selectable)).join('')}</select></label>
-        </div><div class="subtitle-preview" role="status">${this.loading ? '<p>正在检查参考字幕与生成条件…</p>' : ''}
-        ${p ? `<p>${escapeHtml(p.output_filename || '')}</p><p>预计 ${Number(p.estimated_tokens || 0).toLocaleString()} tokens · ${Number(p.event_count || 0)} 条字幕</p>${p.reference_notice ? `<p>${escapeHtml(p.reference_notice)}</p>` : ''}${p.already_generated ? '<p class="subtitle-warning">已有相同输出字幕，本次生成将覆盖它。</p>' : ''}${(p.warnings || []).map(warning => `<p>${escapeHtml(warning)}</p>`).join('')}${p.pending ? `<p>${escapeHtml(p.pending.message)}</p>` : ''}${p.blocker ? `<p>${escapeHtml(p.blocker.title)}：${escapeHtml(p.blocker.message)}</p>${(p.blocker.suggestions || []).map(suggestion => `<p>${escapeHtml(suggestion)}</p>`).join('')}` : ''}` : ''}
-        ${p?.pgs_conversion?.available ? `<label>图片字幕原始语言<select class="settings-select" id="subtitleOcr" aria-label="图片字幕原始语言">${option('','请选择图片字幕语言',this.ocrLanguage)}${(p.pgs_conversion.language_options || []).map(value => option(value.code,value.label,this.ocrLanguage)).join('')}</select></label>` : ''}
-        ${this.providersMissing ? '<p>服务器尚未配置 AI 模型。</p><button class="btn-secondary" id="subtitleWebSettings">打开 Web AI 设置</button>' : ''}</div>`;
-      this.dialog.innerHTML = `<div class="subtitle-dialog-header"><h2>AI 字幕</h2><button class="panel-close" id="subtitleClose" aria-label="关闭">×</button></div>
-        <p class="subtitle-file-name">${escapeHtml(this.file.file_name || `文件 ${this.file.id}`)}</p>${body}
+        <label>${targetLbl}<select class="settings-select" id="subtitleTarget" aria-label="${targetLbl}">${langs.map(([code,name]) => option(code,name,this.target)).join('')}</select></label>
+        <label>${outputLbl}<select class="settings-select" id="subtitleSecondary" aria-label="${outputLbl}">${option('',t('subtitles.monolingual'),this.secondary)}${langs.map(([code,name]) => option(code,t('subtitles.bilingualWith', { name }),this.secondary,code===this.target)).join('')}</select></label>
+        <label class="subtitle-source">${refLbl}<select class="settings-select" id="subtitleSource" aria-label="${refLbl}" ${this.loading ? 'disabled' : ''}>${!p?.candidates?.length ? option('',t('subtitles.noReferenceCandidates'),'') : p.candidates.map(candidate => option(`${candidate.kind}:${candidate.key}`,[language(candidate.language),candidate.format,candidate.requires_ocr ? t('subtitles.requiresOcr') : null,candidate.excluded, ...(candidate.reasons || [])].filter(Boolean).join(' · '),this.source,!candidate.selectable)).join('')}</select></label>
+        </div><div class="subtitle-preview" role="status">${this.loading ? `<p>${escapeHtml(t('subtitles.checkingPreview'))}</p>` : ''}
+        ${p ? `<p>${escapeHtml(p.output_filename || '')}</p><p>${escapeHtml(t('subtitles.estimatedTokens', { tokens: MovieClawI18n.formatNumber(p.estimated_tokens || 0), events: Number(p.event_count || 0) }))}</p>${p.reference_notice ? `<p>${escapeHtml(p.reference_notice)}</p>` : ''}${p.already_generated ? `<p class="subtitle-warning">${escapeHtml(t('subtitles.overwriteWarning'))}</p>` : ''}${(p.warnings || []).map(warning => `<p>${escapeHtml(warning)}</p>`).join('')}${p.pending ? `<p>${escapeHtml(p.pending.message)}</p>` : ''}${p.blocker ? `<p>${escapeHtml(t('subtitles.blockerLine', { title: p.blocker.title, message: p.blocker.message }))}</p>${(p.blocker.suggestions || []).map(suggestion => `<p>${escapeHtml(suggestion)}</p>`).join('')}` : ''}` : ''}
+        ${p?.pgs_conversion?.available ? `<label>${ocrLbl}<select class="settings-select" id="subtitleOcr" aria-label="${ocrLbl}">${option('',t('subtitles.selectOcrLang'),this.ocrLanguage)}${(p.pgs_conversion.language_options || []).map(value => option(value.code,value.label,this.ocrLanguage)).join('')}</select></label>` : ''}
+        ${this.providersMissing ? `<p>${escapeHtml(t('subtitles.noLlmConfigured'))}</p><button class="btn-secondary" id="subtitleWebSettings">${escapeHtml(t('subtitles.openWebAiSettings'))}</button>` : ''}</div>`;
+      this.dialog.innerHTML = `<div class="subtitle-dialog-header"><h2>${escapeHtml(t('subtitles.aiShort'))}</h2><button class="panel-close" id="subtitleClose" aria-label="${escapeHtml(t('common.close'))}">×</button></div>
+        <p class="subtitle-file-name">${escapeHtml(this.file.file_name || t('subtitles.fileFallback', { id: this.file.id }))}</p>${body}
         <p class="subtitle-error" role="alert">${escapeHtml(this.error || '')}</p>
-        <div class="subtitle-dialog-actions"><button class="btn-secondary" id="subtitleDismiss">关闭</button>
-        ${status ? `${active.has(job?.status) && job.status !== 'cancelling' ? `<button class="btn-secondary" id="subtitleCancel" ${this.busy ? 'disabled' : ''}>取消任务</button>` : ''}${retryable(job) ? `<button class="btn-secondary" id="subtitleRetry" ${this.busy ? 'disabled' : ''}>重试任务</button>` : ''}${!active.has(job?.status) ? '<button class="btn-secondary" id="subtitleNew">重新选择生成</button>' : ''}` : `<button class="btn-secondary" id="subtitlePreviewRetry" ${this.busy ? 'disabled' : ''}>重新检查</button><button class="btn-play" id="subtitleStart" ${this.canStart() ? '' : 'disabled'}>${this.busy ? '正在提交…' : '确认生成'}</button>`}</div>`;
+        <div class="subtitle-dialog-actions"><button class="btn-secondary" id="subtitleDismiss">${escapeHtml(t('common.close'))}</button>
+        ${status ? `${active.has(job?.status) && job.status !== 'cancelling' ? `<button class="btn-secondary" id="subtitleCancel" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('subtitles.cancelJob'))}</button>` : ''}${retryable(job) ? `<button class="btn-secondary" id="subtitleRetry" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('subtitles.retryJob'))}</button>` : ''}${!active.has(job?.status) ? `<button class="btn-secondary" id="subtitleNew">${escapeHtml(t('subtitles.chooseAgain'))}</button>` : ''}` : `<button class="btn-secondary" id="subtitlePreviewRetry" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('subtitles.recheck'))}</button><button class="btn-play" id="subtitleStart" ${this.canStart() ? '' : 'disabled'}>${escapeHtml(this.busy ? t('subtitles.submitting') : t('subtitles.confirmGenerate'))}</button>`}</div>`;
       this.dialog.querySelector('#subtitleClose').onclick = () => this.closeDialog();
       this.dialog.querySelector('#subtitleDismiss').onclick = () => this.closeDialog();
       for (const [id,field] of [['subtitleTarget','target'],['subtitleSecondary','secondary'],['subtitleSource','source']]) {
@@ -203,7 +227,7 @@ window.DesktopSubtitles = (() => {
       }
       this.dialog.querySelector('#subtitleOcr')?.addEventListener('change', event => { this.ocrLanguage = event.target.value; this.renderDialog(); });
       this.dialog.querySelector('#subtitleWebSettings')?.addEventListener('click', async () => {
-        try { await window.__TAURI__.core.invoke('open_server_ai_settings'); } catch(error) { this.error = '无法打开 Web 设置：' + (error.message || error); this.renderDialog(); }
+        try { await window.__TAURI__.core.invoke('open_server_ai_settings'); } catch(error) { this.error = t('subtitles.openWebFailed', { reason: error.message || error }); this.renderDialog(); }
       });
       this.dialog.querySelector('#subtitleStart')?.addEventListener('click', () => this.start());
       this.dialog.querySelector('#subtitlePreviewRetry')?.addEventListener('click', () => this.preview());
@@ -237,7 +261,13 @@ window.DesktopSubtitles = (() => {
     }
     dispose() { this.disposed = true; this.revision++; clearTimeout(this.pollTimer); this.closeDialog(); }
   }
-  return {tracks,aiSubtitle,retryable,
+  window.MovieClawI18n?.onChange(() => {
+    if (panel?.current()) {
+      panel.render();
+      if (panel.dialog) panel.renderDialog();
+    }
+  });
+  return {tracks,aiSubtitle,retryable,stateText,language,
     mount(options) { panel?.dispose(); panel = new DetailSubtitles(options); return panel; },
     dispose() { panel?.dispose(); panel = null; },
   };

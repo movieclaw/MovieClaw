@@ -66,7 +66,7 @@ internal class DetailSnapSpec(
      * （400ms 缓入缓出每帧约 0.3%），整页一秒才挪出不到两成，看着像卡住、慢慢往下蹭（用户真机反馈）。
      * 无回弹、刚度 400：约 0.35 秒滑到位，和原先设想的 0.4 秒相当
      */
-    @Deprecated("跟随接口")
+    @Deprecated("跟随接口") // i18n-ignore
     override val scrollAnimationSpec: AnimationSpec<Float> = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)
 
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {

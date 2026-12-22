@@ -1,13 +1,13 @@
-"""被动匹配（F2）：新入库种子 × 活跃缺口，水位驱动。
+"""被动匹配（F2）：新入库或同步刷新的种子 × 活跃缺口，水位驱动。
 
 触发有两处（docs/design/subscription-p4.md 第 3 节）：
 1. ``sync_site_torrents`` 尾部直调（同进程零延迟）；
 2. 低频兜底任务（进程重启期间的漏网 + sync 异常中断后的补扫）。
 
-水位语义：``app_setting`` 里存最后处理过的 ``site_torrent.id``。**首次运行把
-水位初始化到当前最大 id**——历史缓存不参与匹配，这是"本地缓存只用来追新，
-补旧永远真实搜索"铁律的实现落点：缓存对旧内容覆盖不完整，偶然命中给出的
-是残缺候选集。
+水位语义：``app_setting`` 里存最后处理过的 ``site_torrent.id``；已存在行的匹配
+相关字段实际变化时，由 upsert 事务在行上持久标记待重评。**首次运行把 ID 水位
+初始化到当前末尾**——历史缓存不参与匹配，这是"本地缓存只用来追新，补旧永远
+真实搜索"铁律的实现落点：缓存对旧内容覆盖不完整，偶然命中给出的是残缺候选集。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import asyncio
 import logging
 
 from pydantic import Field
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlmodel import select
 
 from movieclaw_api.services.subscription import (
@@ -50,7 +50,7 @@ _lock = asyncio.Lock()
 
 
 async def process_new_torrents(*, full_forecast_refresh: bool = False) -> None:
-    """扫描水位之后的新种子，喂给共享评估管道，批处理直到追平。
+    """扫描水位之后的新种子和同步刷新的旧行，喂给共享评估管道。
 
     背景任务语义：绝不向外抛异常（sync 尾调时不能影响同步主流程）。
 
@@ -60,11 +60,11 @@ async def process_new_torrents(*, full_forecast_refresh: bool = False) -> None:
     """
     try:
         async with _lock:
-            before = await _read_watermark()
+            before = (await _read_watermark()).last_id
             await _process_locked()
             # 新种子的发布时间本身就是下一集预测的新观测。匹配水位推进后立即
             # 重算受影响的追新工单，不依赖另一套 observation 表或独立定时任务。
-            after = await _read_watermark()
+            after = (await _read_watermark()).last_id
             async with get_database().session() as session:
                 if full_forecast_refresh or before is None:
                     # 兜底任务，或水位刚初始化（首跑/记录损坏）不知道哪些是新种：全量重算
@@ -77,7 +77,7 @@ async def process_new_torrents(*, full_forecast_refresh: bool = False) -> None:
         logger.exception("被动匹配执行失败，等待下一轮触发")
 
 
-async def _read_watermark() -> int | None:
+async def _read_watermark() -> MatchWatermark:
     """读取水位；记录损坏（脏 JSON / 非法值）时按首次运行处理（自愈）。
 
     SettingStore 对结构不合法的行会抛 ValueError（含 JSONDecodeError 与
@@ -86,47 +86,99 @@ async def _read_watermark() -> int | None:
     脏行，恢复旧实现的自愈语义。
     """
     try:
-        return (await get_setting_store().get(MatchWatermark)).last_id
+        return await get_setting_store().get(MatchWatermark)
     except ValueError:
         logger.warning("被动匹配水位记录损坏，按首次运行处理")
-        return None
+        return MatchWatermark()
 
 
 async def _process_locked() -> None:
     db = get_database()
     store = get_setting_store()
-    while True:
-        watermark = await _read_watermark()
+    state = await _read_watermark()
+    if state.last_id is None:
+        # 首次运行：ID 水位落到当前末尾，历史缓存不参与匹配（见模块注释）
         async with db.session() as session:
-            if watermark is None:
-                # 首次运行：水位落到当前最大 id，历史缓存不参与匹配（见模块注释）
-                result = await session.execute(select(func.max(SiteTorrent.id)))
-                latest = int(result.scalar_one() or 0)
-                await store.set(MatchWatermark(last_id=latest))
-                logger.info("被动匹配水位初始化：从 site_torrent #%d 之后开始跟随", latest)
-                return
+            result = await session.execute(select(func.max(SiteTorrent.id)))
+            latest = int(result.scalar_one() or 0)
+        await store.set(MatchWatermark(last_id=latest))
+        logger.info("被动匹配水位初始化：从 site_torrent #%d 之后开始跟随", latest)
+        await _process_rematch_queue()
+        return
 
+    while True:
+        async with db.session() as session:
             result = await session.execute(
                 select(SiteTorrent)
-                .where(SiteTorrent.id > watermark)  # type: ignore[arg-type]
+                .where(SiteTorrent.id > state.last_id)  # type: ignore[arg-type]
                 .order_by(SiteTorrent.id)  # type: ignore[arg-type]
                 .limit(MATCH_BATCH_SIZE)
             )
             rows = list(result.scalars().all())
             if not rows:
-                return
+                break
 
             # 没有任何缺口时评估管道自己会立即返回（它要加载匹配上下文，这里不再
             # 先加载一遍判空——那样每批都要把全部订阅的上下文多读一次）
+            revisions = _rematch_revisions(rows)
             # i18n-ignore: audit source label for logs and activity payload
             await evaluate_and_dispatch(session, rows, source="被动匹配")
             # 换源退避只约束主动跨站搜索；刚同步进索引的新种是新的事实，
             # 应立即抢跑评估，不能让用户等到 1h/3h/12h/24h 的下个时间点。
             await try_replacement_candidates(session, rows)
-        await store.set(MatchWatermark(last_id=rows[-1].id or watermark))
+            await _acknowledge_rematches(session, revisions)
+        state = state.model_copy(update={"last_id": rows[-1].id or state.last_id})
+        await store.set(state)
 
         if len(rows) < MATCH_BATCH_SIZE:
-            return  # 已追平
+            break  # 已追平
+
+    await _process_rematch_queue()
+
+
+async def _process_rematch_queue() -> None:
+    """按待处理变化时间重评一批实际变化的旧行。"""
+    async with get_database().session() as session:
+        result = await session.execute(
+            select(SiteTorrent)
+            .where(SiteTorrent.rematch_enqueued_at.is_not(None))  # type: ignore[union-attr]
+            .order_by(SiteTorrent.rematch_enqueued_at, SiteTorrent.id)  # type: ignore[arg-type]
+            .limit(MATCH_BATCH_SIZE)
+        )
+        rows = list(result.scalars().all())
+        if not rows:
+            return
+        revisions = _rematch_revisions(rows)
+        # i18n-ignore: audit source label for logs and activity payload
+        await evaluate_and_dispatch(session, rows, source="被动匹配（刷新重评）")
+        await try_replacement_candidates(session, rows)
+        await _acknowledge_rematches(session, revisions)
+
+
+def _rematch_revisions(rows: list[SiteTorrent]) -> dict[int, int]:
+    return {
+        row.id: row.rematch_revision
+        for row in rows
+        if row.id is not None and row.rematch_enqueued_at is not None
+    }
+
+
+async def _acknowledge_rematches(session, revisions: dict[int, int]) -> None:
+    """只清除本轮看见的 revision；并发新变化保留给下一轮。"""
+    by_revision: dict[int, list[int]] = {}
+    for torrent_id, revision in revisions.items():
+        by_revision.setdefault(revision, []).append(torrent_id)
+    for revision, torrent_ids in by_revision.items():
+        await session.execute(
+            update(SiteTorrent)
+            .where(
+                SiteTorrent.id.in_(torrent_ids),  # type: ignore[union-attr]
+                SiteTorrent.rematch_revision == revision,
+            )
+            .values(rematch_enqueued_at=None)
+        )
+    if revisions:
+        await session.commit()
 
 
 @register_task(
@@ -136,7 +188,8 @@ async def _process_locked() -> None:
     trigger_type=TriggerType.INTERVAL,
     interval_seconds=3600,
     description=(
-        "低频兜底：扫描种子索引中水位之后的新种子并匹配订阅缺口，并全量重算追新发布预测。"
+        "低频兜底：扫描种子索引中水位之后的新种子或刷新行并匹配订阅缺口，"
+        "并全量重算追新发布预测。"
         "主触发在站点同步任务尾部（零延迟），本任务只兜进程重启/同步异常的漏网。"
     ),
     description_key="settings.scheduledTasks.catalog.matchNewTorrentsDescription",

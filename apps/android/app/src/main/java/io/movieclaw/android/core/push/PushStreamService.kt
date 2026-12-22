@@ -38,6 +38,9 @@ import io.movieclaw.android.core.network.identityClient
 import io.movieclaw.android.core.notify.Notifier
 import io.movieclaw.android.core.session.SessionRepository
 import io.movieclaw.android.core.session.TokenVault
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.android.i18n.PhoneLocale
+import io.movieclaw.core.i18n.AppLocale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -146,8 +149,9 @@ object PushStreamState {
         _snapshot.value = value
     }
 
-    /** 服务端协议里实时通知设备的「通道名」（PushRegistrationView.channel_name） */
-    const val STREAM_CHANNEL = "实时连接"
+    /** 服务端协议里实时通知设备的「通道名」（PushRegistrationView.channel_name，已随服务端语言本地化） */
+    val STREAM_CHANNEL: String
+        get() = MobileStrings.corePushStreamChannel()
 
     /** 实时通知断开超过这么久，本机轮询重新发通知（兜底） */
     const val POLL_FALLBACK_MS = 60 * 60 * 1000L
@@ -185,10 +189,10 @@ object PushStreamController {
 }
 
 /** 服务器版本不支持实时通知（登记后没认成实时连接设备） */
-class StreamUnsupportedException : Exception("服务器版本不支持实时通知，请先更新 MovieClaw 服务器")
+class StreamUnsupportedException : Exception(MobileStrings.corePushStreamUnsupported())
 
 /** 网络切换、账号切换打断了当前连接：立即重连，不算失败 */
-private class StreamInterrupted : CancellationException("实时连接被打断")
+private class StreamInterrupted : CancellationException(MobileStrings.corePushStreamInterrupted())
 
 @AndroidEntryPoint
 class PushStreamService : Service() {
@@ -210,6 +214,11 @@ class PushStreamService : Service() {
     @Volatile private var currentNetwork: Network? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var shown: OngoingView? = null
+    private var shownLocale: String? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(PhoneLocale.wrapContext(newBase))
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -245,7 +254,8 @@ class PushStreamService : Service() {
                 PushStreamState.snapshot,
                 prefs.ongoingMode,
                 prefs.ongoingTemplate,
-            ) { status, snapshot, mode, template -> OngoingNotice.build(mode, template, status, snapshot) }
+                AppLocale.flow,
+            ) { status, snapshot, mode, template, _ -> OngoingNotice.build(mode, template, status, snapshot) }
                 .collect(::updateForeground)
         }
     }
@@ -287,7 +297,7 @@ class PushStreamService : Service() {
             val origin = session.ui.value.origin
             val identity = origin?.let(session::requestIdentity)
             if (identity == null) {
-                PushStreamState.set(PushStreamStatus.Retrying("还没有登录账号", 0))
+                PushStreamState.set(PushStreamStatus.Retrying(MobileStrings.corePushNotSignedIn(), 0))
                 waitWake(60_000)
                 continue
             }
@@ -308,7 +318,7 @@ class PushStreamService : Service() {
                     delay(300)
                 } else {
                     val wait = backoff.next()
-                    PushStreamState.set(PushStreamStatus.Retrying("连接被提前关闭", System.currentTimeMillis() + wait))
+                    PushStreamState.set(PushStreamStatus.Retrying(MobileStrings.corePushClosedEarly(), System.currentTimeMillis() + wait))
                     waitWake(wait)
                 }
             } catch (e: CancellationException) {
@@ -338,7 +348,7 @@ class PushStreamService : Service() {
         val api = apiFactory.forIdentity(identity.origin, identity)
         val permission = if (NotificationManagerCompat.from(this).areNotificationsEnabled()) "authorized" else "denied"
         val view = api.pushRegister(PushRegistrationBody(permission = permission, stream = true)).dataOrThrow()
-        if (view.channelName != PushStreamState.STREAM_CHANNEL) throw StreamUnsupportedException()
+        if (!view.registered) throw StreamUnsupportedException()
     }
 
     /** 一次连接，服务器正常结束时返回连着的时长（毫秒） */
@@ -419,10 +429,10 @@ class PushStreamService : Service() {
 
     private fun reasonOf(e: Throwable): String = when (e) {
         is StreamUnsupportedException -> e.message.orEmpty()
-        is StreamHttpException -> if (e.code == 401) "登录已失效，请重新登录" else e.message.orEmpty()
-        is HttpException -> if (e.code() == 401) "登录已失效，请重新登录" else "服务器返回 HTTP ${e.code()}"
-        is java.io.IOException -> "连不上服务器"
-        else -> e.message ?: "连接失败"
+        is StreamHttpException -> if (e.code == 401) MobileStrings.corePushAuthExpired() else e.message.orEmpty()
+        is HttpException -> if (e.code() == 401) MobileStrings.corePushAuthExpired() else MobileStrings.corePushServerHttp(e.code())
+        is java.io.IOException -> MobileStrings.corePushCannotConnect()
+        else -> e.message ?: MobileStrings.corePushConnectFailed()
     }
 
     // ------------------------------------------------------------------
@@ -464,8 +474,10 @@ class PushStreamService : Service() {
     }.onFailure { android.util.Log.w("McPushStream", "无法进入前台：${it.message}") }.isSuccess
 
     private fun updateForeground(view: OngoingView) {
-        if (view == shown || !running) return
+        val loc = AppLocale.current
+        if ((view == shown && loc == shownLocale) || !running) return
         shown = view
+        shownLocale = loc
         runCatching {
             getSystemService(NotificationManager::class.java)?.notify(FOREGROUND_ID, buildForeground(view))
         }
@@ -473,16 +485,14 @@ class PushStreamService : Service() {
 
     private fun buildForeground(view: OngoingView): Notification {
         val manager = getSystemService(NotificationManager::class.java)
-        if (manager != null && manager.getNotificationChannel(CH_STREAM) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(CH_STREAM, "实时通知连接", NotificationManager.IMPORTANCE_MIN).apply {
-                    description = "保持与服务器的连接，这条常驻通知可以在系统设置里隐藏"
-                    setShowBadge(false)
-                    setSound(null, null)
-                    enableVibration(false)
-                },
-            )
-        }
+        manager?.createNotificationChannel(
+            NotificationChannel(CH_STREAM, MobileStrings.corePushChannelName(), NotificationManager.IMPORTANCE_MIN).apply {
+                description = MobileStrings.corePushChannelDesc()
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            },
+        )
         return ongoingNotification(this, view).build()
     }
 
@@ -523,7 +533,7 @@ class PushStreamService : Service() {
                 builder.addAction(
                     Notification.Action.Builder(
                         android.graphics.drawable.Icon.createWithResource(context, io.movieclaw.android.R.drawable.ic_mc_notify),
-                        "打开下载",
+                        MobileStrings.corePushOpenDownloads(),
                         downloads,
                     ).build(),
                 )
@@ -580,6 +590,7 @@ object PushStreamKeepAlive {
 
 class PushStreamKeepAliveWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        PhoneLocale.init(applicationContext)
         if (PushStreamPrefs(applicationContext).enabled() && !PushStreamService.running) {
             PushStreamController.start(applicationContext)
         }

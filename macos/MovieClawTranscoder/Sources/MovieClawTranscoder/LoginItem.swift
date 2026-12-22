@@ -43,49 +43,146 @@ enum LoginItem {
         case requiresApproval
     }
 
+    @MainActor
+    struct Environment {
+        var plistURL: URL
+        var domain: String
+        var bundleURL: URL
+        var bundleIdentifier: String
+        var currentProgram: String?
+        var isLaunchdInstance: Bool
+        var wanted: @MainActor () -> Bool
+        var setWanted: @MainActor (Bool) -> Void
+        var isReadOnlyVolume: @MainActor (URL) -> Bool
+        var fileExists: @MainActor (String) -> Bool
+        var legacyPlistRequiresApproval: @MainActor (URL) -> Bool
+        var launchctl: @MainActor ([String]) -> Int32
+
+        static var live: Environment {
+            let plistURL = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/LaunchAgents/\(LoginItem.label).plist")
+            return Environment(
+                plistURL: plistURL,
+                domain: "gui/\(getuid())",
+                bundleURL: Bundle.main.bundleURL,
+                bundleIdentifier: Bundle.main.bundleIdentifier ?? "com.movieclaw.transcoder",
+                currentProgram: Bundle.main.executablePath,
+                isLaunchdInstance: ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == LoginItem.label,
+                wanted: { UserDefaults.standard.object(forKey: LoginItem.wantedKey) as? Bool ?? true },
+                setWanted: { UserDefaults.standard.set($0, forKey: LoginItem.wantedKey) },
+                isReadOnlyVolume: { url in
+                    (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) == true
+                },
+                fileExists: { FileManager.default.fileExists(atPath: $0) },
+                legacyPlistRequiresApproval: { url in
+                    if #available(macOS 13.0, *) {
+                        return SMAppService.statusForLegacyPlist(at: url) == .requiresApproval
+                    }
+                    return false
+                },
+                launchctl: { LoginItem.runLaunchctl($0) }
+            )
+        }
+    }
+
     /// 这个进程是 launchd 按登录项拉起的（意外退出后会被重新拉起）。
     static var isLaunchdInstance: Bool {
         ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == label
     }
 
+    /// 路径是否位于 macOS App Translocation 临时挂载目录下。
+    static func isAppTranslocationPath(_ path: String) -> Bool {
+        let components = URL(fileURLWithPath: path).standardizedFileURL.pathComponents
+        return components.contains("AppTranslocation")
+    }
+
+    /// 当前 App 是否运行在不可持久化的位置（App Translocation 临时路径或只读卷如未卸载的 DMG）。
+    /// 此类路径在重启或卷卸载后会失效，写入 LaunchAgent 甚至交班给 launchd 会在代码段被换出后
+    /// 引发内核态缺页空转（#1418）。
+    static func isTransientLocation(in env: Environment) -> Bool {
+        if isAppTranslocationPath(env.bundleURL.path) {
+            return true
+        }
+        if let program = env.currentProgram, isAppTranslocationPath(program) {
+            return true
+        }
+        return env.isReadOnlyVolume(env.bundleURL)
+    }
+
     static var state: State {
-        guard installedProgram == currentProgram else { return .disabled }
-        if #available(macOS 13.0, *), SMAppService.statusForLegacyPlist(at: plistURL) == .requiresApproval {
+        state(in: .live)
+    }
+
+    static func state(in env: Environment) -> State {
+        // 临时/只读位置的实例绝不算已启用登录项，避免设置页误显开启及 handOverToLoginItem() 误交班
+        guard !isTransientLocation(in: env),
+              let current = env.currentProgram,
+              let installed = installedProgram(at: env.plistURL),
+              installed == current,
+              !isAppTranslocationPath(installed)
+        else { return .disabled }
+        if env.legacyPlistRequiresApproval(env.plistURL) {
             return .requiresApproval
         }
         return .enabled
     }
 
     static func setEnabled(_ enabled: Bool) throws {
-        UserDefaults.standard.set(enabled, forKey: wantedKey)
+        try setEnabled(enabled, in: .live)
+    }
+
+    static func setEnabled(_ enabled: Bool, in env: Environment) throws {
         if enabled {
-            try install()
-            AppLogger.shared.info("已打开开机自启动")
+            // 先完成位置校验与安装再落盘偏好：临时/只读位置抛错时不污染 wantedKey
+            try install(in: env)
+            env.setWanted(true)
+            AppLogger.shared.info("已打开开机自启动") // i18n-ignore
         } else {
-            uninstall()
-            AppLogger.shared.info("已关闭开机自启动")
+            env.setWanted(false)
+            uninstall(in: env)
+            AppLogger.shared.info("已关闭开机自启动") // i18n-ignore
         }
     }
 
-    /// 每次启动时对一遍：用户要开机自启动，而配置没装、装的是别处的 App（挪了位置、旧版手动
-    /// 装的），或者没装载进 launchd，就装好。用户在系统设置里关掉的（「需要允许」）不动。
+    /// 清理指向 App Translocation 或已不存在可执行文件的失效 LaunchAgent，保留指向正常 App 的配置。
+    @discardableResult
+    static func cleanupStalePlistIfNeeded(in env: Environment) -> Bool {
+        guard let installed = installedProgram(at: env.plistURL) else { return false }
+        guard isAppTranslocationPath(installed) || !env.fileExists(installed) else { return false }
+        uninstall(in: env)
+        AppLogger.shared.warning("已清理失效的开机自启动配置：\(installed)") // i18n-ignore
+        return true
+    }
+
+    /// 每次启动时对一遍：先清理失效配置；若当前处于临时/只读位置则跳过注册且保留用户原偏好；
+    /// 否则用户要开机自启动，而配置没装、装的是别处的 App（挪了位置、旧版手动装的），或者没装载进
+    /// launchd，就装好。用户在系统设置里关掉的（「需要允许」）不动。
     static func applyOnLaunch() {
-        guard UserDefaults.standard.object(forKey: wantedKey) as? Bool ?? true,
-              state != .requiresApproval,
-              installedProgram != currentProgram || !isLoaded
+        applyOnLaunch(in: .live)
+    }
+
+    static func applyOnLaunch(in env: Environment) {
+        cleanupStalePlistIfNeeded(in: env)
+        if isTransientLocation(in: env) {
+            AppLogger.shared.warning("当前正从临时或只读位置运行，跳过注册开机自启动；请先将 App 移入「应用程序」") // i18n-ignore
+            return
+        }
+        guard env.wanted(),
+              state(in: env) != .requiresApproval,
+              installedProgram(at: env.plistURL) != env.currentProgram || !isLoaded(in: env)
         else { return }
         do {
-            try setEnabled(true)
+            try setEnabled(true, in: env)
         } catch {
             // 写不了配置（权限、磁盘满）不影响正常使用
-            AppLogger.shared.warning("打开开机自启动失败：\(error.localizedDescription)")
+            AppLogger.shared.warning("打开开机自启动失败：\(error.localizedDescription)") // i18n-ignore
         }
     }
 
     /// 请 launchd 按登录项立刻拉起一个实例（手动打开时交班用）。已经在跑就什么也不发生，
     /// 所以不看结果：调用方只认「另一个实例出现了没有」。
     static func kickstart() {
-        launchctl("kickstart", "\(domain)/\(label)")
+        runLaunchctl(["kickstart", "gui/\(getuid())/\(label)"])
     }
 
     static func openSystemSettings() {
@@ -96,17 +193,8 @@ enum LoginItem {
 
     // MARK: - 配置文件与 launchd
 
-    private static var plistURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents/\(label).plist")
-    }
-
-    private static var domain: String { "gui/\(getuid())" }
-
-    private static var currentProgram: String? { Bundle.main.executablePath }
-
     /// 已装配置里写的可执行文件路径；没装为 nil。
-    private static var installedProgram: String? {
+    private static func installedProgram(at plistURL: URL) -> String? {
         guard let data = try? Data(contentsOf: plistURL),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let arguments = plist["ProgramArguments"] as? [String]
@@ -114,18 +202,21 @@ enum LoginItem {
         return arguments.first
     }
 
-    private static var isLoaded: Bool {
-        launchctl("print", "\(domain)/\(label)") == 0
+    private static func isLoaded(in env: Environment) -> Bool {
+        env.launchctl(["print", "\(env.domain)/\(label)"]) == 0
     }
 
-    private static func install() throws {
-        guard let program = currentProgram else {
-            throw ConfigurationError.message("找不到 App 的可执行文件路径")
+    private static func install(in env: Environment) throws {
+        guard let program = env.currentProgram else {
+            throw ConfigurationError.message(I18n.tr(.loginItemMissingExecutable))
+        }
+        guard !isTransientLocation(in: env) else {
+            throw ConfigurationError.message(I18n.tr(.loginItemTransientLocation))
         }
         let plist: [String: Any] = [
             "Label": label,
             "ProgramArguments": [program],
-            "AssociatedBundleIdentifiers": [Bundle.main.bundleIdentifier ?? "com.movieclaw.transcoder"],
+            "AssociatedBundleIdentifiers": [env.bundleIdentifier],
             "RunAtLoad": true,
             "KeepAlive": ["SuccessfulExit": false],
             "ThrottleInterval": 10,
@@ -134,29 +225,29 @@ enum LoginItem {
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try FileManager.default.createDirectory(
-            at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true
+            at: env.plistURL.deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        try data.write(to: plistURL, options: .atomic)
+        try data.write(to: env.plistURL, options: .atomic)
         // launchd 管着的就是自己：配置已装载，重新装载会先把自己结束掉，写好文件就够了
-        guard !isLaunchdInstance else { return }
+        guard !env.isLaunchdInstance else { return }
         // 换下已装载的旧配置（旧位置、旧版手动装的）再按新配置装载。手动打开的实例不会和
         // launchd 管着的实例同时在跑（防多开），所以这里结束不了任何在干活的进程。装载时按
         // RunAtLoad 就会拉起一个实例，手动打开的这个随后交班给它（见 AppMain）
-        launchctl("bootout", "\(domain)/\(label)")
-        launchctl("bootstrap", domain, plistURL.path)
+        _ = env.launchctl(["bootout", "\(env.domain)/\(label)"])
+        _ = env.launchctl(["bootstrap", env.domain, env.plistURL.path])
     }
 
-    private static func uninstall() {
-        try? FileManager.default.removeItem(at: plistURL)
+    private static func uninstall(in env: Environment) {
+        try? FileManager.default.removeItem(at: env.plistURL)
         // launchd 管着的就是自己时不卸载（卸载会把自己结束掉）：配置删了，下次登录就不会再
         // 拉起，这一轮点「退出」本来也不会被拉起
-        if !isLaunchdInstance {
-            launchctl("bootout", "\(domain)/\(label)")
+        if !env.isLaunchdInstance {
+            _ = env.launchctl(["bootout", "\(env.domain)/\(label)"])
         }
     }
 
     @discardableResult
-    private static func launchctl(_ arguments: String...) -> Int32 {
+    private static func runLaunchctl(_ arguments: [String]) -> Int32 {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         task.arguments = arguments
@@ -165,7 +256,7 @@ enum LoginItem {
         do {
             try task.run()
         } catch {
-            AppLogger.shared.warning("无法执行 launchctl \(arguments.first ?? "")：\(error.localizedDescription)")
+            AppLogger.shared.warning("无法执行 launchctl \(arguments.first ?? "")：\(error.localizedDescription)") // i18n-ignore
             return -1
         }
         task.waitUntilExit()

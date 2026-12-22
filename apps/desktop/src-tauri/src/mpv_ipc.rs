@@ -108,7 +108,7 @@ impl Session {
             || value.len() > 16
             || serde_json::to_vec(&value).map_err(|e| e.to_string())?.len() > 65536
         {
-            return Err("无效的 mpv 命令".into());
+            return Err(crate::i18n::tr("mpv_ipc.invalid_command").into());
         }
         let operation = value[0].as_str().unwrap_or_default();
         let property = value.get(1).and_then(Value::as_str).unwrap_or_default();
@@ -134,7 +134,7 @@ impl Session {
             _ => false,
         };
         if !allowed {
-            return Err("播放器命令不在允许范围内".into());
+            return Err(crate::i18n::tr("mpv_ipc.command_not_allowed").into());
         }
         let (reply, response) = oneshot::channel();
         let deadline = Instant::now() + COMMAND_TIMEOUT;
@@ -144,11 +144,11 @@ impl Session {
                 deadline,
                 reply,
             })
-            .map_err(|_| "mpv 命令队列已满或已关闭")?;
+            .map_err(|_| crate::i18n::tr("mpv_ipc.queue_full_or_closed").to_owned())?;
         tokio::select! {
-            _ = self.cancel.cancelled() => Err("播放请求已取消".into()),
+            _ = self.cancel.cancelled() => Err(crate::i18n::tr("mpv_ipc.playback_cancelled").into()),
             result = tokio::time::timeout_at(deadline, response) =>
-                result.map_err(|_| "mpv IPC 超时".to_string())?.map_err(|_| "mpv IPC 已关闭".to_string())?,
+                result.map_err(|_| crate::i18n::tr("mpv_ipc.timeout").to_string())?.map_err(|_| crate::i18n::tr("mpv_ipc.closed").to_string())?,
         }
     }
 }
@@ -166,17 +166,17 @@ async fn write(
         while offset < bytes.len() {
             pipe.writable().await.map_err(|e| e.to_string())?;
             match pipe.try_write(&bytes[offset..]) {
-                Ok(0) => return Err("mpv IPC 写入已关闭".into()),
+                Ok(0) => return Err(crate::i18n::tr("mpv_ipc.write_closed").into()),
                 Ok(n) => offset += n,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
-                Err(error) => return Err(format!("写 mpv IPC 失败: {error}")),
+                Err(error) => return Err(crate::i18n::tr_arg("mpv_ipc.write_failed", error)),
             }
         }
         Ok(())
     };
     tokio::select! {
-        _ = cancel.cancelled() => Err("播放请求已取消".into()),
-        result = timeout(COMMAND_TIMEOUT, operation) => result.map_err(|_| "mpv IPC 写入超时".to_string())?,
+        _ = cancel.cancelled() => Err(crate::i18n::tr("mpv_ipc.playback_cancelled").into()),
+        result = timeout(COMMAND_TIMEOUT, operation) => result.map_err(|_| crate::i18n::tr("mpv_ipc.write_timeout").to_string())?,
     }
 }
 
@@ -196,13 +196,13 @@ async fn run(
                 Err(error) if matches!(error.raw_os_error(), Some(2 | 231)) => {
                     tokio::time::sleep(Duration::from_millis(25)).await
                 }
-                Err(error) => return Err(format!("连接 mpv IPC 失败: {error}")),
+                Err(error) => return Err(crate::i18n::tr_arg("mpv_ipc.connect_failed", error)),
             }
         }
     };
     let pipe = tokio::select! {
         _ = cancel.cancelled() => return Ok(()),
-        result = timeout(Duration::from_secs(10), connect) => result.map_err(|_| "mpv IPC 连接超时")??,
+        result = timeout(Duration::from_secs(10), connect) => result.map_err(|_| crate::i18n::tr("mpv_ipc.connect_timeout").to_owned())??,
     };
     {
         let mut data = state.lock().unwrap();
@@ -229,7 +229,7 @@ async fn run(
                 let now = Instant::now();
                 let expired: Vec<_> = pending.iter().filter(|(_, (deadline, reply))| reply.is_closed() || *deadline <= now).map(|(id, _)| *id).collect();
                 for id in expired {
-                    if let Some((_, reply)) = pending.remove(&id) { let _ = reply.send(Err("mpv IPC 超时".into())); }
+                    if let Some((_, reply)) = pending.remove(&id) { let _ = reply.send(Err(crate::i18n::tr("mpv_ipc.timeout").into())); }
                 }
             }
             command = rx.recv(), if pending.len() < 64 => {
@@ -243,19 +243,19 @@ async fn run(
                 ready.map_err(|e| e.to_string())?;
                 let mut bytes = [0u8; 16384];
                 match pipe.try_read(&mut bytes) {
-                    Ok(0) => return Err("mpv IPC 已关闭".into()),
+                    Ok(0) => return Err(crate::i18n::tr("mpv_ipc.closed").into()),
                     Ok(n) => incoming.extend_from_slice(&bytes[..n]),
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
-                    Err(error) => return Err(format!("读 mpv IPC 失败: {error}")),
+                    Err(error) => return Err(crate::i18n::tr_arg("mpv_ipc.read_failed", error)),
                 }
-                if incoming.len() > 1024 * 1024 { return Err("mpv IPC 响应超过大小限制".into()); }
+                if incoming.len() > 1024 * 1024 { return Err(crate::i18n::tr("mpv_ipc.response_too_large").into()); }
                 while let Some(end) = incoming.iter().position(|byte| *byte == b'\n') {
                     let line: Vec<_> = incoming.drain(..=end).collect();
                     let Ok(value) = serde_json::from_slice::<Value>(&line) else { continue };
                     if let Some(id) = value["request_id"].as_u64() {
                         if let Some((_, reply)) = pending.remove(&id) {
                             let result = if value["error"].as_str().is_some_and(|e| e != "success") {
-                                Err(format!("mpv 命令失败: {}", value["error"]))
+                                Err(crate::i18n::tr_arg("mpv_ipc.command_failed", &value["error"]))
                             } else { Ok(value) };
                             let _ = reply.send(result);
                         }

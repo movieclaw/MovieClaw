@@ -16,6 +16,8 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .i18n import normalize_language_preference
+
 #: 与服务端 ``remote_worker._WORKER_ID`` 同一条规则：超出的字符会让握手被拒
 WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 
@@ -67,6 +69,8 @@ class Config:
     max_jobs: int = 1
     #: 同一台机器重新配对时替换旧凭证，而不是在「设置 → 设备」里越积越多
     installation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    #: 界面语言偏好：``auto | zh-Hans | en | de | es``
+    language: str = "auto"
 
     def save(self, path: Path | None = None) -> None:
         target = path or config_path()
@@ -92,6 +96,7 @@ def load_config(path: Path | None = None) -> Config:
     config = Config(**known)
     if not WORKER_ID_RE.fullmatch(config.worker_id or ""):
         config.worker_id = ""
+    config.language = normalize_language_preference(config.language)
     return config
 
 

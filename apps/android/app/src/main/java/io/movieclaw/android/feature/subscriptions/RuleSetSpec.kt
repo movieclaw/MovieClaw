@@ -1,5 +1,6 @@
 package io.movieclaw.android.feature.subscriptions
 
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -31,14 +32,15 @@ data class RuleSetSpec(
     val releaseGroupsBlock: List<String> = emptyList(),
 )
 
-/** 网页 `METTIA_SOURCE_OPTIONS` 的中文名（同值域） */
-private val MEDIA_SOURCE_LABELS = mapOf(
-    "remux" to "Remux",
-    "blu-ray" to "蓝光",
-    "web-dl" to "WEB-DL",
-    "rip" to "Rip 类",
-    "tv" to "电视录制类",
-)
+/** 网页 `METTIA_SOURCE_OPTIONS` 的本地化名称（同值域；动态取值以跟随运行期语言切换） */
+private fun mediaSourceLabel(source: String): String = when (source) {
+    "remux" -> "Remux"
+    "blu-ray" -> MobileStrings.subsSourceBluray()
+    "web-dl" -> "WEB-DL"
+    "rip" -> MobileStrings.subsSourceRip()
+    "tv" -> MobileStrings.subsSourceTv()
+    else -> source
+}
 
 /** 网页 `CODEC_FAMILIES`：同一族的写法在摘要里塌缩成一个标签 */
 private val CODEC_FAMILIES = listOf(
@@ -55,7 +57,7 @@ fun specSummary(spec: RuleSetSpec): List<String> {
     val chips = mutableListOf<String>()
     if (spec.resolutions.isNotEmpty()) chips += spec.resolutions.joinToString(" > ")
     if (spec.mediaSources.isNotEmpty()) {
-        chips += spec.mediaSources.joinToString(" > ") { MEDIA_SOURCE_LABELS[it] ?: it }
+        chips += spec.mediaSources.joinToString(" > ") { mediaSourceLabel(it) }
     }
     if (spec.videoCodecs.isNotEmpty()) {
         val rest = spec.videoCodecs.toMutableSet()
@@ -69,22 +71,22 @@ fun specSummary(spec: RuleSetSpec): List<String> {
         labels += rest
         chips += labels.joinToString("/")
     }
-    if (spec.freeOnly) chips += "仅免费"
-    spec.minSeeders?.let { chips += "做种 ≥ $it" }
+    if (spec.freeOnly) chips += MobileStrings.subsRuleFreeOnly()
+    spec.minSeeders?.let { chips += MobileStrings.subsRuleMinSeeders(it) }
     if (spec.sizeMinMb != null || spec.sizeMaxMb != null) {
         val min = spec.sizeMinMb?.toString().orEmpty()
         val max = spec.sizeMaxMb?.toString().orEmpty()
         chips += when {
-            min.isNotEmpty() && max.isNotEmpty() -> "单集 $min–$max" + "MB"
-            min.isNotEmpty() -> "单集 ≥ $min" + "MB"
-            else -> "单集 ≤ $max" + "MB"
+            min.isNotEmpty() && max.isNotEmpty() -> MobileStrings.subsRuleSizeRangeMb(min, max)
+            min.isNotEmpty() -> MobileStrings.subsRuleSizeMinMb(min)
+            else -> MobileStrings.subsRuleSizeMaxMb(max)
         }
     }
     if (spec.excludeHr) {
-        chips += if (spec.hrUnknownPolicy == "strict") "排除 H&R（未知也排）" else "排除 H&R"
+        chips += if (spec.hrUnknownPolicy == "strict") MobileStrings.subsRuleExcludeHrStrict() else MobileStrings.subsRuleExcludeHr()
     }
-    if (spec.releaseGroupsAllow.isNotEmpty()) chips += "制作组白名单 ${spec.releaseGroupsAllow.size} 个"
-    if (spec.releaseGroupsBlock.isNotEmpty()) chips += "制作组黑名单 ${spec.releaseGroupsBlock.size} 个"
+    if (spec.releaseGroupsAllow.isNotEmpty()) chips += MobileStrings.subsRuleAllowGroupsCount(spec.releaseGroupsAllow.size)
+    if (spec.releaseGroupsBlock.isNotEmpty()) chips += MobileStrings.subsRuleBlockGroupsCount(spec.releaseGroupsBlock.size)
     return chips
 }
 

@@ -45,6 +45,7 @@ import io.movieclaw.android.core.designsystem.TextPrimary
 import io.movieclaw.android.core.model.LibraryItemDetailView
 import io.movieclaw.android.core.model.LibraryView
 import io.movieclaw.android.core.session.Permissions
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 媒体库详情页右上角的「更多操作」（iOS `LibraryItemDetailView.actionsMenu`，line 677–725）。
@@ -123,59 +124,59 @@ fun itemMenuEntries(
     val out = mutableListOf<ItemMenuEntry>()
     // 离线下载（iOS：在下时先给「取消下载」；能下时与「加入合集 / 分享」同排）
     if (activeDownloads > 0 && canPrioritizeShow && detail.kind == "tv") {
-        out += ItemMenuEntry.Action(ItemActionId.PRIORITIZE_DOWNLOADS, "优先下载剩下的 $activeDownloads 集")
+        out += ItemMenuEntry.Action(ItemActionId.PRIORITIZE_DOWNLOADS, MobileStrings.detailMenuPrioritizeRemaining(activeDownloads))
     }
     if (activeDownloads > 0 && activeSelected && detail.kind == "tv") {
-        out += ItemMenuEntry.Action(ItemActionId.CANCEL_SELECTED_DOWNLOAD, "取消下载选中的集")
+        out += ItemMenuEntry.Action(ItemActionId.CANCEL_SELECTED_DOWNLOAD, MobileStrings.detailMenuCancelSelectedDownload())
     }
     if (activeDownloads > 0) {
         out += ItemMenuEntry.Action(
             ItemActionId.CANCEL_DOWNLOADS,
-            if (detail.kind == "tv") "取消全部下载（$activeDownloads 集）" else "取消下载",
+            if (detail.kind == "tv") MobileStrings.detailMenuCancelAllDownloads(activeDownloads) else MobileStrings.detailMenuCancelDownload(),
             danger = detail.kind != "tv",
         )
     }
     if (canDownload) {
-        out += ItemMenuEntry.Action(ItemActionId.DOWNLOAD, "下载")
+        out += ItemMenuEntry.Action(ItemActionId.DOWNLOAD, MobileStrings.detailMenuDownload())
     }
     if (permissions.canSearch) {
-        out += ItemMenuEntry.Action(ItemActionId.SEARCH, "搜索资源")
+        out += ItemMenuEntry.Action(ItemActionId.SEARCH, MobileStrings.detailMenuSearchResources())
     }
-    out += ItemMenuEntry.Action(ItemActionId.ADD_TO_COLLECTION, "加入合集…")
-    if (canShare) out += ItemMenuEntry.Action(ItemActionId.SHARE, "分享…")
-    if (canUpgrade) out += ItemMenuEntry.Action(ItemActionId.UPGRADE, "洗版…")
+    out += ItemMenuEntry.Action(ItemActionId.ADD_TO_COLLECTION, MobileStrings.detailMenuAddToCollection())
+    if (canShare) out += ItemMenuEntry.Action(ItemActionId.SHARE, MobileStrings.detailMenuShare())
+    if (canUpgrade) out += ItemMenuEntry.Action(ItemActionId.UPGRADE, MobileStrings.detailMenuUpgrade())
 
     if (manage) {
         out += ItemMenuEntry.Divider
         if (identifiable) {
-            out += ItemMenuEntry.Action(ItemActionId.REIDENTIFY, "修正识别结果…")
+            out += ItemMenuEntry.Action(ItemActionId.REIDENTIFY, MobileStrings.detailMenuReidentify())
         }
         out += ItemMenuEntry.Action(
             ItemActionId.REFRESH_METADATA,
             label = when {
-                scraping && scraped -> "正在刷新元数据…"
-                scraping && readsNfo -> "正在读取 NFO…"
-                scraping -> "正在生成封面…"
-                scraped -> "刷新元数据"
-                readsNfo -> "重新读取 NFO 与封面"
-                else -> "重新生成封面"
+                scraping && scraped -> MobileStrings.detailMenuRefreshingMetadata()
+                scraping && readsNfo -> MobileStrings.detailMenuReadingNfo()
+                scraping -> MobileStrings.detailMenuGeneratingCover()
+                scraped -> MobileStrings.detailMenuRefreshMetadata()
+                readsNfo -> MobileStrings.detailMenuRereadNfoAndCover()
+                else -> MobileStrings.detailMenuRegenerateCover()
             },
             enabled = !scraping,
         )
         if (library?.extractChapterImages == true) {
             out += ItemMenuEntry.Action(
                 ItemActionId.REGENERATE_CHAPTERS,
-                label = if (detail.chaptersPending) "正在生成章节…" else "重新生成章节",
+                label = if (detail.chaptersPending) MobileStrings.detailMenuGeneratingChapters() else MobileStrings.detailMenuRegenerateChapters(),
                 enabled = !detail.chaptersPending,
             )
         }
-        if (scraped) out += ItemMenuEntry.Action(ItemActionId.ARTWORK, "更换图片…")
-        out += ItemMenuEntry.Action(ItemActionId.TRANSFER, "转移到其他库…")
+        if (scraped) out += ItemMenuEntry.Action(ItemActionId.ARTWORK, MobileStrings.detailMenuChangeArtwork())
+        out += ItemMenuEntry.Action(ItemActionId.TRANSFER, MobileStrings.detailMenuTransferLibrary())
         out += ItemMenuEntry.Divider
-        out += ItemMenuEntry.Action(ItemActionId.DELETE_ITEM, "删除影片", danger = true)
+        out += ItemMenuEntry.Action(ItemActionId.DELETE_ITEM, MobileStrings.detailMenuDeleteItem(), danger = true)
     }
     if (manage || canUpgrade || canShare) out += ItemMenuEntry.Divider
-    out += ItemMenuEntry.Action(ItemActionId.CLEAR_HISTORY, "清除观看记录…")
+    out += ItemMenuEntry.Action(ItemActionId.CLEAR_HISTORY, MobileStrings.detailMenuClearHistory())
     return out
 }
 
@@ -191,7 +192,7 @@ fun ItemActionsButton(
 ) {
     McNavButton(
         icon = Icons.Rounded.MoreHoriz,
-        contentDescription = "更多操作",
+        contentDescription = MobileStrings.detailMenuMoreActions(),
         modifier = modifier,
         onClick = onClick,
         badgeDot = if (scraping) Info else null,

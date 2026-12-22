@@ -20,7 +20,7 @@ from movieclaw_api.services.auth import reset_auth_state
 from movieclaw_api.settings.store import reset_setting_store
 from movieclaw_db.crypto import reset_secret_box
 from movieclaw_db.engine import get_database
-from movieclaw_db.models import FileSource, FileState, LibraryFile, MediaItem
+from movieclaw_db.models import FileSource, FileState, LibraryFile, MediaItem, MediaSeason
 from movieclaw_db.repositories.library_repo import LibraryRepository
 
 _PB = "/api/v1/playback"
@@ -579,8 +579,9 @@ def test_decide_applies_remembered_tracks_like_session_start(client, tmp_path):
     assert decide(audio_track="embedded:0")["audio"]["track_ref"] == "embedded:0"
 
 
-async def _seed_show(tmp_path: Path) -> int:
-    """两集的剧：第 1 集英语在前、国语第 2 条，第 2 集国语挪到第 1 条；
+async def _seed_show(tmp_path: Path, episodes: int = 2) -> int:
+    """两集的剧（``episodes`` 给更多时，第 3 集起同第 1 集）：
+    第 1 集英语在前、国语第 2 条，第 2 集国语挪到第 1 条；
     外挂字幕（中文、英文）文件名每集不同。
 
     第 2 集的国语恰是默认轨——换算后直出，开会话不牵出重封装（测试里没有 ffmpeg）。
@@ -599,7 +600,8 @@ async def _seed_show(tmp_path: Path) -> int:
         eng = {"codec": "aac", "channels": 2, "language": "eng", "default": True}
         chi = {"codec": "aac", "channels": 2, "language": "chi", "default": False}
         second = [{**chi, "default": True}, {**eng, "default": False}]
-        for episode, audio in ((1, [eng, chi]), (2, second)):
+        layouts = [[eng, chi], second] + [[eng, chi]] * (episodes - 2)
+        for episode, audio in enumerate(layouts, start=1):
             path = root / f"Show.S01E0{episode}.mp4"
             path.write_bytes(b"FAKE-MEDIA-BYTES" * 64)
             externals = []
@@ -669,6 +671,84 @@ def test_new_episode_inherits_the_series_track_choice(client, tmp_path):
     assert resp.json()["data"]["audio"]["track_ref"] == "embedded:1"
 
 
+def test_subtitle_turned_off_stays_off_across_episodes(client, tmp_path):
+    """第 1 集把默认开着的中文字幕关掉，往后几集都不再开字幕。
+
+    App 的自研引擎开播时固定带 ``subtitle_track="off"``（只为挡住服务端烧录），
+    这不能顶掉同剧沿用：观看状态里仍要带回「关闭」，否则客户端按默认中文字幕起播
+    （2026-11-15 用户反馈：关掉字幕，下一集又开了）。网页不带这个参数，口径相同。
+    """
+    show_id = client.portal.call(partial(_seed_show, tmp_path, 3))  # type: ignore[attr-defined]
+    # 没人动过时第 2 集默认开中文字幕：关掉才是用户的选择
+    untouched = start_session(client, show_id, season_number=1, episode_number=2)
+    assert untouched["watch"]["subtitle_track"] == "external:Show.S01E02.chs.srt"
+
+    ep1 = {"season_number": 1, "episode_number": 1}
+    report(client, show_id, event="start", position_ms=0, **ep1)
+    report(client, show_id, event="progress", position_ms=60_000, subtitle_track="off", **ep1)
+
+    for episode in (2, 3):
+        unit = {"season_number": 1, "episode_number": episode}
+        app = start_session(client, show_id, subtitle_track="off", **unit)
+        assert app["watch"]["subtitle_track"] == "off", episode
+        web = start_session(client, show_id, **unit)
+        assert web["watch"]["subtitle_track"] == "off", episode
+        # 像 App 一样把这一集看下去：用户没碰字幕，进度上报不带轨
+        report(client, show_id, event="start", position_ms=0, **unit)
+        report(client, show_id, event="progress", position_ms=60_000, **unit)
+
+    # 中途在第 3 集重新开了英文字幕：之后从第 3 集沿用，不再是第 1 集的「关闭」
+    ep3 = {"season_number": 1, "episode_number": 3}
+    report(
+        client,
+        show_id,
+        event="progress",
+        position_ms=90_000,
+        subtitle_track="external:Show.S01E03.en.srt",
+        **ep3,
+    )
+    again = start_session(client, show_id, subtitle_track="off", season_number=1, episode_number=2)
+    # 第 2 集自己没记，最近有选择的是第 3 集：换算成第 2 集的英文字幕
+    assert again["watch"]["subtitle_track"] == "external:Show.S01E02.en.srt"
+
+
+def test_audio_choice_survives_an_episode_where_only_the_subtitle_changed(client, tmp_path):
+    """追剧的真实路径：第 1 集换成国语；第 2 集沿用着国语（播放器不报没动过的音轨），
+    只把字幕换成英文。第 3 集仍放第 1 集选的国语——不能因为最近一集只换过字幕就回到默认。
+
+    第 3 集轨序同第 1 集，国语不是默认轨、开会话要重封装（测试里没有 ffmpeg），
+    用同一口径套记忆的决策接口看：App 起播放的就是决策里的音轨。
+    """
+    show_id = client.portal.call(partial(_seed_show, tmp_path, 3))  # type: ignore[attr-defined]
+    report(
+        client, show_id, event="start", audio_track="embedded:1", season_number=1, episode_number=1
+    )
+
+    second = start_session(client, show_id, season_number=1, episode_number=2)
+    assert second["watch"]["audio_track"] == "embedded:0"
+    report(
+        client,
+        show_id,
+        event="progress",
+        position_ms=60_000,
+        subtitle_track="external:Show.S01E02.en.srt",
+        season_number=1,
+        episode_number=2,
+    )
+
+    resp = client.post(
+        f"{_PB}/decide",
+        json={
+            "media_item_id": show_id,
+            "season_number": 1,
+            "episode_number": 3,
+            "capability": _CAPABILITY,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["audio"]["track_ref"] == "embedded:1"
+
+
 # ---------------------------------------------------------------------------
 # 播放页条目信息（§6.10 路由只带 media_item_id，库归属服务端解析）
 # ---------------------------------------------------------------------------
@@ -683,6 +763,23 @@ def test_playback_item_info_resolves_library(client, tmp_path):
     assert data["library_id"] == library_id
     assert data["kind"] == "movie"
     assert data["title"].startswith("示例")
+    assert data["seasons"] is None
+
+
+def test_playback_item_info_lists_seasons(client, tmp_path):
+    """选集面板换季用：元数据里的正片季 ∪ 库里实有的季；特别季 0 库里没有文件就不出现。"""
+    item_id = client.portal.call(partial(_seed_show, tmp_path))  # type: ignore[attr-defined]
+
+    async def add_meta_seasons() -> None:
+        async with get_database().session() as session:
+            for number in (0, 1, 2):
+                session.add(MediaSeason(media_item_id=item_id, season_number=number))
+            await session.commit()
+
+    client.portal.call(add_meta_seasons)  # type: ignore[attr-defined]
+    data = client.get(f"{_PB}/items/{item_id}").json()["data"]
+    assert data["kind"] == "tv"
+    assert data["seasons"] == [1, 2]
 
 
 def test_playback_item_outside_visible_libraries_is_not_found(client, tmp_path):

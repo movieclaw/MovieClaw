@@ -27,6 +27,8 @@ class CapabilityProbe(
     private val context: Context,
     /** 这台机器上实测坏过的解码器（[DecoderDenylist]）：不算进能力 */
     private val denied: (String) -> Boolean = { false },
+    /** 用户手动开启了旧固件强制 HDMI 透传：透传能力按固定编码集申报 */
+    private val forceHdmiPassthrough: Boolean = false,
 ) {
 
     fun probe(): ClientCapabilityIn {
@@ -46,6 +48,11 @@ class CapabilityProbe(
             dolbyVisionProfiles = dolbyVision.map(Int::toLong).sorted(),
             dolbyVisionBaseLayerProfiles = baseLayer.map(Int::toLong).sorted(),
             mp4SampleLimit = BufferBudget.mp4SampleLimit(Runtime.getRuntime().maxMemory()),
+            // This snapshot is sent before the server has selected a delivery tier.
+            // A server .sup sidecar is not a Media3-renderable embedded PGS track;
+            // claim the capability only when the controller knows it is on a
+            // direct-play/clip path.
+            pgsOverlay = false,
         )
     }
 
@@ -81,9 +88,11 @@ class CapabilityProbe(
     }
 
     private fun audioSupport(): List<AudioSupportIn> {
-        val passthrough = runCatching {
-            AudioCapabilities.getCapabilities(context, AudioAttributes.DEFAULT, null)
-        }.getOrNull()
+        val passthrough = if (forceHdmiPassthrough) {
+            HdmiPassthrough.forcedCapabilities()
+        } else {
+            runCatching { AudioCapabilities.getCapabilities(context, AudioAttributes.DEFAULT, null) }.getOrNull()
+        }
         return AUDIO_CODECS.mapNotNull { (codec, mime, encoding) ->
             // 系统解码器、FFmpeg 软解（core:ffmpeg，编过 FFmpeg 才可用）、透传，三者有一样就能直放
             val decodable = decoders(mime).isNotEmpty() || ffmpegDecodes(mime)

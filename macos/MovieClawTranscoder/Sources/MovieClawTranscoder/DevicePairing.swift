@@ -49,7 +49,7 @@ struct DevicePairing {
         var errorDescription: String? {
             switch self {
             case let .badResponse(detail):
-                return "服务器返回了预期之外的内容：\(detail)"
+                return I18n.pairingBadResponse(detail)
             case let .server(message):
                 return message
             }
@@ -72,9 +72,9 @@ struct DevicePairing {
         // 这里若套 envelope() 解，任何一台正常的 movieclaw 都会被判成
         //「服务器返回了预期之外的内容」，验证连接永远不可能通过。
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw PairingError.badResponse("健康检查返回的不是 JSON 对象")
+            throw PairingError.badResponse(I18n.tr(.pairingHealthNotJSON))
         }
-        return root["service"] as? String ?? "服务"
+        return root["service"] as? String ?? I18n.tr(.pairingDefaultServiceName)
     }
 
     /// 发起接入请求。只声明自己是什么形态、叫什么名字——能做什么由批准者决定。
@@ -100,7 +100,7 @@ struct DevicePairing {
             let deviceCode = payload["device_code"] as? String,
             let verificationURI = payload["verification_uri"] as? String
         else {
-            throw PairingError.badResponse("配对回执缺少必要字段")
+            throw PairingError.badResponse(I18n.tr(.pairingMissingGrantFields))
         }
         let complete = payload["verification_uri_complete"] as? String
         return Grant(
@@ -123,6 +123,7 @@ struct DevicePairing {
         request.httpMethod = "DELETE"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(I18n.acceptLanguage, forHTTPHeaderField: "Accept-Language")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         try ensureSuccess(response, data: data)
@@ -135,7 +136,7 @@ struct DevicePairing {
             body: ["device_code": deviceCode]
         )
         guard let http = response as? HTTPURLResponse else {
-            throw PairingError.badResponse("非 HTTP 响应")
+            throw PairingError.badResponse(I18n.tr(.pairingNonHTTPResponse))
         }
         switch http.statusCode {
         case 202:
@@ -145,11 +146,11 @@ struct DevicePairing {
         case 200:
             let payload = try envelope(data)
             guard let token = payload["token"] as? String else {
-                throw PairingError.badResponse("兑换成功但没有令牌")
+                throw PairingError.badResponse(I18n.tr(.pairingMissingToken))
             }
             return .granted(token: token, clientName: payload["client_name"] as? String ?? "")
         default:
-            return .finished(reason: message(from: data) ?? "配对已结束，请重新发起")
+            return .finished(reason: message(from: data) ?? I18n.tr(.pairingFinishedFallback))
         }
     }
 
@@ -160,6 +161,7 @@ struct DevicePairing {
         request.httpMethod = body == nil ? "GET" : "POST"
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(I18n.acceptLanguage, forHTTPHeaderField: "Accept-Language")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -169,11 +171,11 @@ struct DevicePairing {
 
     private func ensureSuccess(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else {
-            throw PairingError.badResponse("非 HTTP 响应")
+            throw PairingError.badResponse(I18n.tr(.pairingNonHTTPResponse))
         }
         guard (200..<300).contains(http.statusCode) else {
-            // 服务端的中文 message 原样透传：它比「HTTP 4xx」有用得多
-            throw PairingError.server(message(from: data) ?? "服务器返回 HTTP \(http.statusCode)")
+            // 服务端的 message 原样透传：它比「HTTP 4xx」有用得多
+            throw PairingError.server(message(from: data) ?? I18n.pairingServerHTTP(http.statusCode))
         }
     }
 
@@ -183,7 +185,7 @@ struct DevicePairing {
             let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let payload = root["data"] as? [String: Any]
         else {
-            throw PairingError.badResponse("响应不是 movieclaw 的标准信封")
+            throw PairingError.badResponse(I18n.tr(.pairingInvalidEnvelope))
         }
         return payload
     }

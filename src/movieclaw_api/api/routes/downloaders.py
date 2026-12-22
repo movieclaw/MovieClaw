@@ -14,6 +14,7 @@ from movieclaw_api.i18n import t
 from movieclaw_api.i18n.stored import render_value
 from movieclaw_api.schemas.base import BaseModel
 from movieclaw_api.schemas.downloader import (
+    DirectDownloadSubmitPayload,
     DownloaderLimitsUpdate,
     DownloaderLimitsView,
     DownloaderPayload,
@@ -46,8 +47,10 @@ from movieclaw_api.services.site_visibility import (
 from movieclaw_api.services.torrent_submit import (
     ManualTargetResolution,
     anchor_manual_download,
+    prepare_direct_download,
     resolve_manual_target,
     search_hint_candidates,
+    submit_direct_download,
     submit_torrent,
     translate_save_path,
 )
@@ -328,6 +331,176 @@ async def submit_download(
         ),
     )
     await _remember_target(session, principal, payload)
+    if result.already_exists:
+        message = t("download.operations.alreadyAdded")
+    elif library is not None:
+        message = t(
+            "download.operations.submittedToLibrary", downloader=row.name, library=library.name
+        )
+        if route_reason:
+            message = t("download.operations.routedLibrary", receipt=message, reason=route_reason)
+    else:
+        message = t("download.operations.submitted", name=row.name)
+    return ok(view, message=message)
+
+
+@router.post(
+    "/submit-url",
+    response_model=ApiResponse[DownloadSubmitView],
+    summary="直接提交磁力链接或公开种子链接到下载器（免站点适配器，仅管理员与授权插件）",
+    operation_id="dl.submit-url",
+)
+async def submit_direct_download_url(
+    payload: DirectDownloadSubmitPayload,
+    principal: Principal = Depends(require_login),
+    session: AsyncSession = Depends(get_session),
+) -> ApiResponse[DownloadSubmitView]:
+    """直投磁力（magnet:?xt=urn:btih:...）或公网 http(s):// .torrent 链接到下载器。
+
+    与 ``/submit`` 共用下载器选择、路径映射守门、监听导入路由与 ``ManualDownloadIntent``
+    身份锚定，但跳过 PT 站点取种——用于蜜柑追番插件、MCP 与管理员直投场景。
+    挂在管理区 ``router``（``require_admin``），普通成员一律 403。
+    """
+    from movieclaw_api.services.library.routing import resolve_save_path
+
+    library = None
+    derived_path = None
+    entry_level = False
+    manual_item = None
+    route_reason: str | None = None
+
+    if payload.auto_route and (
+        payload.media_kind is None or payload.tmdb_id is None or not payload.title
+    ):
+        raise BadRequestException(message_key="errors.downloaders.smartIdentityRequired")
+
+    # 在任何建档/落库写入前先完成直投 URL 校验（磁力 BTIH 或 http(s) 全跳 SSRF + bencode），
+    # 防止被拒绝的请求因 ensure_media_item 提前 commit 而留下部分写入。
+    prepared = await prepare_direct_download(payload.url)
+
+    if payload.auto_route:
+        from movieclaw_api.services.library.routing import route_for_item
+        from movieclaw_api.services.media_discover import get_tmdb_client
+        from movieclaw_api.services.media_library import MediaLibraryService
+        from movieclaw_api.services.scrape_config import assign_scrape_library
+        from movieclaw_media.models import MediaKind
+
+        assert payload.media_kind is not None and payload.tmdb_id is not None and payload.title
+        manual_item = await MediaLibraryService(session, get_tmdb_client()).ensure_media_item(
+            MediaKind(payload.media_kind), payload.tmdb_id, extra_aliases=[payload.title]
+        )
+        route = await route_for_item(session, payload.media_kind, manual_item)
+        library = route.library
+        route_reason = render_value(route.reason_message) if route.reason_message else route.reason
+        if library is None:
+            raise BadRequestException(message_key="errors.downloaders.noImportTarget")
+        if assign_scrape_library(manual_item, library):
+            session.add(manual_item)
+        decision = await resolve_save_path(
+            session,
+            library,
+            kind=payload.media_kind,
+            title=manual_item.title,
+            year=manual_item.year,
+            item=manual_item,
+        )
+        derived_path = decision.path
+        entry_level = decision.entry_level
+    elif payload.library_id is not None:
+        library = await LibraryConfigService(session).get(payload.library_id)
+        if payload.tmdb_id is not None and payload.media_kind is not None:
+            from movieclaw_api.services.media_discover import get_tmdb_client
+            from movieclaw_api.services.media_library import MediaLibraryService
+            from movieclaw_api.services.scrape_config import assign_scrape_library
+            from movieclaw_media.models import MediaKind
+
+            manual_item = await MediaLibraryService(session, get_tmdb_client()).ensure_media_item(
+                MediaKind(payload.media_kind),
+                payload.tmdb_id,
+                extra_aliases=[payload.title] if payload.title else None,
+            )
+            if assign_scrape_library(manual_item, library):
+                session.add(manual_item)
+        if payload.save_path is not None:
+            derived_path = payload.save_path
+        else:
+            decision = await resolve_save_path(
+                session,
+                library,
+                kind=payload.media_kind or library.kind,
+                title=manual_item.title if manual_item is not None else payload.title,
+                year=manual_item.year if manual_item is not None else payload.year,
+                item=manual_item,
+            )
+            derived_path = decision.path
+            entry_level = decision.entry_level
+    elif payload.save_path is not None:
+        derived_path = payload.save_path
+
+    # 插件经网关调用时始终以真实插件身份记归属，防止伪造其他插件的 owner
+    if principal.plugin:
+        owner = f"plugin:{principal.plugin.entry_id}"
+    elif payload.owner:
+        owner = payload.owner
+    else:
+        owner = "manual"
+
+    tags: list[str] = ["movieclaw-direct"]
+    if owner.startswith("plugin:") and owner not in tags:
+        tags.append(owner)
+    for extra in payload.tags:
+        if extra not in tags:
+            tags.append(extra)
+
+    result, row = await submit_direct_download(
+        session,
+        url=payload.url,
+        tags=tags,
+        save_path=derived_path,
+        subtitle=payload.subtitle if entry_level else None,
+        downloader_id=payload.downloader_id,
+        category=payload.category,
+        route_hint=hooks.DownloaderQuery(
+            site_id=None,
+            title=manual_item.title if manual_item is not None else payload.title,
+            media_kind=payload.media_kind,
+            category=payload.category,
+            tags=tuple(tags),
+        ),
+        prepared=prepared,
+    )
+    assert row.id is not None
+    if manual_item is not None and library is not None:
+        assert manual_item.id is not None and library.id is not None
+        await anchor_manual_download(
+            session,
+            info_hash=result.info_hash,
+            media_item_id=manual_item.id,
+            library_id=library.id,
+            downloader_id=row.id,
+            download_name=result.name or None,
+            save_path=derived_path,
+            site_id=None,
+            torrent_id=None,
+            owner=owner,
+        )
+    if result.info_hash:
+        from movieclaw_api.services.push import downloads as push_downloads
+
+        await push_downloads.remember(
+            member_id=principal.owner_id,
+            info_hash=result.info_hash,
+            save_path=derived_path or row.save_path,
+            download_name=result.name or None,
+        )
+    view = DownloadSubmitView(
+        info_hash=result.info_hash,
+        name=result.name,
+        already_exists=result.already_exists,
+        downloader_id=row.id,
+        downloader_name=row.name,
+        save_path=translate_save_path(derived_path or row.save_path, row.path_mappings),
+    )
     if result.already_exists:
         message = t("download.operations.alreadyAdded")
     elif library is not None:
@@ -725,10 +898,10 @@ async def create_downloader_config(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[DownloaderView]:
-    """保存下载器连接信息（状态置 pending），并在后台异步测试连通性。
+    """保存下载器连接信息，并在后台异步测试连通性。
 
     接口立即返回，调用方可轮询下载器详情（CLI：mclaw dl show <id>）观察 status 变化：
-    pending → verifying → active（可用）/ failed（见 last_error）。
+    verifying → active（可用）/ failed（见 last_error）。
     """
     service = DownloaderConfigService(session)
     row = await service.create(
@@ -741,9 +914,8 @@ async def create_downloader_config(
         path_mappings=_mappings_to_rows(payload),
         enabled=payload.enabled,
     )
-    assert row.id is not None  # 落库后必有主键
-    row = await service.start_verification(row.id)
-    background_tasks.add_task(verify_downloader, row.id)
+    assert row.id is not None and row.verification_token is not None
+    background_tasks.add_task(verify_downloader, row.id, row.verification_token)
     return ok(DownloaderView.from_model(row), message=t("settings.downloaders.created"))
 
 
@@ -760,7 +932,7 @@ async def update_downloader_config(
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[DownloaderView]:
     service = DownloaderConfigService(session)
-    await service.update(
+    row = await service.update(
         downloader_id,
         name=payload.name,
         client_type=payload.client_type,
@@ -771,8 +943,8 @@ async def update_downloader_config(
         path_mappings=_mappings_to_rows(payload),
         enabled=payload.enabled,
     )
-    row = await service.start_verification(downloader_id)
-    background_tasks.add_task(verify_downloader, downloader_id)
+    assert row.verification_token is not None
+    background_tasks.add_task(verify_downloader, downloader_id, row.verification_token)
     return ok(DownloaderView.from_model(row), message=t("settings.downloaders.updated"))
 
 
@@ -827,7 +999,8 @@ async def reverify_downloader(
     并在后台重新测试。"""
     service = DownloaderConfigService(session)
     row = await service.start_verification(downloader_id)
-    background_tasks.add_task(verify_downloader, downloader_id)
+    assert row.verification_token is not None
+    background_tasks.add_task(verify_downloader, downloader_id, row.verification_token)
     return ok(DownloaderView.from_model(row), message=t("settings.downloaders.retested"))
 
 

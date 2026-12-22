@@ -61,7 +61,7 @@ object SourceByteCache {
     fun cache(context: Context): Cache = instance ?: synchronized(this) {
         instance ?: run {
             val cap = capBytes(context)
-            android.util.Log.i("McPlayer", "片源字节缓存 上限=${cap / 1024 / 1024}MB（按剩余空间定档）")
+            android.util.Log.i("McPlayer", "片源字节缓存 上限=${cap / 1024 / 1024}MB（按剩余空间定档）") // i18n-ignore
             SimpleCache(
                 File(context.applicationContext.cacheDir, DIR),
                 LeastRecentlyUsedCacheEvictor(cap),

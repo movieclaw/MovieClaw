@@ -79,6 +79,10 @@ def build_lifespan(settings: Settings):
             await kernel.stop()
             # 插件进程都停了才关网关：插件释放时还可能调宿主服务
             await plugin_gateway.gateway.stop()
+            # 中继共用的上游连接池是模块级单例，停机时显式关（否则每条长连接都要等进程退出）
+            from movieclaw_playback.streaming import aclose_relay_clients
+
+            await aclose_relay_clients()
             host_ops.unbind_app(app)
             # 正常停机：这次启动没有把应用拖垮
             safe_mode.mark_settled(settings)

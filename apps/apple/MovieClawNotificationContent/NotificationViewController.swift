@@ -83,9 +83,13 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     /// 「播放第 4 集」→「第 4 集」、"Play Episode 4" → "Episode 4"（标在大图角上）；电影的「播放」不标。
     /// 动作标题由服务端按收件人语言生成
     static func unitLabel(fromPlayTitle title: String) -> String? {
-        let label = if title.hasPrefix("播放") { String(title.dropFirst(2)) } // i18n-ignore: server action title prefix
-            else if title.hasPrefix("Play") { String(title.dropFirst(4)).trimmingCharacters(in: .whitespaces) }
-            else { title }
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        if trimmed == "Abspielen" || trimmed == "Reproducir" { return nil }
+        let label = if trimmed.hasPrefix("播放") { String(trimmed.dropFirst(2)) } // i18n-ignore: server action title prefix
+            else if trimmed.hasPrefix("Play") { String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespaces) }
+            else if trimmed.hasPrefix("Reproducir") { String(trimmed.dropFirst(10)).trimmingCharacters(in: .whitespaces) }
+            else if trimmed.lowercased().hasSuffix("abspielen") { String(trimmed.dropLast(9)).trimmingCharacters(in: .whitespaces) }
+            else { trimmed }
         return label.isEmpty ? nil : label
     }
 

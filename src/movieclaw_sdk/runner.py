@@ -43,6 +43,7 @@ from movieclaw_kernel import (
 )
 from movieclaw_kernel.observe import current_locale
 from movieclaw_sdk import rpc
+from movieclaw_sdk.events import EventType
 from movieclaw_sdk.http import UnixHttp
 from movieclaw_sdk.ops import (
     OperationRef,
@@ -174,6 +175,14 @@ class _RemoteStore:
 
     async def scopes(self, key: str, *, entity: str | None = None) -> dict[str, Any]:
         return await self._api.scopes(key=key, entity=entity)
+
+
+class _RemoteDrivePathCache:
+    def __init__(self, runner: Runner) -> None:
+        self._runner = runner
+
+    def scoped(self, ctx: Any) -> ServiceProxy:
+        return self._runner.service("drive-path-cache")
 
 
 class _RemotePluginData:
@@ -559,6 +568,7 @@ _SERVICE_PROXIES: dict[str, Callable[[Runner], Any]] = {
     "agent": _RemoteAgentService,
     "host-ops": _RemoteHostOps,
     "plugin-data": _RemotePluginData,
+    "drive-path-cache": _RemoteDrivePathCache,
     "plugin-health": _RemotePluginHealth,
     "plugin-routes": _RemotePluginRoutes,
     "plugin-callbacks": _RemoteCallbacks,
@@ -619,7 +629,10 @@ class RemoteContext:
         priority: int = 0,
         durable: bool = False,
     ) -> None:
-        if known_events().get(event.name) is not event:
+        known = known_events().get(event.name)
+        # 插件事件只在宿主运行时目录里；先上报订阅声明，由宿主核对是否已登记。
+        custom = known is None and isinstance(event, EventType) and event.owner == "plugin"
+        if known is not event and not custom:
             raise ValueError(f"事件 {event.name} 没有开放给第三方插件")
         if durable:
             if not event.durable:
@@ -717,16 +730,21 @@ class _RemoteAccount:
         self.bound_user = data.get("bound_user")
         self.credentials = dict(data.get("credentials") or {})
         self.state = dict(data.get("state") or {})
+        self.quiescing = asyncio.Event()
         self.stopping = asyncio.Event()
 
     async def inbound(self, message: Any) -> None:
         from movieclaw_sdk.channels import message_dict
 
+        if self.quiescing.is_set():
+            return
         await self._runner.service("channels").inbound(
             channel=self._channel, account=self.id, message=message_dict(message)
         )
 
     async def save_state(self, patch: dict[str, Any]) -> None:
+        if self.quiescing.is_set():
+            return
         self.state.update(patch)
         await self._runner.service("channels").save_state(
             channel=self._channel, account=self.id, patch=patch
@@ -851,7 +869,9 @@ class Runner:
         call_token = rpc.current_call.set(headers.get(_CALL_HEADER, b"").decode("latin-1") or None)
         # The host sends a normalized locale. Missing headers preserve old-host behavior.
         language = headers.get(b"accept-language", b"zh-Hans").decode("latin-1")
-        locale_token = current_locale.set(language if language in {"en", "zh-Hans"} else "en")
+        locale_token = current_locale.set(
+            language if language in {"en", "zh-Hans", "de", "es"} else "en"
+        )
         try:
             if scope["path"].startswith("/_mc/"):
                 await self._control(scope, receive, send)
@@ -1208,10 +1228,18 @@ class Runner:
                 self._stoppers[call_id] = account.stopping
                 try:
                     await driver.run(account)
+                    if account.quiescing.is_set() and not account.stopping.is_set():
+                        # 停收后仍保留 live account，宿主可完成中断提示与 typing
+                        # 清理；最终取消 run RPC 时才进入 stopping 并注销。
+                        await account.stopping.wait()
                 finally:
                     self._stoppers.pop(call_id, None)
                     if self._accounts.get(key) is account:
                         del self._accounts[key]
+            elif method == "quiesce":
+                account = self._account(cid, payload["account"])
+                account.quiescing.set()
+                await driver.quiesce(account)
             elif method == "push_target":
                 target = driver.push_target(self._account(cid, payload["account"]))
                 result = ch.reply_dict(target) if target is not None else None

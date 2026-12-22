@@ -2,6 +2,18 @@ import Nuke
 import NukeUI
 import SwiftUI
 
+/// 大图区操作键的标签允许随可用宽度换行，避免大号 Dynamic Type 被强制截成一行。
+struct LibraryWideActionLabel: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        Label(title, systemImage: systemImage)
+            .heroActionLabel()
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// 媒体库条目详情（Web `library-item-detail-view.tsx`，路由 `/library/{id}/item/{mid}?season=&episode=`）。
 ///
 /// 一屏的阅读动线（与 Web 手机端一致）：剧照 Hero → 片名 / 当前集 / 事实行（年份·片长·评分·画质·HDR）/
@@ -12,7 +24,7 @@ import SwiftUI
 ///   关掉播放器、服务端收下「停止」后重拉（`.playbackStopReported`），按钮立即跟上刚才看到的位置；
 /// - 收藏针对整部作品，已看针对当前单元（电影本身 / 选中的那一集），都走 `POST /playback/marks`；
 /// - 刮削进行中每 2 秒、章节图生成中每 3 秒（最多 20 次）重拉详情；
-/// - ⋯ 菜单（带图标、分区）：剧集下载（选中的集 / 未看的集 / 全部）/ 加入合集 / 分享 / 洗版 / 修正识别 / 刷新元数据 /
+/// - ⋯ 菜单（带图标、分区）：剧集下载（按当前季：选中的集 / 本季未看 / 本季全部）/ 加入合集 / 分享 / 洗版 / 修正识别 / 刷新元数据 /
 ///   重新生成章节 / 更换图片 / 转移到其他库 / 从媒体库删除——对话框各自是独立的 sheet 组件；
 /// - 页面底色取剧照露出部分底边的颜色，剧照底部渐变进去、整页铺满（同 Apple Music 专辑页，见 `HeroEdgeColor`）。
 struct LibraryItemDetailView: View {
@@ -30,6 +42,7 @@ struct LibraryItemDetailView: View {
     @State private var detail: API.LibraryItemDetailView?
     @State private var library: API.LibraryView?
     @State private var failed = false
+    @State private var selectedSeason: Int?
     @State private var selectedEpisode: SelectedEpisode?
     @State private var downloadingSeries = false
     @State private var confirmCancelDownloads = false
@@ -55,6 +68,8 @@ struct LibraryItemDetailView: View {
     @State private var reachability = ServerReachability.shared
     @State private var offlineStore = OfflineStore.shared
     @State private var localOnly = false
+    /// 在线短暂失败回落到本机副本（`reachability.isOffline` 仍为 false）：恢复在线且 `fileCount` 不变时补刷分集区
+    @State private var fallbackFromTransientError = false
     /// 在线时服务器说这个条目不在了，但 iPhone 上还有副本
     @State private var goneOnServer = false
 
@@ -232,9 +247,36 @@ struct LibraryItemDetailView: View {
 
     private var playUnitKey: String { playUnit.map { "\($0.season)/\($0.episode)" } ?? "-" }
 
+    /// 当前单元对应的文件列表：电影取 `detail.files`；剧集始终从最新的 `detail.files` 按选中集的 `(season, episode)`
+    /// 实时解析（按 `episode.fileIds` 顺序优先排前，无季集匹配时再按 `fileIds` 兜底），避免 `reload()` 更新 `detail`
+    /// （本地快照秒开后在线刷新、AI 字幕生成/删除回调、下拉刷新、多版本增删/洗版但 `fileCount` 不变）时停在旧快照（issue #1336）。
+    static func resolvedTrackFiles(
+        detail: API.LibraryItemDetailView,
+        selectedEpisode: SelectedEpisode?
+    ) -> [API.LibraryFileView] {
+        guard detail.kind == "tv" else { return detail.files }
+        guard let selectedEpisode else { return [] }
+        let byEpisode = detail.files.filter {
+            $0.seasonNumber == selectedEpisode.season && $0.episodeNumber == selectedEpisode.episode.episodeNumber
+        }
+        if !byEpisode.isEmpty {
+            let order = Dictionary(
+                selectedEpisode.episode.fileIds.enumerated().map { ($0.element, $0.offset) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            return byEpisode.enumerated().sorted { lhs, rhs in
+                let lhsRank = order[lhs.element.id] ?? Int.max
+                let rhsRank = order[rhs.element.id] ?? Int.max
+                return lhsRank != rhsRank ? lhsRank < rhsRank : lhs.offset < rhs.offset
+            }.map(\.element)
+        }
+        let byId = Dictionary(detail.files.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        return selectedEpisode.episode.fileIds.compactMap { byId[$0] }
+    }
+
     private var trackFiles: [API.LibraryFileView] {
         guard let detail else { return [] }
-        return isMovie ? detail.files : (selectedEpisode?.files ?? [])
+        return Self.resolvedTrackFiles(detail: detail, selectedEpisode: selectedEpisode)
     }
 
     private var availableTrackFiles: [API.LibraryFileView] { trackFiles.filter { $0.state == "in_place" } }
@@ -280,9 +322,13 @@ struct LibraryItemDetailView: View {
                         SeasonEpisodesSection(
                             libraryId: libraryId, detail: detail,
                             initialSeason: season, initialEpisode: episode,
-                            refreshKey: episodesVersion
+                            refreshKey: episodesVersion,
+                            onSeasonChange: { selectedSeason = $0 }
                         ) { selection in
-                            if selection?.files.map(\.id) != selectedEpisode?.files.map(\.id) { selectedTrackFileId = nil }
+                            if selection?.season != selectedEpisode?.season
+                                || selection?.episode.episodeNumber != selectedEpisode?.episode.episodeNumber {
+                                selectedTrackFileId = nil
+                            }
                             selectedEpisode = selection
                         }
                     }
@@ -302,7 +348,7 @@ struct LibraryItemDetailView: View {
                     if let series, !readOnly {
                         LibrarySeriesSection(series: series, libraryId: libraryId, itemId: itemId)
                     }
-                    let files = isMovie ? detail.files : (selectedEpisode?.files ?? [])
+                    let files = trackFiles
                     if !files.isEmpty {
                         fileSection(detail, files: files)
                     }
@@ -382,46 +428,16 @@ struct LibraryItemDetailView: View {
     private func wideStage(_ detail: API.LibraryItemDetailView, heroURL: URL?, plot: String?) -> some View {
         let height = heroURL == nil ? 0 : heroHeight
         let pageTint = edgeTint ?? Theme.background
-        return HStack(alignment: .bottom, spacing: 32) {
-            VStack(alignment: .leading, spacing: 0) {
-                titleArt(detail, logo: wideLogoSize)
-                    .accessibilityValue(String(detail.mediaItemId))
-                    .accessibilityIdentifier("item-title")
-                    .padding(.bottom, 16)
-                let facts = factsLine(detail)
-                if !facts.isEmpty {
-                    Text(facts.joined(separator: " · "))
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .padding(.bottom, 4)
-                }
-                if let genres = detail.localMeta?.genres, !genres.isEmpty {
-                    Text(genres.joined(separator: " · "))
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.72))
-                        .lineLimit(1)
-                        .padding(.bottom, 8)
-                }
-                if !isMovie, let selectedEpisode {
-                    Text(String(localized: .libraryItemSeasonEpisodeSpaced(selectedEpisode.season, selectedEpisode.episode.episodeNumber)) + (selectedEpisode.episode.name.map { " · \($0)" } ?? ""))
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(1)
-                        .padding(.bottom, 10)
-                }
-                if let plot, !plot.isEmpty {
-                    ExpandablePlot(text: plot)
-                        .frame(maxWidth: 560, alignment: .leading)
-                        .padding(.bottom, 18)
-                }
-                if !availableTrackFiles.isEmpty, isMovie || selectedEpisode != nil {
-                    wideActions()
-                }
+        // 演职员与左栏并排放得下才并排，放不下就不显示（同 Mac 版）。判断放在最外层：包在 HStack 里时
+        // ViewThatFits 拿到的总是够的，演职员不肯让位，窄的常规宽度窗口（iPhone Duo 内屏竖拿 669 点）
+        // 里整块被撑出屏幕、两边裁掉，按钮被挤成两行
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .bottom, spacing: 32) {
+                stageText(detail, plot: plot)
+                Spacer(minLength: 0)
+                stageCredits(detail)
             }
-            .frame(maxWidth: 640, alignment: .leading)
-            Spacer(minLength: 0)
-            stageCredits(detail)
+            stageText(detail, plot: plot)
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.4), radius: 8)
@@ -461,6 +477,49 @@ struct LibraryItemDetailView: View {
         }
     }
 
+    /// 大图区左栏：片名 Logo → 事实行 → 类型 → 第几集 → 简介 → 一排按钮
+    private func stageText(_ detail: API.LibraryItemDetailView, plot: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            titleArt(detail, logo: wideLogoSize)
+                .accessibilityValue(String(detail.mediaItemId))
+                .accessibilityIdentifier("item-title")
+                .padding(.bottom, 16)
+            let facts = factsLine(detail)
+            if !facts.isEmpty {
+                Text(facts.joined(separator: " · "))
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .padding(.bottom, 4)
+            }
+            if let genres = detail.localMeta?.genres, !genres.isEmpty {
+                Text(genres.joined(separator: " · "))
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
+                    .padding(.bottom, 8)
+            }
+            if !isMovie, let selectedEpisode {
+                Text(String(localized: .libraryItemSeasonEpisodeSpaced(selectedEpisode.season, selectedEpisode.episode.episodeNumber)) + (selectedEpisode.episode.name.map { " · \($0)" } ?? ""))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .padding(.bottom, 10)
+            }
+            if let plot, !plot.isEmpty {
+                // 理想宽度记 0：外层判断演职员放不放得下时，只看片名、事实行、按钮这些不能折行的宽度，
+                // 简介能折行、不算在内（否则 iPad 竖屏原本放得下的演职员也会被藏掉）
+                ExpandablePlot(text: plot)
+                    .frame(idealWidth: 0, maxWidth: 560, alignment: .leading)
+                    .padding(.bottom, 18)
+            }
+            if !availableTrackFiles.isEmpty, isMovie || selectedEpisode != nil {
+                wideActions()
+            }
+        }
+        .frame(maxWidth: 640, alignment: .leading)
+    }
+
     /// 片名 Logo 的最大宽高：跟着页面宽度走（同 Mac 版 `MacStageLayout.logoSize`）
     private var wideLogoSize: CGSize {
         let width = pageSize.width > 0 ? pageSize.width : ImageWidth.screenSize.width
@@ -468,13 +527,21 @@ struct LibraryItemDetailView: View {
     }
 
     /// 一排按钮（同 Mac 版）：主按钮写明播哪一集、从哪儿接着播；看过一段时多一颗「从头播放」；
-    /// 收藏、标为已看折成圆形玻璃钮；还剩多久写在最后
+    /// 收藏、标为已看折成圆形玻璃钮；还剩多久写在最后。窄的常规宽度窗口（iPhone Duo 内屏竖拿）放不下一整排时
+    /// 先省掉「剩余几分钟」（主按钮里已写了播到哪儿）；再窄时按钮文字换行，Dynamic Type 大字仍须完整可读
     private func wideActions() -> some View {
+        ViewThatFits(in: .horizontal) {
+            wideActionRow(showsProgress: true)
+            wideActionRow(showsProgress: false)
+        }
+        .disabled(marking)
+    }
+
+    private func wideActionRow(showsProgress: Bool) -> some View {
         let state = playButtonState
         return HStack(spacing: 10) {
             Button { play(start: nil) } label: {
-                Label(state.label, systemImage: "play.fill")
-                    .heroActionLabel()
+                LibraryWideActionLabel(title: state.label, systemImage: "play.fill")
                     .padding(.horizontal, 6)
             }
             .buttonStyle(.glassProminent)
@@ -485,7 +552,7 @@ struct LibraryItemDetailView: View {
             .accessibilityIdentifier("item-play")
             if state.resumable {
                 Button { play(start: 0) } label: {
-                    Label(String(localized: .libraryItemPlayFromStart), systemImage: "backward.end.fill").heroActionLabel()
+                    LibraryWideActionLabel(title: String(localized: .libraryItemPlayFromStart), systemImage: "backward.end.fill")
                 }
                 .buttonStyle(.glass)
                 .controlSize(.large)
@@ -499,7 +566,7 @@ struct LibraryItemDetailView: View {
                                  label: state.finished ? String(localized: .libraryItemMarkUnwatched) : String(localized: .libraryItemMarkWatched)) { Task { await togglePlayed() } }
                     .accessibilityIdentifier("item-played")
             }
-            if let progressText = state.progressText {
+            if showsProgress, let progressText = state.progressText {
                 Text(progressText)
                     .font(.footnote)
                     .monospacedDigit()
@@ -508,7 +575,6 @@ struct LibraryItemDetailView: View {
                     .accessibilityIdentifier("item-progress")
             }
         }
-        .disabled(marking)
     }
 
     private func wideCircleButton(_ symbol: String, tint: Color?, label: String, action: @escaping () -> Void) -> some View {
@@ -525,21 +591,18 @@ struct LibraryItemDetailView: View {
         .accessibilityLabel(label)
     }
 
-    /// 大图区右下角的演职员：「导演 某某」「主演 某某、某某」，标签灰、人名白；放不下时不显示（同 Mac 版）
+    /// 大图区右下角的演职员：「导演 某某」「主演 某某、某某」，标签灰、人名白；放不下时不显示（同 Mac 版，见 `wideStage`）
     @ViewBuilder
     private func stageCredits(_ detail: API.LibraryItemDetailView) -> some View {
         let meta = detail.localMeta
         let directors = (meta?.directorCredits.map(\.name)).flatMap { $0.isEmpty ? nil : $0 } ?? meta?.directors ?? []
         let actors = (meta?.actors ?? []).prefix(3).map(\.name)
         if !directors.isEmpty || !actors.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let director = directors.first { creditLine(String(localized: .libraryItemDirector), [director]) }
-                    if !actors.isEmpty { creditLine(String(localized: .libraryItemStarring), Array(actors)) }
-                }
-                .fixedSize()
-                Color.clear.frame(width: 0, height: 0)
+            VStack(alignment: .leading, spacing: 6) {
+                if let director = directors.first { creditLine(String(localized: .libraryItemDirector), [director]) }
+                if !actors.isEmpty { creditLine(String(localized: .libraryItemStarring), Array(actors)) }
             }
+            .fixedSize()
             .padding(.bottom, 6)
             .accessibilityElement(children: .combine)
         }
@@ -709,7 +772,7 @@ struct LibraryItemDetailView: View {
         var facts = [
             detail.year.map(String.init),
             runtime.map(Self.runtimeText),
-            (meta?.rating ?? 0) > 0 ? "★ " + String(format: "%.1f", meta!.rating!) : nil,
+            (meta?.rating ?? 0) > 0 ? "★ " + String(format: "%.1f", locale: AppLanguage.germanLocale, meta!.rating!) : nil,
         ].compactMap { $0 }
         let sources = isMovie ? detail.files.filter { $0.state == "in_place" } : (selectedTrackFile.map { [$0] } ?? [])
         let resolutions = Array(Set(sources.compactMap(\.resolution)))
@@ -867,17 +930,23 @@ struct LibraryItemDetailView: View {
             let directors: [CastPerson] = meta.directorCredits.isEmpty
                 ? Array(NSOrderedSet(array: meta.directors)).compactMap { $0 as? String }.map { CastPerson(name: $0, subtitle: String(localized: .libraryItemDirector), avatar: nil, personId: nil) }
                 : meta.directorCredits.map { CastPerson(name: $0.name, subtitle: String(localized: .libraryItemDirector), avatar: $0.thumbUrl, personId: $0.tmdbPersonId) }
-            let cast = directors + meta.actors.map { CastPerson(name: $0.name, subtitle: $0.role.map { String(localized: .mediaPersonCharacter($0)) }, avatar: $0.thumbUrl, personId: $0.tmdbPersonId) }
+            let cast = directors + meta.actors.map { CastPerson(name: $0.name, subtitle: $0.role.map { String(localized: .mediaPersonCharacter($0)) }, avatar: $0.thumbUrl, personId: $0.tmdbPersonId, isActor: true) }
             if !cast.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     LibrarySectionHeader(title: String(localized: .mediaCardsCast))
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: cards.spacing) {
                             ForEach(Array(cast.enumerated()), id: \.offset) { _, person in
-                                if let id = person.personId {
+                                switch CastLink.resolve(personId: person.personId, name: person.name, isActor: person.isActor, libraryId: libraryId) {
+                                case let .person(id)?:
                                     NavigationLink(value: AppRoute.person(tmdbId: id)) { castCard(person) }
                                         .buttonStyle(.plain)
-                                } else {
+                                // 没有 TMDB 影人 id 的演员（NFO / 本地库）：进同库按演员筛的墙，看他在这个库里的其他作品
+                                case let .libraryActor(lib, actor)?:
+                                    NavigationLink(value: AppRoute.library(id: lib, actor: actor)) { castCard(person) }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: .mediaCardsActorInLibrary(person.name)))
+                                case nil:
                                     castCard(person)
                                 }
                             }
@@ -895,6 +964,8 @@ struct LibraryItemDetailView: View {
         var subtitle: String?
         var avatar: String?
         var personId: Int?
+        /// 演员（不是导演）：没有影人 id 时才能落到同库按演员筛的墙
+        var isActor = false
     }
 
     /// 头像占位的首字（同 Web cast-row initialsOf）：中日韩取首字；拉丁名单词取前两个字母、多词取首尾单词首字母，大写
@@ -1167,6 +1238,7 @@ struct LibraryItemDetailView: View {
             failed = false
         }
         if reachability.isOffline {
+            fallbackFromTransientError = false
             if local == nil, detail == nil { failed = true }
             return
         }
@@ -1174,19 +1246,25 @@ struct LibraryItemDetailView: View {
             async let item = api.libraryItemsGet(libraryId: libraryId, mediaItemId: itemId)
             async let lib = try? api.libraryGet(libraryId: libraryId)
             let (d, l) = try await (item, lib)
+            let previousFileCount = detail?.fileCount
+            let needsEpisodeRefresh = fallbackFromTransientError && previousFileCount == d.fileCount
             detail = d
             if let l { library = l }
             failed = false
             localOnly = false
+            fallbackFromTransientError = false
             goneOnServer = false
             if !d.chaptersPending { chapterPolls = 0 }
+            if needsEpisodeRefresh { episodesVersion += 1 }
             offlineStore.refresh(detail: d)
+            syncOfflineSubtitlesIfNeeded(detail: d)
         } catch is CancellationError {
         } catch let error as APIError where error.status == 404 {
             if let local {
                 // 服务器上没了，iPhone 上还有：显示本机副本，仍可播放、删除
                 detail = offlineStore.offlineDetail(local)
                 localOnly = true
+                fallbackFromTransientError = true
                 goneOnServer = true
                 return
             }
@@ -1197,6 +1275,7 @@ struct LibraryItemDetailView: View {
                 // 连不上服务器：停在本机数据上，只显示本机有的文件与集
                 detail = offlineStore.offlineDetail(local)
                 localOnly = true
+                fallbackFromTransientError = true
                 return
             }
             // 网络抖动：保留已显示的内容，首次加载才落兜底态
@@ -1206,6 +1285,25 @@ struct LibraryItemDetailView: View {
 
     /// 只读：离线模式，或在线请求失败 / 服务器上已删除、回落本机副本
     private var readOnly: Bool { reachability.isOffline || localOnly }
+
+    /// 联网刷新详情时顺手把本机已下载单元缺的新外挂字幕补齐（仅外挂文字轨变化时触发，不重下视频）
+    private func syncOfflineSubtitlesIfNeeded(detail: API.LibraryItemDetailView) {
+        guard let ownerKey = offlineStore.key else { return }
+        let filesById = Dictionary(detail.files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let candidates = offlineStore.units(ofItem: itemId).compactMap { unit -> (OfflineUnit, API.LibraryFileView)? in
+            guard unit.playable, let file = filesById[unit.fileId] else { return nil }
+            return (unit, file)
+        }
+        guard !candidates.isEmpty else { return }
+        let api = self.api
+        Task {
+            for (unit, file) in candidates {
+                let spec = await offlineStore.spec(unit)
+                guard OfflineSubtitleSync.needsSync(localSpec: spec, serverFile: file) else { continue }
+                OfflineSubtitleSync.shared.sync(unit: unit, ownerKey: ownerKey, api: api)
+            }
+        }
+    }
 
     /// 这个单元能下载的文件（选中的版本在前）
     private var downloadableFiles: [API.LibraryFileView] {
@@ -1357,22 +1455,31 @@ struct LibraryItemDetailView: View {
         return downloadableFiles.first?.id ?? selectedEpisode.episode.fileIds.first
     }
 
-    /// 右上角菜单「下载」的范围：选中的这一集 / 未看的集 / 全部（docs/design/offline-download.md §8）。
-    /// 本机已有的不算；空的范围、和「全部」一样的「未看」不给；有没看的默认选「未看」
-    /// 右上角「下载」的范围：取各季分集与本机状态，规则在 `OfflineDownloadChoices.make`
+    /// 右上角菜单「下载」的范围：按当前选中的季（选中的集 / 本季未看 / 本季全部，docs/design/offline-download.md §8）。
+    /// 只拉当前季的分集与本机状态，规则在 `OfflineDownloadChoices.make`
     private func downloadChoices(_ detail: API.LibraryItemDetailView) async throws -> OfflineDownloadChoices {
+        let ownedSeasons = Set(detail.files.map(\.seasonNumber))
+        let targetSeason = selectedSeason
+            ?? selectedEpisode?.season
+            ?? detail.seasons.first { $0 > 0 && ownedSeasons.contains($0) }
+            ?? detail.seasons.first { ownedSeasons.contains($0) }
+            ?? detail.seasons.first
+        guard let targetSeason else {
+            return OfflineDownloadChoices(scopes: [], note: nil)
+        }
         var episodes: [OfflineDownloadChoices.Episode] = []
-        for season in Set(detail.files.map(\.seasonNumber)).sorted() {
-            let list = try await api.libraryItemsListEpisodes(libraryId: libraryId, mediaItemId: itemId, seasonNumber: season).episodes
+        if ownedSeasons.contains(targetSeason) {
+            let list = try await api.libraryItemsListEpisodes(libraryId: libraryId, mediaItemId: itemId, seasonNumber: targetSeason).episodes
             for episode in list where episode.owned {
-                let unit = offlineStore.unit(mediaItemId: itemId, season: season, episode: episode.episodeNumber)
-                episodes.append(.init(season: season, episode: episode.episodeNumber, file: episode.fileIds.first,
+                let unit = offlineStore.unit(mediaItemId: itemId, season: targetSeason, episode: episode.episodeNumber)
+                episodes.append(.init(season: targetSeason, episode: episode.episodeNumber, file: episode.fileIds.first,
                                       played: episode.played, local: unit.map { $0.playable ? .done : .active }))
             }
         }
-        let selected = selectedEpisode.map { (season: $0.season, episode: $0.episode.episodeNumber) }
-        return OfflineDownloadChoices.make(episodes: episodes, selected: selected, selectedFile: selectedDownloadFile,
-                                           multiSeason: detail.seasons.count > 1)
+        let selected = selectedEpisode.flatMap { $0.season == targetSeason ? (season: $0.season, episode: $0.episode.episodeNumber) : nil }
+        return OfflineDownloadChoices.make(episodes: episodes, selected: selected,
+                                           selectedFile: selected != nil ? selectedDownloadFile : nil,
+                                           multiSeason: detail.seasons.count > 1, season: targetSeason)
     }
 
     private func restore(_ file: API.LibraryFileView) async {
@@ -1464,6 +1571,7 @@ struct SeasonEpisodesSection: View {
     var initialSeason: Int?
     var initialEpisode: Int?
     var refreshKey = 0
+    var onSeasonChange: (Int) -> Void = { _ in }
     var onEpisodeChange: (LibraryItemDetailView.SelectedEpisode?) -> Void
 
     @Environment(\.api) private var api
@@ -1655,7 +1763,10 @@ struct SeasonEpisodesSection: View {
                 .padding(.horizontal, cards.edge).padding(.vertical, 20)
             }
         }
-        .task(id: "\(currentSeason)|\(detail.fileCount)|\(reachability.isOffline)") { await load(reset: true) }
+        .task(id: "\(currentSeason)|\(detail.fileCount)|\(reachability.isOffline)") {
+            onSeasonChange(currentSeason)
+            await load(reset: true)
+        }
         .sheet(item: $pickFile) { target in
             OfflineProfileSheet(fileId: target.id, title: target.title)
                 .adaptiveDetents([.medium, .large])
@@ -2192,7 +2303,7 @@ struct LibraryFileRow: View {
             SpecRow(label: String(localized: .libraryItemBitDepth), value: file.bitDepth.map { "\($0)-bit" } ?? String(localized: .libraryItemNotProbed)),
             SpecRow(label: String(localized: .libraryItemFrameRate), value: frameRate ?? String(localized: .libraryItemNotProbed)),
             SpecRow(label: String(localized: .libraryItemColorSpace), value: file.colorSpace ?? String(localized: .libraryItemNotProbed)),
-            SpecRow(label: String(localized: .libraryItemVideoBitrate), value: file.bitRate.map { String(format: "%.1f Mbps", Double($0) / 1_000_000) } ?? String(localized: .libraryItemNotProbed)),
+            SpecRow(label: String(localized: .libraryItemVideoBitrate), value: file.bitRate.map { String(format: "%.1f Mbps", locale: AppLanguage.germanLocale, Double($0) / 1_000_000) } ?? String(localized: .libraryItemNotProbed)),
         ]
     }
 

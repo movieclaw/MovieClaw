@@ -39,7 +39,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path, PurePath
 from typing import Any, Literal, NamedTuple
 
-from sqlalchemy import BigInteger, Integer, and_, func, not_, nullslast, or_, true
+from sqlalchemy import BigInteger, Integer, and_, func, not_, null, nullslast, or_, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 from sqlmodel import select
@@ -61,6 +61,7 @@ from movieclaw_api.schemas.library import (
     RelaxSuggestionView,
     derive_air_status,
 )
+from movieclaw_api.services import playback_progress
 from movieclaw_api.services.drives import deletes as drive_deletes
 from movieclaw_api.services.library.access import ContentLimit
 from movieclaw_api.services.library.artwork import (
@@ -70,11 +71,20 @@ from movieclaw_api.services.library.artwork import (
     find_artwork,
 )
 from movieclaw_api.services.library.bluray import (
+    MainPlaylistReadResult,
+    disc_playlist_audit_due,
+    disc_playlist_audit_failed,
+    disc_playlist_failure_record,
+    disc_playlist_fingerprint,
+    disc_playlist_pending_record,
+    disc_playlist_probe_pending,
     disc_playlist_record,
     disc_playlist_stale,
+    disc_playlist_success_record,
     enrich_spec_with_clpi,
+    pending_disc_playlist,
     read_clpi_languages,
-    read_main_playlist,
+    read_main_playlist_result,
     streams_have_clpi_metadata,
 )
 from movieclaw_api.services.library.bulk import scalar_rows
@@ -96,6 +106,7 @@ from movieclaw_api.services.media_probe import (
 )
 from movieclaw_api.services.media_scrape import asset_version, file_version
 from movieclaw_api.services.people_images import avatar_url, profile_path_of
+from movieclaw_api.services.reels.tracks import is_chinese_subtitle
 from movieclaw_api.services.scrape_config import effective_language, scrape_setting_for_item
 from movieclaw_api.services.tmdb_images import tmdb_image_url
 from movieclaw_db.models import (
@@ -219,7 +230,7 @@ def _external_subtitles_many(
 
 
 class _FileFacts(NamedTuple):
-    """海报墙聚合用到的十个台账字段（顺序与查询列一致）。
+    """海报墙聚合用到的台账字段（顺序与查询列一致）。
 
     代码读起来与整行取时一模一样，只是不再拖着四十列（含三列 JSON）走。"""
 
@@ -234,6 +245,9 @@ class _FileFacts(NamedTuple):
     added_batch_id: str | None
     # 尚未探出介质规格（audio_streams IS NULL 在 SQL 里算好，不取 JSON 本体）
     unprobed: bool
+    # 海报角标：动态范围标签与时长（进度条的分母），都是标量列
+    hdr: str | None
+    duration_seconds: int | None
 
 
 _PIXEL_SIZE = re.compile(r"^(\d+)x(\d+)$")
@@ -430,6 +444,10 @@ class LibraryFilter:
     #: 一个库几百个系列，下拉根本没法用，合集才是它正确的呈现形态。它存在是
     #: 因为系列合集就是一条规则驱动的合集，规则正是「series_key = X」
     series_keys: tuple[str, ...] = ()
+    #: 演员名（``media_metadata.cast[].name``）。本地/NFO 库没有影人页，详情页点演员
+    #: 落到这里看「同库里他的其他作品」；与 nfo_absorb._merge_cast 同名回填同一口径：
+    #: 去首尾空白后整名相等（ASCII 不分大小写），不做子串匹配
+    actor: str | None = None
 
     @property
     def is_empty(self) -> bool:
@@ -445,6 +463,7 @@ class LibraryFilter:
             or self.hdr is not None
             or self.stock
             or self.series_keys
+            or self.actor
         )
 
 
@@ -505,6 +524,7 @@ def _watch_clause(watch: WatchFilter, member_id: int, library_id: LibraryScope |
     if watch == "unfinished":
         # 完成度只看当前库范围内的在架单元，不把未入库集数或别的库混进来。
         # 同集多片源不影响 EXISTS；收藏哨兵 (-1,-1) 不会命中真实库存单元。
+        # 已看标记是完成事实；重播或旧设备写回的续播点不撤销已看。
         completed = (
             select(1)
             .where(
@@ -513,7 +533,6 @@ def _watch_clause(watch: WatchFilter, member_id: int, library_id: LibraryScope |
                 PlaybackState.season_number == LibraryFile.season_number,
                 PlaybackState.episode_number == LibraryFile.episode_number,
                 PlaybackState.played.is_(True),
-                PlaybackState.position_ms == 0,
             )
             .correlate(LibraryFile)
             .exists()
@@ -605,6 +624,15 @@ def _filter_subquery(
         conds.append(clause if filters.hdr else not_(clause))
     if filters.series_keys and skip != "series_keys":
         conds.append(MediaMetadata.series_key.in_(filters.series_keys))
+    if filters.actor and skip != "actor":
+        each = func.json_each(MediaMetadata.cast).table_valued("value")
+        name = func.json_extract(each.c.value, "$.name")
+        conds.append(
+            select(1)
+            .select_from(each)
+            .where(func.lower(func.trim(name)) == func.lower(filters.actor.strip()))
+            .exists()
+        )
     if filters.stock and skip != "stock":
         spans = []
         if "missing" in filters.stock:
@@ -1733,6 +1761,7 @@ async def build_library_wall(
     filters: LibraryFilter | None = None,
     content_limit: ContentLimit | None = None,
     order: WallOrder | None = None,
+    badges: frozenset[str] = frozenset(),
 ) -> list[LibraryItemView]:
     """库内媒体条目的库存聚合（单库海报墙数据源）。
 
@@ -1744,7 +1773,8 @@ async def build_library_wall(
     不给 limit 则是全库（保留给一次性拿完整库存的调用方）。
 
     给了 ``member_id`` 才带这位观看者的收藏态（海报右上角那颗心）；不给就一律
-    ``False``——内部调用与不认人的场景不必为此多查一次。
+    ``False``——内部调用与不认人的场景不必为此多查一次。``badges`` 见
+    ``_aggregate_wall_views``：只算请求了的海报角标。
 
     调用方需自行完成库存在性检查（404）。
     """
@@ -1764,7 +1794,9 @@ async def build_library_wall(
         if limit is None
         else page_ids
     )
-    views = await _aggregate_wall_views(session, library_id, in_page, page_ids)
+    views = await _aggregate_wall_views(
+        session, library_id, in_page, page_ids, member_id=member_id, badges=badges
+    )
     if member_id is not None:
         favorites = await favorite_item_ids(session, page_ids, member_id=member_id)
         for view in views:
@@ -1959,6 +1991,7 @@ async def build_kind_wall(
     filters: LibraryFilter | None = None,
     content_limit: ContentLimit | None = None,
     order: WallOrder | None = None,
+    badges: frozenset[str] = frozenset(),
 ) -> list[LibraryItemView]:
     """按类型的跨库海报墙一页（首页类型行与 /library/kind/{kind} 共用）。
 
@@ -1985,7 +2018,13 @@ async def build_kind_wall(
     if not page_ids:
         return []
     views = await _aggregate_wall_views(
-        session, None, page_ids, page_ids, library_ids=set(library_ids)
+        session,
+        None,
+        page_ids,
+        page_ids,
+        library_ids=set(library_ids),
+        member_id=member_id,
+        badges=badges,
     )
     favorites = await favorite_item_ids(session, page_ids, member_id=member_id)
     for view in views:
@@ -2094,6 +2133,177 @@ async def backdrop_facts_many(
     }
 
 
+#: 动态范围标签从好到差（与详情页规格行的排序同一口径）；认不出的标签排最后
+_DYNAMIC_RANGE_RANK = ("Dolby Vision", "HDR10+", "HDR10", "HLG", "HDR")
+
+
+def _best_dynamic_range(labels: Sequence[str | None]) -> str | None:
+    """一批文件的 ``hdr`` 标签里最好的那个（海报角标只印一个）；全是 SDR 为 None。"""
+    present = {label for label in labels if label}
+    if not present:
+        return None
+    rank = {label: i for i, label in enumerate(_DYNAMIC_RANGE_RANK)}
+    return min(present, key=lambda label: (rank.get(label, len(rank)), label))
+
+
+#: 海报墙可按需请求的角标分组（``badges`` 参数，逗号分隔）。每组对应一份额外的
+#: 查询成本，不请求就不查、对应字段为 null：
+#:   zh        → has_chinese_subtitle：内封字幕 + 外挂字幕两次 ``json_each`` 展开
+#:   atmos     → has_atmos：音轨一次 ``json_each`` 展开
+#:   hdr       → dynamic_range：文件查询多取一列 ``hdr``
+#:   progress  → progress_percent：观看状态一次查询 + 文件多取一列 ``duration_seconds``
+#:   unwatched → unplayed_count：观看状态一次查询（与 progress 同一次，都要时只查一回）
+#: 评分、分辨率、播出状态这些墙本来就带，不需要请求。
+WALL_BADGE_GROUPS = ("zh", "atmos", "hdr", "progress", "unwatched")
+
+
+def parse_wall_badges(raw: str | None) -> frozenset[str]:
+    """``badges`` 查询参数 → 分组集合。认不出的分组忽略（新网页连旧服务端不报错）。"""
+    if not raw:
+        return frozenset()
+    return frozenset(part.strip() for part in raw.split(",")) & frozenset(WALL_BADGE_GROUPS)
+
+
+async def _chinese_subtitle_ids(session: AsyncSession, file_scope: Sequence) -> set[int]:
+    """这批台账行里有中文字幕的条目 id（海报角标 ``zh``）。
+
+    字幕在台账里是 JSON 数组，墙聚合刻意不把这些列读回 Python（见
+    ``_aggregate_wall_views`` 的注释）。这里让 SQLite 的 ``json_each`` 在 C 层展开，
+    只带回 (条目, 语言, 标题) 三个短字符串、并在 SQL 里先去重——一部 200 集的剧
+    每集都是同一套「简体 / 繁体 / 英文」，去重后只剩几行。判定沿用刷片挑字幕的
+    ``is_chinese_subtitle``（语言码 zh/chi/zho/cmn/yue…，标题里的 简/繁/中…）；外挂
+    字幕台账的元素与内封轨同样带 ``language`` / ``title``，同一个函数判两种。
+    只看在位文件；剧集任一集有就算。展开整库的 JSON 并不便宜，所以只在客户端
+    请求了这一组时才查（见 ``WALL_BADGE_GROUPS``）。
+    """
+    zh: set[int] = set()
+    for column in (LibraryFile.subtitle_streams, LibraryFile.external_subtitles):
+        each = func.json_each(column).table_valued("value")
+        rows = await session.execute(
+            select(
+                LibraryFile.media_item_id,
+                func.json_extract(each.c.value, "$.language"),
+                func.json_extract(each.c.value, "$.title"),
+                func.json_extract(each.c.value, "$.empty"),
+            )
+            .select_from(LibraryFile)
+            .join(each, true())
+            .where(*file_scope, LibraryFile.in_place())
+            .distinct()
+        )
+        for item_id, language, title, empty in rows.all():
+            if empty:
+                continue
+            if item_id not in zh and is_chinese_subtitle({"language": language, "title": title}):
+                zh.add(item_id)
+    return zh
+
+
+async def _atmos_ids(session: AsyncSession, file_scope: Sequence) -> set[int]:
+    """这批台账行里有 Atmos 音轨的条目 id（海报角标 ``atmos``）。
+
+    只认音轨 ``profile`` / 标题里的 "atmos"（与命名模板的音频标签同一口径），
+    ``json_each`` 展开后直接在 SQL 里筛完。只看在位文件；剧集任一集有就算。
+    """
+    audio = func.json_each(LibraryFile.audio_streams).table_valued("value")
+    return set(
+        (
+            await session.execute(
+                select(LibraryFile.media_item_id)
+                .select_from(LibraryFile)
+                .join(audio, true())
+                .where(
+                    *file_scope,
+                    LibraryFile.in_place(),
+                    or_(
+                        # SQLite 的 LIKE 对 ASCII 不分大小写：Atmos / ATMOS 都命中
+                        func.json_extract(audio.c.value, "$.profile").like("%atmos%"),
+                        func.json_extract(audio.c.value, "$.title").like("%atmos%"),
+                    ),
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _watch_states_many(
+    session: AsyncSession, in_page, member_id: int
+) -> dict[int, dict[tuple[int, int], tuple[bool, int, datetime | None]]]:
+    """这批条目在当前观看者名下的逐单元观看状态：{条目: {(季,集): (已看, 续播点, 最近播放)}}。
+
+    一条查询取整页（与 ``favorite_item_ids`` 同一思路）——比每格各问一次
+    ``/playback/marks`` 便宜得多。收藏哨兵单元（负的季集号）不是播放事实，排除。
+    """
+    rows = await session.execute(
+        select(
+            PlaybackState.media_item_id,
+            PlaybackState.season_number,
+            PlaybackState.episode_number,
+            PlaybackState.played,
+            PlaybackState.position_ms,
+            PlaybackState.last_played_at,
+        ).where(
+            PlaybackState.member_id == member_id,
+            PlaybackState.media_item_id.in_(in_page),  # type: ignore[attr-defined]
+            PlaybackState.season_number >= 0,
+            PlaybackState.episode_number >= 0,
+        )
+    )
+    states: dict[int, dict[tuple[int, int], tuple[bool, int, datetime | None]]] = {}
+    for item_id, season, episode, played, position_ms, last_played_at in rows.all():
+        states.setdefault(item_id, {})[(season, episode)] = (
+            bool(played),
+            position_ms or 0,
+            last_played_at,
+        )
+    return states
+
+
+def _watch_badges(
+    kind: str,
+    files: list[_FileFacts],
+    available_units: set[tuple[int, int]],
+    states: dict[tuple[int, int], tuple[bool, int, datetime | None]],
+) -> tuple[int | None, int | None]:
+    """一格的 (进度百分比, 未看集数)。
+
+    进度取最近播放、且仍有在位文件的那个看到一半的单元（电影就是 (0,0)）；百分比
+    与首页「接下来继续」同一口径（``playback_progress``：只给 1~99）。未看集数只对
+    剧集：本墙在位的集里还没看完的有几集（与 ``/playback/marks`` 的 unplayed_count
+    同语义，范围收在这面墙上）。
+    """
+    unplayed = (
+        sum(1 for unit in available_units if not (unit in states and states[unit][0]))
+        if kind == "tv"
+        else None
+    )
+    watching = [
+        (last_played_at, unit, position_ms)
+        for unit, (_played, position_ms, last_played_at) in states.items()
+        if position_ms > 0 and unit in available_units
+    ]
+    if not watching:
+        return None, unplayed
+    _last, unit, position_ms = max(
+        watching, key=lambda w: (w[0] is not None, w[0].timestamp() if w[0] else 0.0, w[1])
+    )
+    duration_seconds = max(
+        (
+            f.duration_seconds or 0
+            for f in files
+            if (f.season_number, f.episode_number) == unit and f.state == FileState.IN_PLACE
+        ),
+        default=0,
+    )
+    percent = playback_progress.progress_percent(
+        position_ms, playback_progress.runtime_ms(duration_seconds, None, None)
+    )
+    return percent, unplayed
+
+
 async def _aggregate_wall_views(
     session: AsyncSession,
     library_id: int | None,
@@ -2102,6 +2312,8 @@ async def _aggregate_wall_views(
     *,
     library_ids: set[int] | None = None,
     landing_pairs: list[tuple[int, int]] | None = None,
+    member_id: int | None = None,
+    badges: frozenset[str] = frozenset(),
 ) -> list[LibraryItemView]:
     """把一批条目在某个库内的台账行聚合成海报墙视图，按 ``ordered_ids`` 排列。
 
@@ -2116,9 +2328,30 @@ async def _aggregate_wall_views(
     一批：[(条目, 库)]，每部只聚合它落点库里的文件，结果与逐库各调一次完全
     相同（视图的落点库就是文件行的库）。收藏行跨库，用它一次聚合完，不必
     按库循环、每个库把下面这一串查询各跑一遍。
+
+    ``badges`` 是调用方要的海报角标分组（见 ``WALL_BADGE_GROUPS``）：只跑被请求的
+    那几份额外查询，没请求的角标字段一律 null（= 未知）。默认空集——手机 / 电视
+    客户端、搜索这些不画角标的调用方，成本与没有角标时完全一样。进度、未看集数
+    还要有 ``member_id``（认得是谁在看）；不给就是 null，与收藏态同一约定。
     """
     from movieclaw_db.repositories.media_repo import MediaItemRepository
 
+    file_scope = (
+        (
+            LibraryFile.library_id == library_id
+            if library_id is not None
+            else (
+                tuple_in((LibraryFile.media_item_id, LibraryFile.library_id), landing_pairs)
+                if landing_pairs is not None
+                else (
+                    LibraryFile.library_id.in_(library_ids)  # type: ignore[union-attr]
+                    if library_ids is not None
+                    else true()
+                )
+            )
+        ),
+        LibraryFile.media_item_id.in_(in_page),  # type: ignore[union-attr]
+    )
     # 只取聚合真正用得上的六列，不整行取 ORM 对象：台账行有四十来列、其中
     # 三列是 JSON（音轨/字幕/候选），整行取意味着一部三万集的库要反序列化
     # 九万段 JSON——实测 2000 部剧的库因此要跑四秒多，而这些列一个都用不上
@@ -2140,22 +2373,10 @@ async def _aggregate_wall_views(
                 LibraryFile.audio_streams.is_(None),  # type: ignore[union-attr]
                 LibraryFile.file_path.not_like(f"%{STRM_EXT}"),  # type: ignore[union-attr]
             ),
-        ).where(
-            (
-                LibraryFile.library_id == library_id
-                if library_id is not None
-                else (
-                    tuple_in((LibraryFile.media_item_id, LibraryFile.library_id), landing_pairs)
-                    if landing_pairs is not None
-                    else (
-                        LibraryFile.library_id.in_(library_ids)  # type: ignore[union-attr]
-                        if library_ids is not None
-                        else true()
-                    )
-                )
-            ),
-            LibraryFile.media_item_id.in_(in_page),  # type: ignore[union-attr]
-        ),
+            # 角标要用的标量列：没请求就取 NULL 占位，查询与没有角标时取的列一样
+            LibraryFile.hdr if "hdr" in badges else null(),
+            LibraryFile.duration_seconds if "progress" in badges else null(),
+        ).where(*file_scope),
     )
     files_by_item: dict[int, list[_FileFacts]] = {}
     for media_item_id, *facts in file_rows:
@@ -2217,6 +2438,14 @@ async def _aggregate_wall_views(
     posters = await poster_facts_many(session, list(grouped.keys()))
     # 横版剧照与海报同批装配（同一条规则），billboard 横幅位消费
     backdrops = await backdrop_facts_many(session, list(grouped.keys()))
+    # 海报角标：只查客户端请求了的分组。字幕两条、音轨一条批量查询；观看状态
+    # 整页一条（进度与未看集数共用，且只在认人时查）
+    chinese_subtitle_ids = (
+        await _chinese_subtitle_ids(session, file_scope) if "zh" in badges else None
+    )
+    atmos_ids = await _atmos_ids(session, file_scope) if "atmos" in badges else None
+    want_watch = member_id is not None and not badges.isdisjoint(("progress", "unwatched"))
+    watch_states = await _watch_states_many(session, in_page, member_id) if want_watch else {}
     by_id: dict[int, LibraryItemView] = {}
     for item, files in grouped.values():
         season_episode_counts = season_episode_counts_by_item.get(item.id, {})  # type: ignore[arg-type]
@@ -2265,6 +2494,11 @@ async def _aggregate_wall_views(
             )
         missing_episodes = missing_by_item.get(item.id, 0) if item.kind == "tv" else 0  # type: ignore[arg-type]
         poster = posters.get(item.id) or PosterFacts()
+        progress_percent, unplayed_count = (
+            _watch_badges(item.kind, files, available_units, watch_states.get(item.id, {}))  # type: ignore[arg-type]
+            if want_watch
+            else (None, None)
+        )
         by_id[item.id] = LibraryItemView(  # type: ignore[index]
             media_item_id=item.id,  # type: ignore[arg-type]
             kind=MediaKind(item.kind),
@@ -2306,6 +2540,17 @@ async def _aggregate_wall_views(
             probe_pending_count=sum(
                 1 for f in files if f.unprobed and f.state == FileState.IN_PLACE
             ),
+            dynamic_range=(
+                _best_dynamic_range([f.hdr for f in files if f.state == FileState.IN_PLACE])
+                if "hdr" in badges
+                else None
+            ),
+            has_atmos=item.id in atmos_ids if atmos_ids is not None else None,
+            has_chinese_subtitle=(
+                item.id in chinese_subtitle_ids if chinese_subtitle_ids is not None else None
+            ),
+            progress_percent=progress_percent if "progress" in badges else None,
+            unplayed_count=unplayed_count if "unwatched" in badges else None,
         )
     # 顺序以调用方给定的 ordered_ids 为准，不在这里二次排序
     return [by_id[i] for i in ordered_ids if i in by_id]
@@ -2736,6 +2981,10 @@ class EpisodeInfo:
     played: bool = False
     progress_percent: int | None = None  # 1~99；完成态由 played 单独表达
     last_played_at: datetime | None = None  # 只供 season_resume_episode 定锚点，不出接口
+    # 该集起点处的站点季号说明（issue #1155，只有该块的首集非空）：
+    # "站点按第 2 季发布，已自动归入本季"。前端在这一集之前渲染一行小字，
+    # 解释"为什么 25 集都在第一季"
+    site_season_note: str | None = None
 
 
 def season_resume_episode(infos: list[EpisodeInfo]) -> int | None:
@@ -2773,6 +3022,7 @@ def episode_view(info: EpisodeInfo) -> EpisodeView:
         position_ms=info.position_ms,
         played=info.played,
         progress_percent=info.progress_percent,
+        site_season_note=info.site_season_note,
     )
 
 
@@ -2909,6 +3159,8 @@ async def build_season_episodes(
 
             asyncio.get_running_loop().create_task(scrape_media_item(item.id))
 
+    _annotate_site_seasons(item, season_number, infos)
+
     if member_id is not None and item.id is not None:
         from movieclaw_playback import state as playback_state
 
@@ -2937,6 +3189,38 @@ async def build_season_episodes(
                         1, min(99, round(row.position_ms * 100 / duration_ms))
                     )
     return infos
+
+
+def _annotate_site_seasons(
+    item: MediaItem, season_number: int, infos: list[EpisodeInfo]
+) -> None:
+    """在每块的起始集上挂一行「站点按第 N 季发布」的说明（issue #1155）。
+
+    站点把 TMDB 的一季拆成两季发布时，25 集全在 ``Season 01/`` 下，用户看到
+    第 13 集突然出现会以为是错的；这一行小字负责解释。只在**块的首集**挂，
+    一条说明管一整段，不给每一集都加。没有映射（普通剧）时什么也不做。
+    """
+    from movieclaw_matcher.seasons import mapping_from_json
+
+    blocks = [
+        block
+        for block in mapping_from_json(item.season_mapping).blocks
+        if block.season == season_number and block.site_season != season_number
+    ]
+    if not blocks:
+        return
+    by_episode = {info.episode_number: info for info in infos}
+    for block in blocks:
+        info = by_episode.get(block.start)
+        if info is None:
+            continue
+        # t() 按当前请求的语言渲染：这是纯展示文案，与活动流水里的留存副本不同
+        info.site_season_note = t(
+            "library.episodes.siteSeasonNote",
+            site_season=block.site_season,
+            start=block.start,
+            end=block.end,
+        )
 
 
 async def _fill_from_tmdb_season(
@@ -2999,7 +3283,8 @@ async def _db_meta(session: AsyncSession, item: MediaItem) -> EntryMetadata | No
     def _thumb(actor: dict) -> str | None:
         # NFO 自带的非 TMDB 头像地址原样给（吸收时存下，见 nfo_absorb._merge_cast）；
         # TMDB 头像（含 NFO 里的 TMDB 地址）本地有就给本地，断网可用，否则图床兜底
-        nfo = actor.get("nfo_thumb")
+        # 旧版本地库扫描把 NFO 头像存在 ``thumb`` 键下，没重读过的老档案照样认
+        nfo = actor.get("nfo_thumb") or actor.get("thumb")
         if nfo and profile_path_of(nfo) is None:
             return str(nfo)
         return avatar_url(profile_path_of(nfo) or actor.get("profile_path"))
@@ -3088,6 +3373,38 @@ async def _tmdb_fallback_meta(session: AsyncSession, item: MediaItem) -> EntryMe
     return meta if meta.has_content() else None
 
 
+def reset_probed_spec(row: LibraryFile) -> None:
+    """主片换了：旧规格说的是另一段视频，退回「未探测」。
+
+    补探只补空值，不清掉就换不过来。探测失败时这一行留在未探测，由定期对账带退避重试，
+    总好过一直挂着另一段视频的分辨率和音轨。
+    """
+    row.resolution = None
+    row.video_codec = None
+    row.hdr = None
+    row.dv_profile = None
+    row.dv_bl_compatible = None
+    row.bit_depth = None
+    row.bit_rate = None
+    row.frame_rate = None
+    row.color_space = None
+    row.probe_version = None
+    row.audio_streams = None
+    row.subtitle_streams = None
+    row.chapters = None
+    row.chapter_images = None
+
+
+def _read_main_playlist_snapshot(path: Path) -> tuple[MainPlaylistReadResult, dict | None]:
+    """读取完整 BDMV 审计，并只返回读取前后未变化的指纹。"""
+    before = disc_playlist_fingerprint(path)
+    result = read_main_playlist_result(path)
+    after = disc_playlist_fingerprint(path)
+    if after != before or (before is None and not result.retryable and not result.audit_failed):
+        return MainPlaylistReadResult(None, retryable=True), None
+    return result, before
+
+
 async def backfill_streams(
     session: AsyncSession,
     files: list[LibraryFile],
@@ -3095,18 +3412,21 @@ async def backfill_streams(
     limit: int | None = None,
     on_processed: Callable[[], bool | Awaitable[bool]] | None = None,
     on_checkpoint: Callable[[], None | Awaitable[None]] | None = None,
+    force_disc_playlist_audit: bool = False,
 ) -> int:
     """补齐未探测的介质详情，并为存量 BDMV 回填 CLPI 语言；返回 ffprobe 数。
 
     这是「ffprobe 后装」和「旧 BDMV 尚未读取 CLPI」的统一补救路径——扫描对
     已识别且在位的行整体秒过，不会在主循环回头重探。**只由扫描的补探阶段
-    调用**（有进度与停止按钮的后台任务，慢没关系，半途而废才是问题），用
+    调用**（有进度与停止按钮的后台任务，慢没关系，半途而废才是问题；另有启动后
+    台的主片自愈，``library/disc_main_playlists.py``），用
     ``on_processed`` 汇报进度——无论最终是否需要 ffprobe，每检查完一个
     候选都回调一次，返回 False 即收尾（用户点了停止）。详情页曾经也会
     限量触发补探，已移除：浏览不碰媒体文件本体（云盘挂载上 ffprobe 读文件
     就是流量与延迟），未探测的行由前端提示用户重新扫描补齐。
 
-    探测失败的行保持原值、下次再试：失败常常是暂时的（挂载还没就绪）。
+    探测失败的行保持原值、下次再试：失败常常是暂时的（挂载还没就绪）。主片换了的
+    行例外：旧值说的是另一段视频，已退回未探测（``reset_probed_spec``）。
     失败会记入 media_probe 的失败记忆（进程内、翻倍退避）：退避未到点的行
     本轮直接跳过，坏文件不再让每轮手动扫描都全额付一次 30 秒超时。
     BDMV 已有流但缺 CLPI 版本戳时先读对应 CLPI；只有 CLPI 有效才重探 m2ts，
@@ -3144,7 +3464,18 @@ async def backfill_streams(
         # 原盘主播放列表清单缺失/版本落后（docs/design/disc-playback.md §3.1）：
         # 播放链路要靠它；选主片规则修过（排除循环诱饵列表）后，时长、章节与
         # 探测目标都要按真正的主片重算
-        needs_disc = row.container == "bluray" and disc_playlist_stale(row.disc_playlist)
+        path = Path(row.file_path)
+        pending_playlist_probe = disc_playlist_probe_pending(row.disc_playlist)
+        disc_stale = await asyncio.to_thread(disc_playlist_stale, row.disc_playlist, path)
+        disc_audit_due = await asyncio.to_thread(
+            disc_playlist_audit_due,
+            row.disc_playlist,
+            path,
+            force=force_disc_playlist_audit,
+        )
+        needs_disc = (
+            row.container == "bluray" and disc_stale and (pending_playlist_probe or disc_audit_due)
+        )
         # 新增帧率/色彩空间后，历史行两列同时为空时允许整库扫描补探一次。
         # 正常视频至少能取得其中一项，避免个别元数据缺失的文件每轮重复 ffprobe。
         needs_visual_details = row.frame_rate is None and row.color_space is None
@@ -3164,6 +3495,11 @@ async def backfill_streams(
             if not await keep_going():
                 break
             continue  # strm 占位文件没有媒体流，探了必失败，别每轮白试
+        if disc_playlist_audit_failed(row.disc_playlist) and not disc_audit_due:
+            # 稳定坏盘在指纹变化/显式重试前，规格补探也不能绕过失败台账再次整盘读取。
+            if not await keep_going():
+                break
+            continue
         if not probe_retry_due(row.file_path):
             # 失败退避中（media_probe 的失败记忆）：上次探测失败且还没到
             # 重试点，跳过省一次几乎必然的失败——坏文件一次就是 30 秒超时。
@@ -3171,22 +3507,84 @@ async def backfill_streams(
             if not await keep_going():
                 break
             continue
-        path = Path(row.file_path)
+        playlist = None
         if needs_disc:
-            playlist = await asyncio.to_thread(read_main_playlist, path)
-            if playlist is not None and playlist.duration_seconds > 0:
-                # 时长按主播放列表**覆盖**而不是补空：旧行可能记着诱饵列表的虚高时长
-                row.disc_playlist = disc_playlist_record(playlist)
-                row.duration_seconds = playlist.duration_seconds
-                row.chapters = playlist.chapters()
-            else:
-                # 读不出主播放列表（残缺盘）：写"读过但没有"的哨兵，下轮不再重读；
-                # 播放时 disc_source 见到空清单会再试一次读盘（盘补齐后自愈）。
-                # 没有主播放列表就没有"主片换了"的理由，不为此强制重读 m2ts
-                row.disc_playlist = disc_playlist_record(None)
-                needs_disc = False
-            row.updated_at = utcnow()
-        target = disc_main_stream(path) if row.container in ("bluray", "dvd") else path
+            audit_failed = False
+            probe_fingerprint = None
+            if pending_playlist_probe:
+                probe_fingerprint = await asyncio.to_thread(disc_playlist_fingerprint, path)
+                playlist = await asyncio.to_thread(
+                    pending_disc_playlist,
+                    row.disc_playlist,
+                    path,
+                    fingerprint=probe_fingerprint,
+                )
+            playlist_from_pending = playlist is not None
+            if playlist is None:
+                playlist_result, audit_fingerprint = await asyncio.to_thread(
+                    _read_main_playlist_snapshot, path
+                )
+                if playlist_result.retryable:
+                    # 候选没读全时剩余候选可能只是花絮；不落账、不清规格，留到下次重试。
+                    if not await keep_going():
+                        break
+                    continue
+                if playlist_result.audit_failed:
+                    failed = await asyncio.to_thread(
+                        disc_playlist_failure_record,
+                        row.disc_playlist,
+                        path,
+                        fingerprint=audit_fingerprint,
+                    )
+                    if failed != row.disc_playlist:
+                        row.disc_playlist = failed
+                        row.updated_at = utcnow()
+                    needs_disc = False
+                    audit_failed = True
+                else:
+                    playlist = playlist_result.playlist
+            old = row.disc_playlist if isinstance(row.disc_playlist, dict) else {}
+            old_clips = old.get("clips")
+            if not audit_failed and playlist is not None and playlist.duration_seconds > 0:
+                record = disc_playlist_record(
+                    playlist,
+                    fingerprint=(probe_fingerprint if playlist_from_pending else audit_fingerprint),
+                )
+                if record["clips"] == old_clips and not pending_playlist_probe:
+                    # 清单只是版本落后（选主片的规则改过），这张盘的主片没换：只换版本号
+                    row.disc_playlist = record
+                    needs_disc = False
+                else:
+                    # 第一次可信审计也必须整组覆盖：旧规格可能来自残缺读取时退化选中的最大 m2ts。
+                    reset_probed_spec(row)
+                    if not playlist_from_pending:
+                        probe_fingerprint = audit_fingerprint
+                    row.disc_playlist = disc_playlist_pending_record(
+                        playlist, path, fingerprint=probe_fingerprint
+                    )
+                    # 时长按主播放列表**覆盖**而不是补空：旧行可能记着诱饵列表的虚高时长
+                    row.duration_seconds = playlist.duration_seconds
+                    row.chapters = playlist.chapters()
+                    row.updated_at = utcnow()
+            elif not audit_failed:
+                if not await keep_going():
+                    break
+                continue
+            if (
+                row.audio_streams is not None
+                and not needs_clpi
+                and not needs_disc
+                and not needs_visual_details
+                and not needs_image
+            ):
+                if not await keep_going():
+                    break
+                continue
+        target = (
+            await asyncio.to_thread(disc_main_stream, path, playlist=playlist)
+            if row.container in ("bluray", "dvd")
+            else path
+        )
         if target is None or not await asyncio.to_thread(target.exists):
             if not await keep_going():
                 break
@@ -3205,6 +3603,21 @@ async def backfill_streams(
         if spec is None:
             note_probe_failure(row.file_path)
         else:
+            success_record = None
+            if disc_playlist_probe_pending(row.disc_playlist):
+                probed_fingerprint = await asyncio.to_thread(disc_playlist_fingerprint, path)
+                success_record = await asyncio.to_thread(
+                    disc_playlist_success_record,
+                    row.disc_playlist,
+                    path,
+                    fingerprint=probed_fingerprint,
+                )
+                if success_record is None:
+                    # ffprobe 期间换盘：探到的是旧目标，任何规格都不能落库。保留 pending，
+                    # 下轮会因指纹不匹配重新完整审计。
+                    if not await keep_going():
+                        break
+                    continue
             note_probe_success(row.file_path)
         if spec is not None:
             if languages is not None:
@@ -3226,6 +3639,8 @@ async def backfill_streams(
             row.bit_rate = row.bit_rate or spec.bit_rate
             row.frame_rate = row.frame_rate or spec.frame_rate
             row.color_space = row.color_space or spec.color_space
+            if success_record is not None:
+                row.disc_playlist = success_record
             # 补探的终止条件：写上当前字段集版本，这一行下次就不再进补探队列。
             # 少了它，缺色彩标签的文件会每次手动扫描都被白探一遍。
             row.probe_version = PROBE_SCHEMA_VERSION

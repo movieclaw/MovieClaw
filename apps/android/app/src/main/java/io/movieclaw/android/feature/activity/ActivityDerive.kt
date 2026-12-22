@@ -3,6 +3,7 @@ package io.movieclaw.android.feature.activity
 import io.movieclaw.android.core.designsystem.McFormat
 import io.movieclaw.android.core.model.DownloadTask
 import io.movieclaw.android.core.model.JobView
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 活动页的派生口径 —— 逐条对齐网页 `lib/job-attention.ts` / `lib/task-activity.ts` /
@@ -88,67 +89,66 @@ internal fun jobTypeLabel(job: JobView): String =
 
 /** 内置类型的本地文案；插件任务的名字由服务端给（`job_type_label`，与网页、iOS 同一顺序） */
 private fun localJobTypeLabel(jobType: String): String? = when (jobType) {
-    "subtitle.generate" -> "生成 AI 字幕"
-    "library.scan" -> "扫描媒体库"
-    "library.metadata.refresh" -> "刷新媒体库元数据"
-    "media.metadata.refresh" -> "刷新条目元数据"
-    "library.chapter_images" -> "生成章节"
-    "library.skip_segments", "media.skip_segments" -> "识别片头片尾"
-    "reels.clips" -> "预切片段"
-    "library.organize" -> "整理媒体库文件"
-    "library.transfer" -> "转移媒体库条目"
-    "library.ingest" -> "自动整理入库"
+    "subtitle.generate" -> MobileStrings.exploreActivityJobTypeSubtitleGenerate()
+    "library.scan" -> MobileStrings.exploreActivityJobTypeLibraryScan()
+    "library.metadata.refresh" -> MobileStrings.exploreActivityJobTypeLibraryMetadata()
+    "media.metadata.refresh" -> MobileStrings.exploreActivityJobTypeMediaMetadata()
+    "library.chapter_images" -> MobileStrings.exploreActivityJobTypeChapters()
+    "library.skip_segments", "media.skip_segments" -> MobileStrings.exploreActivityJobTypeSkipSegments()
+    "reels.clips" -> MobileStrings.exploreActivityJobTypeReelClips()
+    "library.organize" -> MobileStrings.exploreActivityJobTypeOrganize()
+    "library.transfer" -> MobileStrings.exploreActivityJobTypeTransfer()
+    "library.ingest" -> MobileStrings.exploreActivityJobTypeIngest()
     // 认不出：交给服务端给的名字，再没有就显示原始键（至少不空白）
     else -> null
 }
 
 /** 状态的展示词（iOS `TaskCenter.jobStatusLabels`） */
 internal fun jobStatusLabel(status: String): String = when (status) {
-    "queued" -> "排队中"
-    "running" -> "进行中"
-    "retry_wait" -> "等待重试"
-    "cancelling" -> "正在取消"
-    "waiting" -> "等待前置任务"
-    "blocked" -> "需要处理"
-    "succeeded" -> "已完成"
-    "failed" -> "未完成"
-    "cancelled" -> "已取消"
+    "queued" -> MobileStrings.exploreActivityJobStatusQueued()
+    "running" -> MobileStrings.exploreActivityJobStatusRunning()
+    "retry_wait" -> MobileStrings.exploreActivityJobStatusRetryWait()
+    "cancelling" -> MobileStrings.exploreActivityJobStatusCancelling()
+    "waiting" -> MobileStrings.exploreActivityJobStatusWaiting()
+    "blocked" -> MobileStrings.exploreActivityJobStatusBlocked()
+    "succeeded" -> MobileStrings.exploreActivityJobStatusSucceeded()
+    "failed" -> MobileStrings.exploreActivityJobStatusFailed()
+    "cancelled" -> MobileStrings.exploreActivityJobStatusCancelled()
     else -> status
 }
 
 /** 进行中的动作词（iOS `TaskCenter.activeJobStatus` / 网页 `activeJobStatus`） */
 internal fun activeJobStatus(job: JobView): String = if (job.status == "running") {
     when (job.jobType) {
-        "subtitle.generate" -> "正在生成字幕"
-        "library.scan" -> "正在扫描"
-        "library.metadata.refresh" -> "正在刷新媒体库元数据"
-        "media.metadata.refresh" -> "正在刷新元数据"
-        "library.chapter_images" -> "正在生成章节"
-        "library.skip_segments", "media.skip_segments" -> "正在识别片头片尾"
-        "reels.clips" -> "正在预切片段"
-        "library.organize" -> "正在整理文件"
-        "library.transfer" -> "正在转移文件"
-        "library.ingest" -> "正在入库"
-        else -> "正在处理"
+        "subtitle.generate" -> MobileStrings.exploreActivityRunningJobSubtitles()
+        "library.scan" -> MobileStrings.exploreActivityRunningJobScan()
+        "library.metadata.refresh" -> MobileStrings.exploreActivityRunningJobLibraryMetadata()
+        "media.metadata.refresh" -> MobileStrings.exploreActivityRunningJobMediaMetadata()
+        "library.chapter_images" -> MobileStrings.exploreActivityRunningJobChapters()
+        "library.skip_segments", "media.skip_segments" -> MobileStrings.exploreActivityRunningJobSkipSegments()
+        "reels.clips" -> MobileStrings.exploreActivityRunningJobClips()
+        "library.organize" -> MobileStrings.exploreActivityRunningJobOrganize()
+        "library.transfer" -> MobileStrings.exploreActivityRunningJobTransfer()
+        "library.ingest" -> MobileStrings.exploreActivityRunningJobIngest()
+        else -> MobileStrings.exploreActivityRunningJobWorking()
     }
 } else {
     jobStatusLabel(job.status)
 }
 
 /** 已完成任务的动作名，照网页 `COMPLETED_JOB_ACTIONS`（含「片头片尾识别」两项） */
-private val COMPLETED_JOB_ACTIONS = mapOf(
-    "subtitle.generate" to "字幕生成",
-    "library.scan" to "扫描",
-    "library.metadata.refresh" to "元数据刷新",
-    "media.metadata.refresh" to "元数据刷新",
-    "library.chapter_images" to "章节生成",
-    "library.skip_segments" to "片头片尾识别",
-    "media.skip_segments" to "片头片尾识别",
-    "reels.clips" to "片段预切",
-    "library.organize" to "文件整理",
-    "library.transfer" to "文件转移",
-    "library.ingest" to "入库",
-)
+private fun completedJobAction(jobType: String): String? = when (jobType) {
+    "subtitle.generate" -> MobileStrings.exploreActivityFinishedJobSubtitles()
+    "library.scan" -> MobileStrings.exploreActivityFinishedJobScan()
+    "library.metadata.refresh", "media.metadata.refresh" -> MobileStrings.exploreActivityFinishedJobMetadata()
+    "library.chapter_images" -> MobileStrings.exploreActivityFinishedJobChapters()
+    "library.skip_segments", "media.skip_segments" -> MobileStrings.exploreActivityFinishedJobSkipSegments()
+    "reels.clips" -> MobileStrings.exploreActivityFinishedJobClips()
+    "library.organize" -> MobileStrings.exploreActivityFinishedJobOrganize()
+    "library.transfer" -> MobileStrings.exploreActivityFinishedJobTransfer()
+    "library.ingest" -> MobileStrings.exploreActivityFinishedJobIngest()
+    else -> null
+}
 
 /** 网页 `jobDetailString`：进度明细里的键，取不到再退回任务输入 */
 private fun JobView.detailString(key: String): String? {
@@ -158,12 +158,14 @@ private fun JobView.detailString(key: String): String? {
 
 /** 网页 `jobFeedIdentity`：书名号里的片名优先（进度消息里的《…》就是这部作品） */
 private fun JobView.feedIdentity(): String? {
-    val quoted = Regex("《([^》]+)》").find(progress.message)?.groupValues?.get(1)
+    val quoted = Regex("《([^》]+)》").find(progress.message)?.groupValues?.get(1) // i18n-ignore: server progress title quote regex
     val title = quoted ?: detailString("media_title") ?: detailString("title") ?: subject ?: return null
-    if (title.startsWith("《") || title.startsWith("「")) return title
-    if (jobType == "library.scan") return "「$title」"
+    if (title.startsWith("《") || title.startsWith("「") || title.startsWith("\"") || title.startsWith("“") || title.startsWith("„") || title.startsWith("«")) { // i18n-ignore: quoted title prefix check
+        return title
+    }
+    if (jobType == "library.scan") return MobileStrings.exploreActivityLibraryTitle(title)
     if (jobType == "library.ingest" || jobType == "subtitle.generate" || jobType.contains("metadata.refresh")) {
-        return "《$title》"
+        return MobileStrings.exploreActivityMediaTitle(title)
     }
     return title
 }
@@ -171,32 +173,39 @@ private fun JobView.feedIdentity(): String? {
 /** 网页 `historicalJobTitle`：`身份 + 动作 + 结果` */
 fun historicalJobTitle(job: JobView): String {
     val identity = job.feedIdentity()
-    val action = COMPLETED_JOB_ACTIONS[job.jobType]
+    val action = completedJobAction(job.jobType)
     // 忽略只是"不再提醒"，不是"做完了"：历史里如实写「未完成」
-    val result = when (job.status) {
-        "cancelled" -> "已取消"
-        "failed" -> "未完成"
-        else -> "完成"
+    if (identity != null && action != null) {
+        return when (job.status) {
+            "cancelled" -> MobileStrings.exploreActivityHistoryActionCancelled(identity, action)
+            "failed" -> MobileStrings.exploreActivityHistoryActionFailed(identity, action)
+            else -> MobileStrings.exploreActivityHistoryActionCompleted(identity, action)
+        }
     }
-    return if (identity != null && action != null) "$identity$action$result" else "${identity ?: jobTypeLabel(job)}$result"
+    val name = identity ?: jobTypeLabel(job)
+    return when (job.status) {
+        "cancelled" -> MobileStrings.exploreActivityHistoryCancelled(name)
+        "failed" -> MobileStrings.exploreActivityHistoryFailed(name)
+        else -> MobileStrings.exploreActivityHistoryCompleted(name)
+    }
 }
 
 /** 网页 `historicalJobSummary` */
 fun historicalJobSummary(job: JobView): String {
     if (job.jobType == "library.scan") {
         val parts = listOfNotNull(
-            job.detailString("identified")?.let { "识别 $it 个" },
-            job.detailString("unidentified")?.let { "待识别 $it 个" },
+            job.detailString("identified")?.let { MobileStrings.exploreActivityIdentifiedCount(it) },
+            job.detailString("unidentified")?.let { MobileStrings.exploreActivityUnidentifiedCount(it) },
         )
         if (parts.isNotEmpty()) return parts.joinToString(" · ")
     }
     if (job.status == "failed" && job.isDismissed()) {
         return job.error?.message?.takeIf { it.isNotBlank() }
             ?: job.progress.message.takeIf { it.isNotBlank() }
-            ?: "任务失败，已被忽略"
+            ?: MobileStrings.exploreActivityTaskFailedDismissed()
     }
     return job.progress.message.takeIf { it.isNotBlank() }
-        ?: if (job.status == "cancelled") "任务已取消" else "任务已完成"
+        ?: if (job.status == "cancelled") MobileStrings.exploreActivityTaskCancelled() else MobileStrings.exploreActivityTaskCompleted()
 }
 
 /** 历史任务的一天（网页 `HistoryDayGroup`） */

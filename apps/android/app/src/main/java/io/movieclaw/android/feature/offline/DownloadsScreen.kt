@@ -89,6 +89,7 @@ import io.movieclaw.android.core.offline.OfflineOwners
 import io.movieclaw.android.core.offline.OfflineQueue
 import io.movieclaw.android.core.offline.OfflineUnit
 import io.movieclaw.android.core.offline.OfflineUnitStatus
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -147,17 +148,17 @@ fun DownloadsScreen(
     Column(Modifier.fillMaxSize().background(Bg).testTag("offline-storage")) {
         McTopBar(
             variant = McTopBarVariant.Sub,
-            title = "下载",
+            title = MobileStrings.subsOfflineDownloadsTitle(),
             onBack = onBack,
             actions = {
                 Box {
                     IconButton(onClick = { settings = true }, modifier = Modifier.testTag("offline-settings")) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "下载设置", tint = TextPrimary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.Settings, contentDescription = MobileStrings.subsOfflineDownloadSettings(), tint = TextPrimary, modifier = Modifier.size(20.dp))
                     }
                     DropdownMenu(expanded = settings, onDismissRequest = { settings = false }) {
-                        Text("关闭时只在 Wi-Fi 下下载", style = McType.caption2, color = TextMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                        Text(MobileStrings.subsOfflineWifiOnlyWhenOff(), style = McType.caption2, color = TextMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                         DropdownMenuItem(
-                            text = { Text("使用蜂窝网络下载", style = McType.sub, color = TextPrimary) },
+                            text = { Text(MobileStrings.subsOfflineUseCellular(), style = McType.sub, color = TextPrimary) },
                             trailingIcon = { if (allowCellular) Icon(Icons.Rounded.Check, contentDescription = null, tint = Info) },
                             onClick = {
                                 settings = false
@@ -170,7 +171,7 @@ fun DownloadsScreen(
         )
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState) {
             if (active.isNotEmpty()) {
-                item { SectionTitle("下载中", Modifier.testTag("offline-storage-downloading")) }
+                item { SectionTitle(MobileStrings.subsStageDownloading(), Modifier.testTag("offline-storage-downloading")) }
                 if (waitingForWiFi) {
                     item(key = "waiting-wifi") {
                         WaitingWiFiNotice { scope.launch { offline.prefs().setAllowCellular(true) } }
@@ -198,17 +199,17 @@ fun DownloadsScreen(
             }
             if (watched.isNotEmpty()) {
                 item {
-                    SectionTitle("建议")
+                    SectionTitle(MobileStrings.subsOfflineSuggestions())
                     GlassCard(Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Success, modifier = Modifier.size(26.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("删除已看完的", style = McType.bodyMedium, color = TextPrimary)
-                                Text("${watched.size} 个已看完，占用 ${McFormat.bytes(watched.sumOf { it.receivedBytes })}", style = McType.footnote, color = TextMuted)
+                                Text(MobileStrings.subsOfflineDeleteWatched(), style = McType.bodyMedium, color = TextPrimary)
+                                Text(MobileStrings.subsOfflineWatchedSummary(watched.size, McFormat.bytes(watched.sumOf { it.receivedBytes })), style = McType.footnote, color = TextMuted)
                             }
                             Text(
-                                "删除", style = McType.caption, color = Danger,
+                                MobileStrings.subsCommonDelete(), style = McType.caption, color = Danger,
                                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Danger.copy(alpha = 0.12f))
                                     .clickable { confirm = Confirm.Watched(watched) }.padding(horizontal = 12.dp, vertical = 6.dp).testTag("offline-delete-watched"),
                             )
@@ -218,15 +219,15 @@ fun DownloadsScreen(
             }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("已下载")
+                    SectionTitle(MobileStrings.subsOfflineDownloaded())
                     if (items.isNotEmpty()) {
                         Spacer(Modifier.width(8.dp))
-                        Text("${items.size} 部", style = McType.sub, color = TextMuted)
+                        Text(MobileStrings.subsCommonTitleCount(items.size), style = McType.sub, color = TextMuted)
                     }
                 }
                 if (items.isEmpty()) {
                     Text(
-                        if (active.isEmpty()) "还没有下载。在影片详情页点「下载」，没网的时候也能看。" else "下完的会出现在这里。",
+                        if (active.isEmpty()) MobileStrings.subsOfflineEmptyDownloadsHint() else MobileStrings.subsOfflineFinishedAppearHere(),
                         style = McType.sub, color = TextMuted, modifier = Modifier.padding(vertical = 8.dp),
                     )
                 }
@@ -242,12 +243,12 @@ fun DownloadsScreen(
                 )
             }
             if (otherOwners.isNotEmpty()) {
-                item { SectionTitle("其他账号") }
+                item { SectionTitle(MobileStrings.subsOfflineOtherAccounts()) }
                 items(otherOwners, key = { "owner-${it.first.key}" }) { (owner, bytes, count) ->
                     OwnerRow(owner, bytes, count) { confirm = Confirm.Owner(owner, bytes) }
                 }
                 item {
-                    Text("这台${device}上其他账号的下载，重新登录那个账号就能看。", style = McType.caption2, color = TextFaint, modifier = Modifier.padding(vertical = 4.dp))
+                    Text(MobileStrings.subsOfflineOtherAccountsHint(device), style = McType.caption2, color = TextFaint, modifier = Modifier.padding(vertical = 4.dp))
                 }
             }
             // 容量放最后：这一页先管下载，剩余空间是参考（空间不够时选档面板会直接提示）
@@ -261,23 +262,23 @@ fun DownloadsScreen(
 
     when (val target = confirm) {
         is Confirm.Item -> OfflineConfirmDialog(
-            title = "删除「${target.item.title}」的下载？",
-            message = "只删${device}上的副本，观看进度会保留。",
-            action = "删除（释放 ${McFormat.bytes(store.bytesOfItem(target.item.mediaItemId))}）",
+            title = MobileStrings.subsOfflineConfirmDeleteItemTitle(target.item.title),
+            message = MobileStrings.subsOfflineOnlyLocalCopyDeleted(device),
+            action = MobileStrings.subsOfflineDeleteAndFree(McFormat.bytes(store.bytesOfItem(target.item.mediaItemId))),
             onDismiss = { confirm = null },
             onConfirm = { offline.downloader().deleteItem(target.item.mediaItemId) },
         )
         is Confirm.Watched -> OfflineConfirmDialog(
-            title = "删除 ${target.units.size} 个已看完的下载？",
-            message = "只删${device}上的副本，观看进度会保留。",
-            action = "删除（释放 ${McFormat.bytes(target.units.sumOf { it.receivedBytes })}）",
+            title = MobileStrings.subsOfflineConfirmDeleteWatchedTitle(target.units.size),
+            message = MobileStrings.subsOfflineOnlyLocalCopyDeleted(device),
+            action = MobileStrings.subsOfflineDeleteAndFree(McFormat.bytes(target.units.sumOf { it.receivedBytes })),
             onDismiss = { confirm = null },
             onConfirm = { target.units.forEach { offline.downloader().delete(it.fileId) } },
         )
         is Confirm.Owner -> OfflineConfirmDialog(
-            title = "删除「${target.owner.username}」在这台${device}上的全部下载？",
-            message = "只删${device}上的副本，观看进度会保留。",
-            action = "删除（释放 ${McFormat.bytes(target.bytes)}）",
+            title = MobileStrings.subsOfflineConfirmDeleteOwnerTitle(target.owner.username, device),
+            message = MobileStrings.subsOfflineOnlyLocalCopyDeleted(device),
+            action = MobileStrings.subsOfflineDeleteAndFree(McFormat.bytes(target.bytes)),
             onDismiss = { confirm = null },
             onConfirm = {
                 OfflineOwners.remove(target.owner)
@@ -414,10 +415,10 @@ private fun WaitingWiFiNotice(onUseCellular: () -> Unit) {
         Icon(Icons.Rounded.WifiOff, contentDescription = null, tint = Warning, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("正在用蜂窝网络、个人热点或计费网络，下载会等连上 Wi-Fi 再继续", style = McType.sub, color = TextPrimary)
+            Text(MobileStrings.subsOfflineWaitingWifiMeteredNotice(), style = McType.sub, color = TextPrimary)
             Spacer(Modifier.height(8.dp))
             Text(
-                "使用蜂窝网络下载", style = McType.subSemibold, color = TextPrimary,
+                MobileStrings.subsOfflineUseCellular(), style = McType.subSemibold, color = TextPrimary,
                 modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = 0.12f))
                     .clickable(onClick = onUseCellular).padding(horizontal = 14.dp, vertical = 7.dp).testTag("offline-use-cellular"),
             )
@@ -478,16 +479,16 @@ private fun DownloadingRow(
         DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
             val downloader = offline.downloader()
             if (canPrioritize) {
-                DropdownMenuItem(text = { Text("优先下载") }, onClick = { onMenuDismiss(); downloader.prioritize(listOf(unit.fileId)) })
+                DropdownMenuItem(text = { Text(MobileStrings.subsOfflinePrioritizeDownload()) }, onClick = { onMenuDismiss(); downloader.prioritize(listOf(unit.fileId)) })
             }
             if (unit.waitingForTranscode) {
                 // 排队等服务器转码：到点自己会再去问，只给取消
             } else if (unit.state == OfflineUnit.State.paused || unit.state == OfflineUnit.State.failed) {
-                DropdownMenuItem(text = { Text("继续下载") }, onClick = { onMenuDismiss(); downloader.resume(unit.fileId) })
+                DropdownMenuItem(text = { Text(MobileStrings.subsOfflineResumeDownload()) }, onClick = { onMenuDismiss(); downloader.resume(unit.fileId) })
             } else {
-                DropdownMenuItem(text = { Text("暂停") }, onClick = { onMenuDismiss(); downloader.pause(unit.fileId) })
+                DropdownMenuItem(text = { Text(MobileStrings.subsCommonPause()) }, onClick = { onMenuDismiss(); downloader.pause(unit.fileId) })
             }
-            DropdownMenuItem(text = { Text("取消下载", color = Danger) }, onClick = { onMenuDismiss(); downloader.delete(unit.fileId) })
+            DropdownMenuItem(text = { Text(MobileStrings.subsOfflineCancelDownload(), color = Danger) }, onClick = { onMenuDismiss(); downloader.delete(unit.fileId) })
         }
     }
 }
@@ -500,8 +501,8 @@ private fun DownloadedItemRow(item: OfflineItemSummary, units: List<OfflineUnit>
     val done = units.filter { it.playable }
     val active = units.filter { it.isActive }
     val detail = buildList {
-        if (item.kind == "tv") add("已下载 ${done.size} 集") else done.firstOrNull()?.let { add(it.profileLabel) }
-        if (active.isNotEmpty()) add("还有 ${active.size} 个在下载")
+        if (item.kind == "tv") add(MobileStrings.subsOfflineDownloadedEpisodesCount(done.size)) else done.firstOrNull()?.let { add(it.profileLabel) }
+        if (active.isNotEmpty()) add(MobileStrings.subsOfflineMoreDownloadingCount(active.size))
     }.joinToString(" · ")
     Box {
         Row(
@@ -520,7 +521,7 @@ private fun DownloadedItemRow(item: OfflineItemSummary, units: List<OfflineUnit>
             Icon(androidx.compose.material.icons.Icons.Rounded.KeyboardArrowRight, null, tint = TextFaint, modifier = Modifier.size(22.dp))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("删除下载", color = Danger) }, onClick = { menu = false; onDelete() })
+            DropdownMenuItem(text = { Text(MobileStrings.subsOfflineDeleteDownload(), color = Danger) }, onClick = { menu = false; onDelete() })
         }
     }
 }
@@ -536,12 +537,12 @@ private fun OwnerRow(owner: OfflineOwner, bytes: Long, count: Int, onDelete: () 
         ) {
             Column(Modifier.weight(1f)) {
                 Text(owner.username, style = McType.body, color = TextPrimary)
-                Text("${owner.host} · $count 部", style = McType.caption, color = TextMuted)
+                Text("${owner.host} · ${MobileStrings.subsCommonTitleCount(count)}", style = McType.caption, color = TextMuted)
             }
             Text(McFormat.bytes(bytes), style = McType.sub, color = TextMuted)
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("删除", color = Danger) }, onClick = { menu = false; onDelete() })
+            DropdownMenuItem(text = { Text(MobileStrings.subsCommonDelete(), color = Danger) }, onClick = { menu = false; onDelete() })
         }
     }
 }
@@ -553,8 +554,8 @@ private fun StorageCard(downloads: Long, free: Long?, total: Long?) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.04f)).padding(16.dp).testTag("offline-storage-summary"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("本机储存空间", style = McType.subheadline, color = TextPrimary, modifier = Modifier.weight(1f))
-            free?.let { Text("可用 ${McFormat.bytes(it)}", style = McType.footnote, color = TextMuted) }
+            Text(MobileStrings.subsOfflineDeviceStorage(), style = McType.subheadline, color = TextPrimary, modifier = Modifier.weight(1f))
+            free?.let { Text(MobileStrings.subsOfflineStorageAvailable(McFormat.bytes(it)), style = McType.footnote, color = TextMuted) }
         }
         Spacer(Modifier.height(12.dp))
         if (total != null && total > 0 && free != null) {
@@ -567,12 +568,12 @@ private fun StorageCard(downloads: Long, free: Long?, total: Long?) {
             }
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Legend(Info, "下载 ${McFormat.bytes(downloads)}")
+                Legend(Info, MobileStrings.subsOfflineStorageDownloadsBytes(McFormat.bytes(downloads)))
                 Spacer(Modifier.weight(1f))
-                Legend(Color.White.copy(alpha = 0.25f), "其他已用")
+                Legend(Color.White.copy(alpha = 0.25f), MobileStrings.subsOfflineStorageOtherUsed())
             }
         } else {
-            Text("MovieClaw 下载 ${McFormat.bytes(downloads)}", style = McType.subheadline, color = TextPrimary)
+            Text(MobileStrings.subsOfflineStorageMovieClawBytes(McFormat.bytes(downloads)), style = McType.subheadline, color = TextPrimary)
         }
     }
 }

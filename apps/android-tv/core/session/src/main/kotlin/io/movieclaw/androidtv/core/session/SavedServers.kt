@@ -21,7 +21,7 @@ data class SavedServer(
     val accounts: List<AccountSnapshot>,
     val lastUsed: Long,
 ) {
-    val address: ServerAddress get() = requireNotNull(ServerAddress.parse(origin)) { "坏地址：$origin" }
+    val address: ServerAddress get() = requireNotNull(ServerAddress.parse(origin)) { "坏地址：$origin" } // i18n-ignore
     val activeAccount: AccountSnapshot? get() = accounts.firstOrNull { it.active } ?: accounts.firstOrNull()
 }
 

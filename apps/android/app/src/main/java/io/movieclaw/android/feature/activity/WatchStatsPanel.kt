@@ -58,6 +58,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
 
 /**
  * 观看统计面板 —— 照网页 `components/watch-stats-panel.tsx` 逐块搬：
@@ -79,13 +80,12 @@ fun WatchStatsPanel(
     onWidenDays: () -> Unit,
 ) {
     var metricKey by remember { mutableStateOf(MetricKey.WATCHED_MS) }
-    val metric = metricKey.def
 
     // 两个周期都没有日志：整块用一个空状态承接，不摆一排 0
     if (stats.current.plays == 0 && !stats.previousAvailable) {
         EmptyNote(
-            title = if (memberId != null) "最近 ${stats.days} 天这位成员没有播放" else "最近 ${stats.days} 天没有播放记录",
-            note = "统计从播放日志来：从现在起每一场播放都会计入，看得越久这里越有得看。",
+            title = if (memberId != null) MobileStrings.exploreStatsNoMemberPlaysDays(stats.days) else MobileStrings.exploreStatsNoPlaysDays(stats.days),
+            note = MobileStrings.exploreStatsEmptyHint(),
         )
         return
     }
@@ -109,11 +109,11 @@ fun WatchStatsPanel(
         if (stats.current.plays == 0) {
             // 本期一场都没有、上期有：指标卡与主图仍有对照价值，其余分解没有内容
             Spacer(Modifier.height(14.dp))
-            TrendChart(stats, metric)
+            TrendChart(stats, metricKey)
             Spacer(Modifier.height(14.dp))
             EmptyNote(
-                title = "本周期没有播放",
-                note = "上一周期有 ${stats.previous.plays} 场；本周期一场都没有，没有可以分解的数据。",
+                title = MobileStrings.exploreStatsNoCurrentPlays(),
+                note = MobileStrings.exploreStatsOnlyPreviousPlays(stats.previous.plays),
             )
             return@Column
         }
@@ -130,46 +130,46 @@ fun WatchStatsPanel(
         )
 
         Spacer(Modifier.height(14.dp))
-        TrendChart(stats, metric)
+        TrendChart(stats, metricKey)
 
         // ── 四块分解 ──
         Spacer(Modifier.height(14.dp))
         Column(Modifier.padding(horizontal = mcCards.pagePadding), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             BreakdownPanel(
-                title = "按成员",
-                note = if (memberId != null) "已钻取到一个成员，再点一次取消" else "点成员名钻取",
+                title = MobileStrings.exploreStatsByMember(),
+                note = if (memberId != null) MobileStrings.exploreStatsMemberSelected() else MobileStrings.exploreStatsMemberDrill(),
                 total = totalWatched,
-                unit = "个成员",
+                kind = BreakdownKind.MEMBERS,
                 rows = stats.byMember.map { row ->
                     BreakdownRow(
                         key = "m-${row.memberId}",
                         label = row.memberName,
                         value = row.watchedMs,
                         valueLabel = formatWatched(row.watchedMs),
-                        secondary = "${row.plays} 场 · 看完 ${row.completed}",
+                        secondary = MobileStrings.exploreStatsPlaysCompleted(row.plays, row.completed),
                         selected = memberId == row.memberId,
                         onSelect = { onDrillMember(if (memberId == row.memberId) null else row.memberId) },
                     )
                 },
             )
             BreakdownPanel(
-                title = "按客户端",
+                title = MobileStrings.exploreStatsByClient(),
                 total = totalWatched,
-                unit = "个客户端",
+                kind = BreakdownKind.CLIENTS,
                 rows = stats.byClient.map { row ->
                     BreakdownRow(
                         key = "c-${row.client}",
                         label = row.client,
                         value = row.watchedMs,
                         valueLabel = formatWatched(row.watchedMs),
-                        secondary = "${row.plays} 场",
+                        secondary = MobileStrings.exploreStatsPlayCount(row.plays),
                     )
                 },
             )
             BreakdownPanel(
-                title = "看得最多",
+                title = MobileStrings.exploreStatsMostWatched(),
                 total = totalWatched,
-                unit = "部",
+                kind = BreakdownKind.TITLES,
                 foldExpand = true,
                 rows = stats.topTitles.mapIndexed { index, row ->
                     BreakdownRow(
@@ -177,29 +177,29 @@ fun WatchStatsPanel(
                         label = statsTitle(row.media),
                         value = row.watchedMs,
                         valueLabel = formatWatched(row.watchedMs),
-                        secondary = "${row.plays} 场",
+                        secondary = MobileStrings.exploreStatsPlayCount(row.plays),
                         poster = row.media.posterUrl,
                         origin = origin,
                     )
                 },
-                emptyText = if (stats.hiddenTitleCount > 0) null else "播放过的条目已被删除",
+                emptyText = if (stats.hiddenTitleCount > 0) null else MobileStrings.exploreStatsDeletedItems(),
                 footer = if (stats.hiddenTitleCount > 0) "hidden:${stats.hiddenTitleCount}" else null,
                 onShowAll = onShowAll,
             )
             BreakdownPanel(
-                title = "按播放方式",
-                note = "仅 MovieClaw 网页与 App 播放；Jellyfin 客户端恒为直连",
+                title = MobileStrings.exploreStatsByDelivery(),
+                note = MobileStrings.exploreStatsDeliveryHint(),
                 total = tierTotal,
-                unit = "种",
+                kind = BreakdownKind.METHODS,
                 rows = stats.byTier.map { row ->
                     BreakdownRow(
                         key = "tier-${row.tier}",
                         label = row.label,
                         value = row.plays.toLong(),
-                        valueLabel = "${row.plays} 场",
+                        valueLabel = MobileStrings.exploreStatsPlayCount(row.plays),
                     )
                 },
-                emptyText = "本周期没有 MovieClaw 网页与 App 播放；Jellyfin 客户端不经过转码，不在这里分解",
+                emptyText = MobileStrings.exploreStatsNoDelivery(),
             )
         }
 
@@ -211,63 +211,60 @@ fun WatchStatsPanel(
 
 /* ------------------------------------------------------------ 指标卡 */
 
-private enum class MetricKey(val def: MetricDef) {
-    WATCHED_MS(MetricDef("观看时长", true, false, "小时", "分钟")),
-    PLAYS(MetricDef("播放场次", false, false, "场")),
-    COMPLETION(MetricDef("看完率", false, true, "%")),
-    ACTIVE_MEMBERS(MetricDef("活跃成员", false, false, "人", bucketNote = "日均")),
-}
+private enum class MetricKey(val deltaInPoints: Boolean = false) {
+    WATCHED_MS,
+    PLAYS,
+    COMPLETION(deltaInPoints = true),
+    ACTIVE_MEMBERS;
 
-/** 一张指标卡的算法（网页 `METRICS` 的每一条） */
-private class MetricDef(
-    val label: String,
-    val isDuration: Boolean,
-    /** 变化按「百分点」比而不是按比例（看完率） */
-    val deltaInPoints: Boolean,
-    val unit: String,
-    val secondUnit: String? = null,
-    val bucketNote: String? = null,
-) {
+    val label: String
+        get() = when (this) {
+            WATCHED_MS -> MobileStrings.exploreStatsMetricWatched()
+            PLAYS -> MobileStrings.exploreStatsMetricPlays()
+            COMPLETION -> MobileStrings.exploreStatsMetricCompletion()
+            ACTIVE_MEMBERS -> MobileStrings.exploreStatsMetricMembers()
+        }
+
     fun ofTotals(t: PlaybackStatsTotals): Float = when (this) {
-        MetricKey.WATCHED_MS.def -> t.watchedMs.toFloat()
-        MetricKey.PLAYS.def -> t.plays.toFloat()
-        MetricKey.COMPLETION.def -> if (t.plays > 0) t.completed.toFloat() / t.plays else 0f
-        else -> t.activeMembers.toFloat()
+        WATCHED_MS -> t.watchedMs.toFloat()
+        PLAYS -> t.plays.toFloat()
+        COMPLETION -> if (t.plays > 0) t.completed.toFloat() / t.plays else 0f
+        ACTIVE_MEMBERS -> t.activeMembers.toFloat()
     }
 
     fun ofDays(rows: List<PlaybackStatsDayRow>): Float = when (this) {
-        MetricKey.WATCHED_MS.def -> rows.sumOf { it.watchedMs }.toFloat()
-        MetricKey.PLAYS.def -> rows.sumOf { it.plays }.toFloat()
-        MetricKey.COMPLETION.def -> {
+        WATCHED_MS -> rows.sumOf { it.watchedMs }.toFloat()
+        PLAYS -> rows.sumOf { it.plays }.toFloat()
+        COMPLETION -> {
             val plays = rows.sumOf { it.plays }
             if (plays > 0) rows.sumOf { it.completed }.toFloat() / plays else 0f
         }
         // 按天是当天去重人数；折成一周没法从日数据里去重，退而取日均
-        else -> if (rows.isEmpty()) 0f else rows.sumOf { it.members }.toFloat() / rows.size
+        ACTIVE_MEMBERS -> if (rows.isEmpty()) 0f else rows.sumOf { it.members }.toFloat() / rows.size
     }
 
     fun format(value: Float): String = when (this) {
-        MetricKey.WATCHED_MS.def -> formatWatched(value.toLong())
-        MetricKey.PLAYS.def -> "${value.roundToInt()} 场"
-        MetricKey.COMPLETION.def -> "${(value * 100).roundToInt()}%"
-        else -> "${round1(value)} 人"
+        WATCHED_MS -> formatWatched(value.toLong())
+        PLAYS -> MobileStrings.exploreStatsPlayCount(value.roundToInt())
+        COMPLETION -> "${(value * 100).roundToInt()}%"
+        ACTIVE_MEMBERS -> MobileStrings.exploreStatsMemberCountValue(round1(value).toString())
     }
 
     /** 指标卡上的大字与单位（「45.5 小时」占地太大，满一小时就改小数） */
     fun parts(value: Float): Pair<String, String> = when (this) {
-        MetricKey.WATCHED_MS.def ->
-            if (value >= 3_600_000) hours(value.toLong()) to "小时"
-            else max(if (value > 0) 1 else 0, (value / 60_000).roundToInt()).toString() to "分钟"
-        MetricKey.PLAYS.def -> value.roundToInt().toString() to "场"
-        MetricKey.COMPLETION.def -> (value * 100).roundToInt().toString() to "%"
-        else -> round1(value).toString() to "人"
+        WATCHED_MS ->
+            if (value >= 3_600_000) hours(value.toLong()) to MobileStrings.exploreActivityHoursUnit()
+            else max(if (value > 0) 1 else 0, (value / 60_000).roundToInt()).toString() to MobileStrings.exploreActivityMinutesUnit()
+        PLAYS -> value.roundToInt().toString() to MobileStrings.exploreStatsPlaysUnit()
+        COMPLETION -> (value * 100).roundToInt().toString() to "%"
+        ACTIVE_MEMBERS -> round1(value).toString() to MobileStrings.exploreStatsMembersUnit()
     }
 
     fun axis(value: Float): String = when (this) {
-        MetricKey.WATCHED_MS.def -> "${hours(value.toLong(), forceOneDecimal = value < 36_000_000)}h"
-        MetricKey.PLAYS.def -> value.roundToInt().toString()
-        MetricKey.COMPLETION.def -> "${(value * 100).roundToInt()}%"
-        else -> value.roundToInt().toString()
+        WATCHED_MS -> "${hours(value.toLong(), forceOneDecimal = value < 36_000_000)}h"
+        PLAYS -> value.roundToInt().toString()
+        COMPLETION -> "${(value * 100).roundToInt()}%"
+        ACTIVE_MEMBERS -> value.roundToInt().toString()
     }
 }
 
@@ -280,9 +277,9 @@ internal fun formatWatched(ms: Long): String {
     val h = minutes / 60
     val m = minutes % 60
     return when {
-        h == 0 -> "$m 分钟"
-        m == 0 -> "$h 小时"
-        else -> "$h 小时 $m 分钟"
+        h == 0 -> MobileStrings.exploreStatsWatchedMinutes(m)
+        m == 0 -> MobileStrings.exploreStatsWatchedHours(h)
+        else -> MobileStrings.exploreStatsWatchedHoursMinutes(h, m)
     }
 }
 
@@ -300,10 +297,9 @@ private fun MetricCard(
     modifier: Modifier = Modifier,
     onSelect: () -> Unit,
 ) {
-    val metric = key.def
-    val current = metric.ofTotals(stats.current)
-    val previous = metric.ofTotals(stats.previous)
-    val (value, unit) = metric.parts(current)
+    val current = key.ofTotals(stats.current)
+    val previous = key.ofTotals(stats.previous)
+    val (value, unit) = key.parts(current)
     val selected = key == selectedKey
     Column(
         modifier
@@ -317,7 +313,7 @@ private fun MetricCard(
             .clickable(onClick = onSelect)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Text(metric.label, fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.55f), maxLines = 1)
+        Text(key.label, fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.55f), maxLines = 1)
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(value, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
@@ -330,11 +326,11 @@ private fun MetricCard(
                 current = current,
                 previous = previous,
                 available = stats.previousAvailable,
-                inPoints = metric.deltaInPoints,
+                inPoints = key.deltaInPoints,
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                if (stats.previousAvailable) "上期 ${metric.format(previous)}" else "暂无上一周期数据",
+                if (stats.previousAvailable) MobileStrings.exploreStatsPreviousValue(key.format(previous)) else MobileStrings.exploreStatsNoPrevious(),
                 fontSize = 10.5.sp,
                 color = Color.White.copy(alpha = 0.35f),
                 maxLines = 1,
@@ -353,11 +349,11 @@ private fun DeltaChip(current: Float, previous: Float, available: Boolean, inPoi
     if (inPoints) {
         val points = ((current - previous) * 100).roundToInt()
         direction = points.compareTo(0)
-        text = "${abs(points)} 个百分点"
+        text = MobileStrings.exploreStatsPoints(abs(points))
     } else if (previous <= 0f) {
         if (current <= 0f) return
         direction = 1
-        text = "新增"
+        text = MobileStrings.exploreStatsDeltaNew()
     } else {
         val ratio = (current - previous) / previous
         direction = when {
@@ -365,7 +361,7 @@ private fun DeltaChip(current: Float, previous: Float, available: Boolean, inPoi
             ratio < 0 -> -1
             else -> 0
         }
-        text = if (direction == 0) "持平" else "${(abs(ratio) * 100).roundToInt()}%"
+        text = if (direction == 0) MobileStrings.exploreStatsDeltaFlat() else "${(abs(ratio) * 100).roundToInt()}%"
     }
     val tone = when {
         direction > 0 -> Ok
@@ -398,7 +394,7 @@ private const val PAD_BOTTOM = 26f
 private const val MIN_SLOT = 6f
 
 @Composable
-private fun TrendChart(stats: PlaybackWatchStatsView, metric: MetricDef) {
+private fun TrendChart(stats: PlaybackWatchStatsView, metric: MetricKey) {
     val measurer = rememberTextMeasurer()
     val labelStyle = TextStyle(fontSize = 9.sp, color = Color.White.copy(alpha = 0.4f))
     val density = androidx.compose.ui.platform.LocalDensity.current.density
@@ -427,7 +423,7 @@ private fun TrendChart(stats: PlaybackWatchStatsView, metric: MetricDef) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(metric.label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.55f))
                 Spacer(Modifier.width(6.dp))
-                Text(if (weekly) "按周" else "按天", fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.35f))
+                Text(if (weekly) MobileStrings.exploreStatsBucketWeekly() else MobileStrings.exploreStatsBucketDaily(), fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.35f))
             }
             Spacer(Modifier.height(4.dp))
             Canvas(
@@ -518,13 +514,13 @@ private fun bucketize(rows: List<PlaybackStatsDayRow>, size: Int): List<List<Pla
     return out
 }
 
-/** "2026-09-26" → "9月26日" */
+/** 2026-09-26 → 9月26日 */
 internal fun dayLabel(date: String): String {
     val parts = date.split("-")
     if (parts.size < 3) return date
     val month = parts[1].toIntOrNull() ?: return date
     val day = parts[2].toIntOrNull() ?: return date
-    return "${month}月${day}日"
+    return MobileStrings.exploreStatsMonthDay(month, day)
 }
 
 /** 坐标轴的整齐上限：1 / 2 / 5 × 10^n 里第一个不小于最大值的 */
@@ -554,6 +550,27 @@ private data class BreakdownRow(
     val onSelect: (() -> Unit)? = null,
 )
 
+private enum class BreakdownKind {
+    MEMBERS,
+    CLIENTS,
+    TITLES,
+    METHODS;
+
+    fun otherLabel(count: Int): String = when (this) {
+        MEMBERS -> MobileStrings.exploreStatsOtherMembers(count)
+        CLIENTS -> MobileStrings.exploreStatsOtherClients(count)
+        TITLES -> MobileStrings.exploreStatsOtherTitles(count)
+        METHODS -> MobileStrings.exploreStatsOtherMethods(count)
+    }
+
+    fun expandLabel(count: Int): String = when (this) {
+        MEMBERS -> MobileStrings.exploreStatsExpandMembers(count)
+        CLIENTS -> MobileStrings.exploreStatsExpandClients(count)
+        TITLES -> MobileStrings.exploreStatsExpandTitles(count)
+        METHODS -> MobileStrings.exploreStatsExpandMethods(count)
+    }
+}
+
 /**
  * 分解面板：同一个模板（名称 · 值 · 占比条）。行数封顶——成员三五个、客户端两三个、
  * 作品榜十个、播放方式最多五档，不封顶四块面板高矮参差。默认五行，多出来的：
@@ -563,11 +580,11 @@ private data class BreakdownRow(
 private fun BreakdownPanel(
     title: String,
     total: Long,
-    unit: String,
+    kind: BreakdownKind,
     rows: List<BreakdownRow>,
     note: String? = null,
     foldExpand: Boolean = false,
-    emptyText: String? = "本周期没有数据",
+    emptyText: String? = MobileStrings.exploreStatsNoData(),
     /** 「其他 N 部」之外还要说一句去向时用（如范围外折叠了几部作品） */
     footer: String? = null,
     onShowAll: (() -> Unit)? = null,
@@ -580,7 +597,7 @@ private fun BreakdownPanel(
         foldExpand -> rows
         else -> rows.take(limit) + BreakdownRow(
             key = "__other",
-            label = "其他 ${rows.size - limit} $unit",
+            label = kind.otherLabel(rows.size - limit),
             value = rows.drop(limit).sumOf { it.value },
             valueLabel = formatWatched(rows.drop(limit).sumOf { it.value }),
             muted = true,
@@ -610,7 +627,7 @@ private fun BreakdownPanel(
             }
             if (foldExpand && rows.size > limit) {
                 Text(
-                    if (expanded) "收起" else "展开全部 ${rows.size} $unit",
+                    if (expanded) MobileStrings.exploreCommonCollapse() else kind.expandLabel(rows.size),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = Info,
@@ -627,10 +644,10 @@ private fun BreakdownPanel(
                         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("$count 部作品在你的浏览范围外", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.4f))
+                        Text(MobileStrings.exploreStatsHiddenOutsideScope(count), fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.4f))
                         Spacer(Modifier.weight(1f))
                         onShowAll?.let {
-                            Text("显示全部", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Info, modifier = Modifier.clickable(onClick = it))
+                            Text(MobileStrings.exploreStatsShowAll(), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Info, modifier = Modifier.clickable(onClick = it))
                         }
                     }
                 }
@@ -716,8 +733,8 @@ private fun FavoritePodium(
     if (favorites.isEmpty()) {
         // 有播放却没有上榜作品：要么都在范围外，要么条目已被删除；说清去向，不留空白
         EmptyNote(
-            title = if (hiddenCount > 0) "本期最受欢迎的作品都在你的浏览范围外" else "本期还没有可以上榜的作品",
-            note = if (hiddenCount > 0) "$hiddenCount 部作品来自你设为不可见的库" else "播放过的条目已被删除，不再进榜",
+            title = if (hiddenCount > 0) MobileStrings.exploreStatsPopularOutside() else MobileStrings.exploreStatsNoRankedTitles(),
+            note = if (hiddenCount > 0) MobileStrings.exploreStatsHiddenTitles(hiddenCount) else MobileStrings.exploreStatsDeletedNoRanking(),
         )
         return
     }
@@ -762,14 +779,14 @@ private fun FavoritePodium(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        if (drilled) "本期看得最多" else "本期最受欢迎",
+                        if (drilled) MobileStrings.exploreStatsMostWatchedThis() else MobileStrings.exploreStatsMostPopularThis(),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White.copy(alpha = 0.9f),
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (drilled) "按观看时长" else "按看过的人数，并列看时长",
+                        if (drilled) MobileStrings.exploreStatsByWatchTime() else MobileStrings.exploreStatsByAudience(),
                         fontSize = 10.5.sp,
                         color = Color.White.copy(alpha = 0.35f),
                     )
@@ -827,7 +844,7 @@ private fun TopEntry(
         Spacer(Modifier.height(2.dp))
         Text(
             listOfNotNull(
-                if (row.media.kind == "tv") "剧集" else "电影",
+                if (row.media.kind == "tv") MobileStrings.exploreCommonKindTv() else MobileStrings.exploreCommonKindMovie(),
                 row.media.year?.toString(),
             ).joinToString(" · "),
             fontSize = 10.5.sp,
@@ -835,7 +852,7 @@ private fun TopEntry(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "${row.members} 人看过 · ${row.plays} 场",
+            MobileStrings.exploreStatsAudiencePlays(row.members, row.plays),
             fontSize = 10.5.sp,
             color = TextMuted,
             maxLines = 1,
@@ -860,14 +877,24 @@ private fun TopEntry(
 private fun rankChange(row: PlaybackStatsTitleRow, rank: Int, previous: List<PlaybackStatsTitleRow>): Pair<String, Color>? {
     if (previous.isEmpty()) return null
     val was = previous.indexOfFirst { it.media.mediaItemId == row.media.mediaItemId }
-    if (was == rank) return "蝉联" to Ok
-    if (was == -1) return "新上榜" to Info
-    return "${if (was > rank) "▲" else "▼"} 上期第 ${was + 1}" to if (was > rank) Ok else Color.White.copy(alpha = 0.55f)
+    if (was == rank) return MobileStrings.exploreStatsSameRank() to Ok
+    if (was == -1) return MobileStrings.exploreStatsNewRank() to Info
+    val arrow = if (was > rank) "▲" else "▼"
+    return MobileStrings.exploreStatsPreviousRank(arrow, was + 1) to if (was > rank) Ok else Color.White.copy(alpha = 0.55f)
 }
 
 /* ------------------------------------------------------------ 时段热力图 */
 
-private val WEEKDAYS = listOf("一", "二", "三", "四", "五", "六", "日")
+private fun heatmapWeekday(day: Int): String = when (day) {
+    0 -> MobileStrings.exploreWeekdayMon()
+    1 -> MobileStrings.exploreWeekdayTue()
+    2 -> MobileStrings.exploreWeekdayWed()
+    3 -> MobileStrings.exploreWeekdayThu()
+    4 -> MobileStrings.exploreWeekdayFri()
+    5 -> MobileStrings.exploreWeekdaySat()
+    6 -> MobileStrings.exploreWeekdaySun()
+    else -> ""
+}
 
 /** 星期 × 小时的观看时长，越深越多；没数据也把 7×24 的格子画出来 */
 @Composable
@@ -876,9 +903,9 @@ private fun HourHeatmap(matrix: List<List<Long>>) {
     val maxValue = max(1L, matrix.maxOfOrNull { row -> row.maxOrNull() ?: 0L } ?: 1L)
     Column(Modifier.padding(horizontal = mcCards.pagePadding)) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text("观看时段", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.55f))
+            Text(MobileStrings.exploreStatsHeatmapTitle(), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.55f))
             Spacer(Modifier.width(8.dp))
-            Text("星期 × 小时的观看时长，越深越多", fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.3f))
+            Text(MobileStrings.exploreStatsHeatmapHint(), fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.3f))
         }
         Spacer(Modifier.height(6.dp))
         Column(
@@ -891,7 +918,7 @@ private fun HourHeatmap(matrix: List<List<Long>>) {
         ) {
             if (total == 0L) {
                 Text(
-                    "本周期还没有累计到观看时长；有人看过之后这里会显示星期 × 小时的分布",
+                    MobileStrings.exploreStatsHeatmapEmpty(),
                     fontSize = 11.5.sp,
                     color = Color.White.copy(alpha = 0.4f),
                 )
@@ -909,7 +936,7 @@ private fun HourHeatmap(matrix: List<List<Long>>) {
             matrix.forEachIndexed { day, row ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(24.dp)) {
-                        Text(WEEKDAYS.getOrElse(day) { "" }, fontSize = 8.sp, color = Color.White.copy(alpha = 0.4f))
+                        Text(heatmapWeekday(day), fontSize = 8.sp, color = Color.White.copy(alpha = 0.4f))
                     }
                     (0 until 24).forEach { hour ->
                         val value = row.getOrElse(hour) { 0L }
@@ -933,7 +960,7 @@ private fun HourHeatmap(matrix: List<List<Long>>) {
 
 /** 作品名（剧集带 S01E02，与播放流水里的写法一致；网页 `TitleText` 同款） */
 internal fun statsTitle(media: io.movieclaw.android.core.model.MediaActivityTarget): String {
-    if (media.title.isBlank()) return "未识别条目"
+    if (media.title.isBlank()) return MobileStrings.exploreStatsUnidentifiedItem()
     return if (media.seasonNumber > 0 && media.episodeNumber > 0) {
         "%s S%02dE%02d".format(media.title, media.seasonNumber, media.episodeNumber)
     } else {

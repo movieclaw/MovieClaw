@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "MovieClaw 转码器";
+"CFBundleName" = "MovieClaw 转码器";
+"NSLocalNetworkUsageDescription" = "用于在局域网中查找你的 movieclaw 服务器地址，省去手工输入。不查找也可以直接填写地址。";

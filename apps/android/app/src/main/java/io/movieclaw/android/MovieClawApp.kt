@@ -5,6 +5,7 @@ import io.movieclaw.android.core.AppScopes
 import android.app.Application
 import dagger.hilt.android.HiltAndroidApp
 import io.movieclaw.android.core.designsystem.ImageLoaders
+import io.movieclaw.android.i18n.PhoneLocale
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ class MovieClawApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PhoneLocale.init(this)
         // 离线下载：跟踪登录的服务器、按账号读本机存档、回前台对账（docs/design/offline-download.md）
         offline.start(this)
         // 播放质量记录（含上次异常退出的补报）由统一引擎在下一次起播时补发（core PlaybackReportStore）

@@ -325,6 +325,8 @@ def pick_default_subtitle(file: LibraryFile) -> str | None:
     candidates: list[tuple[bool, bool, bool, bool, int, str]] = []
     order = 0
     for k, raw in enumerate(file.subtitle_streams or []):
+        if isinstance(raw, dict) and raw.get("empty"):
+            continue
         track = embedded_track(k)
         candidates.append(
             (False, False, bool(raw.get("default")), bool(raw.get("forced")), order, track)
@@ -358,7 +360,8 @@ def subtitle_track_exists(file: LibraryFile, track: str) -> bool:
     """中性引用当前是否仍有效（重扫/换文件后可能悬空）。"""
     k = parse_embedded_track(track)
     if k is not None:
-        return k < len(file.subtitle_streams or [])
+        streams = file.subtitle_streams or []
+        return k < len(streams) and not (isinstance(streams[k], dict) and streams[k].get("empty"))
     filename = parse_external_track(track)
     if filename is not None:
         return any(

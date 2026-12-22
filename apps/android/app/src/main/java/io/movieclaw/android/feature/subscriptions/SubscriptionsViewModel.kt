@@ -14,6 +14,7 @@ import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.network.friendlyMessage
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,7 +84,7 @@ class SubscriptionsViewModel @Inject constructor(
                             subscriptions = state.subscriptions.map {
                                 if (it.id == subscription.id) it.copy(followFuture = next) else it
                             },
-                            notice = McNotice(if (next) "已开启自动追更" else "已关闭自动追更", FeedbackTone.Success),
+                            notice = McNotice(if (next) MobileStrings.subsVmAutoFollowEnabled() else MobileStrings.subsVmAutoFollowDisabled(), FeedbackTone.Success),
                         )
                     }
                 }
@@ -99,7 +100,7 @@ class SubscriptionsViewModel @Inject constructor(
                     _ui.update { state ->
                         state.copy(
                             subscriptions = state.subscriptions.filterNot { it.id == subscription.id },
-                            notice = McNotice("已取消订阅:${subscription.media.title}", FeedbackTone.Success),
+                            notice = McNotice(MobileStrings.subsVmUnsubscribedTitle(subscription.media.title), FeedbackTone.Success),
                         )
                     }
                 }
@@ -181,7 +182,7 @@ class SubscribeViewModel @Inject constructor(
         viewModelScope.launch {
             val origin = origin
             if (origin == null) {
-                _ui.update { it.copy(loading = false, error = "尚未连接服务器") }
+                _ui.update { it.copy(loading = false, error = MobileStrings.subsCommonNotConnectedToServer()) }
                 return@launch
             }
             runCatching {
@@ -341,7 +342,7 @@ class SubscribeViewModel @Inject constructor(
 
     /**
      * 投递路由预检（`GET /subscriptions/download-routing-preview`，管理员）：
-     * 选库/选组后即时回答"下载会落到哪、能不能自动入库"。非管理员会 403，静默跳过——
+     * 选库/选组后即时回答「下载会落到哪、能不能自动入库」。非管理员会 403，静默跳过——
      * 这两行提示本来只对管理员有意义（网页端也是管理员才显示）。
      */
     private fun loadRouting() {
@@ -446,9 +447,9 @@ internal fun submitBlockReason(state: SubscribeViewModel.UiState): String? {
     val media = state.preview?.media ?: return null
     val smart = state.preview.smart
     if (state.existing == null && state.selectionMode == "smart" && smart != null && !smart.configured) {
-        return if (smart.canEdit) "请先完成智能设置" else "请管理员先完成智能设置，或选择规则模式"
+        return if (smart.canEdit) MobileStrings.subsVmFinishSmartSetupFirst() else MobileStrings.subsVmNeedsAdminSmartSetup()
     }
     if (media.kind != "tv" || state.existing != null || state.selectedSeasons.isNotEmpty()) return null
-    if (media.status == "Ended" || media.status == "Canceled") return "该剧已完结，没有新集可追，请至少勾选一季"
-    return if (state.followFuture) null else "请选择至少一季，或开启自动续订"
+    if (media.status == "Ended" || media.status == "Canceled") return MobileStrings.subsVmEndedShowSelectSeason()
+    return if (state.followFuture) null else MobileStrings.subsVmSelectSeasonOrAutoRenew()
 }

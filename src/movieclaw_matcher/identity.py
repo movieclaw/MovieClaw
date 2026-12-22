@@ -47,6 +47,7 @@ from datetime import date
 from typing import TypeVar
 
 from movieclaw_matcher.models import IdentityMatch, MediaIdentity, TorrentCandidate
+from movieclaw_matcher.seasons import EpisodeRange, SeasonBlock, SeasonMapping, normalize_unit
 
 # 短别名守卫阈值：归一化后 ≤3 个字符的别名（Her / Up / 24 / 色戒）误报风险极高，
 # 必须叠加"提取到的年份与条目年份精确相等"才允许命中
@@ -718,6 +719,19 @@ def _year_compatible(media: MediaIdentity, torrent_year: int | None) -> bool:
     return torrent_year >= media.year - 1
 
 
+def _season_block(media: MediaIdentity, site_season: int) -> tuple[int, int, int] | None:
+    """站点季号 → (TMDB 季号, 起始集, 结束集)；没命中映射返回 None。
+
+    只在**站点季号不在 ``media.season_numbers`` 里**时调用（见 ``_derive_units``）：
+    普通剧的站点季号本来就在季列表里，永远不会走到这里——这是"普通剧零影响"
+    的结构性保证，不是靠阈值调出来的（docs/design/subscription-season-split.md §2）。
+    """
+    for block_site, tmdb_season, start, end in media.season_blocks:
+        if block_site == site_season:
+            return tmdb_season, start, end
+    return None
+
+
 def _derive_units(
     candidate: TorrentCandidate,
     media: MediaIdentity,
@@ -725,7 +739,14 @@ def _derive_units(
     confidence: str,
     alias: str | None,
 ) -> IdentityMatch | None:
-    """从 enrich 属性推导覆盖单元。身份成立但单元无法落定时返回 None（不可用）。"""
+    """从 enrich 属性推导覆盖单元。身份成立但单元无法落定时返回 None（不可用）。
+
+    站点季号归一（issue #1155）：当解析出的季号**不在** ``media.season_numbers``
+    里、却命中 ``media.season_blocks`` 时，把它换算成 TMDB 的显式集列表。
+    ``pack_seasons`` 必须置空——保留 ``{1}`` 会让 S02 包把第 1–12 集也标成
+    已覆盖（那些集早就下过了）。``season_blocks`` 来自落库映射，TMDB 真实
+    存在的季号早在落库前就被剔除，这里不会把真 S02 换算掉。
+    """
     attrs = candidate.attrs
 
     if media.kind == "movie":
@@ -751,12 +772,63 @@ def _derive_units(
                 return None
             season = regular[0]
         else:
-            # 多季 + 集号并存（S01-S03 E01 之类）：按整季包处理最不易错
+            # 多季 + 集号无法确定季集配对（尤其 S21E01-S22E02）。降级为
+            # 多季整包会把每季全部缺口都当成覆盖；保持不可用，不猜。
+            return None
+        if media.episode_ranges:
+            mapping = SeasonMapping(
+                episode_ranges=tuple(
+                    EpisodeRange(tmdb_season, start, end)
+                    for tmdb_season, start, end in media.episode_ranges
+                )
+            )
+            translated = [normalize_unit(mapping, season, episode) for episode in episodes]
+            reasons = {item.reason for item in translated if item.reason}
+            if reasons:
+                return IdentityMatch(
+                    confidence=confidence,
+                    matched_alias=alias,
+                    site_seasons=frozenset({season}),
+                    unit_rejection=sorted(reasons)[0],
+                )
+            units = frozenset(item.unit for item in translated if item.unit is not None)
+            normalized = any(item.mode != "literal" for item in translated)
             return IdentityMatch(
-                pack_seasons=frozenset(seasons),
-                is_pack=True,
+                episodes=units,
+                is_pack=is_pack,
                 confidence=confidence,
                 matched_alias=alias,
+                season_normalized=normalized,
+                site_seasons=frozenset({season}) if normalized else frozenset(),
+            )
+        if (
+            season not in media.season_numbers
+            and (block := _season_block(media, season)) is not None
+        ):
+            tmdb_season, start, end = block
+            mapping = SeasonMapping(
+                blocks=(
+                    SeasonBlock(site_season=season, season=tmdb_season, start=start, end=end),
+                )
+            )
+            translated = [normalize_unit(mapping, season, episode) for episode in episodes]
+            reasons = {item.reason for item in translated if item.reason}
+            if reasons:
+                return IdentityMatch(
+                    confidence=confidence,
+                    matched_alias=alias,
+                    site_seasons=frozenset({season}),
+                    unit_rejection=sorted(reasons)[0],
+                )
+            # E00 不换算：normalize_unit 在 episode_ranges 为空时原样保留 (season, 0)
+            units = frozenset(item.unit for item in translated if item.unit is not None)
+            return IdentityMatch(
+                episodes=units,
+                is_pack=is_pack,
+                confidence=confidence,
+                matched_alias=alias,
+                season_normalized=True,
+                site_seasons=frozenset({season}),
             )
         return IdentityMatch(
             episodes=frozenset((season, e) for e in episodes),
@@ -766,6 +838,30 @@ def _derive_units(
         )
 
     if seasons:
+        if len(seasons) == 1 and seasons[0] not in media.season_numbers:
+            block = _season_block(media, seasons[0])
+            if block is not None:
+                tmdb_season, start, end = block
+                total = attrs.episodes_total
+                # 集号上界：声明了「全 N 集」就按偏移后的声明总数截断——包里不可能
+                # 有第 N+1 集，「全 5 集」只认 E13–E17；声明比块长时照样延伸，兜住
+                # TMDB 少录的占位集（#640）。没声明就到块终点
+                upper = start - 1 + total if total else end
+                return IdentityMatch(
+                    episodes=frozenset(
+                        (tmdb_season, episode) for episode in range(start, upper + 1)
+                    ),
+                    is_pack=True,
+                    # 必须置空：保留 {1} 会把第 1–12 集也标成已覆盖
+                    pack_seasons=frozenset(),
+                    confidence=confidence,
+                    matched_alias=alias,
+                    declared_total=total,
+                    season_normalized=True,
+                    site_seasons=frozenset({seasons[0]}),
+                    # 这些集是整季包平移出来的、不是标题写明的：覆盖时按整季包语义
+                    normalized_pack=True,
+                )
         return IdentityMatch(
             pack_seasons=frozenset(seasons),
             is_pack=True,

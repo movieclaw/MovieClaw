@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
+import os
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -30,12 +30,21 @@ from movieclaw_api.services.download_health import (
     upsert_landing_group,
 )
 from movieclaw_api.services.downloader_paths import diagnose_landing
-from movieclaw_api.services.subscription import set_note, units_reference
+from movieclaw_api.services.library.layout import explicit_sxx_units
+from movieclaw_api.services.subscription import (
+    UNIT_UNRESOLVED_MEMORY_KEY,
+    set_note,
+    units_reference,
+)
 from movieclaw_api.services.system_notice import resolve_notices, upsert_notice
 from movieclaw_db.engine import get_database
 from movieclaw_db.models import (
     ActivityType,
     DownloadAttemptStatus,
+    ImportWatch,
+    IngestEntry,
+    IngestStatus,
+    ManualDownloadIntent,
     MediaItem,
     SiteTorrent,
     SubscriptionActivity,
@@ -45,12 +54,20 @@ from movieclaw_db.models import (
     utcnow,
 )
 from movieclaw_db.models.downloader_client import DownloaderClient
+from movieclaw_db.models.manual_download_intent import MANUAL_DOWNLOAD_INTENT_TTL
 from movieclaw_db.models.scheduled_task import TriggerType
 from movieclaw_db.models.site_credential import ConfigStatus
 from movieclaw_db.models.system_notice import NoticeSeverity
 from movieclaw_db.repositories import SubscriptionRepository
 from movieclaw_db.repositories.downloader_repo import DownloaderRepository
 from movieclaw_downloader import DownloaderConfig, TorrentStatus, create_downloader
+from movieclaw_matcher.seasons import (
+    SNAPSHOT_KEY,
+    SeasonMapping,
+    UnitTranslation,
+    mapping_for_task,
+    normalize_unit,
+)
 from movieclaw_media.models import MediaKind
 from movieclaw_scheduler.registry import register_task
 
@@ -68,6 +85,14 @@ _tick_lock = asyncio.Lock()
 # 在途状态：GRABBED 为主；DOWNLOADED 是旧版管线的遗留中间态（新架构不再
 # 写入），存量行按同样语义照看直至库存对账关闭
 _IN_FLIGHT = (WantedStatus.GRABBED, WantedStatus.DOWNLOADED)
+
+# 本进程已为其触发过「下载器完成」巡检的任务：同一任务只触发一次。键是
+# (下载器 id, 种子 hash, 归一化的本地保存目录)——同一 hash 可能同时在两台
+# 下载器里、映射到不同监听目录，各自的完成都要触发自己的巡检。
+# 订阅下载另有持久化的 completed 状态翻转兜底；手动下载没有工单，靠这张表
+# 识别「转为完成」——任务退回未完成时移出，重新完成会再触发一次
+_CompletionKey = tuple[int | None, str, str]
+_completion_swept: set[_CompletionKey] = set()
 
 
 @register_task(
@@ -118,14 +143,18 @@ async def check_download_progress() -> None:
             orphaned = sorted(
                 {(sub_id, h.lower()) for (sub_id, h) in groups} - watched_keys
             )
-            if not attempts and not orphaned:
+            # 手动下载没有订阅工单，只有身份锚：同样照看到完成，完成即触发
+            # 一次监听巡检（远端下载器 + 网络挂载收不到文件事件，issue #1275）
+            manual = await _manual_intents(session)
+            if not attempts and not orphaned and not manual:
                 return
             downloaders = await _usable_downloaders(session)
         if not downloaders:
-            logger.warning(
-                "有 %d 个订阅下载等待照看，但没有可用的下载器",
-                len(attempts) + len(orphaned),
-            )
+            if attempts or orphaned:
+                logger.warning(
+                    "有 %d 个订阅下载等待照看，但没有可用的下载器",
+                    len(attempts) + len(orphaned),
+                )
             return
         for attempt in attempts:
             if attempt.id is None:
@@ -150,6 +179,120 @@ async def check_download_progress() -> None:
                 await _reconcile_orphaned_group(sub_id, info_hash, downloaders)
             except Exception:  # noqa: BLE001 -- 单组失败不拖垮整轮
                 logger.exception("孤儿在途工单对账失败：订阅 #%s 种子 %s", sub_id, info_hash)
+        try:
+            await _observe_manual_downloads(manual, downloaders)
+        except Exception:  # noqa: BLE001 -- 手动下载照看失败不拖垮整轮
+            logger.exception("手动下载的完成巡检失败")
+
+
+async def _manual_intents(session: AsyncSession) -> dict[str, dict]:
+    """有效期内的手动下载身份锚，按 hash 索引；字段与任务中心对账用的一致。
+
+    超出有效期的锚监听导入也不再认领（见 acquisition_ingest），不必再照看。
+    """
+    rows = (
+        (
+            await session.execute(
+                select(ManualDownloadIntent).where(
+                    ManualDownloadIntent.created_at >= utcnow() - MANUAL_DOWNLOAD_INTENT_TTL  # type: ignore[arg-type]
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        row.info_hash.lower(): {
+            "intent_id": row.id,
+            "intent_created_at": row.created_at,
+            "library_id": row.library_id,
+            "media_item_id": row.media_item_id,
+            "downloader_id": row.downloader_id,
+        }
+        for row in rows
+    }
+
+
+async def _observe_manual_downloads(
+    manual: dict[str, dict],
+    downloaders: list[tuple[DownloaderClient, DownloaderConfig]],
+) -> None:
+    """照看手动下载：转为完成时触发一次监听巡检，并回收已入库的残留身份锚。
+
+    此前手动下载只在任务中心被打开时才对账，后台没人看它何时完成——
+    下载器在另一台主机、监听目录是网络挂载时，完成就只能等轮询或兜底。
+    残留锚回收复用任务中心的同一个对账函数，回收后不再照看。
+    """
+    from movieclaw_api.services.download_tasks import _reconcile_completed_manual_intents
+
+    completed: dict[str, tuple[DownloaderClient, TorrentStatus]] = {}
+    for info_hash, meta in manual.items():
+        lookup = await _lookup_torrent(
+            info_hash, downloaders, preferred_downloader_id=meta["downloader_id"]
+        )
+        if lookup.match is None:
+            continue
+        downloader, status = lookup.match
+        if not status.completed:
+            _forget_completion(downloader.id, info_hash)
+            continue
+        completed[info_hash] = (downloader, status)
+        await _request_completed_sweep(info_hash, downloader, status)
+    # 只留仍在照看的手动 hash：订阅触发记的键不需要跨轮保留（订阅靠
+    # 持久化的 completed 翻转去重），已回收/已删的锚也不再占位
+    _completion_swept.difference_update({key for key in _completion_swept if key[1] not in manual})
+    if completed:
+        db = get_database()
+        async with db.session() as session:
+            await _reconcile_completed_manual_intents(session, manual, completed)
+
+
+def _forget_completion(downloader_id: int | None, info_hash: str) -> None:
+    """这台下载器上的该任务已退回未完成：放掉它的完成记录，再完成时重新触发。
+
+    只放掉这台下载器上的记录：另一台下载器上同 hash 的完成不受影响。订阅与
+    手动都要调用——收尾只按手动锚是否还在决定留不留键，同 hash 的手动锚
+    未回收时，订阅任务的旧键会跨轮留下，订阅回退后再完成就会被它吞掉。
+    """
+    info_hash = info_hash.lower()
+    _completion_swept.difference_update(
+        {key for key in _completion_swept if key[:2] == (downloader_id, info_hash)}
+    )
+
+
+async def _request_completed_sweep(
+    info_hash: str, downloader: DownloaderClient, status: TorrentStatus
+) -> None:
+    """下载器报告任务完成：请求巡检映射后的保存目录（issue #1275）。
+
+    同一下载器上的同一任务（hash + 映射后的本地目录）本进程只触发一次（订阅
+    与手动指向同一下载器的同一种子时也只一次）；另一台下载器或另一个映射
+    目录里的同 hash 任务各自触发。巡检本身按台账幂等，即便重复也不会重复
+    入库。失败只记日志，不影响照看。
+    """
+    from movieclaw_api.services.library.ingest import request_sweep_for_download
+    from movieclaw_api.services.torrent_submit import translate_to_local
+
+    info_hash = info_hash.lower()
+    local_dir = translate_to_local(status.save_path, downloader.path_mappings)
+    if not local_dir:
+        return
+    dedupe = (downloader.id, info_hash, os.path.normpath(local_dir))
+    if dedupe in _completion_swept:
+        return
+    _completion_swept.add(dedupe)
+    try:
+        sources = await request_sweep_for_download(local_dir)
+    except Exception:  # noqa: BLE001 -- 触发失败仍有网络轮询/兜底巡检接住
+        logger.exception("下载完成后请求监听巡检失败：hash=%s 目录=%s", info_hash, local_dir)
+        return
+    if sources:
+        logger.info(
+            "下载器报告任务完成，请求巡检监听目录：hash=%s 保存目录=%s → %s",
+            info_hash,
+            local_dir,
+            ", ".join(sources),
+        )
 
 
 async def _pipeline_groups(
@@ -504,6 +647,9 @@ async def _observe_attempt(
             attempt.last_progress_at = now
             attempt.stalled_notified_at = None
             attempt.next_search_at = None
+        if not status.completed:
+            # 未完成的任务不该再占着完成去重键：回退后再完成要重新请求巡检
+            _forget_completion(downloader.id, attempt.info_hash)
 
         if status.state == "error":
             # 下载器报告的是**这条任务本身**出错（文件缺失、磁盘、权限），不是没有
@@ -630,6 +776,9 @@ async def _observe_attempt(
 
                 await publish_download_completed(session, attempt)
             await session.commit()
+            if first_completion:
+                # 远端下载器写在网络挂载上时本机没有文件事件：完成翻转即请求巡检
+                await _request_completed_sweep(attempt.info_hash, downloader, status)
             pending_trials = list(
                 (
                     await session.execute(
@@ -1035,7 +1184,7 @@ async def _verify_landing(
     downloader: DownloaderClient,
     status,
 ) -> bool:
-    """核验已完成种子的落点：movieclaw 侧看不到内容则记告警活动（去重）。
+    """核验已完成种子的落点：内容不可见或监听条目被忽略则记告警活动（去重）。
 
     判定：下载器上报的实际保存目录反向过路径映射翻译回 movieclaw 视角，
     在本地 stat 种子内容根（首个文件的顶层段，或任务名）。看不到就说明
@@ -1043,7 +1192,7 @@ async def _verify_landing(
     监听导入和库扫描永远等不到它，必须把问题亮到时间线上。
     不退回重找：数据真实存在，重找只会重复下载到同一个黑洞。
 
-    返回落点是否可见——只有确认可见（True）才有资格进入后续的内容核验；
+    返回落点是否可交给入库——可见且未被监听忽略才进入后续的内容核验；
     宽限期内或证据不全一律返回 False（本轮不判，不代表落点有问题）。
     """
     from movieclaw_api.services.torrent_submit import translate_to_local
@@ -1061,6 +1210,10 @@ async def _verify_landing(
     # 测试替身可能没有——没有就只做单种子告警，不做分组
     downloader_id = getattr(downloader, "id", None)
     if (Path(local_dir) / root).exists():
+        if downloader_id is not None:
+            await resolve_landing_group(session, downloader_id, local_dir)
+        if await _report_ignored_landing(session, repo, rows, info_hash, local_dir, status):
+            return False
         # 落点可见，等监听导入/库扫描接管即可；此前若报过"看不到"（映射
         # 刚修好/卷刚挂上），问题已消失，红灯就地熄灭——目录级红灯一并熄灭：
         # 这个目录里的内容看得见了，"目录不可见"的前提已不成立
@@ -1068,8 +1221,6 @@ async def _verify_landing(
             session,
             dedupe_key=f"subscription.landing:{rows[0].subscription_id}:{info_hash}",
         )
-        if downloader_id is not None:
-            await resolve_landing_group(session, downloader_id, local_dir)
         return True
 
     # 不给"可能是映射缺失、或卷未挂载、或文件被移动"的选择题——系统自己
@@ -1153,14 +1304,116 @@ async def _verify_landing(
     return False
 
 
-# 种子内文件的季集声明：场景命名 SxxEyy。第二组抓整段集号串——连写
-# （E05E06）与区间简写（E05-E08）都收进来，展开规则见 _observed_units。
-# 裸数字段必须有分隔符引导（防止把 E05.1080p 的技术串吞进集号）
-_FILE_UNIT_RE = re.compile(r"[Ss](\d{1,2})((?:[Ee]\d{1,4})(?:(?:\s*[-~&+]\s*[Ee]?|[Ee])\d{1,4})*)")
-_FILE_EP_RE = re.compile(r"\d{1,4}")
+async def _report_ignored_landing(
+    session: AsyncSession,
+    repo: SubscriptionRepository,
+    rows: list[WantedItem],
+    info_hash: str,
+    local_dir: str,
+    status: TorrentStatus,
+) -> bool:
+    """下载已落盘，但监听条目被永久忽略：只报告阻塞，不恢复或重下。"""
+    files = [file.path for file in status.files if getattr(file, "selected", True)]
+    paths = [Path(local_dir) / path for path in (files if status.files else [status.name])]
+    sources = (await session.execute(select(ImportWatch.source_path))).scalars().all()
+    candidates = set()
+    for source in sources:
+        source_path = Path(source)
+        for path in paths:
+            if path.is_relative_to(source_path) and path != source_path:
+                candidates.add(str(source_path / path.relative_to(source_path).parts[0]))
+    if not candidates:
+        return False
+    ignored = sorted(
+        (
+            await session.execute(
+                select(IngestEntry.entry_path).where(
+                    IngestEntry.entry_path.in_(candidates),  # type: ignore[attr-defined]
+                    IngestEntry.status == IngestStatus.IGNORED,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not ignored:
+        return False
+
+    params = {"name": status.name, "units": units_reference(rows), "paths": "、".join(ignored)}
+    payload = {
+        "subscription_id": rows[0].subscription_id,
+        "info_hash": info_hash,
+        "reason": "ingest_ignored",
+        "ignored_paths": ignored,
+        "units": [[row.season_number, row.episode_number] for row in rows],
+    }
+    await upsert_notice(
+        session,
+        dedupe_key=f"subscription.landing:{rows[0].subscription_id}:{info_hash}",
+        severity=NoticeSeverity.ERROR,
+        source="subscription",
+        title_key="notify.landingFailed.title",
+        message_key="notify.landingIgnored.body",
+        message_params=params,
+        payload=payload,
+    )
+    existing = (
+        (
+            await session.execute(
+                select(SubscriptionActivity).where(
+                    SubscriptionActivity.subscription_id == rows[0].subscription_id,
+                    SubscriptionActivity.type == ActivityType.IMPORT_FAILED,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not any(
+        (activity.payload or {}).get("info_hash") == info_hash
+        and (activity.payload or {}).get("reason") == "ingest_ignored"
+        for activity in existing
+    ):
+        await repo.add_activity(
+            SubscriptionActivity(
+                subscription_id=rows[0].subscription_id,
+                wanted_item_id=rows[0].id,
+                type=ActivityType.IMPORT_FAILED,
+                **reference_fields(reference("notify.landingIgnored.body", **params)),
+                payload=payload,
+            )
+        )
+    return True
 
 
-def _observed_units(files) -> set[tuple[int, int]]:
+_MULTI_UNIT_AMBIGUOUS = "episode_multi_unit_ambiguous"
+
+
+async def task_season_mapping(
+    session: AsyncSession, subscription_id: int, info_hash: str, item: MediaItem | None
+) -> SeasonMapping:
+    """在途任务解释文件名用的站点季号映射（issue #1155）。
+
+    核验与进度都要按它把文件名的站点 ``S02`` 换算成 TMDB 的 ``(1, 13)``：不换，
+    站点 S02 的 13 个文件会被判成"13 集全缺"，写进 ``content_missing`` 后该
+    来源被永久排除。用的是**投递时冻结进任务的那一份**（mapping_for_task）：
+    下载期间元数据刷新改了映射，同一个文件也不能换个集号再核验一遍。
+    """
+    attempt = (
+        await session.execute(
+            select(SubscriptionDownloadAttempt).where(
+                SubscriptionDownloadAttempt.subscription_id == subscription_id,
+                SubscriptionDownloadAttempt.info_hash == info_hash.lower(),
+            )
+        )
+    ).scalar_one_or_none()
+    return mapping_for_task(
+        attempt.submission if attempt is not None else None,
+        item.season_mapping if item is not None else None,
+    )
+
+
+def _observed_units(files, mapping: SeasonMapping | None = None) -> set[tuple[int, int]]:
     """种子文件清单里能认出的 (季, 集) 集合。
 
     只认场景命名的 SxxEyy 高置信声明；恰好两个递增集号视为区间展开
@@ -1169,45 +1422,71 @@ def _observed_units(files) -> set[tuple[int, int]]:
     巡检要在无模型环境同样工作，而轻量正则的漏认只会让判定更保守
     （认不出 → 不动），不会造成误退。
 
+    ``mapping``：条目的站点季号映射（issue #1155）。站点按 S02 发布的包，
+    文件是 ``…S02E01.mkv``，而订阅在等的单元是 ``(1, 13)``——不换算的话
+    13 个文件会被判成"13 集全缺"、写入 ``content_missing`` 负面记忆、
+    **该来源被永久排除**。换算只对映射里存在的站点季号生效。
+
     下载器里**未选中**的文件（qB priority=0）不算：它们永远不会被写到磁盘。
     真实案例：全集包 208 集只勾了两集（MoviePilot 只补新集），订阅却按
     「S01.Complete」把另外 67 集也挂在它名下——清单里 208 集「都在」，
     核验判定不缺，67 集以 grabbed 永远挂着「等待入库」。
     """
-    observed: set[tuple[int, int]] = set()
-    for file in files:
-        # 没有选中信息的文件（旧适配器 / 测试替身）按选中算，与 TorrentFile 默认一致
-        if not getattr(file, "selected", True):
-            continue
-        observed.update(_path_units(file.path))
-    return observed
+    translated = _selected_unit_translations(files, mapping)
+    return {item.unit for item in translated if item.unit is not None}
 
 
-def _path_units(path: str) -> set[tuple[int, int]]:
+def _path_units(path: str, mapping: SeasonMapping | None = None) -> set[tuple[int, int]]:
     """一个文件路径里能认出的 (季, 集)；口径见 :func:`_observed_units`。"""
     units: set[tuple[int, int]] = set()
-    for match in _FILE_UNIT_RE.finditer(path):
-        season = int(match.group(1))
-        numbers = [int(n) for n in _FILE_EP_RE.findall(match.group(2))]
-        if len(numbers) == 2 and numbers[0] < numbers[1] <= numbers[0] + 200:
-            numbers = list(range(numbers[0], numbers[1] + 1))
-        units.update((season, episode) for episode in numbers)
+    for translated in _path_unit_translations(path, mapping):
+        if translated.unit is not None:
+            units.add(translated.unit)
     return units
 
 
-def _unit_progress(files) -> dict[tuple[int, int], float]:
+def _path_unit_translations(path: str, mapping: SeasonMapping | None = None):
+    """路径里的每个季集声明及其归一结论；拒绝原因供完成核验解释。"""
+    units = explicit_sxx_units(Path(path.replace("\\", "/")).stem)
+    if units is None:
+        return [UnitTranslation(0, 0, reason=_MULTI_UNIT_AMBIGUOUS)]
+    return [normalize_unit(mapping, season, episode) for season, episode in units]
+
+
+def _observed_unit_rejections(files, mapping: SeasonMapping | None = None) -> set[str]:
+    translated = _selected_unit_translations(files, mapping)
+    reasons = {item.reason for item in translated if item.reason is not None}
+    return reasons
+
+
+def _selected_unit_translations(files, mapping: SeasonMapping | None = None):
+    return [
+        translated
+        for file in files
+        # 没有选中信息的文件（旧适配器 / 测试替身）按选中算
+        if getattr(file, "selected", True)
+        for translated in _path_unit_translations(file.path, mapping)
+    ]
+
+
+def _unit_progress(
+    files, mapping: SeasonMapping | None = None
+) -> dict[tuple[int, int], float]:
     """包内每一集的下载进度 0..1：按认得出该集的**已选中**文件的完成字节合计。
 
     大包按单集分批入库，订阅详情要能看出「哪几集已经下完、哪几集还早」；
     速度下载器只按整个种子给，单集只有进度。认不出集号、或适配器没报
     单文件完成字节的，不给（调用方显示整包进度）。
+
+    ``mapping`` 与 :func:`_observed_units` 同口径：站点 S02 的文件进度要能
+    落到订阅在等的 ``(1, 13)`` 上，否则进度条会一直空白。
     """
     done: dict[tuple[int, int], int] = {}
     size: dict[tuple[int, int], int] = {}
     for file in files:
         if not getattr(file, "selected", True) or file.completed_bytes is None:
             continue
-        for unit in _path_units(file.path):
+        for unit in _path_units(file.path, mapping):
             done[unit] = done.get(unit, 0) + file.completed_bytes
             size[unit] = size.get(unit, 0) + file.size_bytes
     return {unit: done[unit] / size[unit] for unit in size if size[unit] > 0}
@@ -1238,7 +1517,26 @@ async def _verify_content(
         return
     if not status.files:
         return
-    observed = _observed_units(status.files)
+    mapping = await task_season_mapping(session, rows[0].subscription_id, info_hash, item)
+    observed = _observed_units(status.files, mapping)
+    rejections = _observed_unit_rejections(status.files, mapping)
+    if rejections:
+        unresolved = [w for w in rows if (w.season_number, w.episode_number) not in observed]
+        if unresolved:
+            await _requeue(
+                session,
+                repo,
+                item,
+                unresolved,
+                info_hash,
+                message=reference(
+                    "activity.subscription.episodeNumberUnresolved",
+                    name=status.name,
+                    units=units_reference(unresolved),
+                ),
+                reason="unit_unresolved",
+            )
+            return
     if not observed:
         return
     missing = [w for w in rows if (w.season_number, w.episode_number) not in observed]
@@ -1291,23 +1589,100 @@ async def _record_content_missing(
         if isinstance(unit, list) and len(unit) == 2
     }
     units.update((row.season_number, row.episode_number) for row in rows)
-    sources = {
+    sources = await _attempt_sources(repo, attempt, info_hash)
+    sources.update(
         (str(source[0]), str(source[1]))
         for source in memory.get("sources", [])
         if isinstance(source, list) and len(source) == 2
+    )
+    attempt.content_missing = {
+        "units": [[season, episode] for season, episode in sorted(units)],
+        "sources": [[site_id, torrent_id] for site_id, torrent_id in sorted(sources)],
     }
+    session.add(attempt)
+
+
+async def _attempt_sources(
+    repo: SubscriptionRepository,
+    attempt: SubscriptionDownloadAttempt,
+    info_hash: str,
+) -> set[tuple[str, str]]:
+    """本次内容历次投递过的站点来源（含同 hash 的跨站镜像）。"""
+    sources: set[tuple[str, str]] = set()
     if attempt.site_id and attempt.torrent_id:
         sources.add((attempt.site_id, attempt.torrent_id))
-    for activity in await repo.list_activities(rows[0].subscription_id, limit=200):
+    for activity in await repo.list_activities(attempt.subscription_id, limit=200):
         payload = activity.payload or {}
         if payload.get("info_hash") != info_hash.lower():
             continue
         if payload.get("site_id") and payload.get("torrent_id"):
             sources.add((str(payload["site_id"]), str(payload["torrent_id"])))
-    attempt.content_missing = {
-        "units": [[season, episode] for season, episode in sorted(units)],
-        "sources": [[site_id, torrent_id] for site_id, torrent_id in sorted(sources)],
+    return sources
+
+
+async def _record_unit_unresolved(
+    session: AsyncSession,
+    repo: SubscriptionRepository,
+    item: MediaItem,
+    rows: list[WantedItem],
+    info_hash: str,
+) -> None:
+    """记住某来源在投递时映射下无法解释；映射变化后结论自动失效。"""
+    attempt = (
+        await session.execute(
+            select(SubscriptionDownloadAttempt).where(
+                SubscriptionDownloadAttempt.subscription_id == rows[0].subscription_id,
+                SubscriptionDownloadAttempt.info_hash == info_hash.lower(),
+            )
+        )
+    ).scalar_one_or_none()
+    if attempt is None:
+        return
+    payload = dict(attempt.submission or {})
+    snapshot = payload.get(SNAPSHOT_KEY, item.season_mapping or [])
+    records = [
+        dict(record)
+        for record in payload.get(UNIT_UNRESOLVED_MEMORY_KEY, [])
+        if isinstance(record, dict)
+    ]
+    record = next((entry for entry in records if entry.get("mapping") == snapshot), None)
+    if record is None:
+        record = {"mapping": snapshot, "units": [], "sources": []}
+        records.append(record)
+    units = {
+        (int(unit[0]), int(unit[1]))
+        for unit in record.get("units", [])
+        if isinstance(unit, list) and len(unit) == 2
     }
+    units.update((row.season_number, row.episode_number) for row in rows)
+    sources = await _attempt_sources(repo, attempt, info_hash)
+    sources.update(
+        (str(source[0]), str(source[1]))
+        for source in record.get("sources", [])
+        if isinstance(source, list) and len(source) == 2
+    )
+    record["units"] = [[season, episode] for season, episode in sorted(units)]
+    record["sources"] = [[site_id, torrent_id] for site_id, torrent_id in sorted(sources)]
+    payload[UNIT_UNRESOLVED_MEMORY_KEY] = records
+
+    # 本 hash 的全部在途工单都将退回时，冻结解释已经完成使命；移除顶层快照，
+    # 让映射更新后的再次投递冻结新版本。仍有单元在途则必须保留原解释。
+    active_ids = set(
+        (
+            await session.execute(
+                select(WantedItem.id).where(
+                    WantedItem.subscription_id == rows[0].subscription_id,
+                    WantedItem.info_hash == info_hash.lower(),
+                    WantedItem.status.in_(_IN_FLIGHT),  # type: ignore[attr-defined]
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if active_ids and active_ids.issubset({row.id for row in rows}):
+        payload.pop(SNAPSHOT_KEY, None)
+    attempt.submission = payload
     session.add(attempt)
 
 
@@ -1321,10 +1696,12 @@ async def _requeue(
     message: dict,
     reason: str,
 ) -> None:
-    """只把物理内容缺失的工单退回 wanted，保留同种子中实际存在的单元。"""
+    """把核验不满足的工单退回 wanted，保留同种子中已确认存在的单元。"""
     now = utcnow()
     if reason == "content_missing":
         await _record_content_missing(session, repo, rows, info_hash)
+    elif reason == "unit_unresolved":
+        await _record_unit_unresolved(session, repo, item, rows, info_hash)
     retry_at = now + timedelta(minutes=_MISSING_RETRY_MINUTES)
     for row in rows:
         await session.execute(
@@ -1418,7 +1795,11 @@ async def subscription_download_snapshot(session: AsyncSession, subscription_id:
             continue
         downloader_row, status = found
         if multi:
-            per_unit = _unit_progress(status.files)
+            # 站点季号映射（issue #1155）：站点 S02E01 的文件进度要落到订阅
+            # 在等的 (1, 13) 上，否则详情页逐集进度条永远是空白
+            item = await session.get(MediaItem, rows[0].media_item_id)
+            mapping = await task_season_mapping(session, subscription_id, info_hash, item)
+            per_unit = _unit_progress(status.files, mapping)
             for unit in units:
                 unit["progress"] = per_unit.get((unit["season_number"], unit["episode_number"]))
         snapshots.append(

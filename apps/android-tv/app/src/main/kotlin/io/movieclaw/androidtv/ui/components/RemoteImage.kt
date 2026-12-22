@@ -27,7 +27,7 @@ import io.movieclaw.androidtv.ui.theme.McType
 import io.movieclaw.androidtv.ui.theme.pt
 
 /** 当前账号的服务器：图片地址按它解析（图片接口要登录，令牌由全局图片加载器按主机带上） */
-val LocalServer = compositionLocalOf<ServerAddress> { error("LocalServer 未提供") }
+val LocalServer = compositionLocalOf<ServerAddress> { error("LocalServer 未提供") } // i18n-ignore
 
 /**
  * 图片要的像素宽：点 × 屏幕比例 × 焦点放大（RemoteImage.swift ImageWidth）。

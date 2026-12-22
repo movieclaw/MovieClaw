@@ -125,6 +125,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import io.movieclaw.android.core.designsystem.mcCards
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.core.i18n.AppLocale
 
 /* ══════════ 数据模型（对齐 iOS SubsHomeModel） ══════════ */
 
@@ -174,10 +176,10 @@ internal data class ArrivalGroup(
 ) {
     val episodeLabel: String
         get() = if (mediaKind == "movie") {
-            "电影"
+            MobileStrings.subsCommonMovie()
         } else {
             units.groupBy { it.seasonNumber }.toSortedMap()
-                .map { (season, eps) -> "S%02d%s".format(season, episodeRanges(eps.map { it.episodeNumber })) }
+                .map { (season, eps) -> "S%02d%s".format(java.util.Locale.ROOT, season, episodeRanges(eps.map { it.episodeNumber })) }
                 .joinToString(" · ")
         }
 
@@ -187,13 +189,14 @@ internal data class ArrivalGroup(
      */
     val heroLabel: String
         get() = if (mediaKind == "movie") {
-            "电影"
+            MobileStrings.subsCommonMovie()
         } else {
             units.groupBy { it.seasonNumber }.toSortedMap()
                 .map { (season, eps) ->
-                    val ranges = episodeRanges(eps.map { it.episodeNumber })
-                    if (ranges.count { it == '、' } >= 2) "S%02d · 共 %d 集".format(season, eps.map { it.episodeNumber }.toSet().size)
-                    else "S%02d%s".format(season, ranges)
+                    val epNums = eps.map { it.episodeNumber }
+                    val pairs = episodeRangePairs(epNums)
+                    if (pairs.size >= 3) MobileStrings.subsHomeSeasonEpisodeCount("S%02d".format(java.util.Locale.ROOT, season), epNums.toSet().size)
+                    else "S%02d%s".format(java.util.Locale.ROOT, season, formatEpisodeRangePairs(pairs))
                 }
                 .joinToString(" · ")
         }
@@ -202,18 +205,25 @@ internal data class ArrivalGroup(
     val representative: TodayArrivalFull get() = units.first()
 }
 
-/** 集号压成区间：[1,2,3,5] →「E01–E03、E05」（iOS TodayArrivals.episodeRanges） */
-internal fun episodeRanges(episodes: List<Int>): String {
+internal fun episodeRangePairs(episodes: List<Int>): List<Pair<Int, Int>> {
     val ranges = mutableListOf<Pair<Int, Int>>()
     episodes.toSortedSet().forEach { ep ->
         val last = ranges.lastOrNull()
         if (last != null && ep == last.second + 1) ranges[ranges.size - 1] = last.first to ep
         else ranges += ep to ep
     }
-    return ranges.joinToString("、") { (a, b) ->
-        if (a == b) "E%02d".format(a) else "E%02d–E%02d".format(a, b)
-    }
+    return ranges
 }
+
+private fun formatEpisodeRangePairs(ranges: List<Pair<Int, Int>>): String =
+    AppLocale.joinList(
+        ranges.map { (a, b) ->
+            if (a == b) "E%02d".format(java.util.Locale.ROOT, a) else "E%02d–E%02d".format(java.util.Locale.ROOT, a, b)
+        },
+    )
+
+/** 集号压成区间：[1,2,3,5] →「E01–E03、E05」（iOS TodayArrivals.episodeRanges） */
+internal fun episodeRanges(episodes: List<Int>): String = formatEpisodeRangePairs(episodeRangePairs(episodes))
 
 /** 预告行按（订阅, 日期）分组并套上下载器的实时进度 / ETA（iOS `SubscriptionsHomeModel.arrivalGroups`） */
 internal fun arrivalGroups(
@@ -255,6 +265,8 @@ data class SubsDay(
     val entries: List<SubsScheduleEntry>,
 )
 
+enum class ArrivalStage { Expected, Waiting, Downloading, Organizing }
+
 /** 日程一行的展示口径：状态文字 + 左侧时刻（nil = 待定）+ 语气色（iOS `TodayArrivalPresentation`） */
 data class ArrivalPresentation(
     val statusLabel: String,
@@ -262,6 +274,9 @@ data class ArrivalPresentation(
     val tone: Color,
     /** 「正在发生」（下载中 / 整理中）：日期条小圆点用语气色、状态行的小点呼吸 */
     val glows: Boolean,
+    val stage: ArrivalStage = ArrivalStage.Expected,
+    val isImminent: Boolean = false,
+    val isLater: Boolean = false,
 )
 
 data class SubsHomeState(
@@ -344,7 +359,7 @@ class SubsHomeViewModel @Inject constructor(
         viewModelScope.launch {
             loadMutex.withLock {
                 val origin = origin
-                if (origin == null) { _ui.update { it.copy(loading = false, error = "尚未连接服务器") }; return@withLock }
+                if (origin == null) { _ui.update { it.copy(loading = false, error = MobileStrings.subsCommonNotConnectedToServer()) }; return@withLock }
                 _ui.update { it.copy(loading = true, error = null) }
                 try {
                     val api = apiFactory.forOrigin(origin)
@@ -400,53 +415,54 @@ class SubsHomeViewModel @Inject constructor(
             val media = byId[arr.subscriptionId]?.media ?: MediaBrief(title = arr.mediaTitle, kind = arr.mediaKind)
             val label = if (arr.mediaKind == "tv") group.heroLabel else null
             when {
-                pres.statusLabel.startsWith("下载中") -> {
+                pres.stage == ArrivalStage.Downloading -> {
                     // 时刻与进度都来自下载器任务（iOS：`task.etaSeconds` + 「下载完成 → 入库」中位耗时）。
                     // 集号只出现一次：有入库时刻 → 大字时刻；没有时刻但有进度 → 大字百分比；都没有 → 一行「正在下载」
                     // （以前没时刻时「正在下载」与「预计可看」两行各印一遍完整集号）
-                    val eta = pres.timeText?.takeIf { it != "稍后" }
+                    val eta = pres.timeText?.takeIf { !pres.isLater }
                     val percent = group.progress?.let { "${(it * 100).toInt().coerceIn(0, 100)}%" }
-                    val prefix = label?.let { "$it · " }.orEmpty()
                     // 下载器已到 100%、还没入库：不再写「下载中 / 已下载 100%」，按整理中讲
                     if ((group.progress ?: 0.0) >= 0.999) {
                         slides += SubsHeroSlide(
                             arr.subscriptionId, media, SubsStage.Organizing,
-                            eyebrow = "整理中", eyebrowDot = Ok,
-                            detail = "${prefix}下载完成",
-                            footnote = "正在整理入库，稍后就能看",
+                            eyebrow = MobileStrings.subsStageOrganizing(), eyebrowDot = Ok,
+                            detail = if (label != null) MobileStrings.subsHomeLabelDownloadComplete(label) else MobileStrings.subsCommonDownloadComplete(),
+                            footnote = MobileStrings.subsHomeOrganizingFootnote(),
                         )
                         return@forEach
                     }
                     slides += SubsHeroSlide(
                         arr.subscriptionId, media, SubsStage.Downloading,
-                        eyebrow = "下载中", eyebrowDot = Color(0xFF7FB0FF),
+                        eyebrow = MobileStrings.subsStageDownloading(), eyebrowDot = Color(0xFF7FB0FF),
                         clockLabel = when {
-                            eta != null -> "${prefix}预计可看"
-                            percent != null -> "${prefix}已下载"
+                            eta != null -> if (label != null) MobileStrings.subsHomeLabelReadyAround(label) else MobileStrings.subsHomeReadyAround()
+                            percent != null -> if (label != null) MobileStrings.subsHomeLabelDownloaded(label) else MobileStrings.subsOfflineDownloaded()
                             else -> null
                         },
-                        clock = eta?.let { "约 $it" } ?: percent,
-                        detail = if (eta == null && percent == null) "${prefix}正在下载" else null,
-                        footnote = if (eta == null) "下载完成后自动整理入库" else null,
+                        clock = eta?.let { MobileStrings.subsHomeAroundTime(it) } ?: percent,
+                        detail = if (eta == null && percent == null) {
+                            if (label != null) MobileStrings.subsHomeLabelDownloadingNow(label) else MobileStrings.subsHomeDownloadingNow()
+                        } else null,
+                        footnote = if (eta == null) MobileStrings.subsHomeAutoOrganizeFootnote() else null,
                         progress = group.progress,
                     )
                 }
-                pres.statusLabel == "整理中" -> slides += SubsHeroSlide(
+                pres.stage == ArrivalStage.Organizing -> slides += SubsHeroSlide(
                     arr.subscriptionId, media, SubsStage.Organizing,
-                    eyebrow = "整理中", eyebrowDot = Ok,
-                    clockLabel = if (arr.mediaKind == "movie") "下载完成" else "$label · 下载完成",
-                    clock = if (pres.timeText == "即将") "马上就好" else pres.timeText,
+                    eyebrow = MobileStrings.subsStageOrganizing(), eyebrowDot = Ok,
+                    clockLabel = if (label == null) MobileStrings.subsCommonDownloadComplete() else MobileStrings.subsHomeLabelDownloadComplete(label),
+                    clock = if (pres.isImminent) MobileStrings.subsHomeAlmostReady() else pres.timeText,
                 )
                 arr.daysAhead > 0 -> slides += SubsHeroSlide(
                     arr.subscriptionId, media, SubsStage.Upcoming,
                     eyebrow = null,  // calm 态：状态文字只进读屏，不显示
                     clockLabel = listOfNotNull(label, formatCalendarDay(arr.expectedDay)).joinToString(" · "),
-                    clock = if (arr.daysAhead == 1) "明天" else weekday(arr.expectedDay) ?: "${arr.daysAhead} 天后",
+                    clock = if (arr.daysAhead == 1) MobileStrings.subsHomeTomorrow() else weekday(arr.expectedDay) ?: MobileStrings.subsHomeInDays(arr.daysAhead),
                 )
                 else -> slides += SubsHeroSlide(
                     arr.subscriptionId, media, SubsStage.Today,
-                    eyebrow = "今天更新", eyebrowDot = Color(0xFFD9D6FF),
-                    clockLabel = "$label · 预计入库",
+                    eyebrow = MobileStrings.subsHomeReleasingToday(), eyebrowDot = Color(0xFFD9D6FF),
+                    clockLabel = if (label != null) MobileStrings.subsHomeLabelExpectedImport(label) else MobileStrings.subsStageExpectedImport(),
                     clock = pres.timeText,
                 )
             }
@@ -455,10 +471,11 @@ class SubsHomeViewModel @Inject constructor(
         recent.forEach { card ->
             // RecentArrivalView 暂无 imported_at 字段：脚注显示「已入库」；接口补充后接相对时间
             val fresh = false
-            val eyebrow = if (fresh) "刚刚入库" else if (card.media.kind == "tv") "新一集" else "新入库"
-            val footnote = buildString {
-                append("已入库")
-                if (card.units.size > 1) append(" · 共 ${card.units.size} 集新内容")
+            val eyebrow = if (fresh) MobileStrings.subsHomeJustAdded() else if (card.media.kind == "tv") MobileStrings.subsHomeNewEpisode() else MobileStrings.subsHomeNewInLibrary()
+            val footnote = if (card.units.size > 1) {
+                "${MobileStrings.subsStatusInLibrary()} · ${MobileStrings.subsHomeNewEpisodesTotal(card.units.size)}"
+            } else {
+                MobileStrings.subsStatusInLibrary()
             }
             slides += SubsHeroSlide(
                 card.subscriptionId, card.media, SubsStage.Arrived,
@@ -483,8 +500,8 @@ class SubsHomeViewModel @Inject constructor(
                 slides += SubsHeroSlide(
                     sub.id, sub.media, SubsStage.Resting,
                     eyebrow = null,  // 追踪中：calm，不显示
-                    detail = if (movie) listOfNotNull(sub.media.year?.toString(), "电影").joinToString(" · ") else "剧集",
-                    footnote = if (movie) (if (sub.progress.imported > 0) "已在媒体库里" else "上映后开始找资源") else "有新一集会自动下载入库",
+                    detail = if (movie) listOfNotNull(sub.media.year?.toString(), MobileStrings.subsCommonMovie()).joinToString(" · ") else MobileStrings.subsCommonSeries(),
+                    footnote = if (movie) (if (sub.progress.imported > 0) MobileStrings.subsHomeAlreadyInLibrary() else MobileStrings.subsHomeSearchAfterRelease()) else MobileStrings.subsHomeAutoDownloadNewEpisodes(),
                 )
             }
         }
@@ -501,7 +518,7 @@ class SubsHomeViewModel @Inject constructor(
         return (days + extra).map { date ->
             SubsDay(
                 date = date,
-                label = if (date == today) "今天" else chineseWeekday(date),
+                label = if (date == today) MobileStrings.subsCommonToday() else chineseWeekday(date),
                 dayNum = date.dayOfMonth,
                 isToday = date == today,
                 entries = groups.filter { it.expectedDay == date.toString() }.map { g ->
@@ -521,9 +538,9 @@ class SubsHomeViewModel @Inject constructor(
     companion object {
         fun recentDetail(card: RecentArrivalView): String =
             if (card.media.kind != "tv") {
-                listOfNotNull(card.media.year?.toString(), "电影").joinToString(" · ")
+                listOfNotNull(card.media.year?.toString(), MobileStrings.subsCommonMovie()).joinToString(" · ")
             } else {
-                val code = "S%02dE%02d".format(card.seasonNumber, card.episodeNumber)
+                val code = "S%02dE%02d".format(java.util.Locale.ROOT, card.seasonNumber, card.episodeNumber)
                 if (card.episodeName.isNullOrBlank()) code else "$code · ${card.episodeName}"
             }
 
@@ -531,7 +548,7 @@ class SubsHomeViewModel @Inject constructor(
             val hm = eta.format(DateTimeFormatter.ofPattern("HH:mm"))
             return when {
                 eta.toLocalDate() == now.toLocalDate() -> hm
-                eta.toLocalDate() == now.toLocalDate().plusDays(1) -> "明天 $hm"
+                eta.toLocalDate() == now.toLocalDate().plusDays(1) -> MobileStrings.subsHomeTomorrowAt(hm)
                 else -> eta.format(DateTimeFormatter.ofPattern("M/d HH:mm"))
             }
         }
@@ -554,22 +571,28 @@ class SubsHomeViewModel @Inject constructor(
             val importMinutes = (arr.estimatedDownloadToImportMinutes ?: 0).toLong()
             if (arr.status == "downloaded" || arr.downloadedAt != null) {
                 val readyAt = parseIso(arr.downloadedAt)?.plusMinutes(importMinutes)
+                val readyTime = readyAt?.takeIf { it.isAfter(now) }?.format(DateTimeFormatter.ofPattern("HH:mm"))
                 return ArrivalPresentation(
-                    statusLabel = "整理中",
-                    timeText = readyAt?.takeIf { it.isAfter(now) }?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "即将",
+                    statusLabel = MobileStrings.subsStageOrganizing(),
+                    timeText = readyTime ?: MobileStrings.subsTimeImminent(),
                     tone = Ok,
                     glows = true,
+                    stage = ArrivalStage.Organizing,
+                    isImminent = readyTime == null,
                 )
             }
             if (arr.status == "grabbed" || arr.grabbedAt != null) {
                 val eta = task?.etaSeconds?.takeIf { task.state == "downloading" && it >= 0 }
                 val estimated = eta?.let { now.plusSeconds(it).plusMinutes(importMinutes) }
                 val percent = task?.progress?.let { (it * 100).toInt().coerceIn(0, 100) }
+                val estTime = estimated?.format(DateTimeFormatter.ofPattern("HH:mm"))
                 return ArrivalPresentation(
-                    statusLabel = if (percent != null) "下载中 $percent%" else "下载中",
-                    timeText = estimated?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "稍后",
+                    statusLabel = if (percent != null) MobileStrings.subsStageDownloadingPercent(percent) else MobileStrings.subsStageDownloading(),
+                    timeText = estTime ?: MobileStrings.subsTimeLater(),
                     tone = Color(0xFF7FB0FF),
                     glows = true,
+                    stage = ArrivalStage.Downloading,
+                    isLater = estTime == null,
                 )
             }
             val forecast = arr.releaseForecast
@@ -587,10 +610,11 @@ class SubsHomeViewModel @Inject constructor(
             }
             val waiting = predicted != null && !predicted.isAfter(now)
             return ArrivalPresentation(
-                statusLabel = if (waiting) "等待资源" else "预计入库",
+                statusLabel = if (waiting) MobileStrings.subsStageWaitingResource() else MobileStrings.subsStageExpectedImport(),
                 timeText = estimated?.format(DateTimeFormatter.ofPattern("HH:mm")),
                 tone = if (waiting) Warn else TextMuted,
                 glows = false,
+                stage = if (waiting) ArrivalStage.Waiting else ArrivalStage.Expected,
             )
         }
 
@@ -600,14 +624,14 @@ class SubsHomeViewModel @Inject constructor(
             task: DownloadTask?,
             now: java.time.LocalDateTime = java.time.LocalDateTime.now(),
         ): ArrivalPresentation {
-            fun stageOrder(p: ArrivalPresentation) = when (p.statusLabel) {
-                "下载中" -> 1
-                "整理中" -> 2
+            fun stageOrder(p: ArrivalPresentation) = when (p.stage) {
+                ArrivalStage.Downloading -> 1
+                ArrivalStage.Organizing -> 2
                 else -> 0
             }
             return units.map { arrivalPresentation(it, task, now) }
                 .sortedWith(compareByDescending<ArrivalPresentation> { stageOrder(it) })
-                .firstOrNull() ?: ArrivalPresentation("预计入库", null, TextMuted, glows = false)
+                .firstOrNull() ?: ArrivalPresentation(MobileStrings.subsStageExpectedImport(), null, TextMuted, glows = false, stage = ArrivalStage.Expected)
         }
 
         /** 组内下载中单元的进度（同一组的几集共用同一个任务，所以直接取任务的进度） */
@@ -623,18 +647,25 @@ class SubsHomeViewModel @Inject constructor(
 
         fun formatCalendarDay(day: String?): String? {
             val d = day?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
-            return "${d.monthValue}月${d.dayOfMonth}日"
+            return MobileStrings.subsCommonMonthDay(d.monthValue, d.dayOfMonth)
         }
 
-        fun chineseWeekday(d: LocalDate): String =
-            arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[d.dayOfWeek.value - 1]
+        fun chineseWeekday(d: LocalDate): String = when (d.dayOfWeek.value) {
+            1 -> MobileStrings.subsWeekdayMon()
+            2 -> MobileStrings.subsWeekdayTue()
+            3 -> MobileStrings.subsWeekdayWed()
+            4 -> MobileStrings.subsWeekdayThu()
+            5 -> MobileStrings.subsWeekdayFri()
+            6 -> MobileStrings.subsWeekdaySat()
+            else -> MobileStrings.subsWeekdaySun()
+        }
 
         fun fromNow(dt: java.time.LocalDateTime, now: java.time.LocalDateTime = java.time.LocalDateTime.now()): String {
             val mins = java.time.Duration.between(dt, now).toMinutes()
             return when {
-                mins < 60 -> "${mins} 分钟前"
-                mins < 60 * 24 -> "${mins / 60} 小时前"
-                else -> "${mins / 60 / 24} 天前"
+                mins < 60 -> MobileStrings.subsTimeMinutesAgo(mins)
+                mins < 60 * 24 -> MobileStrings.subsTimeHoursAgo(mins / 60)
+                else -> MobileStrings.subsTimeDaysAgo(mins / 60 / 24)
             }
         }
     }
@@ -694,7 +725,7 @@ fun SubsHomeScreen(
         )
 
         Text(
-            "我的订阅",
+            MobileStrings.subsHomeMySubscriptions(),
             fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
             color = TextPrimary,
             modifier = Modifier
@@ -755,7 +786,7 @@ fun SubsHomeScreen(
 
             Column(Modifier.padding(top = 22.dp)) {
                 if (state.recent.isNotEmpty()) {
-                    SectionHeader("刚刚入库", if (state.recent.size > 1) "${state.recent.size} 部" else null)
+                    SectionHeader(MobileStrings.subsHomeJustAdded(), if (state.recent.size > 1) MobileStrings.subsCommonTitleCount(state.recent.size) else null)
                     Spacer(Modifier.height(12.dp))
                     LazyRow(
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = mcCards.pagePadding),
@@ -786,7 +817,7 @@ fun SubsHomeScreen(
                 if (state.tv.isNotEmpty()) {
                     val active = state.tv.filter { it.status == "active" }
                     val resting = state.tv.filterNot { it.status == "active" }
-                    ShelfHeader("剧集订阅", countSummary(state.tv, active.size), onOpenWall = { onOpenWall("tv") })
+                    ShelfHeader(MobileStrings.subsCommonTvSubscriptions(), countSummary(state.tv, active.size), onOpenWall = { onOpenWall("tv") })
                     Spacer(Modifier.height(12.dp))
                     LazyRow(
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = mcCards.pagePadding),
@@ -809,7 +840,7 @@ fun SubsHomeScreen(
                 if (state.movie.isNotEmpty()) {
                     val active = state.movie.filter { it.status == "active" }
                     val resting = state.movie.filterNot { it.status == "active" }
-                    ShelfHeader("电影订阅", countSummary(state.movie, active.size), onOpenWall = { onOpenWall("movie") })
+                    ShelfHeader(MobileStrings.subsCommonMovieSubscriptions(), countSummary(state.movie, active.size), onOpenWall = { onOpenWall("movie") })
                     Spacer(Modifier.height(12.dp))
                     LazyRow(
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = mcCards.pagePadding),
@@ -1018,7 +1049,7 @@ private fun SubsHero(
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF141821), modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    if (s.resumePercent == null || s.resumePercent == 0) "播放" else "继续播放",
+                                    if (s.resumePercent == null || s.resumePercent == 0) MobileStrings.subsCommonPlay() else MobileStrings.subsCommonResumePlay(),
                                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF141821),
                                 )
                             }
@@ -1033,7 +1064,7 @@ private fun SubsHero(
                                 .clickable { onOpenSubscription(s.subscriptionId) }
                                 .padding(horizontal = 22.dp),
                             contentAlignment = Alignment.Center,
-                        ) { Text("查看订阅", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
+                        ) { Text(MobileStrings.subsHomeViewSubscription(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
                     }
                 }
             }
@@ -1066,7 +1097,7 @@ private fun SubsHero(
                                         pager.animateScrollToPage(i, animationSpec = tween(600, easing = EaseInOut))
                                     }
                                 }
-                                .semantics { contentDescription = "切换到《${slides[i].media.title}》" },
+                                .semantics { contentDescription = MobileStrings.subsHomeSwitchToSlide(slides[i].media.title) },
                         )
                     }
                 }
@@ -1082,22 +1113,22 @@ private fun tmdbOriginal(raw: String?): String? = raw?.replace(tmdbWidthSegment,
 
 /** 状态小签推导（iOS SubsHomeShelfItem.chip 的简化口径） */
 internal fun subChip(sub: SubscriptionView): Pair<String, Color> = when {
-    sub.status == "paused" -> "已暂停" to TextMuted
-    sub.status == "completed" -> (if (sub.media.kind == "movie") "已入库" else "已收齐") to Ok
-    sub.progress.upgrading > 0 -> "洗版中" to Color(0xFF2DD4BF)
-    sub.progress.grabbed > 0 -> "下载中" to Color(0xFF7FB0FF)
-    sub.progress.imported > 0 && sub.progress.imported < sub.progress.total -> "缺 ${sub.progress.total - sub.progress.imported} 集" to Warn
-    else -> "找资源中" to Warn
+    sub.status == "paused" -> MobileStrings.subsStatusPaused() to TextMuted
+    sub.status == "completed" -> (if (sub.media.kind == "movie") MobileStrings.subsStatusInLibrary() else MobileStrings.subsStatusCollected()) to Ok
+    sub.progress.upgrading > 0 -> MobileStrings.subsStatusUpgrading() to Color(0xFF2DD4BF)
+    sub.progress.grabbed > 0 -> MobileStrings.subsStageDownloading() to Color(0xFF7FB0FF)
+    sub.progress.imported > 0 && sub.progress.imported < sub.progress.total -> MobileStrings.subsStatusMissingEpisodes(sub.progress.total - sub.progress.imported) to Warn
+    else -> MobileStrings.subsStatusFindingRelease() to Warn
 }
 
 private fun restingLabel(resting: List<SubscriptionView>): String {
     val paused = resting.any { it.status == "paused" }
     val done = resting.any { it.status == "completed" }
     return when {
-        paused && done -> "暂停·收齐"
-        paused -> "已暂停"
-        done -> if (resting.all { it.media.kind == "movie" }) "已入库" else "已收齐"
-        else -> "已结束"
+        paused && done -> MobileStrings.subsStatusPausedAndCollected()
+        paused -> MobileStrings.subsStatusPaused()
+        done -> if (resting.all { it.media.kind == "movie" }) MobileStrings.subsStatusInLibrary() else MobileStrings.subsStatusCollected()
+        else -> MobileStrings.subsStatusFinished()
     }
 }
 
@@ -1136,7 +1167,7 @@ private fun ShelfHeader(title: String, count: String, onOpenWall: () -> Unit = {
 
 /** iOS countSummary：「N 部进行中 · 共 M 部」（全部进行中或没有时只说总数） */
 private fun countSummary(all: List<SubscriptionView>, active: Int): String =
-    if (active > 0 && active < all.size) "$active 部进行中 · 共 ${all.size} 部" else "共 ${all.size} 部"
+    if (active > 0 && active < all.size) MobileStrings.subsHomeActiveAndTotalCount(active, all.size) else MobileStrings.subsHomeTotalTitlesCount(all.size)
 
 @Composable
 private fun ArrivalCard(
@@ -1183,7 +1214,7 @@ private fun ArrivalCard(
                 ) {
                     Box(Modifier.size(5.dp).clip(CircleShape).background(Ok))
                     Spacer(Modifier.width(4.dp))
-                    Text("新 ${card.units.size} 集", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Ok)
+                    Text(MobileStrings.subsHomeNewEpisodesBadge(card.units.size), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Ok)
                 }
             }
             if (!card.media.logoUrl.isNullOrBlank()) {
@@ -1200,7 +1231,7 @@ private fun ArrivalCard(
                 Modifier.align(Alignment.BottomEnd).padding(10.dp).size(36.dp).clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(18.dp)) }
+            ) { Icon(Icons.Rounded.PlayArrow, contentDescription = MobileStrings.subsCommonPlay(), tint = Color.White, modifier = Modifier.size(18.dp)) }
             card.progressPercent?.takeIf { it > 0 }?.let { pct ->
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.25f))) {
                     Box(Modifier.fillMaxWidth(pct / 100f).height(3.dp).background(Color.White))
@@ -1215,16 +1246,16 @@ private fun ArrivalCard(
         )
         // iOS note：X 入库 · 共 N 集新内容 · 看到 N%
         val note = buildList {
-            add("已入库")
-            if (card.units.size > 1) add("共 ${card.units.size} 集新内容")
-            card.progressPercent?.takeIf { it > 0 }?.let { add("看到 $it%") }
+            add(MobileStrings.subsStatusInLibrary())
+            if (card.units.size > 1) add(MobileStrings.subsHomeNewEpisodesTotal(card.units.size))
+            card.progressPercent?.takeIf { it > 0 }?.let { add(MobileStrings.subsHomeWatchedPercent(it)) }
         }.joinToString(" · ")
         Text(note, fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(top = 2.dp))
 
         // 长按菜单（iOS contextMenu：播放 / 查看订阅详情 / 查看影片详情）
         androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             androidx.compose.material3.DropdownMenuItem(
-                text = { Text("播放") },
+                text = { Text(MobileStrings.subsCommonPlay()) },
                 onClick = {
                     menuOpen = false
                     onPlay(
@@ -1236,13 +1267,13 @@ private fun ArrivalCard(
                 },
             )
             androidx.compose.material3.DropdownMenuItem(
-                text = { Text("查看订阅详情") },
+                text = { Text(MobileStrings.subsHomeViewSubscriptionDetails()) },
                 onClick = { menuOpen = false; onOpenSubscription(card.subscriptionId) },
             )
             val ref = card.media.tmdbId?.let { "tmdb:${card.media.kind}:$it" }
             if (ref != null) {
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text("查看影片详情") },
+                    text = { Text(MobileStrings.subsHomeViewTitleDetails()) },
                     onClick = { menuOpen = false; onOpenTitle(ref) },
                 )
             }
@@ -1265,13 +1296,13 @@ private fun ScheduleSection(
     val current = days.getOrNull(selected) ?: days.firstOrNull()
     Column {
         Row(Modifier.padding(horizontal = mcCards.pagePadding), verticalAlignment = Alignment.CenterVertically) {
-            Text("日程", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text(MobileStrings.subsHomeSchedule(), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Spacer(Modifier.weight(1f))
             // 计数跟着**选中的那天**走（iOS SubsHomeSectionHeader 的 trailing）
             current?.let { day ->
-                val label = "${day.date.monthValue}月${day.date.dayOfMonth}日"
+                val label = MobileStrings.subsCommonMonthDay(day.date.monthValue, day.date.dayOfMonth)
                 Text(
-                    if (day.entries.isEmpty()) label else "$label · ${day.entries.size} 部",
+                    if (day.entries.isEmpty()) label else "$label · ${MobileStrings.subsCommonTitleCount(day.entries.size)}",
                     fontSize = 13.sp, color = TextMuted,
                 )
             }
@@ -1330,7 +1361,7 @@ private fun ScheduleSection(
                         .thenBy { it.presentation.timeText ?: "99" },
                 )
             if (entries.isEmpty()) {
-                Text("这一天没有入库安排", fontSize = 13.sp, color = TextFaint, modifier = Modifier.padding(14.dp))
+                Text(MobileStrings.subsHomeNoScheduleForDay(), fontSize = 13.sp, color = TextFaint, modifier = Modifier.padding(14.dp))
             }
             entries.forEachIndexed { i, e ->
                 val pres = e.presentation
@@ -1345,7 +1376,7 @@ private fun ScheduleSection(
                     // 左列 62 宽：上「时刻 / 待定」，下「● 状态」（iOS：状态在时间下方，不在右侧）
                     Column(Modifier.width(62.dp)) {
                         Text(
-                            pres.timeText ?: "待定",
+                            pres.timeText ?: MobileStrings.subsTimeTbd(),
                             fontSize = 20.sp,
                             fontWeight = if (pres.timeText != null) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (pres.timeText != null) TextPrimary else TextFaint,
@@ -1434,9 +1465,9 @@ private fun SeeAllCard(total: Int, onClick: () -> Unit) {
     ) {
         Icon(Icons.Rounded.GridOn, contentDescription = null, tint = TextMuted, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(8.dp))
-        Text("查看全部", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+        Text(MobileStrings.subsCommonSeeAll(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
         Spacer(Modifier.height(2.dp))
-        Text("$total 部", fontSize = 12.sp, color = TextFaint)
+        Text(MobileStrings.subsCommonTitleCount(total), fontSize = 12.sp, color = TextFaint)
     }
 }
 
@@ -1486,7 +1517,7 @@ private fun SubCard(sub: SubscriptionView, dim: Boolean, origin: String?, onClic
         val meta = if (sub.media.kind == "tv") {
             tvShelfMeta(sub)
         } else {
-            listOfNotNull(sub.media.year?.toString(), if (sub.progress.imported > 0) "已入库" else "未入库").joinToString(" · ")
+            listOfNotNull(sub.media.year?.toString(), if (sub.progress.imported > 0) MobileStrings.subsStatusInLibrary() else MobileStrings.subsStatusNotInLibrary()).joinToString(" · ")
         }
         Text(meta, fontSize = 12.sp, color = TextFaint, modifier = Modifier.padding(top = 2.dp))
     }
@@ -1571,10 +1602,10 @@ private fun SubscriptionEmptyState(onOpenDiscover: () -> Unit) {
             )
         }
         Spacer(Modifier.height(10.dp))
-        Text("从一部想看的作品开始", style = McType.headline, color = TextPrimary)
+        Text(MobileStrings.subsHomeEmptyTitle(), style = McType.headline, color = TextPrimary)
         Spacer(Modifier.height(8.dp))
         Text(
-            "去发现页挑选一部剧集或电影，打开详情并点击「订阅追踪」，有合适资源时会自动下载入库。",
+            MobileStrings.subsHomeEmptyBody(),
             style = McType.body,
             color = TextMuted,
             textAlign = TextAlign.Center,
@@ -1591,7 +1622,7 @@ private fun SubscriptionEmptyState(onOpenDiscover: () -> Unit) {
         ) {
             Icon(Icons.Rounded.Explore, contentDescription = null, tint = Color(0xFF0A0E12), modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("去发现剧集", style = McType.subSemibold, color = Color(0xFF0A0E12))
+            Text(MobileStrings.subsHomeEmptyAction(), style = McType.subSemibold, color = Color(0xFF0A0E12))
         }
     }
 }
@@ -1603,6 +1634,6 @@ private fun SubscriptionEmptyState(onOpenDiscover: () -> Unit) {
  */
 internal fun tvShelfMeta(sub: io.movieclaw.android.core.model.SubscriptionView): String {
     val season = sub.selectedSeasons.firstOrNull()
-        ?: return if (sub.followFuture && sub.status != "completed") "仅追新集" else (sub.media.year?.toString() ?: "剧集")
-    return "第 $season 季 · ${sub.progress.imported} / ${sub.progress.total}"
+        ?: return if (sub.followFuture && sub.status != "completed") MobileStrings.subsScopeNewEpisodesOnly() else (sub.media.year?.toString() ?: MobileStrings.subsCommonSeries())
+    return MobileStrings.subsHomeSeasonProgressMeta(season, sub.progress.imported, sub.progress.total)
 }

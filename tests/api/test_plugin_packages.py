@@ -263,6 +263,27 @@ def test_install_upgrade_rollback_restart_and_uninstall(data_dir) -> None:
         assert chosen(client) == 1
         assert stored(client)["ops"] == ["app.plugins.list"]
 
+        from types import SimpleNamespace
+
+        from movieclaw_sdk.drives import DRIVE_PATH_CACHE
+
+        service = app.state.kernel.service(DRIVE_PATH_CACHE)
+        cache = service.scoped(SimpleNamespace(entry_id="acme-pkg"))
+
+        async def populate_cache():
+            await cache.put(account="account", paths={"42": (("42", "片名"),)})
+
+        client.portal.call(populate_cache)
+        private_dir = data_dir / "plugins/data/acme-pkg"
+        cache_dir = private_dir / "drive-path-cache"
+        assert (cache_dir / "directory-paths.sqlite3").is_file()
+        # Both SQLite sidecars and the preview layout must be purged.
+        (cache_dir / "directory-paths.sqlite3-wal").touch()
+        legacy = private_dir / "directory-paths.sqlite3"
+        legacy.touch()
+        other_data = private_dir / "plugin-owned.txt"
+        other_data.touch()
+
         # 卸载并删数据：进程、目录、数据都不留
         reply = client.delete("/api/v1/app/plugins/packages/acme-pkg?purge_data=true")
         assert reply.status_code == 200, reply.text
@@ -272,6 +293,9 @@ def test_install_upgrade_rollback_restart_and_uninstall(data_dir) -> None:
         assert not (data_dir / "plugins" / "packages" / "acme-pkg").exists()
         assert chosen(client) is None
         assert stored(client) is None
+        assert not cache_dir.exists()
+        assert not legacy.exists()
+        assert other_data.is_file()
 
 
 GOOD_MANIFEST = MANIFEST.format(

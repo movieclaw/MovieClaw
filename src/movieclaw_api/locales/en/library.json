@@ -152,6 +152,8 @@
       "fallback": "Incomplete specifications: most recently imported"
     },
     "recycleFailed": "Could not move to the recycle bin: {detail}",
+    "readOnly": "This file is on a read-only source and can’t be cleaned up from here.",
+    "strmTarget": "The copy you’re keeping is a .strm that may point to this cloud file, so it can’t be cleaned up from here.",
     "unitChanged": "This unit no longer has duplicate files. A scan or upgrade may have changed it. Refresh the list.",
     "episodeRequired": "Select an episode to keep a specific file.",
     "fileChanged": "The file to keep is no longer in this unit. The file set changed; refresh the list.",
@@ -358,6 +360,7 @@
     "incompleteTitle": "The reference subtitles are incomplete",
     "unusable": "The text subtitles cannot be parsed, contain too little dialogue or cover too little of the timeline.",
     "chooseComplete": "Choose complete text subtitles that match this video",
+    "chooseAudio": "Switch to audio track {index}{hasLanguage, select, yes { ({language})} other {}} for local speech recognition (select {source} manually)",
     "noUsableTitle": "The existing subtitles cannot be used for translation",
     "noUsable": "Detected {count, plural, one {# subtitle track} other {# subtitle tracks}}{hasGraphic, select, yes {, including {graphic, plural, one {# image track} other {# image tracks}}} other {}}. The remaining tracks contain forced fragments or are already in the target language.",
     "waitingLanguage": "an unconfirmed language",
@@ -492,6 +495,7 @@
     "cancelledSaved": "The task was cancelled. Completed blocks are saved and can be resumed.",
     "ocrStopped": "Image subtitle recognition finished. Further AI translation was stopped at your request.",
     "circuitBreaker": "{failed}/{total} blocks failed, exceeding the failure threshold. The task stopped and saved successful blocks. Start generation again with a model that has a larger output budget to resume failed blocks.",
+    "circuitBreakerValidation": "The responses for {failed}/{total} blocks failed validation and exhausted their retries, exceeding the failure threshold. The task stopped and saved successful blocks. Start generation again with a model that follows the output format reliably to resume failed blocks.",
     "enqueued": "Task queued",
     "rateLimitPaused": "The model service keeps rate-limiting, so the job paused (finished blocks are saved; start it again later to continue)",
     "bilingualLabel": "{primary} + {secondary} bilingual",
@@ -509,7 +513,10 @@
     "asrWriteFailed": "The dialogue was transcribed but the subtitles could not be saved: {path} ({detail})",
     "asrSource": "{source} (local speech recognition)",
     "completedAsr": "Transcribed {filename} ({count, plural, one {# line} other {# lines}}, local speech model, no AI calls)",
-    "asrRefused": "Cannot transcribe the audio: {reason}"
+    "asrRefused": "Cannot transcribe the audio: {reason}",
+    "waitingProvider": "Waiting for the current subtitle translation to finish before continuing",
+    "paced": "Translating at a steady pace of 1 block every {seconds, plural, one {# second} other {# seconds}}",
+    "rateLimitRetry": "The model service keeps rate-limiting. Finished blocks are saved and translation will resume automatically shortly"
   },
   "duplicateScan": {
     "queued": "Waiting to scan duplicate files",
@@ -660,6 +667,7 @@
   "cloud": {
     "listFailed": "Could not list the cloud folder “{path}”: {detail}",
     "onePrimary": "Only one primary root is allowed",
+    "readOnlyPrimary": "{name} is read-only and can’t be the primary root: new titles are uploaded to the primary root.",
     "missingId": "The cloud folder is missing an id",
     "scopeOutside": "“{path}” is not inside a cloud folder attached to this library",
     "scopeNotFound": "Could not find the folder “{path}” on the cloud drive",
@@ -724,7 +732,7 @@
     "queued": "Waiting to organize into the library",
     "upgradeActor": "MovieClaw upgrade catch-up",
     "sweepActor": "Watch import check",
-    "listActor": "Watch import list",
+    "listActor": "Automatic import list",
     "baselineIgnored": "Already in the source folder when the rule took effect, so it was skipped by the “Skip existing” setting. You can restore it from the list.",
     "progress": {
       "checking": "Checking whether “{name}” is complete",
@@ -748,7 +756,7 @@
     "probeFailed": "Couldn’t probe the main video “{name}”. It may be incomplete or damaged. It will be retried when the files change.",
     "claimRebuildFailed": "Couldn’t rebuild the item from its claimed identity ({error}). It will be retried automatically.",
     "identifyInterrupted": "Identification was interrupted: {reason}. It will be retried automatically.",
-    "unidentified": "Couldn’t identify “{name}” automatically. Search and claim it from the watch import list, or rename it to “Title (Year)” to retry.",
+    "unidentified": "Couldn’t identify “{name}” automatically. Search and claim it from the Automatic import list, or rename it to “Title (Year)” to retry.",
     "routeSubscription": "imported into “{name}” chosen by the subscription",
     "routeManual": "imported into “{name}” confirmed at download time",
     "noRouteLibrary": "No {kind} library is available for automatic routing. Create one in Libraries first.",
@@ -761,6 +769,11 @@
     "noSeason": "Couldn’t parse a season number from “{name}”; not imported",
     "noSeasonBecause": "Couldn’t parse a season number from “{name}”; not imported ({reason})",
     "seasonRejected": "Inferred season {season}, but TMDB has no such season for this title",
+    "episodeOutOfRange": "The file declares S{season}E{episode}, but that episode is outside the ledger ranges and has no unique TMDB target",
+    "episodeAmbiguous": "The file declares S{season}E{episode}, but that episode matches multiple TMDB season ranges",
+    "deliveryTargetUsed": "“{name}” had filename episode {parsed} and was imported as delivery target {target}",
+    "deliveryUnitConflict": "File declares {file_unit}, which conflicts with delivery target {target_unit}",
+    "deliveryUnitAmbiguous": "Ambiguous candidate units ({candidates}); won’t guess automatically",
     "strmSkipped": "“{name}” can’t be used: {problem}. Not imported; it will be retried when the files change",
     "probeSkipped": "Couldn’t probe “{name}” (it may be incomplete). Not imported; it will be retried when the files change",
     "importedFiles": "Identified as “{title}”. {strategy, select, hardlink {Hardlinked} other {Copied}} {count, plural, one {# file} other {# files}} to {path}",
@@ -831,15 +844,15 @@
       "done": "The watched item was imported"
     },
     "blocked": {
-      "identity": "This item couldn’t be identified automatically. Claim it from the watch import list",
+      "identity": "This item couldn’t be identified automatically. Claim it from the Automatic import list",
       "review": "The watched item needs review"
     },
     "action": {
-      "view": "View watch import",
-      "claim": "Claim in watch import"
+      "view": "View automatic import",
+      "claim": "Claim in automatic import"
     },
     "ignoredManually": "Ignored manually. Restore it from the list to process it.",
-    "cancelIgnored": "The item was ignored in the watch import list, so this job was cancelled. Restore it from the list to process it.",
+    "cancelIgnored": "The item was ignored in the Automatic import list, so this job was cancelled. Restore it from the list to process it.",
     "cancelIgnoredStartup": "The watched item was ignored; leftover jobs were closed automatically at startup",
     "batchSuperseded": "All files of this item were imported, so this batch was superseded and closed automatically",
     "cancelDiscSegment": "Disc stream segments aren’t standalone videos; this batch was closed by the updated import logic",
@@ -916,5 +929,8 @@
     "en": "English",
     "ja": "Japanese",
     "ko": "Korean"
+  },
+  "episodes": {
+    "siteSeasonNote": "Episodes {start}–{end}: the site released these as season {site_season}; they are mapped into this season automatically"
   }
 }

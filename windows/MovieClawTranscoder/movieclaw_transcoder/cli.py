@@ -28,6 +28,7 @@ from .config import (
     load_config,
     normalize_server,
 )
+from .i18n import set_language, t
 from .pairing import (
     PairingError,
     check_server,
@@ -61,34 +62,25 @@ def _setup_logging() -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="movieclaw_transcoder",
-        description="MovieClaw 转码器（Windows）：把 NAS 的硬件转码交给这台电脑的 NVIDIA 显卡。",
+        description=t("cli.description"),
     )
+    parser.add_argument("--server", help=t("cli.arg.server"))
+    parser.add_argument("--ffmpeg", help=t("cli.arg.ffmpeg"))
+    parser.add_argument("--name", help=t("cli.arg.name"))
     parser.add_argument(
-        "--server", help="NAS 地址，如 http://192.168.1.5:3000；记在配置里，只需给一次"
+        "--max-jobs", type=int, choices=range(1, 5), metavar="1-4", help=t("cli.arg.max_jobs")
     )
-    parser.add_argument(
-        "--ffmpeg", help="ffmpeg.exe 的路径（推荐 jellyfin-ffmpeg）；缺省取配置或 PATH"
-    )
-    parser.add_argument("--name", help="这台机器在 NAS 里的名字（字母数字与 ._:-，默认取主机名）")
-    parser.add_argument(
-        "--max-jobs", type=int, choices=range(1, 5), metavar="1-4", help="并发任务数"
-    )
-    parser.add_argument(
-        "--reset",
-        action="store_true",
-        help="断开配对：在 NAS 上注销本机凭证、清掉本机令牌，然后重新配对",
-    )
-    parser.add_argument(
-        "--check", action="store_true", help="只检查 ffmpeg 与显卡能力、打印申报内容，不连接 NAS"
-    )
+    parser.add_argument("--reset", action="store_true", help=t("cli.arg.reset"))
+    parser.add_argument("--check", action="store_true", help=t("cli.arg.check"))
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    config = load_config()
+    set_language(config.language)
     args = _parser().parse_args(argv)
     _setup_logging()
-    config = load_config()
     changed = False
     if args.server:
         config.server, changed = normalize_server(args.server), True
@@ -96,7 +88,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.ffmpeg, changed = args.ffmpeg, True
     if args.name:
         if not WORKER_ID_RE.fullmatch(args.name):
-            log.error("--name 只能含字母、数字与 ._:-，且以字母或数字开头（最长 64 位）")
+            log.error("%s", t("cli.error.invalid_name"))
             return 2
         config.worker_id, changed = args.name, True
     if args.max_jobs:
@@ -107,11 +99,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
 
     if not args.check and not single_instance.acquire():
-        log.error("MovieClaw 转码器已经在这台电脑上运行了（同机只允许一个）")
+        log.error("%s", t("common.error.already_running"))
         return 3
 
     try:
-        log.info("自检 ffmpeg：%s", config.ffmpeg)
+        log.info("自检 ffmpeg：%s", config.ffmpeg)  # i18n-ignore
         capabilities = probe(
             config.ffmpeg,
             cache_file=app_dir() / "capabilities.json",
@@ -120,27 +112,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     except FfmpegProblem as problem:
         log.error("%s", problem)
         return 2
-    log.info(
-        "ffmpeg %s｜编码器 %s｜硬解 %s｜滤镜 %s",
+    log.info(  # i18n-ignore
+        "ffmpeg %s｜编码器 %s｜硬解 %s｜滤镜 %s",  # i18n-ignore
         capabilities.ffmpeg_version,
-        "、".join(capabilities.encoders),
-        "、".join(capabilities.hw_decoders) or "无",
-        "、".join(capabilities.filters) or "无",
+        "、".join(capabilities.encoders),  # i18n-ignore
+        "、".join(capabilities.hw_decoders) or "无",  # i18n-ignore
+        "、".join(capabilities.filters) or "无",  # i18n-ignore
     )
     if args.check:
         return 0
 
     if not config.server:
-        log.error("还没有 NAS 地址：第一次请加 --server http://<NAS 地址>:<端口>")
+        log.error("%s", t("cli.error.missing_server"))
         return 2
     if changed:
         config.save()
 
     if args.reset and config.token:
         if revoke_credential(config.server, config.token):
-            log.info("已在 NAS 上注销这台电脑的凭证")
+            log.info("%s", t("cli.reset.revoked"))
         else:
-            log.warning("NAS 连不上，只清了本机令牌；之后可以在网页「设置 → 设备」里手动注销")
+            log.warning("%s", t("cli.reset.local_only"))
         config.token = ""
         config.save()
 
@@ -172,7 +164,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         stop.wait()
     finally:
-        log.info("正在退出…")
+        log.info("正在退出…")  # i18n-ignore
         client.stop()
         thread.join(timeout=10)
     return 0
@@ -184,9 +176,12 @@ def _pair(config: Config, stop: threading.Event) -> bool:
     except (PairingError, OSError) as exc:
         log.error("%s", exc)
         return False
-    log.info("请在浏览器里打开下面的地址，核对配对码后批准（需要管理员账号）：")
+    log.info("%s", t("cli.pair.open_browser"))
     log.info("  %s", request.verification_uri_complete)
-    log.info("  配对码：%s（%d 分钟内有效）", request.user_code, int(request.expires_in // 60))
+    log.info(
+        "%s",
+        t("cli.pair.code_line", code=request.user_code, minutes=int(request.expires_in // 60)),
+    )
     with contextlib.suppress(webbrowser.Error):
         webbrowser.open(request.verification_uri_complete)
     try:
@@ -195,20 +190,24 @@ def _pair(config: Config, stop: threading.Event) -> bool:
         log.error("%s", exc)
         return False
     config.save()
-    log.info("配对成功，凭证已保存到 %s", config_path())
+    log.info("%s", t("cli.pair.saved", path=config_path()))
     return True
 
 
 def _print_status(kind: str, **fields: object) -> None:
     if kind == "connecting":
-        log.info("正在连接 NAS：%s", fields.get("server"))
+        log.info("%s", t("cli.status.connecting", server=fields.get("server")))
     elif kind == "online":
-        log.info("已连上 NAS，可以接单（并发上限 %s）", fields.get("max_jobs"))
+        log.info("%s", t("cli.status.online", max_jobs=fields.get("max_jobs")))
     elif kind == "offline":
-        retry = fields.get("retry_seconds") or 0
-        suffix = f"；{int(retry)} 秒后重试" if retry else "；立即重连"
-        log.warning("与 NAS 的连接断开：%s%s", fields.get("reason"), suffix)
+        retry = int(fields.get("retry_seconds") or 0)  # type: ignore[call-overload]
+        msg = (
+            t("cli.status.offline_retry", reason=fields.get("reason"), seconds=retry)
+            if retry
+            else t("cli.status.offline_now", reason=fields.get("reason"))
+        )
+        log.warning("%s", msg)
         if fields.get("rejection") == "auth":
-            log.warning("这台电脑的授权已失效：请加 --reset 重新配对")
+            log.warning("%s", t("cli.status.auth_hint"))
         elif fields.get("rejection") == "remote_disabled":
-            log.warning("请在 NAS 网页「应用 → 远程转码」里打开开关")
+            log.warning("%s", t("cli.status.remote_disabled_hint"))

@@ -16,9 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from movieclaw_api.api.deps import require_login, require_video_download_capability
 from movieclaw_api.exceptions import (
+    AppException,
     BadRequestException,
     NotFoundException,
-    ServiceUnavailableException,
     exception_fields,
 )
 from movieclaw_api.i18n import t
@@ -181,13 +181,16 @@ async def download_original_file(
                 allow_direct=False,
             )
         except Exception as exc:  # noqa: BLE001 -- 网盘的各种失败都换成一句原因
-            raise ServiceUnavailableException(sources.stream_error(exc)) from exc
+            raise AppException(
+                status_code=502, code="UPSTREAM_UNAVAILABLE", message=sources.stream_error(exc)
+            ) from exc
         assert target.relay is not None
         meter = _register_download(request, principal, file, path.name, file.size_bytes or 0)
         return RemoteRelayResponse(
             target.relay.url,
             range_header=request.headers.get("range"),
             upstream_headers=target.relay.headers,
+            unavailable_status=502,
             byte_sink=meter.add,
             on_close=lambda: activity.unregister_stream(meter),
         )
@@ -205,6 +208,7 @@ async def download_original_file(
                 source.url,
                 range_header=request.headers.get("range"),
                 upstream_headers=source.headers,
+                unavailable_status=502,
                 byte_sink=meter.add,
                 on_close=lambda: activity.unregister_stream(meter),
             )

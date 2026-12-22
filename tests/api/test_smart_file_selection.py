@@ -21,6 +21,36 @@ def test_only_last_three_and_no_archive_or_extra_files():
     assert len(plan.skip_indices) == 17
 
 
+def test_strict_selection_maps_first_season_absolute_episode():
+    from movieclaw_matcher.seasons import EpisodeRange, SeasonMapping
+
+    mapping = SeasonMapping(
+        episode_ranges=(EpisodeRange(1, 1, 2), EpisodeRange(3, 5, 6))
+    )
+    plan = plan_strict_file_selection(
+        ["Absolute.Show.S01E05.mkv"],
+        {(3, 5)},
+        known_seasons=[1, 3],
+        season_mapping=mapping,
+    )
+    assert plan.keep_indices == [0]
+
+
+def test_strict_selection_rejects_duplicate_after_episode_normalization():
+    from movieclaw_matcher.seasons import EpisodeRange, SeasonMapping
+
+    mapping = SeasonMapping(
+        episode_ranges=(EpisodeRange(1, 1, 61), EpisodeRange(21, 892, 1088))
+    )
+    with pytest.raises(UnsatisfiableSelection):
+        plan_strict_file_selection(
+            ["One.Piece.S21E01.mkv", "One.Piece.S21E892.mkv"],
+            {(21, 892)},
+            known_seasons=[1, 21],
+            season_mapping=mapping,
+        )
+
+
 @pytest.mark.parametrize(
     "files",
     [
@@ -124,6 +154,16 @@ def test_explicit_filename_release_separator_and_unknown_season():
         plan_strict_file_selection(["EP16.mkv"], {(1, 16)}, known_seasons=[1, 2])
 
 
+@pytest.mark.parametrize("resolution", ["1080p", "2160p"])
+def test_resolution_suffix_is_not_mistaken_for_a_second_episode(resolution: str) -> None:
+    plan = plan_strict_file_selection(
+        [f"One.Piece.S21E01-{resolution}.mkv"],
+        {(21, 1)},
+        known_seasons=[1, 21],
+    )
+    assert plan.keep_indices == [0]
+
+
 # NAS 现场（智能投递 #219）：13 集纪录片订阅被投到全 8 集的同名剧整季包
 STAIRCASE = [
     "The.Staircase.S01.2160p.Max.WEB-DL.DDP.5.1.Atmos.DoVi.HDR.H.265-CHDWEB/"
@@ -190,3 +230,66 @@ def test_chinese_season_episode_names_are_selectable(path, unit):
 def test_chinese_ranges_are_never_selected(name):
     with pytest.raises(UnsatisfiableSelection):
         plan_strict_file_selection([name], {(1, 1)}, known_seasons=[1])
+
+
+def test_site_season_pilot_is_never_selected_as_a_regular_episode():
+    """PR #1176 评审第 4 点：站点 S02E00（特辑）不能被翻译成 (1, 12) 选中下载。
+
+    严格文件选择先翻译季号再判零集号：E00 若先被平移，就绕过了"集号为 0
+    不选"的既有规则，特辑被当成正片 E12 下载、入库。
+    """
+    from movieclaw_matcher.seasons import SeasonBlock, SeasonMapping
+
+    mapping = SeasonMapping(blocks=(SeasonBlock(site_season=2, season=1, start=13, end=25),))
+    files = ["Solo.Leveling.S02/Solo.Leveling.S02E00.Special.mkv"] + [
+        f"Solo.Leveling.S02/Solo.Leveling.S02E{n:02}.mkv" for n in range(1, 14)
+    ]
+    plan = plan_strict_file_selection(
+        files, {(1, 13), (1, 14)}, known_seasons=[1], season_mapping=mapping
+    )
+    assert plan.keep_indices == [1, 2]
+    # 订阅确实在等 E12 时，特辑也不能顶替它：E12 在这个包里不存在
+    with pytest.raises(UnsatisfiableSelection):
+        plan_strict_file_selection(files, {(1, 12)}, known_seasons=[1], season_mapping=mapping)
+
+
+def test_subtitles_of_needed_units_follow_their_episodes():
+    """#996 后续（NAS 现场「信号 S01」）：严格选择原先只认正片，整包外挂
+    字幕被一并跳过，下载回来的正片没有字幕可切。命中所需单元的外挂字幕
+    现在跟随正片一起保留；其他集的照旧不选。"""
+    files = FILES + [
+        "Cold.Hunt.S01/Cold.Hunt.S01E01.chs.srt",
+        "Cold.Hunt.S01/Cold.Hunt.S01E16.chs.srt",
+        "Cold.Hunt.S01/Cold.Hunt.S01E18.zh.ass",
+    ]
+    plan = plan_strict_file_selection(files, NEEDED, known_seasons=[1])
+    assert plan.keep_indices == [15, 16, 17, 19, 20]
+
+
+def test_multiple_language_subtitles_of_one_unit_are_all_kept():
+    """同集多份语言字幕都保留：字幕不参与 found/重复集裁决，不会被当成重复正片。"""
+    files = FILES + [
+        "Cold.Hunt.S01/Cold.Hunt.S01E16.chs.srt",
+        "Cold.Hunt.S01/Cold.Hunt.S01E16.eng.srt",
+    ]
+    plan = plan_strict_file_selection(files, NEEDED, known_seasons=[1])
+    assert plan.keep_indices == [15, 16, 17, 18, 19]
+
+
+def test_subtitle_cannot_stand_in_for_missing_episode():
+    """字幕替代不了正片：正片缺失仍判不可满足，且字幕不计入「不确定文件」。"""
+    files = FILES[:-1] + ["Cold.Hunt.S01/Cold.Hunt.S01E18.chs.srt"]
+    with pytest.raises(UnsatisfiableSelection) as exc:
+        plan_strict_file_selection(files, NEEDED, known_seasons=[1])
+    assert exc.value.units == {(1, 18)}
+    assert "无法确定季集" not in str(exc.value)
+
+
+def test_unrelated_or_unparseable_subtitles_are_skipped_not_fatal():
+    """认不出季集/合并集的字幕只是不选，不连累整颗候选。"""
+    files = FILES + [
+        "Cold.Hunt.S01/subtitle.srt",
+        "Cold.Hunt.S01/Cold.Hunt.S01E01-E02.chs.srt",
+    ]
+    plan = plan_strict_file_selection(files, NEEDED, known_seasons=[1])
+    assert plan.keep_indices == [15, 16, 17]

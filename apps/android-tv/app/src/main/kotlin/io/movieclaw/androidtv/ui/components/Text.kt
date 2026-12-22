@@ -20,6 +20,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.LocalTextStyle
+import io.movieclaw.androidtv.ui.theme.LocalAppLocale
+import io.movieclaw.core.i18n.AppLocale
 
 /*
  * 文字：参数与取色规则同 androidx.tv.material3.Text（颜色 → 样式里的颜色 → LocalContentColor，样式默认 LocalTextStyle），
@@ -129,26 +131,39 @@ private fun merged(
     textDecoration: TextDecoration?,
     textAlign: TextAlign?,
     lineHeight: TextUnit,
-): TextStyle = style.merge(
-    color = color.takeOrElse { style.color.takeOrElse { LocalContentColor.current } },
-    fontSize = fontSize,
-    fontWeight = fontWeight,
-    textAlign = textAlign ?: TextAlign.Unspecified,
-    lineHeight = lineHeight,
-    fontFamily = fontFamily,
-    textDecoration = textDecoration,
-    fontStyle = fontStyle,
-    letterSpacing = letterSpacing,
-).let { it.copy(fontWeight = tvWeight(it.fontWeight), localeList = it.localeList ?: ZhHans) }
+): TextStyle {
+    val activeLocale = LocalAppLocale.current
+    return style.merge(
+        color = color.takeOrElse { style.color.takeOrElse { LocalContentColor.current } },
+        fontSize = fontSize,
+        fontWeight = fontWeight,
+        textAlign = textAlign ?: TextAlign.Unspecified,
+        lineHeight = lineHeight,
+        fontFamily = fontFamily,
+        textDecoration = textDecoration,
+        fontStyle = fontStyle,
+        letterSpacing = letterSpacing,
+    ).let { it.copy(fontWeight = tvWeight(it.fontWeight), localeList = it.localeList ?: localeListFor(activeLocale)) }
+}
 
 /*
  * 字形与字重（同手机端用系统字体，不打包中文字体）：
- * - 语言固定简体中文：系统语言是繁体 / 英文 / 日文的盒子上，汉字与标点也按简体中文排（标点在左下、字形是大陆规范）；
+ * - 简体中文 UI 用 zh-CN；西文 UI 把 zh-CN 作为第二语言兜底，保证库里的中文片名仍按大陆规范简体字形渲染；
  * - 字重只用常规与粗两档：电视盒子常见的 Android 9–11 系统中文字体只有常规一个字重。500 时西文数字是 Roboto Medium、
  *   汉字还是常规，「第 1 季第 60 集」数字比汉字粗一截；600 时汉字被系统加粗、西文却是 Medium / Bold 之间——一行里粗细不齐。
  *   按 500 及以下 → 常规、600 及以上 → 粗归档，中西文粗细一致（带完整字重的系统上看着也只是半粗 → 粗）
  */
 private val ZhHans = LocaleList("zh-CN")
+private val EnWithZh = LocaleList("en, zh-CN")
+private val DeWithZh = LocaleList("de, zh-CN")
+private val EsWithZh = LocaleList("es, zh-CN")
+
+private fun localeListFor(locale: String): LocaleList = when (locale) {
+    AppLocale.ZH_HANS -> ZhHans
+    AppLocale.DE -> DeWithZh
+    AppLocale.ES -> EsWithZh
+    else -> EnWithZh
+}
 
 internal fun tvWeight(weight: FontWeight?): FontWeight? = when {
     weight == null -> null

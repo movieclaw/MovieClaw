@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.core.session
 
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.DeviceAuthorizeRequest
 import io.movieclaw.core.model.generated.DeviceAuthorizeView
 import io.movieclaw.core.model.generated.DeviceTokenRequest
@@ -28,9 +29,9 @@ sealed interface PairingStatus {
  * 不是 MovieClaw / 版本太旧时直接说清楚；拿到令牌后登录失败就停下报错，不再接着轮询一个已经兑换掉的码。
  */
 object Pairing {
-    const val UNSUPPORTED = "这台服务器还不支持扫码登录，请先把服务器升级到最新版，或改用账号密码登录"
-    const val EXPIRED = "配对码已过期，请换一个码重新扫"
-    const val DENIED = "在手机上点了拒绝。要登录的话请换一个码重新扫"
+    val UNSUPPORTED: String get() = TvStrings.pairingUnsupported()
+    val EXPIRED: String get() = TvStrings.pairingExpired()
+    val DENIED: String get() = TvStrings.pairingDenied()
 
     /** 一次轮询之后怎么办 */
     sealed interface Step {
@@ -56,7 +57,7 @@ object Pairing {
 
     /** 发起配对失败的说明：老服务器不认这种配对（或没有配对接口）只能用账号密码 */
     fun authorizeFailure(error: Throwable): String =
-        if (error is ApiException && error.status in setOf(400, 404, 405)) UNSUPPORTED else error.message ?: "申请配对码失败"
+        if (error is ApiException && error.status in setOf(400, 404, 405)) UNSUPPORTED else error.message ?: TvStrings.pairingAuthorizeFailed()
 
     /** 批准页地址给人看的写法：去掉 `http(s)://`、末尾斜杠（「192.168.1.10:3000/activate」） */
     fun displayAddress(uri: String): String = uri.removePrefix("https://").removePrefix("http://").removeSuffix("/")
@@ -69,13 +70,13 @@ object Pairing {
         val health = api.healthCheck()
         val version = health.version
         when {
-            health.status != "ok" -> "服务器状态异常：${health.status}"
+            health.status != "ok" -> TvStrings.sessionUnhealthyStatus(health.status)
             version != null && !Versions.atLeast(version, AppModel.MIN_SERVER_VERSION) -> AppModel.serverTooOld(version)
-            !api.authBootstrapStatus().initialized -> "这台服务器还没初始化：请先在浏览器里打开 ${server.displayString} 创建管理员账号。"
+            !api.authBootstrapStatus().initialized -> TvStrings.pairingServerNeedsSetup(server.displayString)
             else -> null
         }
     } catch (e: ApiException) {
-        "该地址能访问，但不是 MovieClaw 服务器（请填写浏览器打开 MovieClaw 时地址栏里的地址）"
+        TvStrings.sessionNotMovieClawServer()
     } catch (e: UnreachableException) {
         e.message
     }
@@ -128,7 +129,7 @@ object Pairing {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        onStatus(PairingStatus.Failed(e.message ?: "登录失败"))
+                        onStatus(PairingStatus.Failed(e.message ?: TvStrings.sessionLoginFailed()))
                     }
                     return
                 }

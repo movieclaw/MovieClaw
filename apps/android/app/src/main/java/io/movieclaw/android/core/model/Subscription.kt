@@ -189,7 +189,7 @@ data class SubscriptionCreateView(
 
 /**
  * 投递路由预检（`GET /subscriptions/download-routing-preview`，管理员）：
- * 与真实投递同源判定，把"下载完成后能不能进库"在订阅那一刻就回答掉。
+ * 与真实投递同源判定，把「下载完成后能不能进库」在订阅那一刻就回答掉。
  * 字段与服务端 `schemas/subscription.py: DispatchPreviewView` 一一对应。
  */
 @Serializable

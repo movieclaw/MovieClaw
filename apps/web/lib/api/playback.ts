@@ -3,6 +3,7 @@ import { publicEnv } from "@/lib/env";
 import { getPlayerDeviceId } from "@/lib/player/device";
 import type { TrickplayIndex } from "@/lib/player/trickplay";
 import { HttpError, request, resolveRequestUrl } from "@/lib/http";
+import { appendWallBadges } from "@/lib/wall-badges";
 import type {
   LibraryEpisode,
   LibraryGalleryGroup,
@@ -163,6 +164,7 @@ export async function listFavorites(
   const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (unwatchedFirst) query.set("unwatched_first", "true");
   favoriteSortQuery(query, sort);
+  appendWallBadges(query);
   const response = await request<ApiEnvelope<FavoritesPage>>(`/playback/favorites?${query}`);
   return response.data;
 }
@@ -514,6 +516,9 @@ export interface ClientCapability {
   /** 硬件转码时能接 HEVC 输出，且 HEVC 放不了会不带它重来、不记硬件档失败（#1008）。
    * 不进能力快照（缓存）：每次请求按播放器状态现填 */
   hevc_transcode?: boolean;
+  /** PGS 自己画（服务端抽 .sup，libbitsub 叠在画面上）：选中 PGS 不触发烧录（#1174）。
+   * 不进能力快照：缓存的老快照没有它，每次请求现填 */
+  pgs_overlay?: boolean;
 }
 
 /** 播放单元：电影用 (0, 0) 哨兵，与台账、playback_state 的约定一致。 */
@@ -736,10 +741,12 @@ interface DecideBody extends PlaybackUnit {
    * 换轨走的是和 seek 出界一样的「带着当前位置重开会话」那条路。
    */
   audio_track?: string;
-  /** 用户选中的字幕轨。只在指向内封 PGS 轨时改变决策——视频转码并把字幕
-   * 烧录进画面（Emby 语义）。缺省 = 服务端用观看状态里记住的轨；
-   * "off" 显式不烧。文本轨传了也无妨（服务端 no-op），顺带刷新轨记忆。 */
+  /** 用户选中的字幕轨。缺省 = 服务端用观看状态里记住的轨；"off" 显式不烧。
+   * 申报了 pgs_overlay 时选中 PGS 也不改变视频策略，要烧录得带 burn_requested。 */
   subtitle_track?: string;
+  /** 用户显式要求把 subtitle_track 压制进画面：视频转码，最高 1080p、HDR 变 SDR。
+   * 执行不了时服务端撤掉烧录，计划里 burn_subtitle 为空 */
+  burn_requested?: boolean;
   /** 画质上限（如 720）。上限而非目标：源不超就照常直通。省略 = 自动 */
   max_height?: number;
   /**
@@ -1094,6 +1101,8 @@ export function reportPlaybackProgressOnUnload(
     进度条预览生成（设置页「播放」分区）。 */
 export interface PlaybackPolicy {
   software_transcode_enabled: boolean;
+  played_threshold_percent?: number | null;
+  played_use_outro?: boolean | null;
   trickplay_enabled: boolean;
   /** 转码产物保留供续播、重看复用（§B）；关闭即会话结束即删 */
   transcode_cache_enabled: boolean;
@@ -1135,10 +1144,12 @@ export async function savePlaybackPolicy(
   changes: Partial<
     Omit<PlaybackPolicy, "hardware_available" | "hw_backends" | "reel_clips_progress">
   >,
+  signal?: AbortSignal,
 ): Promise<PlaybackPolicy> {
   const response = await request<ApiEnvelope<PlaybackPolicy>>("/playback/policy", {
     method: "PUT",
     body: JSON.stringify(changes),
+    signal,
   });
   return response.data;
 }
@@ -1230,5 +1241,44 @@ export function reportPlaybackRecordOnUnload(
   } catch {
     return false;
   }
+}
+
+/** 外部播放器链接（docs/design/external-player.md §2）。只给登录成员，不走分享 scope。 */
+export interface PlaybackExternalLinkRequest {
+  media_item_id: number;
+  season_number?: number;
+  episode_number?: number;
+  file_id?: number;
+}
+
+export interface PlaybackExternalSubtitle {
+  track: string;
+  label: string | null;
+  language: string | null;
+  format: string; // srt / ass / ssa
+  url: string;
+}
+
+export interface PlaybackExternalLink {
+  file_id: number;
+  stream_url: string;
+  subtitles: PlaybackExternalSubtitle[];
+  title: string;
+  file_name: string;
+  container: string | null;
+  start_ms: number;
+  duration_ms: number | null;
+  expires_at: string;
+}
+
+export async function createExternalLink(
+  body: PlaybackExternalLinkRequest,
+): Promise<PlaybackExternalLink> {
+  const response = await request<ApiEnvelope<PlaybackExternalLink>>(
+    "/playback/external-link",
+    { method: "POST", body: JSON.stringify(body) },
+    { timeoutMs: 15_000 },
+  );
+  return response.data;
 }
 

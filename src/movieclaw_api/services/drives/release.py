@@ -283,4 +283,10 @@ async def release_sweep() -> int:
             logger.exception("腾空本地出错：文件 #%s", file_id)
     if released:
         logger.info("网盘库腾空本地：%d 个文件", released)
+    from movieclaw_api.services import remove_source
+
+    try:
+        await remove_source.sweep_released_download_tasks()
+    except Exception:  # noqa: BLE001 -- 兜底清种失败不影响本轮腾空结果
+        logger.exception("网盘库腾空后兜底清理下载任务出错")
     return released

@@ -20,13 +20,16 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from sqlmodel import select
+from tests.api.test_bluray_clpi import _mpls
 
 import movieclaw_api.services.library.ingest as ingest_mod
 from movieclaw_api.core.config import get_settings
 from movieclaw_api.exceptions import BadRequestException
 from movieclaw_api.services import acquisition_ingest, jobs
 from movieclaw_api.services.import_watch_config import ImportWatchConfigService
+from movieclaw_api.services.library.bluray import disc_playlist_stale
 from movieclaw_api.services.library.layout import explicit_unit
+from movieclaw_api.services.media_probe import MediaSpec
 from movieclaw_db.engine import dispose_db, get_database, init_db
 from movieclaw_db.migrations import run_migrations
 from movieclaw_db.models import (
@@ -208,11 +211,11 @@ async def test_ignore_entry_cancels_every_active_job_without_rewriting_history(d
         for suffix in ("queued", "waiting", "retry", "blocked"):
             row = await session.get(Job, f"job_ignored_{suffix}")
             assert row is not None and row.status == JobStatus.CANCELLED
-            assert row.cancel_requested_by == "监听导入清单"
+            assert row.cancel_requested_by == "自动入库清单"
         running = await session.get(Job, "job_ignored_running")
         cancelling = await session.get(Job, "job_ignored_cancelling")
         assert running is not None and running.status == JobStatus.CANCELLING
-        assert running.cancel_requested_by == "监听导入清单"
+        assert running.cancel_requested_by == "自动入库清单"
         assert cancelling is not None and cancelling.status == JobStatus.CANCELLING
         assert cancelling.cancel_requested_by == "prior-request"
         succeeded = await session.get(Job, "job_ignored_succeeded")
@@ -455,7 +458,17 @@ async def test_reconciled_legacy_disc_job_is_replaced_by_complete_disc_ingest(
     entry = watch / "Legacy.Disc.2026"
     stream = entry / "BDMV" / "STREAM" / "00001.m2ts"
     stream.parent.mkdir(parents=True)
+    (entry / "BDMV" / "PLAYLIST").mkdir()
     stream.write_bytes(b"complete-main-feature")
+    original_read = ingest_mod.read_main_playlist_result
+    playlist_reads = 0
+
+    def counted_read(path):
+        nonlocal playlist_reads
+        playlist_reads += 1
+        return original_read(path)
+
+    monkeypatch.setattr(ingest_mod, "read_main_playlist_result", counted_read)
     fingerprint = ingest_mod._snapshot(entry).fingerprint
     async with db.session() as session:
         record = IngestEntry(
@@ -504,6 +517,165 @@ async def test_reconciled_legacy_disc_job_is_replaced_by_complete_disc_ingest(
     assert record.status == IngestStatus.IMPORTED
     assert len(files) == 1 and files[0].container == "bluray"
     assert Path(files[0].file_path).is_dir()
+    assert playlist_reads == 2  # 源目录初审 + 最终发布目录复审
+    assert files[0].disc_playlist["audit"]["state"] == "failed"
+    assert files[0].resolution == _FAKE_SPEC.resolution
+
+
+@pytest.mark.asyncio
+async def test_disc_ingest_changed_during_probe_is_retryable(db, tmp_path, monkeypatch):
+    """探测期间换盘不搬运，也不把旧 MPLS 结论写进台账。"""
+    root, watch = tmp_path / "movies", tmp_path / "watch"
+    watch.mkdir()
+    library_id = await _make_library(db, kind=MediaKind.MOVIE, root=root)
+    await _make_rule(db, library_id=library_id, source=watch)
+    item = await _make_item(db, kind=MediaKind.MOVIE, title="换盘电影", year=2026)
+    entry = watch / "Changing.Disc.2026"
+    playlist_dir = entry / "BDMV" / "PLAYLIST"
+    stream_dir = entry / "BDMV" / "STREAM"
+    playlist_dir.mkdir(parents=True)
+    stream_dir.mkdir()
+    clock = 45_000
+    (playlist_dir / "00001.mpls").write_bytes(_mpls(("00001", 0, clock * 7200)))
+    (stream_dir / "00001.m2ts").write_bytes(b"old-disc")
+
+    def changing_probe(_path):
+        (playlist_dir / "00001.mpls").unlink()
+        (stream_dir / "00001.m2ts").unlink()
+        (playlist_dir / "00002.mpls").write_bytes(_mpls(("00002", 0, clock * 5400)))
+        (stream_dir / "00002.m2ts").write_bytes(b"new-disc-content")
+        return MediaSpec("1080p", "h264", None, 8, 5400, 20_000_000)
+
+    monkeypatch.setattr(ingest_mod, "_probe_for_ingest", changing_probe)
+    snap = ingest_mod._snapshot(entry)
+    async with db.session() as session:
+        rule = (await session.execute(select(ImportWatch))).scalar_one()
+        library = await session.get(Library, library_id)
+        fresh_item = await session.get(MediaItem, item.id)
+        with pytest.raises(ingest_mod.IngestSourceChanged):
+            await ingest_mod._ingest_entry(
+                session,
+                rule,
+                library,
+                watch,
+                entry,
+                snap,
+                None,
+                forced_item=fresh_item,
+            )
+    async with db.session() as session:
+        assert list((await session.execute(select(LibraryFile))).scalars()) == []
+    assert not any(root.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("audit_outcome", ["success", "pending", "failure"])
+async def test_disc_ingest_changed_during_transfer_writes_no_audit(
+    db, tmp_path, monkeypatch, audit_outcome
+):
+    """整盘搬运调用返回前换盘：不得给发布目录盖旧成功或旧失败结论。"""
+    root, watch = tmp_path / "movies", tmp_path / "watch"
+    watch.mkdir()
+    library_id = await _make_library(db, kind=MediaKind.MOVIE, root=root)
+    await _make_rule(db, library_id=library_id, source=watch)
+    item = await _make_item(db, kind=MediaKind.MOVIE, title="换盘电影", year=2026)
+    entry = watch / "Changing.Disc.2026"
+    playlist_dir = entry / "BDMV" / "PLAYLIST"
+    stream_dir = entry / "BDMV" / "STREAM"
+    playlist_dir.mkdir(parents=True)
+    stream_dir.mkdir()
+    clock = 45_000
+    (playlist_dir / "00001.mpls").write_bytes(
+        b"malformed"
+        if audit_outcome == "failure"
+        else _mpls(("00001", 0, clock * 7200))
+    )
+    (stream_dir / "00001.m2ts").write_bytes(b"old-disc")
+    spec = (
+        None
+        if audit_outcome == "pending"
+        else MediaSpec("1080p", "h264", None, 8, 7200, 20_000_000)
+    )
+    monkeypatch.setattr(ingest_mod, "_probe_for_ingest", lambda _path: spec)
+    monkeypatch.setattr(ingest_mod, "ffprobe_available", lambda: False)
+    original_transfer = ingest_mod._transfer_disc_tree
+
+    def changing_transfer(*args, **kwargs):
+        result = original_transfer(*args, **kwargs)
+        (playlist_dir / "00001.mpls").unlink()
+        (stream_dir / "00001.m2ts").unlink()
+        (playlist_dir / "00002.mpls").write_bytes(_mpls(("00002", 0, clock * 5400)))
+        (stream_dir / "00002.m2ts").write_bytes(b"new-disc-content")
+        return result
+
+    monkeypatch.setattr(ingest_mod, "_transfer_disc_tree", changing_transfer)
+    snap = ingest_mod._snapshot(entry)
+    async with db.session() as session:
+        rule = (await session.execute(select(ImportWatch))).scalar_one()
+        library = await session.get(Library, library_id)
+        fresh_item = await session.get(MediaItem, item.id)
+        result = await ingest_mod._ingest_entry(
+            session,
+            rule,
+            library,
+            watch,
+            entry,
+            snap,
+            None,
+            forced_item=fresh_item,
+        )
+        await session.commit()
+    assert result.status == IngestStatus.IMPORTED
+    async with db.session() as session:
+        row = (await session.execute(select(LibraryFile))).scalars().one()
+    assert row.disc_playlist is None
+    assert row.resolution is None and row.duration_seconds is None
+
+
+@pytest.mark.asyncio
+async def test_disc_ingest_success_record_tracks_final_fingerprint(db, tmp_path, monkeypatch):
+    """完整原盘成功入库时记录发布目录指纹，换盘后能判为陈旧。"""
+    root, watch = tmp_path / "movies", tmp_path / "watch"
+    watch.mkdir()
+    library_id = await _make_library(db, kind=MediaKind.MOVIE, root=root)
+    await _make_rule(db, library_id=library_id, source=watch)
+    item = await _make_item(db, kind=MediaKind.MOVIE, title="指纹电影", year=2026)
+    entry = watch / "Fingerprint.Disc.2026"
+    playlist_dir = entry / "BDMV" / "PLAYLIST"
+    stream_dir = entry / "BDMV" / "STREAM"
+    playlist_dir.mkdir(parents=True)
+    stream_dir.mkdir()
+    clock = 45_000
+    (playlist_dir / "00001.mpls").write_bytes(_mpls(("00001", 0, clock * 7200)))
+    (stream_dir / "00001.m2ts").write_bytes(b"main-feature")
+    spec = MediaSpec("1080p", "h264", None, 8, 7200, 20_000_000)
+    monkeypatch.setattr(ingest_mod, "_probe_for_ingest", lambda _path: spec)
+    snap = ingest_mod._snapshot(entry)
+    async with db.session() as session:
+        rule = (await session.execute(select(ImportWatch))).scalar_one()
+        library = await session.get(Library, library_id)
+        fresh_item = await session.get(MediaItem, item.id)
+        result = await ingest_mod._ingest_entry(
+            session,
+            rule,
+            library,
+            watch,
+            entry,
+            snap,
+            None,
+            forced_item=fresh_item,
+        )
+        await session.commit()
+
+    assert result.status == IngestStatus.IMPORTED
+    async with db.session() as session:
+        row = (await session.execute(select(LibraryFile))).scalars().one()
+    assert row.disc_playlist is not None
+    assert row.disc_playlist["audit"]["state"] == "success"
+    final = Path(row.file_path)
+    assert not disc_playlist_stale(row.disc_playlist, final)
+    (final / "BDMV" / "STREAM" / "00001.m2ts").write_bytes(b"replacement-disc")
+    assert disc_playlist_stale(row.disc_playlist, final)
 
 
 @pytest.mark.asyncio
@@ -3086,8 +3258,9 @@ async def test_upgrade_delivery_follows_rule_set_ladder_not_neutral(db, tmp_path
         _fixed_rule(watch, library_id=library_id), library, execute_inline=True
     )
 
-    # 预检放行：1080p 文件落成版本名进库，不再是「无需整理」
-    assert (season_dir / "测试剧集 (2024) - S01E01 - 1080p.mkv").exists()
+    # 预检放行：1080p 文件先按退让名进库，洗版确认送走旧 2160p 后安全改回基础主名
+    assert existing.exists() and existing.read_bytes() == b"upgrade-1080p"
+    assert not (season_dir / "测试剧集 (2024) - S01E01 - 1080p.mkv").exists()
     async with db.session() as session:
         record = (await session.execute(select(IngestEntry))).scalar_one()
         wanted = (await session.execute(select(WantedItem))).scalar_one()
@@ -3538,6 +3711,57 @@ async def test_watched_dir_not_reswept_within_window(db, tmp_path, monkeypatch):
     await ingest_mod.ingest_tick()  # 首次见到：以本轮为计时起点
     await ingest_mod.ingest_tick()  # 窗口未到
     assert swept == []
+
+
+@pytest.mark.asyncio
+async def test_network_mounted_watch_dir_swept_every_fallback_round(db, tmp_path, monkeypatch):
+    """回归 issue #1275：监听目录是 CIFS 挂载、下载器在另一台主机上写入。
+
+    远端的完成改名不产生本机 inotify 事件，但 watch 照样注册得上。此前该目录
+    算「被实时监听」，兜底巡检要等 6 小时保底重扫才看它，完成的下载在源目录
+    里一停数小时。网络挂载上的监听目录不能算事件可靠：每轮兜底都要扫；本地
+    目录仍由事件驱动、不主动扫。
+    """
+    root = tmp_path / "movies"
+    remote, local = tmp_path / "remote", tmp_path / "local"
+    remote.mkdir()
+    local.mkdir()
+    library_id = await _make_library(db, kind=MediaKind.MOVIE, root=root)
+    await _make_rule(db, library_id=library_id, source=remote)
+    await _make_rule(db, library_id=library_id, source=local)
+
+    from movieclaw_api.services.library import mounts
+
+    table = mounts.parse_mounts(
+        f"//nas/temp/download {remote} cifs rw 0 0\n/dev/sda1 / ext4 rw 0 0"
+    )
+    monkeypatch.setattr(mounts, "system_mounts", lambda: table)
+
+    swept: list[str] = []
+
+    async def record_sweep(rule, library):
+        swept.append(rule.source_path)
+
+    monkeypatch.setattr(ingest_mod, "_sweep_dir", record_sweep)
+
+    class _StubWatcher:
+        """两个目录都「注册成功」、但一个事件也不投递的假观察者。"""
+
+        def watched_keys(self):
+            return frozenset({str(remote), str(local)})
+
+        async def refresh_watches(self):
+            pass
+
+    monkeypatch.setattr(ingest_mod, "_watcher", _StubWatcher())
+    now = time.monotonic()
+    # 两个目录都刚扫过，离 6 小时保底重扫还远
+    ingest_mod._last_swept[str(remote)] = now
+    ingest_mod._last_swept[str(local)] = now
+
+    await ingest_mod.ingest_tick()
+    await ingest_mod.ingest_tick()
+    assert swept == [str(remote), str(remote)]
 
 
 @pytest.mark.asyncio
@@ -4098,6 +4322,36 @@ async def test_deferred_recheck_polls_api_and_wakes_on_flip(db, tmp_path, monkey
         brief.completed = True
         await asyncio.sleep(0.1)
         assert watcher._queue.get_nowait() == str(watch)  # 翻转：唤醒巡检
+    finally:
+        for task in watcher._rechecks.values():
+            task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_network_mounted_watch_dir_polled_without_pending_entries(tmp_path, monkeypatch):
+    """回归 issue #1275：网络挂载上的监听目录没有任何等待中的条目、也收不到
+    事件时，巡检收尾仍挂短周期轮询，到点直接唤醒该目录巡检（远端完成的下载
+    只有列目录才看得见）；本地目录不挂常驻轮询。"""
+    remote, local = tmp_path / "remote", tmp_path / "local"
+    remote.mkdir()
+    local.mkdir()
+
+    from movieclaw_api.services.library import mounts
+
+    table = mounts.parse_mounts(
+        f"//nas/temp/download {remote} cifs rw 0 0\n/dev/sda1 / ext4 rw 0 0"
+    )
+    monkeypatch.setattr(mounts, "system_mounts", lambda: table)
+    monkeypatch.setattr(ingest_mod, "NETWORK_POLL_SECONDS", 0.01)
+
+    watcher = ingest_mod.IngestWatcher()
+    try:
+        watcher._arm_recheck(str(local))
+        watcher._arm_recheck(str(remote))
+        assert str(local) not in watcher._rechecks
+        await asyncio.sleep(0.1)
+        assert watcher._queue.get_nowait() == str(remote)
+        assert watcher._queue.empty()
     finally:
         for task in watcher._rechecks.values():
             task.cancel()
@@ -5087,3 +5341,380 @@ async def test_orphaned_ingest_job_reconcile_failure_does_not_block_startup(db, 
 
     monkeypatch.setattr(ingest_mod, "_load_rule_sources", fail)
     assert await ingest_mod.reconcile_orphaned_ingest_jobs() == 0
+
+
+@pytest.mark.asyncio
+async def test_subscription_single_file_bare_episode_uses_delivery_target_unit(
+    db, tmp_path, monkeypatch
+):
+    """issue #1374：多正片季剧单文件种子仅带全剧连续集号（E41，无季号）时，
+    应按 info_hash 唯一对应的订阅投递目标单元（S02E01）自动入库，并在活动与日志中说明。"""
+    from movieclaw_db.models import (
+        DownloadAttemptStatus,
+        MediaSeason,
+        RuleSet,
+        Subscription,
+        SubscriptionDownloadAttempt,
+        WantedItem,
+        WantedStatus,
+    )
+    from movieclaw_downloader import TorrentBrief, TorrentFile, TorrentStatus
+
+    root, watch = tmp_path / "tv", tmp_path / "watch"
+    watch.mkdir()
+    library_id = await _make_library(db, kind=MediaKind.TV, root=root)
+    await _make_rule(db, library_id=library_id, source=watch)
+    item = await _make_item(db, kind=MediaKind.TV, title="罗小黑战记", year=2011)
+    monkeypatch.setattr(ingest_mod, "probe_media", lambda _path: _FAKE_SPEC)
+
+    async def no_assets(_media_item_id: int) -> None:
+        return None
+
+    async def unexpected_identify(*_args, **_kwargs):
+        pytest.fail("应通过订阅 info_hash 认领身份，不走名称识别")
+
+    monkeypatch.setattr("movieclaw_api.services.media_scrape.ensure_assets", no_assets)
+    monkeypatch.setattr(ingest_mod, "_identify", unexpected_identify)
+
+    filename = "The.Legend.of.LUOXIAOHEI.2011.E41.WEB-DL.4K.H264.AAC.mp4"
+    source = watch / filename
+    source.write_bytes(b"episode-41-content")
+
+    async with db.session() as session:
+        for season_number in (0, 1, 2):
+            session.add(MediaSeason(media_item_id=item.id, season_number=season_number))
+        rule_set = RuleSet(name="默认", spec={})
+        session.add(rule_set)
+        await session.commit()
+        await session.refresh(rule_set)
+        sub = Subscription(
+            media_item_id=item.id, kind="tv", rule_set_id=rule_set.id, library_id=library_id
+        )
+        session.add(sub)
+        await session.commit()
+        await session.refresh(sub)
+        wanted = WantedItem(
+            subscription_id=sub.id,
+            media_item_id=item.id,
+            season_number=2,
+            episode_number=1,
+            status=WantedStatus.GRABBED,
+            info_hash="hash-e41",
+        )
+        attempt = SubscriptionDownloadAttempt(
+            subscription_id=sub.id,
+            info_hash="hash-e41",
+            site_id="mteam",
+            torrent_id="137401",
+            torrent_title="The Legend of LUOXIAOHEI 2011 S03E01 4K Bilibili WEB-DL H.264 AAC",
+            download_name=filename,
+            save_path=str(watch),
+            units=[[2, 1]],
+            manual=True,
+            status=DownloadAttemptStatus.COMPLETED,
+            last_progress_at=utcnow(),
+        )
+        session.add_all([wanted, attempt])
+        await session.commit()
+        wanted_id = wanted.id
+
+    brief = TorrentBrief(
+        name=filename,
+        content_name=filename,
+        completed=True,
+        info_hash="hash-e41",
+    )
+    status = TorrentStatus(
+        info_hash="hash-e41",
+        name=filename,
+        progress=1.0,
+        completed=True,
+        save_path=str(watch),
+        files=[
+            TorrentFile(
+                path=filename,
+                size_bytes=source.stat().st_size,
+                completed_bytes=source.stat().st_size,
+            )
+        ],
+    )
+
+    async def briefs():
+        return [brief]
+
+    async def statuses(_matches):
+        return [(SimpleNamespace(path_mappings=None), status)]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", briefs)
+    monkeypatch.setattr(acquisition_ingest, "_matched_torrent_statuses", statuses)
+
+    async with db.session() as session:
+        rule = (await session.execute(select(ImportWatch))).scalar_one()
+    library = await _get_library(db, library_id)
+    await ingest_mod._sweep_dir(rule, library)
+
+    async with db.session() as session:
+        job = (await session.execute(select(Job))).scalar_one()
+    await jobs.init_job_dispatcher(max_parallel=1)
+    done = await _wait_job_status(job.id, JobStatus.SUCCEEDED)
+
+    expected_path = root / "罗小黑战记 (2011)" / "Season 02" / "罗小黑战记 (2011) - S02E01.mp4"
+    assert expected_path.is_file()
+    assert expected_path.read_bytes() == b"episode-41-content"
+    assert "E41" in (done.result.get("message") or "")
+    assert "S02E01" in (done.result.get("message") or "")
+
+    async with db.session() as session:
+        record = (await session.execute(select(IngestEntry))).scalar_one()
+        [file_row] = (await session.execute(select(LibraryFile))).scalars().all()
+        updated_wanted = await session.get(WantedItem, wanted_id)
+    assert record.status == IngestStatus.IMPORTED
+    assert "E41" in (record.message or "")
+    assert "S02E01" in (record.message or "")
+    assert (file_row.season_number, file_row.episode_number) == (2, 1)
+    assert (file_row.site_id, file_row.torrent_id, file_row.info_hash) == (
+        "mteam",
+        "137401",
+        "hash-e41",
+    )
+    assert updated_wanted is not None and updated_wanted.status == WantedStatus.IMPORTED
+
+
+@pytest.mark.asyncio
+async def test_subscription_delivery_unit_boundaries_and_conflicts(db, tmp_path, monkeypatch):
+    """issue #1374 边界集合：
+    1. 共享目录下多颗单文件裸集号种子按各自 info_hash 一一入库，非订阅文件仍报无季号；
+    2. 显式 SxxEyy 与单文件投递目标冲突时拒绝并说明原因；
+    3. 无订阅上下文（手动拖入）行为不变；
+    4. 自动入库清单手动忽略与恢复行为不变。
+    """
+    from movieclaw_db.models import (
+        DownloadAttemptStatus,
+        MediaSeason,
+        RuleSet,
+        Subscription,
+        SubscriptionDownloadAttempt,
+        WantedItem,
+        WantedStatus,
+    )
+    from movieclaw_downloader import TorrentBrief, TorrentFile, TorrentStatus
+
+    root, watch = tmp_path / "tv", tmp_path / "watch"
+    watch.mkdir()
+    library_id = await _make_library(db, kind=MediaKind.TV, root=root)
+    await _make_rule(db, library_id=library_id, source=watch)
+    item = await _make_item(db, kind=MediaKind.TV, title="罗小黑战记", year=2011)
+    monkeypatch.setattr(ingest_mod, "probe_media", lambda _path: _FAKE_SPEC)
+
+    async def no_assets(_media_item_id: int) -> None:
+        return None
+
+    async def identify_item(*_args, **_kwargs):
+        return item
+
+    monkeypatch.setattr("movieclaw_api.services.media_scrape.ensure_assets", no_assets)
+    monkeypatch.setattr(ingest_mod, "_identify", identify_item)
+
+    async with db.session() as session:
+        for season_number in (0, 1, 2):
+            session.add(MediaSeason(media_item_id=item.id, season_number=season_number))
+        rule_set = RuleSet(name="默认", spec={})
+        session.add(rule_set)
+        await session.commit()
+        await session.refresh(rule_set)
+        sub = Subscription(
+            media_item_id=item.id, kind="tv", rule_set_id=rule_set.id, library_id=library_id
+        )
+        session.add(sub)
+        await session.commit()
+        await session.refresh(sub)
+        session.add_all(
+            [
+                WantedItem(
+                    subscription_id=sub.id,
+                    media_item_id=item.id,
+                    season_number=2,
+                    episode_number=2,
+                    status=WantedStatus.GRABBED,
+                    info_hash="hash-e42",
+                ),
+                WantedItem(
+                    subscription_id=sub.id,
+                    media_item_id=item.id,
+                    season_number=2,
+                    episode_number=3,
+                    status=WantedStatus.GRABBED,
+                    info_hash="hash-e43",
+                ),
+                WantedItem(
+                    subscription_id=sub.id,
+                    media_item_id=item.id,
+                    season_number=2,
+                    episode_number=4,
+                    status=WantedStatus.GRABBED,
+                    info_hash="hash-conflict",
+                ),
+                SubscriptionDownloadAttempt(
+                    subscription_id=sub.id,
+                    info_hash="hash-e42",
+                    site_id="mteam",
+                    torrent_id="137402",
+                    units=[[2, 2]],
+                    status=DownloadAttemptStatus.COMPLETED,
+                    last_progress_at=utcnow(),
+                ),
+                SubscriptionDownloadAttempt(
+                    subscription_id=sub.id,
+                    info_hash="hash-e43",
+                    site_id="mteam",
+                    torrent_id="137403",
+                    units=[[2, 3]],
+                    status=DownloadAttemptStatus.COMPLETED,
+                    last_progress_at=utcnow(),
+                ),
+                SubscriptionDownloadAttempt(
+                    subscription_id=sub.id,
+                    info_hash="hash-conflict",
+                    site_id="mteam",
+                    torrent_id="137404",
+                    units=[[2, 4]],
+                    status=DownloadAttemptStatus.COMPLETED,
+                    last_progress_at=utcnow(),
+                ),
+            ]
+        )
+        await session.commit()
+
+    # 1) 共享目录：两颗订阅单文件种子（E42/E43）+ 一颗外部种子（E44）
+    shared = watch / "LUOXIAOHEI.2011.Shared"
+    shared.mkdir()
+    f42 = shared / "The.Legend.of.LUOXIAOHEI.2011.E42.mp4"
+    f43 = shared / "The.Legend.of.LUOXIAOHEI.2011.E43.mp4"
+    f_foreign = shared / "The.Legend.of.LUOXIAOHEI.2011.E44.mp4"
+    f42.write_bytes(b"e42")
+    f43.write_bytes(b"e43")
+    f_foreign.write_bytes(b"e44")
+
+    # 2) 单文件显式 S01E44 与投递目标 S02E04 冲突
+    conflict_name = "The.Legend.of.LUOXIAOHEI.2011.S01E44.WEB-DL.mp4"
+    conflict_file = watch / conflict_name
+    conflict_file.write_bytes(b"conflict")
+
+    # 3) 无订阅上下文（手动拖入裸 E45）
+    manual_name = "The.Legend.of.LUOXIAOHEI.2011.E45.WEB-DL.mp4"
+    manual_file = watch / manual_name
+    manual_file.write_bytes(b"manual")
+
+    brief_list = [
+        TorrentBrief(
+            name=shared.name, content_name=shared.name, completed=True, info_hash="hash-e42"
+        ),
+        TorrentBrief(
+            name=shared.name, content_name=shared.name, completed=True, info_hash="hash-e43"
+        ),
+        TorrentBrief(
+            name=shared.name, content_name=shared.name, completed=True, info_hash="hash-foreign"
+        ),
+        TorrentBrief(
+            name=conflict_name,
+            content_name=conflict_name,
+            completed=True,
+            info_hash="hash-conflict",
+        ),
+    ]
+    status_by_hash = {
+        "hash-e42": TorrentStatus(
+            info_hash="hash-e42",
+            name=shared.name,
+            progress=1.0,
+            completed=True,
+            save_path=str(watch),
+            files=[TorrentFile(path=f"{shared.name}/{f42.name}", size_bytes=3, completed_bytes=3)],
+        ),
+        "hash-e43": TorrentStatus(
+            info_hash="hash-e43",
+            name=shared.name,
+            progress=1.0,
+            completed=True,
+            save_path=str(watch),
+            files=[TorrentFile(path=f"{shared.name}/{f43.name}", size_bytes=3, completed_bytes=3)],
+        ),
+        "hash-foreign": TorrentStatus(
+            info_hash="hash-foreign",
+            name=shared.name,
+            progress=1.0,
+            completed=True,
+            save_path=str(watch),
+            files=[
+                TorrentFile(path=f"{shared.name}/{f_foreign.name}", size_bytes=3, completed_bytes=3)
+            ],
+        ),
+        "hash-conflict": TorrentStatus(
+            info_hash="hash-conflict",
+            name=conflict_name,
+            progress=1.0,
+            completed=True,
+            save_path=str(watch),
+            files=[TorrentFile(path=conflict_name, size_bytes=8, completed_bytes=8)],
+        ),
+    }
+
+    async def briefs():
+        return brief_list
+
+    async def statuses(matches):
+        return [
+            (SimpleNamespace(path_mappings=None), status_by_hash[m.info_hash])
+            for m in matches
+            if m.info_hash in status_by_hash
+        ]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", briefs)
+    monkeypatch.setattr(acquisition_ingest, "_matched_torrent_statuses", statuses)
+
+    async with db.session() as session:
+        rule = (await session.execute(select(ImportWatch))).scalar_one()
+    library = await _get_library(db, library_id)
+    # 第一轮：已完成的下载器种子直接入库；无种子的手工拖入条目进入静默观察
+    await ingest_mod._sweep_dir(rule, library, execute_inline=True)
+
+    season2 = root / "罗小黑战记 (2011)" / "Season 02"
+    assert (season2 / "罗小黑战记 (2011) - S02E02.mp4").read_bytes() == b"e42"
+    assert (season2 / "罗小黑战记 (2011) - S02E03.mp4").read_bytes() == b"e43"
+    assert not (season2 / "罗小黑战记 (2011) - S02E04.mp4").exists()
+
+    async with db.session() as session:
+        records = {
+            Path(r.entry_path).name: r
+            for r in (await session.execute(select(IngestEntry))).scalars().all()
+        }
+    shared_rec = records[shared.name]
+    assert shared_rec.status == IngestStatus.PENDING
+    assert shared_rec.imported_count == 2
+    assert "E42" in (shared_rec.message or "") and "S02E02" in (shared_rec.message or "")
+    assert "E43" in (shared_rec.message or "") and "S02E03" in (shared_rec.message or "")
+    assert f"「{f_foreign.name}」解析不出季号，未入库" in (shared_rec.message or "")
+
+    conflict_rec = records[conflict_name]
+    assert conflict_rec.status == IngestStatus.PENDING
+    assert conflict_rec.imported_count == 0
+    assert "S01E44" in (conflict_rec.message or "") and "S02E04" in (conflict_rec.message or "")
+
+    # 第二轮：手工拖入条目过静默窗口（QUIET_SECONDS=0），无订阅上下文仍按原逻辑报无季号
+    await ingest_mod._sweep_dir(rule, library, execute_inline=True)
+    async with db.session() as session:
+        manual_rec = (
+            await session.execute(
+                select(IngestEntry).where(IngestEntry.entry_path == str(manual_file))
+            )
+        ).scalar_one()
+    assert manual_rec.status == IngestStatus.PENDING
+    assert manual_rec.imported_count == 0
+    assert manual_rec.message == f"「{manual_name}」解析不出季号，未入库"
+
+    # 4) 自动入库清单手动忽略/恢复行为不变
+    async with db.session() as session:
+        ignored = await ingest_mod.ignore_entry(session, conflict_rec.id)
+        assert ignored.status == IngestStatus.IGNORED
+        restored = await ingest_mod.restore_entry(session, conflict_rec.id)
+        assert restored.status == IngestStatus.PENDING and restored.fingerprint == ""

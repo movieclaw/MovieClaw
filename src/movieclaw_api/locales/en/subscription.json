@@ -73,6 +73,7 @@
     "missingEpisodes": "The torrent has no files for {units}",
     "foreignLanguage": "Foreign language",
     "missingEpisodesUnclear": "The torrent has no files for {units} ({count, plural, one {# more video file has} other {# more video files have}} an unclear episode or several episodes combined, such as {example})",
+    "episodeBaseAmbiguous": "An episode number has multiple possible TMDB targets, so files can’t be selected safely",
     "unsatisfiedAllRemoved": "{reason}; they went back to searching and the paused task created for them was removed from the downloader",
     "extensionRefused": "Couldn’t add these episodes from the existing pack: {error}"
   },
@@ -95,12 +96,12 @@
     "unknownPublication": "The publication time is unknown. Observe once within a fixed limit; the current discovery time is not treated as the publication time.",
     "subtitlesExpired": "The wait has ended, but no release has subtitles or audio you understand. The original will not download automatically; a suitable release will be selected as soon as it appears.",
     "subtitlesWaiting": "None of the releases found has subtitles or audio you understand. Waiting for a subtitled release.",
-    "choice": "Prioritize resolution and source. At equal quality, continue the followed release series, then compare series coverage, verification records, pack coverage and seeders; break remaining ties by stable identifier. This series covers {groupCount, plural, one {# episode} other {# episodes}} and this release would cover {resourceCount, plural, one {# episode} other {# episodes}}. {hasVerified, select, yes {{verified, plural, one {# episode has a successful verification record.} other {# episodes have successful verification records.}}} other {No successful verification records; no release group quality is inferred.}} Seeders: {hasSeeders, select, yes {{seeders, number}} other {unknown}}."
+    "choice": "Prioritize resolution and source. Within the same quality tier, demote dying sources (too few seeders), then compare series coverage, verification records, pack coverage and seeders; break remaining ties by stable identifier. This series covers {groupCount, plural, one {# episode} other {# episodes}} and this release would cover {resourceCount, plural, one {# episode} other {# episodes}}. {hasVerified, select, yes {{verified, plural, one {# episode has a successful verification record.} other {# episodes have successful verification records.}}} other {No successful verification records; no release group quality is inferred.}} Seeders: {hasSeeders, select, yes {{seeders, number}} other {unknown}}."
   },
   "health": {
     "goSites": "Set up sites",
     "goDownloaders": "Downloader settings",
-    "goWatch": "Import-watch settings",
+    "goWatch": "Automatic import settings",
     "goLibraries": "Media libraries",
     "noSites": "No active release sites; subscriptions cannot find releases",
     "brokenSites": "All configured sites are unavailable (verification failed or disabled); subscriptions cannot find releases",
@@ -145,7 +146,7 @@
     "mappingWhy": "Mappings cover directory prefixes. One mapping for the common parent covers all libraries below it. Use this when the downloader can access library directories and downloads may go directly into the library.",
     "mappingSteps": "Add a mapping: local path {anchor} → its path as seen by the downloader. If the downloader sees the same path, enter it on both sides.",
     "goMapping": "Add mapping",
-    "watchFix": "Use import watch (separate downloads from libraries)",
+    "watchFix": "Use automatic import (separate downloads from libraries)",
     "watchWhy": "Downloads go to a separate directory, so mappings only need to cover that directory, regardless of how many libraries you have. Completed files are hardlinked or copied into the library. Source files keep seeding, and removing a torrent keeps the library copy. Recommended for private trackers.",
     "watchSteps": "Create one automatic-routing rule for each of these types: {kinds}. Use the downloader’s download directory as the source; it must be outside all media library roots.",
     "goRule": "Create rules",
@@ -255,6 +256,7 @@
   },
   "matching": {
     "idConflict": "The site’s info doesn’t match this title ({conflict}). If the site labeled it wrong, pick it manually from Search",
+    "importedUnitConflict": "This release was already imported as {imported}, which conflicts with the target episode, so it was skipped",
     "absurdSize": "{reason}. If this is the release you want, pick it manually from Search",
     "recheckFailed": "A recheck before submitting couldn’t confirm that “{title}” belongs to this title, so it was skipped",
     "identityRejected": "{title}: {reason}",

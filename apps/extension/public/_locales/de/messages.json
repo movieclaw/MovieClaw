@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "MovieClaw"
+  },
+  "extDescription": {
+    "message": "Cookies der aktuellen Seite lesen und für den authentifizierten Seitenzugriff mit MovieClaw synchronisieren."
+  }
+}

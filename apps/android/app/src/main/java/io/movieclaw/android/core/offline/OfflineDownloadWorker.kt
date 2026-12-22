@@ -19,6 +19,8 @@ import androidx.work.WorkerParameters
 import io.movieclaw.android.MainActivity
 import io.movieclaw.android.core.session.SessionPhase
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.android.i18n.PhoneLocale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -35,6 +37,7 @@ class OfflineDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
     }
 
     override suspend fun doWork(): Result {
+        PhoneLocale.init(applicationContext)
         val downloader = entry.downloader()
         val store = entry.store()
         // 后台拉起的进程（开机、到点重试、等到 Wi-Fi、被系统杀掉后重跑）里界面没跑过：先恢复登录态（同 NotifyWorker，
@@ -72,7 +75,7 @@ class OfflineDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
         )
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(summary.title.ifEmpty { "下载" })
+            .setContentTitle(summary.title.ifEmpty { MobileStrings.coreOfflineChannelName() })
             .setContentText(summary.detail)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
@@ -118,14 +121,12 @@ class OfflineDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            if (manager.getNotificationChannel(CHANNEL) == null) {
-                manager.createNotificationChannel(
-                    NotificationChannel(CHANNEL, "下载", NotificationManager.IMPORTANCE_LOW).apply {
-                        description = "下载影片到手机的进度"
-                        setShowBadge(false)
-                    },
-                )
-            }
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, MobileStrings.coreOfflineChannelName(), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = MobileStrings.coreOfflineChannelDesc()
+                    setShowBadge(false)
+                },
+            )
         }
     }
 }

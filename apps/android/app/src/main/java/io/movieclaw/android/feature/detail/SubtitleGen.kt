@@ -49,6 +49,12 @@ import io.movieclaw.android.core.model.SubtitleGenCandidateView
 import io.movieclaw.android.core.model.SubtitleGenPreviewView
 import io.movieclaw.android.feature.activity.LlmGate
 import io.movieclaw.android.core.designsystem.formSheetScroll
+import io.movieclaw.android.i18n.MobileStrings
+import io.movieclaw.core.i18n.AppLocale
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 /** AI 字幕的警告黄（iOS `Theme.warning` 同色系） */
 private val Warning = Color(0xFFF5C451)
@@ -75,10 +81,9 @@ internal fun SubtitleGenEntry(
     onClick: () -> Unit,
 ) {
     val running = job?.status in RUNNING_STATUSES
-    val terminalIssue = job?.status in TERMINAL_ISSUE_STATUSES
-    val succeeded = job?.status == "succeeded"
+    val showTerminalIssue = subtitleJobShowsTerminalIssue(job, generated)
 
-    if (!running && !terminalIssue && gate == LlmGate.MISSING) {
+    if (!running && !showTerminalIssue && gate == LlmGate.MISSING) {
         // 未接 AI：整句是按钮，点了去「模型接入」
         Row(
             Modifier
@@ -89,32 +94,31 @@ internal fun SubtitleGenEntry(
                 .padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("接入 AI 模型后即可解锁生成字幕能力。", style = McType.caption, color = Warning)
-            Text("去接入", style = McType.caption.copy(fontWeight = FontWeight.SemiBold), color = InfoBlue)
+            Text(MobileStrings.detailSubgenUnlockHint(), style = McType.caption, color = Warning)
+            Text(MobileStrings.detailSubgenConnectNow(), style = McType.caption.copy(fontWeight = FontWeight.SemiBold), color = InfoBlue)
         }
         return
     }
-    if (!running && !terminalIssue && gate == LlmGate.CHECKING) {
+    if (!running && !showTerminalIssue && gate == LlmGate.CHECKING) {
         // 检查中不闪出触发按钮（同 iOS：零尺寸占位）
         Box(Modifier.size(0.dp))
         return
     }
 
     val badge = when {
-        previewing -> "正在检查"
+        previewing -> MobileStrings.detailSubgenCheckingShort()
         running -> runningText(job!!, targetLanguage, secondaryLanguage)
-        generated || succeeded -> "AI 生成字幕"
-        terminalIssue -> "AI 未完成"
-        else -> "AI 生成字幕"
+        showTerminalIssue -> MobileStrings.detailSubgenEntryIncomplete()
+        else -> MobileStrings.detailSubgenEntryButton()
     }
     val tint = when {
         running -> InfoBlue
-        terminalIssue -> DangerRed
+        showTerminalIssue -> DangerRed
         else -> Color.White.copy(alpha = 0.75f)
     }
     val edge = when {
         running -> InfoBlue.copy(alpha = 0.3f)
-        terminalIssue -> DangerRed.copy(alpha = 0.3f)
+        showTerminalIssue -> DangerRed.copy(alpha = 0.3f)
         else -> Color.White.copy(alpha = 0.16f)
     }
     Row(
@@ -140,7 +144,42 @@ internal fun SubtitleGenEntry(
 internal val SUBTITLE_RUNNING_STATUSES = setOf("queued", "running", "retry_wait", "cancelling", "waiting")
 internal val SUBTITLE_ISSUE_STATUSES = setOf("blocked", "failed", "cancelled")
 private val RUNNING_STATUSES = SUBTITLE_RUNNING_STATUSES
-private val TERMINAL_ISSUE_STATUSES = SUBTITLE_ISSUE_STATUSES
+
+private fun parseJobInstant(value: String?): Instant {
+    if (value.isNullOrBlank()) return Instant.MIN
+    return runCatching { OffsetDateTime.parse(value).toInstant() }
+        .recoverCatching { Instant.parse(value) }
+        .recoverCatching { LocalDateTime.parse(value).toInstant(ZoneOffset.UTC) }
+        .getOrDefault(Instant.MIN)
+}
+
+/** 选出这个文件当前的字幕生成任务：跳过已忽略失败，活跃运行态优先，同档按 created_at 倒序（见 #1337） */
+internal fun selectLatestSubtitleJob(items: List<JobView>): JobView? =
+    items
+        .filter { it.dismissedAt.isNullOrBlank() }
+        .maxWithOrNull(
+            compareBy<JobView>(
+                { it.status in SUBTITLE_RUNNING_STATUSES },
+                { parseJobInstant(it.createdAt) },
+                { parseJobInstant(it.updatedAt) },
+            ),
+        )
+
+internal fun subtitleJobShowsTerminalIssue(job: JobView?, generated: Boolean): Boolean =
+    job != null &&
+        !generated &&
+        job.status != "succeeded" &&
+        job.dismissedAt.isNullOrBlank() &&
+        job.status in SUBTITLE_ISSUE_STATUSES
+
+internal fun subtitleGenOpenMode(job: JobView?, generated: Boolean): SubtitleGenMode =
+    if ((job != null && job.status in SUBTITLE_RUNNING_STATUSES) ||
+        subtitleJobShowsTerminalIssue(job, generated)
+    ) {
+        SubtitleGenMode.STATUS
+    } else {
+        SubtitleGenMode.PREVIEW
+    }
 
 /** 运行中徽章：`{输出} · {阶段文案}`（阶段文案逐字照 iOS `runningBadgeText`） */
 private fun runningText(job: JobView, target: String, secondary: String?): String {
@@ -201,7 +240,7 @@ internal fun SubtitleGenSheet(
                 ) {
                     Icon(
                         Icons.Rounded.Close,
-                        contentDescription = if (blockedWithoutPgs || state.requestError != null) "关闭" else "取消",
+                        contentDescription = if (blockedWithoutPgs || state.requestError != null) MobileStrings.detailClose() else MobileStrings.detailCancel(),
                         tint = TextMuted,
                         modifier = Modifier.size(18.dp),
                     )
@@ -210,18 +249,18 @@ internal fun SubtitleGenSheet(
                 Column(Modifier.weight(1f)) {
                     Text(
                         when {
-                            mode == SubtitleGenMode.STATUS && running -> "正在生成$outputLabel"
-                            mode == SubtitleGenMode.STATUS -> "AI 字幕任务"
-                            else -> "生成 AI 字幕"
+                            mode == SubtitleGenMode.STATUS && running -> MobileStrings.detailSubgenGeneratingOutput(outputLabel)
+                            mode == SubtitleGenMode.STATUS -> MobileStrings.detailSubgenTaskTitle()
+                            else -> MobileStrings.detailSubgenGenerateTitle()
                         },
                         style = McType.bodySemibold,
                         color = TextPrimary,
                     )
                     Text(
                         when {
-                            mode == SubtitleGenMode.STATUS && running -> "后台运行，离开页面不会中断。"
-                            mode == SubtitleGenMode.STATUS -> "任务详情与处理建议。"
-                            else -> "确认后才调用 AI，并在后台生成。"
+                            mode == SubtitleGenMode.STATUS && running -> MobileStrings.detailSubgenBackgroundHint()
+                            mode == SubtitleGenMode.STATUS -> MobileStrings.detailSubgenTaskSubtitle()
+                            else -> MobileStrings.detailSubgenConfirmHint()
                         },
                         style = McType.caption,
                         color = TextMuted,
@@ -229,13 +268,13 @@ internal fun SubtitleGenSheet(
                 }
                 if (mode == SubtitleGenMode.PREVIEW && ready) {
                     val confirmText = when {
-                        canPreparePgs -> "开始生成$outputLabel"
-                        preview?.blocker == null && preview?.chosenKey != null -> "确认生成$outputLabel"
+                        canPreparePgs -> MobileStrings.detailSubgenStartOutput(outputLabel)
+                        preview?.blocker == null && preview?.chosenKey != null -> MobileStrings.detailSubgenConfirmOutput(outputLabel)
                         else -> null
                     }
                     if (confirmText != null) {
                         Text(
-                            if (state.starting) "正在启动…" else confirmText,
+                            if (state.starting) MobileStrings.detailSubgenStarting() else confirmText,
                             style = McType.subSemibold,
                             color = if (!state.starting && (canConvertPgs || !canPreparePgs)) OkGreen else TextFaint,
                             modifier = Modifier
@@ -277,7 +316,7 @@ internal fun SubtitleGenSheet(
 
                 // ── 行按钮：重新检查 / 重新预检 + 交给 Agent ──
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    val retryLabel = if (mode == SubtitleGenMode.STATUS) "重新预检" else "重新检查"
+                    val retryLabel = if (mode == SubtitleGenMode.STATUS) MobileStrings.detailSubgenRecheckPreflight() else MobileStrings.detailSubgenRecheck()
                     if (mode == SubtitleGenMode.STATUS || blockedWithoutPgs ||
                         (preview == null && state.requestError != null)
                     ) {
@@ -285,7 +324,7 @@ internal fun SubtitleGenSheet(
                     }
                     if (mode == SubtitleGenMode.STATUS || blockedWithoutPgs || state.requestError != null) {
                         ActionLink(
-                            if (state.agentStarting) "正在交给 Agent…" else "交给 Agent 处理",
+                            if (state.agentStarting) MobileStrings.detailSubgenHandingOff() else MobileStrings.detailSubgenHandoff(),
                             onClick = onHandOffToAgent,
                         )
                     }
@@ -320,10 +359,10 @@ private fun PreviewBody(
     onPgsLanguage: (String) -> Unit,
 ) {
     if (state.previewing && preview == null) {
-        Text("正在检查参考字幕，不会调用 AI…", style = McType.sub, color = TextMuted)
+        Text(MobileStrings.detailSubgenCheckingReference(), style = McType.sub, color = TextMuted)
         state.pendingMessage?.let {
             Text(
-                "首次读取内封字幕需要通读整个视频文件，读好后会自动继续；这一步不会调用 AI，也不产生费用。",
+                MobileStrings.detailSubgenFirstReadHint(),
                 style = McType.caption, color = TextFaint,
             )
         }
@@ -335,30 +374,30 @@ private fun PreviewBody(
     }
 
     // ── 输出语言 ──
-    SectionLabel("输出语言")
+    SectionLabel(MobileStrings.detailSubgenOutputLanguage())
     LanguagePicker(
-        label = if (state.bilingual) "第一行语言" else "目标语言",
+        label = if (state.bilingual) MobileStrings.detailSubgenFirstLineLanguage() else MobileStrings.detailSubgenTargetLanguage(),
         value = state.targetLanguage,
         enabled = !state.starting,
         onPick = onTargetLanguage,
     )
     if (state.bilingual) {
         LanguagePicker(
-            label = "第二行语言",
+            label = MobileStrings.detailSubgenSecondLineLanguage(),
             value = state.secondaryLanguage,
             enabled = !state.starting,
             onPick = onSecondaryLanguage,
         )
     }
-    CheckRow("生成双语字幕", checked = state.bilingual, enabled = !state.starting, onToggle = onBilingual)
+    CheckRow(MobileStrings.detailSubgenGenerateBilingual(), checked = state.bilingual, enabled = !state.starting, onToggle = onBilingual)
     if (state.bilingual) {
-        Text("每条字幕固定两行，上下顺序按这里的选择生成。", style = McType.caption, color = TextFaint)
+        Text(MobileStrings.detailSubgenBilingualHint(), style = McType.caption, color = TextFaint)
     }
 
     // ── 参考字幕 ──
-    SectionLabel("参考字幕")
+    SectionLabel(MobileStrings.detailSubgenReferenceSubtitle())
     if (preview.candidates.isEmpty()) {
-        Text("没有可用的参考字幕", style = McType.sub, color = TextMuted)
+        Text(MobileStrings.detailSubgenNoReference(), style = McType.sub, color = TextMuted)
     } else {
         var expanded by remember { mutableStateOf(false) }
         val chosen = preview.candidates.firstOrNull { it.selectable && it.ref == (state.sourceKey ?: preview.selectedSourceKey) }
@@ -373,7 +412,7 @@ private fun PreviewBody(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                chosen?.let { SubtitleGenText.candidateLabel(it) } ?: "没有可用的参考字幕",
+                chosen?.let { SubtitleGenText.candidateLabel(it) } ?: MobileStrings.detailSubgenNoReference(),
                 style = McType.sub, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
@@ -383,12 +422,12 @@ private fun PreviewBody(
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { expanded = false },
                 confirmButton = {},
-                title = { Text("参考字幕", style = McType.bodySemibold) },
+                title = { Text(MobileStrings.detailSubgenReferenceSubtitle(), style = McType.bodySemibold) },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         preview.candidates.forEach { candidate ->
                             val enabled = candidate.selectable
-                            val suffix = if (!enabled) "（不可用：${candidate.excluded ?: "不支持"}）" else ""
+                            val suffix = if (!enabled) MobileStrings.detailSubgenUnavailableSuffix(candidate.excluded ?: MobileStrings.detailSubgenUnsupported()) else ""
                             Text(
                                 SubtitleGenText.candidateLabel(candidate) + suffix,
                                 style = if (candidate.ref == chosen?.ref) McType.subSemibold else McType.sub,
@@ -407,38 +446,38 @@ private fun PreviewBody(
             )
         }
         Text(
-            "默认优先英语。也可以指定其他内封或外挂字幕；选择 PGS 时会先识别文字，再开始 AI 翻译。",
+            MobileStrings.detailSubgenSourceHint(),
             style = McType.caption, color = TextFaint,
         )
         if (chosen?.requiresOcr == true) {
-            Text("当前选择的是图片字幕，需要先完成文字识别。", style = McType.caption, color = Warning)
+            Text(MobileStrings.detailSubgenImageSelectedHint(), style = McType.caption, color = Warning)
         }
     }
 
     // ── PGS 转换（先识别图片字幕）──
     val pgs = preview.pgsConversion
     if (canPreparePgs && pgs != null) {
-        SectionLabel(if (pgs.languageConfirmationRequired) "请选择原字幕语言" else "先识别图片字幕")
+        SectionLabel(if (pgs.languageConfirmationRequired) MobileStrings.detailSubgenChooseOriginalTitle() else MobileStrings.detailSubgenOcrFirstTitle())
         Text(
-            "这份字幕是图片。MovieClaw 会先识别其中的文字，确认内容完整后再生成${outputLabel}字幕。",
+            MobileStrings.detailSubgenImageHint(outputLabel),
             style = McType.sub, color = TextMuted,
         )
         if (pgs.languageConfirmationRequired) {
             LanguageOptionsPicker(
-                label = "原字幕语言",
+                label = MobileStrings.detailSubgenOriginalLanguage(),
                 value = state.pgsOcrLanguage,
                 options = pgs.languageOptions,
                 onPick = onPgsLanguage,
             )
-            Text("请选择画面中实际显示的语言。", style = McType.caption, color = TextFaint)
+            Text(MobileStrings.detailSubgenActualLanguageHint(), style = McType.caption, color = TextFaint)
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("原字幕语言", style = McType.sub, color = TextMuted, modifier = Modifier.weight(1f))
-                Text(pgs.ocrLanguageLabel ?: "已自动识别", style = McType.sub, color = TextPrimary)
+                Text(MobileStrings.detailSubgenOriginalLanguage(), style = McType.sub, color = TextMuted, modifier = Modifier.weight(1f))
+                Text(pgs.ocrLanguageLabel ?: MobileStrings.detailSubgenAutoDetected(), style = McType.sub, color = TextPrimary)
             }
         }
         Text(
-            "原影片和字幕不会被修改。识别结果可能有少量错字，完成后建议抽查人名与特殊字体。",
+            MobileStrings.detailSubgenOcrHint(),
             style = McType.caption, color = TextFaint,
         )
     }
@@ -453,7 +492,7 @@ private fun PreviewBody(
                 Text(blocker.message, style = McType.sub, color = TextMuted)
                 if (blocker.suggestions.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    Text("可以这样处理", style = McType.caption, color = TextFaint)
+                    Text(MobileStrings.detailSubgenSuggestions(), style = McType.caption, color = TextFaint)
                     blocker.suggestions.forEach {
                         Text("· $it", style = McType.sub, color = TextMuted, modifier = Modifier.padding(top = 4.dp))
                     }
@@ -470,21 +509,21 @@ private fun PreviewBody(
             style = McType.subSemibold, color = TextPrimary,
         )
         val cost = if (preview.referenceNotice != null) {
-            if (preview.estimatedTokens > 0) "按片长粗估${SubtitleGenText.tokenEstimate(preview.estimatedTokens)}"
-            else "读取字幕后按实际对白估算"
+            if (preview.estimatedTokens > 0) MobileStrings.detailSubgenRoughRuntimeEstimate(SubtitleGenText.tokenEstimate(preview.estimatedTokens))
+            else MobileStrings.detailSubgenAfterReadEstimate()
         } else {
-            "${SubtitleGenText.grouped(preview.eventCount.toLong())} 条对白 · ${SubtitleGenText.tokenEstimate(preview.estimatedTokens)}"
+            MobileStrings.detailSubgenDialogueEstimate(SubtitleGenText.grouped(preview.eventCount.toLong()), SubtitleGenText.tokenEstimate(preview.estimatedTokens))
         }
         Text(cost, style = McType.sub, color = TextMuted)
         Text(
-            "生成同目录 ${preview.outputFilename ?: "规范命名的 AI 字幕文件"}，原字幕不变；离开页面不影响生成。",
+            MobileStrings.detailSubgenOutputNamed(preview.outputFilename ?: MobileStrings.detailSubgenDefaultOutputName()),
             style = McType.caption, color = TextFaint,
         )
         preview.referenceNotice?.let {
             Text(it, style = McType.caption, color = InfoBlue)
         }
         if (preview.alreadyGenerated) {
-            Text("已有 AI 字幕，将被覆盖。", style = McType.caption, color = Warning)
+            Text(MobileStrings.detailSubgenOverwriteHint(), style = McType.caption, color = Warning)
         }
     }
 
@@ -500,7 +539,7 @@ private fun PreviewBody(
 @Composable
 private fun StatusBody(job: JobView?, state: SubtitleGenUiState, onCancelJob: () -> Unit) {
     if (job == null) {
-        Text("任务已经结束。", style = McType.sub, color = TextMuted)
+        Text(MobileStrings.detailSubgenTaskEnded(), style = McType.sub, color = TextMuted)
         return
     }
     val running = job.status in RUNNING_STATUSES
@@ -511,19 +550,19 @@ private fun StatusBody(job: JobView?, state: SubtitleGenUiState, onCancelJob: ()
             Text(it, style = McType.sub, color = DangerRed)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            ActionLink("关闭", onClick = {})
-            ActionLink("停止生成", onClick = onCancelJob)
+            ActionLink(MobileStrings.detailClose(), onClick = {})
+            ActionLink(MobileStrings.detailSubgenStop(), onClick = onCancelJob)
         }
     } else {
         val output = SubtitleGenText.outputLabel(state.targetLanguage, state.secondaryLanguage.takeIf { state.bilingual })
-        val title = if (succeeded) "${output}字幕生成完成" else "${output}字幕生成未完成"
+        val title = if (succeeded) MobileStrings.detailSubgenCompletedTitle(output) else MobileStrings.detailSubgenIncompleteTitle(output)
         FlatCard(Modifier.fillMaxWidth(), radius = 12.dp) {
             Column(Modifier.padding(14.dp)) {
                 Text(title, style = McType.subSemibold, color = if (succeeded) OkGreen else DangerRed)
                 Spacer(Modifier.height(4.dp))
                 val detail = job.error?.message?.takeIf { it.isNotBlank() }
                     ?: job.result?.get("message")?.let { runCatching { it.toString().trim('"') }.getOrNull() }
-                    ?: "任务已经结束。"
+                    ?: MobileStrings.detailSubgenTaskEnded()
                 Text(detail, style = McType.sub, color = TextMuted)
             }
         }
@@ -542,7 +581,7 @@ internal fun SubtitleGenProgressView(job: JobView) {
     FlatCard(Modifier.fillMaxWidth(), radius = 12.dp) {
         Column(Modifier.padding(14.dp)) {
             Text(
-                job.progress.message.ifBlank { "正在准备生成任务" },
+                job.progress.message.ifBlank { MobileStrings.detailSubgenPreparingTask() },
                 style = McType.subSemibold, color = TextPrimary,
             )
             val percent = job.progress.percent
@@ -556,15 +595,15 @@ internal fun SubtitleGenProgressView(job: JobView) {
             }
             val blocks = SubtitleGenText.grouped(int("done_blocks").toLong()) to int("total_blocks")
             if (blocks.second > 0) {
-                Text("翻译块 ${blocks.first}/${blocks.second}", style = McType.caption, color = TextMuted)
+                Text(MobileStrings.detailSubgenTranslationBlocks(blocks.first, blocks.second), style = McType.caption, color = TextMuted)
             }
             val events = SubtitleGenText.grouped(int("done_events").toLong()) to int("total_events")
             if (events.second > 0) {
-                Text("对白 ${events.first}/${events.second} 条", style = McType.caption, color = TextMuted)
+                Text(MobileStrings.detailSubgenDialogueLines(events.first, events.second), style = McType.caption, color = TextMuted)
             }
             if (job.usage.requestCount > 0) {
                 Text(
-                    "模型调用 ${job.usage.requestCount} 次 · ${SubtitleGenText.grouped(job.usage.totalTokens)} token",
+                    MobileStrings.detailSubgenModelUsage(job.usage.requestCount, SubtitleGenText.grouped(job.usage.totalTokens)),
                     style = McType.caption, color = TextMuted,
                 )
             }
@@ -572,16 +611,16 @@ internal fun SubtitleGenProgressView(job: JobView) {
             val active = details?.get("active_blocks")?.let { runCatching { it.toString() }.getOrNull() }
             if (!active.isNullOrBlank() && active != "[]") {
                 val nums = active.trim('[', ']').split(',').mapNotNull { it.trim().toIntOrNull().let { n -> n?.plus(1) } }
-                val head = if (limit > 1) "并发上限 $limit 路 · " else ""
+                val head = if (limit > 1) MobileStrings.detailSubgenParallelHead(limit) else ""
                 val tail = int("oldest_active_seconds").takeIf { it > 0 }
-                    ?.let { " · 最早一块已等待 ${SubtitleGenText.duration(it.toLong())}" } ?: ""
-                Text("${head}正在处理第 ${nums.joinToString("、")} 块$tail", style = McType.caption, color = TextMuted)
+                    ?.let { MobileStrings.detailSubgenOldestWaitTail(SubtitleGenText.duration(it.toLong())) } ?: ""
+                Text("$head${MobileStrings.detailSubgenProcessingBlocks(AppLocale.joinList(nums.map { it.toString() }))}$tail", style = McType.caption, color = TextMuted)
             }
             if (int("rate_limit_count") > 0) {
-                Text("模型服务繁忙 ${int("rate_limit_count")} 次，系统已自动降速重试。", style = McType.caption, color = Warning)
+                Text(MobileStrings.detailSubgenRateLimits(int("rate_limit_count")), style = McType.caption, color = Warning)
             }
             if (int("validation_retries") > 0) {
-                Text("有 ${int("validation_retries")} 次返回格式不完整，系统已自动纠正。", style = McType.caption, color = Warning)
+                Text(MobileStrings.detailSubgenValidationRetries(int("validation_retries")), style = McType.caption, color = Warning)
             }
             Spacer(Modifier.height(10.dp))
             val stages = SubtitleGenText.stages.toMutableList().also {
@@ -601,7 +640,7 @@ internal fun SubtitleGenProgressView(job: JobView) {
                     )
                     if (index == current) {
                         Spacer(Modifier.width(6.dp))
-                        Text("进行中", style = McType.caption, color = InfoBlue)
+                        Text(MobileStrings.detailSubgenInProgress(), style = McType.caption, color = InfoBlue)
                     }
                 }
             }
@@ -666,7 +705,7 @@ private fun LanguageOptionsPicker(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it.code == value }
-    PickerRow(label, current?.label ?: "请选择", enabled = true) { expanded = true }
+    PickerRow(label, current?.label ?: MobileStrings.detailSubgenChoose(), enabled = true) { expanded = true }
     if (expanded) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { expanded = false },
@@ -716,7 +755,7 @@ private fun PickerRow(label: String, value: String, enabled: Boolean, onClick: (
  * （Hero 拿不到 VM，与文件里其它回调同一个路子）。fileId 由界面按当前文件传入。
  */
 internal data class SubtitleGenActions(
-    val onEntryClick: (Long) -> Unit,
+    val onEntryClick: (Long, Boolean) -> Unit,
     val onTrack: (Long?) -> Unit,
     val onDismiss: () -> Unit,
     val onTargetLanguage: (Long, String) -> Unit,

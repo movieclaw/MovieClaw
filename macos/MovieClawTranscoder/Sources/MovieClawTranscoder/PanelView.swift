@@ -28,6 +28,7 @@ final class PanelView: NSView {
 
     private let stack = NSStackView()
     private let tile = GlyphTile(side: 32, glass: false)
+    private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let pill = StatusPill()
     private let body = NSStackView()
@@ -35,6 +36,9 @@ final class PanelView: NSView {
     private let recoveryLabel = PanelText.label("", size: 10.5, color: .secondaryLabelColor)
     private let footnoteLabel = NSTextField(labelWithString: "")
     private let footer = NSStackView()
+    private var settingsButton: IconButton?
+    private var moreButton: IconButton?
+    private var quitButton: IconButton?
 
     private var model: PanelModel?
 
@@ -66,8 +70,7 @@ final class PanelView: NSView {
             resourceView.isHidden = true
         }
         recoveryLabel.stringValue = model.recoveryNote.map { "↻ \($0)" } ?? ""
-        recoveryLabel.toolTip = "转码内核出过问题（崩溃、卡死或内存过高），已自动重启恢复，菜单栏 App 没有受影响。"
-            + "详情见日志里带「[内核]」的行。"
+        recoveryLabel.toolTip = I18n.tr(.panelRecoveryTooltip)
         recoveryLabel.isHidden = model.recoveryNote == nil
 
         footnoteLabel.stringValue = model.footnote ?? ""
@@ -75,10 +78,22 @@ final class PanelView: NSView {
         resizeToFit()
     }
 
+    func refreshLanguage(with model: PanelModel) {
+        self.model = nil
+        titleLabel.stringValue = I18n.tr(.appName)
+        settingsButton?.updateTooltip(I18n.tr(.panelSettingsTooltip))
+        moreButton?.updateTooltip(I18n.tr(.panelMoreTooltip))
+        quitButton?.updateTooltip(I18n.tr(.panelQuitTooltip))
+        resourceView.refreshLanguage()
+        apply(model)
+        rebuildBody(model.body)
+        resizeToFit()
+    }
+
     // MARK: - 布局
 
     private func buildLayout() {
-        let titleLabel = NSTextField(labelWithString: "MovieClaw 转码器")
+        titleLabel.stringValue = I18n.tr(.appName)
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -106,15 +121,18 @@ final class PanelView: NSView {
         footnoteLabel.textColor = .tertiaryLabelColor
         footnoteLabel.lineBreakMode = .byTruncatingTail
         footnoteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let settings = IconButton(symbol: "gearshape", tooltip: "设置…（⌘,）") { [weak self] _ in
+        let settings = IconButton(symbol: "gearshape", tooltip: I18n.tr(.panelSettingsTooltip)) { [weak self] _ in
             self?.onOpenSettings?()
         }
-        let more = IconButton(symbol: "ellipsis.circle", tooltip: "更多") { [weak self] button in
+        let more = IconButton(symbol: "ellipsis.circle", tooltip: I18n.tr(.panelMoreTooltip)) { [weak self] button in
             self?.onMore?(button)
         }
-        let quit = IconButton(symbol: "power", tooltip: "退出 MovieClaw 转码器（⌘Q）") { [weak self] _ in
+        let quit = IconButton(symbol: "power", tooltip: I18n.tr(.panelQuitTooltip)) { [weak self] _ in
             self?.onQuit?()
         }
+        settingsButton = settings
+        moreButton = more
+        quitButton = quit
         footer.setViews([footnoteLabel, SettingsStyle.flexibleSpacer(), settings, more, quit], in: .leading)
         footer.orientation = .horizontal
         footer.alignment = .centerY
@@ -356,11 +374,11 @@ private final class SummaryView: RoundedFillView {
     init(_ summary: PanelModel.Summary) {
         super.init(fill: .neutral)
         let tiles = [
-            Self.metric("\(summary.count) 次", caption: "今天转码"),
-            Self.metric(summary.media, caption: "转出的片子时长"),
+            Self.metric(I18n.summaryCountValue(summary.count), caption: I18n.tr(.summaryCountCaption)),
+            Self.metric(summary.media, caption: I18n.tr(.summaryMediaCaption)),
             summary.failures == 0
-                ? Self.metric("都顺利", caption: "没有失败")
-                : Self.metric("\(summary.failures) 次", caption: "失败", color: .systemRed),
+                ? Self.metric(I18n.tr(.summaryNoFailuresValue), caption: I18n.tr(.summaryNoFailuresCaption))
+                : Self.metric(I18n.summaryCountValue(summary.failures), caption: I18n.tr(.summaryFailuresCaption), color: .systemRed),
         ]
         let row = NSStackView(views: tiles)
         row.orientation = .horizontal
@@ -391,9 +409,9 @@ private final class EmptyStateView: RoundedFillView {
         super.init(fill: .neutral)
         let icon = NSImageView(image: Symbols.image("checkmark.circle", pointSize: 20, weight: .light) ?? NSImage())
         icon.contentTintColor = .systemGreen
-        let title = PanelText.label("准备就绪，等待任务", size: 13, weight: .medium, color: .labelColor)
+        let title = PanelText.label(I18n.tr(.emptyStateTitle), size: 13, weight: .medium, color: .labelColor)
         let detail = PanelText.wrapping(
-            "有人用 movieclaw 播放需要转码的片子时，任务会自动派给这台 Mac。",
+            I18n.tr(.emptyStateDetail),
             size: 11, lines: 2, width: PanelView.contentWidth - 24, color: .secondaryLabelColor,
             alignment: .center
         )
@@ -414,7 +432,7 @@ private final class HistoryView: NSView {
     init(rows: [PanelModel.HistoryRow]) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let heading = PanelText.label("最近", size: 11, weight: .semibold, color: .secondaryLabelColor)
+        let heading = PanelText.label(I18n.tr(.historyHeading), size: 11, weight: .semibold, color: .secondaryLabelColor)
         var views: [NSView] = [heading]
         for row in rows {
             views.append(Self.row(row))
@@ -556,8 +574,8 @@ private final class NoticeView: RoundedFillView {
 /// CPU 图两层：灰色是整机、蓝色是转码，一眼看出 Mac 忙是不是转码在忙。
 /// 常驻视图，就地更新（每 2 秒一次），不随主体重建。
 private final class ResourceView: RoundedFillView {
-    private let cpu = GaugeColumn(title: "转码 CPU")
-    private let memory = GaugeColumn(title: "转码内存")
+    private let cpu = GaugeColumn(title: I18n.tr(.gaugeTranscodeCPU))
+    private let memory = GaugeColumn(title: I18n.tr(.gaugeTranscodeMemory))
 
     init() {
         super.init(fill: .neutral)
@@ -577,18 +595,24 @@ private final class ResourceView: RoundedFillView {
         cpu.apply(resources.cpu)
         memory.apply(resources.memory)
     }
+
+    func refreshLanguage() {
+        cpu.updateTitle(I18n.tr(.gaugeTranscodeCPU))
+        memory.updateTitle(I18n.tr(.gaugeTranscodeMemory))
+    }
 }
 
 private final class GaugeColumn: NSView {
+    private let titleLabel: NSTextField
     private let value = PanelText.label("", size: 12.5, weight: .semibold, color: .labelColor, monospacedDigits: true)
     private let detail = PanelText.label("", size: 10.5, color: .tertiaryLabelColor, monospacedDigits: true)
     private let chart = AreaChart()
 
     init(title: String) {
+        titleLabel = PanelText.label(title, size: 11, weight: .semibold, color: .secondaryLabelColor)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let label = PanelText.label(title, size: 11, weight: .semibold, color: .secondaryLabelColor)
-        let head = NSStackView(views: [label, SettingsStyle.flexibleSpacer(), value])
+        let head = NSStackView(views: [titleLabel, SettingsStyle.flexibleSpacer(), value])
         head.orientation = .horizontal
         head.alignment = .firstBaseline
         detail.lineBreakMode = .byTruncatingTail
@@ -611,6 +635,10 @@ private final class GaugeColumn: NSView {
         detail.stringValue = gauge.detail
         toolTip = gauge.tooltip
         chart.set(series: gauge.series, background: gauge.background)
+    }
+
+    func updateTitle(_ title: String) {
+        titleLabel.stringValue = title
     }
 }
 
@@ -708,6 +736,7 @@ final class IconButton: NSButton {
     init(symbol: String, tooltip: String, handler: @escaping (IconButton) -> Void) {
         self.handler = handler
         super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        title = ""
         image = Symbols.image(symbol, pointSize: 14, weight: .regular, description: tooltip)
         imagePosition = .imageOnly
         isBordered = false
@@ -744,6 +773,11 @@ final class IconButton: NSButton {
             NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
         }
         super.draw(dirtyRect)
+    }
+
+    func updateTooltip(_ tooltip: String) {
+        toolTip = tooltip
+        setAccessibilityLabel(tooltip)
     }
 
     @objc private func fire() {

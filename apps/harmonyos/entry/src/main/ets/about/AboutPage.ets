@@ -6,6 +6,8 @@ import { Theme } from '../theme/AppTheme';
 import { AppNavBar } from '../common/AppNavBar';
 import { AppFooter } from '../common/AppFooter';
 import { AppIconStore, appLogoResource } from '../common/AppIcon';
+import { PerfTelemetry } from '../common/PerfTelemetry';
+import { RemoteImageStats, remoteImageStats } from '../common/RemoteImage';
 
 /** 一条开源组件 */
 class OssComponent {
@@ -45,19 +47,34 @@ export struct AboutPage {
   @Local private buildNo: string = '';
   /** 设置 → 图标 里选的应用内图标（-1 = 默认） */
   @Local private logoIndex: number = -1;
+  /** 性能打点最近值（进页时快照；详见 common/PerfTelemetry） */
+  @Local private coldStartMs: number = -1;
+  @Local private sessionReadyMs: number = -1;
+  @Local private playbackOpenMs: number = -1;
+  @Local private imageStats: RemoteImageStats | null = null;
 
   aboutToAppear(): void {
+    this.coldStartMs = PerfTelemetry.lastValueOf('cold_start');
+    this.sessionReadyMs = PerfTelemetry.lastValueOf('session_ready');
+    this.playbackOpenMs = PerfTelemetry.lastValueOf('playback_open');
+    this.imageStats = remoteImageStats();
     AppIconStore.load().then((): void => {
       this.logoIndex = AppIconStore.selected;
     });
   }
 
   private list: OssComponent[] = [
-    new OssComponent('OpenHarmony / HarmonyOS SDK', 'Apache-2.0',
-      '系统能力与 ArkUI 框架，随设备系统提供'),
-    new OssComponent('HarmonyOS Design（HDS）组件', '随 HarmonyOS SDK',
-      '悬浮页签栏、沉浸材质等原生控件'),
-    new OssComponent('思源黑体（HarmonyOS Sans 回退）', 'SIL Open Font License 1.1',
+    new OssComponent('libmpv', 'LGPL-2.1-or-later',
+      '原盘直出、多声道音频与 ASS/PGS 特效字幕渲染播放内核'),
+    new OssComponent('FFmpeg', 'LGPL-2.1-or-later',
+      '容器解封装与音视频软硬协同解码管线'),
+    new OssComponent('libass · FreeType · HarfBuzz · FriBidi', 'ISC / FTL / MIT / LGPL-2.1-or-later',
+      'ASS/SSA 特效字幕排版与多语种字形塑形渲染'),
+    new OssComponent('dav1d', 'BSD-2-Clause',
+      '高性能 AV1 视频解码器'),
+    new OssComponent('OpenHarmony / HarmonyOS SDK & HDS', 'Apache-2.0 / 随 HarmonyOS SDK',
+      'ArkUI 空间光感材质、AVPlayer / AVSession 播控、HDR Vivid 与 Audio Vivid 系统能力'),
+    new OssComponent('HarmonyOS Sans / 思源黑体', 'SIL Open Font License 1.1',
       '随系统提供，App 不分发字体文件')
   ];
 
@@ -103,6 +120,7 @@ export struct AboutPage {
             this.BasicSection()
             this.OssSection()
             this.DataSourceSection()
+            this.PerfSection()
             AppFooter()
           }
           .width('100%')
@@ -206,9 +224,8 @@ export struct AboutPage {
           .width('100%')
         }, (component: OssComponent) => component.name)
         Divider().color(Theme.line).margin({ left: 16, right: 16 })
-        Text('鸿蒙端是纯 ArkTS 实现，只用系统 Kit 与 HDS 设计套件，'
-          + '没有随包分发的第三方库——所以这里没有 Apple 端那份 AetherEngine / FFmpeg / Nuke 清单。'
-          + '播放交给系统 `AVPlayer`，解码能力以设备为准。')
+        Text('鸿蒙端采用双擎自适应播放架构：流媒体优先调用系统 `AVPlayer` 硬解以获得最低功耗与双 Vivid 直通，'
+          + 'MKV/原盘/多音轨与 ASS/PGS 字幕自动切换内置 `libmpv` 引擎渲染。')
           .fontSize(12)
           .fontColor(Theme.textFaint)
           .width('100%')
@@ -264,6 +281,53 @@ export struct AboutPage {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 13, bottom: 13 })
+  }
+
+  /** 性能诊断：关键链路最近耗时 + 图片管线命中计数（进页快照，见 common/PerfTelemetry） */
+  @Builder
+  PerfSection() {
+    Column({ space: 0 }) {
+      Text('性能')
+        .fontSize(13)
+        .fontColor(Theme.textMuted)
+        .width('100%')
+        .padding({ left: 4, bottom: 6 })
+      Column({ space: 0 }) {
+        this.Line('冷启动', this.msLine(this.coldStartMs))
+        Divider().color(Theme.line).margin({ left: 16, right: 16 })
+        this.Line('会话就绪', this.msLine(this.sessionReadyMs))
+        Divider().color(Theme.line).margin({ left: 16, right: 16 })
+        this.Line('起播耗时', this.msLine(this.playbackOpenMs))
+        Divider().color(Theme.line).margin({ left: 16, right: 16 })
+        this.Line('图片缓存', this.imageCacheLine())
+        Divider().color(Theme.line).margin({ left: 16, right: 16 })
+        Text('打点经 hiAppEvent 上报（事件域 movieclaw_perf，DeviceCompass 可查）；'
+          + '此处为本次会话的最近值，图片缓存计数为累计值。')
+          .fontSize(12)
+          .fontColor(Theme.textFaint)
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+      }
+      .width('100%')
+      .backgroundColor(Theme.surface)
+      .borderRadius(Theme.cardRadius)
+      .border({ width: 1, color: Theme.line })
+    }
+    .width('100%')
+  }
+
+  /** 耗时行文案：-1（尚未记录）与正常值分开表达，不把哨兵值显示给用户 */
+  private msLine(value: number): string {
+    return value >= 0 ? `${value} ms` : '尚未记录';
+  }
+
+  /** 图片缓存行：内存 / 磁盘 / 网络三路命中计数（三级管线的直观测度） */
+  private imageCacheLine(): string {
+    const stats: RemoteImageStats | null = this.imageStats;
+    if (stats === null) {
+      return '—';
+    }
+    return `内存 ${stats.memoryHits} · 磁盘 ${stats.diskHits} · 网络 ${stats.networkFetches}`;
   }
 
   /**

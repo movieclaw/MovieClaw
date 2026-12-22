@@ -19,11 +19,15 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import socket
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
+import httpx
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,10 +41,20 @@ from movieclaw_db.models import DownloaderClient, DownloadHint, ManualDownloadIn
 from movieclaw_db.models.manual_download_intent import MANUAL_DOWNLOAD_INTENT_TTL
 from movieclaw_db.models.site_credential import ConfigStatus
 from movieclaw_db.repositories.downloader_repo import DownloaderRepository
+from movieclaw_downloader.exceptions import TorrentParseError
 from movieclaw_downloader.factory import create_downloader
 from movieclaw_downloader.models import DownloaderConfig, DownloadRequest, SubmitResult
+from movieclaw_downloader.torrent import compute_info_hash, parse_magnet_info_hash
 from movieclaw_enrich import enrich
+from movieclaw_matcher.seasons import SeasonMapping
 from movieclaw_media.models import MediaKind
+from movieclaw_net import (
+    ProxyMode,
+    browser_tls_context,
+    build_async_http_transport,
+    env_proxy_url,
+    get_egress_config,
+)
 
 if TYPE_CHECKING:
     from movieclaw_api.services.library.resolve import ResolveCandidate
@@ -50,6 +64,181 @@ logger = logging.getLogger("movieclaw_api.torrent_submit")
 # 身份锚的兜底存活窗口：正常下载远短于此；超窗仍未被入库消费的锚基本是
 # 任务已从下载器删除的孤儿行，锚定新下载时顺带清理，避免无限累积
 _INTENT_STALE_AFTER = MANUAL_DOWNLOAD_INTENT_TTL
+
+# 直投公开 .torrent URL 的安全护栏（与 image_proxy 同口径防 SSRF）
+_DIRECT_STANDARD_PORTS = {"http": 80, "https": 443}
+_DIRECT_TORRENT_MAX_BYTES = 10 * 1024 * 1024
+_DIRECT_TORRENT_MAX_REDIRECTS = 3
+_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+_DIRECT_USER_AGENT = "MovieClaw/1.0"
+
+
+async def _resolve_direct_host_ips(host: str) -> list[str]:
+    """解析主机名对应的全部 IP；抽成独立函数便于测试注入。"""
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    return [str(info[4][0]) for info in infos]
+
+
+def _resolve_direct_proxy_url() -> str | None:
+    """解析直投 .torrent 拉取的出口代理地址，遵循已配置的 egress 代理策略。
+
+    直投面向任意公开种子域名，不归属固定内置服务标签；原先使用
+    ``egress_transport("default")`` / ``resolve_proxy_url("default")`` 时，
+    由于 ``"default"`` 不在 ``proxy_services`` 内，会始终返回 ``None`` 并绕过代理。
+    此处按 ``get_egress_config()`` 的全局模式决策：``OFF`` 强制直连、``MANUAL``
+    走配置的 ``proxy_url``、``ENV`` 读取环境代理，保证传输层与 SSRF 校验口径一致。
+    """
+    cfg = get_egress_config()
+    if cfg.proxy_mode is ProxyMode.OFF:
+        return None
+    if cfg.proxy_mode is ProxyMode.MANUAL:
+        return cfg.proxy_url.strip() or None
+    return env_proxy_url()
+
+
+_UNSET = object()
+
+
+def _build_direct_http_client(*, proxy_url: str | None | object = _UNSET) -> httpx.AsyncClient:
+    """构造直投 .torrent 拉取客户端（禁用自动重定向，逐跳重验，遵循 egress 代理策略）。"""
+    effective_proxy = _resolve_direct_proxy_url() if proxy_url is _UNSET else proxy_url
+    assert effective_proxy is None or isinstance(effective_proxy, str)
+    return httpx.AsyncClient(
+        timeout=20.0,
+        follow_redirects=False,
+        trust_env=False,
+        transport=build_async_http_transport(
+            proxy=effective_proxy,
+            verify=browser_tls_context(),
+            trust_env=False,
+        ),
+    )
+
+
+async def _validate_direct_torrent_url(url: str, *, proxy_url: str | None | object = _UNSET) -> str:
+    """校验单个公开 .torrent URL（含重定向每一跳）：仅公网 http/https 标准端口，禁 IP 与内网。"""
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise BadRequestException(message_key="errors.torrent.directUrlInvalid") from exc
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme not in _DIRECT_STANDARD_PORTS
+        or not host
+        or parsed.username
+        or parsed.password
+    ):
+        raise BadRequestException(message_key="errors.torrent.directUrlInvalid")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise BadRequestException(message_key="errors.torrent.directPortInvalid") from exc
+    if port not in (None, _DIRECT_STANDARD_PORTS[parsed.scheme]):
+        raise BadRequestException(message_key="errors.torrent.directPortInvalid")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise BadRequestException(message_key="errors.torrent.directIpForbidden")
+    effective_proxy = _resolve_direct_proxy_url() if proxy_url is _UNSET else proxy_url
+    if effective_proxy is not None:
+        return host
+    try:
+        addresses = await _resolve_direct_host_ips(host)
+    except (socket.gaierror, OSError) as exc:
+        raise UpstreamServiceException(
+            message_key="errors.torrent.directDnsFailed", params={"host": host}
+        ) from exc
+    if not addresses:
+        raise UpstreamServiceException(
+            message_key="errors.torrent.directDnsFailed", params={"host": host}
+        )
+    for address in addresses:
+        addr = ipaddress.ip_address(address)
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        if addr in _FAKE_IP_NET:
+            continue
+        if not addr.is_global:
+            logger.warning("拒绝直投解析到内网地址的种子域名：%s -> %s", host, address)
+            raise BadRequestException(message_key="errors.torrent.directPrivateAddress")
+    return host
+
+
+def _format_direct_fetch_error(exc: httpx.HTTPError) -> str:
+    """把 httpx 异常整理为非空可读说明，避免 TimeoutException 等空 str(exc) 造成空白提示。"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        reason = (exc.response.reason_phrase or "").strip()
+        code = exc.response.status_code
+        return f"HTTP {code} {reason}" if reason else f"HTTP {code}"
+    detail = str(exc).strip()
+    if detail:
+        return detail
+    cause = str(exc.__cause__).strip() if exc.__cause__ else ""
+    if cause:
+        return f"{type(exc).__name__}: {cause}"
+    return type(exc).__name__
+
+
+async def _fetch_direct_torrent_bytes(url: str) -> bytes:
+    """服务端安全拉取公开 .torrent 文件，逐跳防 SSRF、限 10 MiB 并校验 bencode。"""
+    current = url
+    proxy_url = _resolve_direct_proxy_url()
+    await _validate_direct_torrent_url(current, proxy_url=proxy_url)
+    async with _build_direct_http_client(proxy_url=proxy_url) as client:
+        try:
+            for hop in range(_DIRECT_TORRENT_MAX_REDIRECTS + 1):
+                if hop > 0:
+                    await _validate_direct_torrent_url(current, proxy_url=proxy_url)
+                async with client.stream(
+                    "GET",
+                    current,
+                    headers={"User-Agent": _DIRECT_USER_AGENT},
+                ) as response:
+                    if response.is_redirect:
+                        location = response.headers.get("location")
+                        if not location:
+                            raise BadRequestException(message_key="errors.torrent.directUrlInvalid")
+                        try:
+                            current = str(httpx.URL(current).join(location))
+                        except httpx.InvalidURL as exc:
+                            raise BadRequestException(
+                                message_key="errors.torrent.directUrlInvalid"
+                            ) from exc
+                        continue
+                    response.raise_for_status()
+                    declared = response.headers.get("content-length")
+                    if (
+                        declared
+                        and declared.isdigit()
+                        and int(declared) > _DIRECT_TORRENT_MAX_BYTES
+                    ):
+                        raise BadRequestException(message_key="errors.torrent.directSizeLimit")
+                    chunks: list[bytes] = []
+                    size = 0
+                    async for chunk in response.aiter_bytes():
+                        size += len(chunk)
+                        if size > _DIRECT_TORRENT_MAX_BYTES:
+                            raise BadRequestException(message_key="errors.torrent.directSizeLimit")
+                        chunks.append(chunk)
+                    data = b"".join(chunks)
+                    try:
+                        compute_info_hash(data)
+                    except TorrentParseError as exc:
+                        raise BadRequestException(
+                            message_key="errors.torrent.directInvalidTorrent"
+                        ) from exc
+                    return data
+            raise BadRequestException(message_key="errors.torrent.directTooManyRedirects")
+        except (BadRequestException, UpstreamServiceException):
+            raise
+        except httpx.HTTPError as exc:
+            raise UpstreamServiceException(
+                message_key="errors.torrent.directFetchFailed",
+                params={"error": _format_direct_fetch_error(exc)},
+            ) from exc
 
 
 @dataclass(frozen=True)
@@ -185,6 +374,165 @@ def mapping_covers(path: str, mappings: list[dict[str, str]]) -> bool:
     return _best_match(path, mappings, source_key="local", target_key="remote") is not None
 
 
+def _resolve_save_path_for_downloader(
+    row: DownloaderClient, save_path: str | None
+) -> tuple[str | None, str | None]:
+    """路径映射守门与翻译，返回 (movieclaw 视角目录, 下载器视角目录)。"""
+    effective_save_path = save_path or row.save_path
+    if (
+        effective_save_path
+        and row.path_mappings
+        and not mapping_covers(effective_save_path, row.path_mappings)
+    ):
+        raise BadRequestException(
+            message_key="errors.torrent.pathUnmapped",
+            params={"path": effective_save_path, "name": row.name},
+        )
+    submit_save_path = translate_save_path(effective_save_path, row.path_mappings)
+    return effective_save_path, submit_save_path
+
+
+async def _resolve_downloader(
+    session: AsyncSession,
+    *,
+    downloader_id: int | None,
+    route_hint: hooks.DownloaderQuery | None,
+) -> DownloaderClient:
+    """选定可用下载器：显式指定时直接校验，缺省走 pick_downloader。"""
+    if downloader_id is not None:
+        row = await session.get(DownloaderClient, downloader_id)
+        if row is None:
+            raise BadRequestException(
+                message_key="errors.torrent.downloaderMissing", params={"id": downloader_id}
+            )
+        if not row.enabled or row.status != ConfigStatus.ACTIVE:
+            raise BadRequestException(
+                message_key="errors.torrent.downloaderUnavailable", params={"name": row.name}
+            )
+    else:
+        row = await pick_downloader(session, route_hint)
+    if row is None:
+        raise BadRequestException(message_key="errors.torrent.defaultDownloaderMissing")
+    return row
+
+
+async def _dispatch_to_downloader(
+    session: AsyncSession,
+    row: DownloaderClient,
+    *,
+    request: DownloadRequest,
+    submit_save_path: str | None,
+    effective_save_path: str | None,
+    save_path: str | None,
+    subtitle: str | None,
+    site_id: str | None,
+    category: str,
+    select_units: set[tuple[int, int]] | None = None,
+    known_seasons: Collection[int] | None = None,
+    season_mapping: SeasonMapping | None = None,
+    before_submit=None,
+    selection_owner: str | None = None,
+    before_resume=None,
+    strict_selection: bool = False,
+) -> tuple[SubmitResult, DownloaderClient]:
+    """公共提交内核：实例化下载器、幂等提交、失效入库概览缓存、刷流接管与落下载线索。"""
+    repo = DownloaderRepository(session)
+    config = DownloaderConfig(
+        type=row.client_type,
+        url=row.url,
+        username=row.username,
+        password=repo.decrypted_password(row),
+    )
+    downloader = create_downloader(config)
+    try:
+        if before_submit is not None:
+            info_hash = (
+                compute_info_hash(request.torrent_bytes)
+                if request.torrent_bytes is not None
+                else parse_magnet_info_hash(request.magnet or "")
+            )
+            await before_submit(info_hash, row.id)
+        submit_result = await downloader.submit(request)
+        # 下载器里多了一颗种子：入库用的下载器概览缓存作废，落盘后第一轮巡检就能认出它
+        from movieclaw_api.services.acquisition_ingest import invalidate_downloader_briefs
+
+        invalidate_downloader_briefs()
+        if selection_owner and select_units and submit_result.info_hash and not strict_selection:
+            submit_result = await apply_strict_file_selection(
+                downloader,
+                submit_result,
+                select_units,
+                known_seasons=known_seasons,
+                season_mapping=season_mapping,
+                owner=selection_owner,
+                before_resume=before_resume,
+            )
+        elif (
+            strict_selection
+            and selection_owner
+            and select_units
+            and submit_result.info_hash
+            and not submit_result.already_exists
+        ):
+            submit_result = await _apply_strict_to_new_task(
+                downloader,
+                submit_result,
+                select_units,
+                known_seasons=known_seasons,
+                season_mapping=season_mapping,
+                owner=selection_owner,
+            )
+        elif submit_result.already_exists and category != "movieclaw-boost":
+            submit_result = await _reclaim_boost_task(
+                session, downloader, submit_result, save_path=submit_save_path
+            )
+        elif not submit_result.already_exists and select_units and submit_result.info_hash:
+            submit_result = await _apply_file_selection(
+                downloader,
+                submit_result,
+                select_units,
+                known_seasons=known_seasons,
+                season_mapping=season_mapping,
+            )
+    except Exception as exc:
+        from movieclaw_api.services.subscription.file_selection import UnsatisfiableSelection
+        from movieclaw_api.services.subscription.smart_submission import SubmissionRejected
+
+        if isinstance(exc, UnsatisfiableSelection | SubmissionRejected):
+            raise
+        raise UpstreamServiceException(
+            message_key="errors.torrent.submitFailed",
+            params={"name": row.name, "error": exception_reference(exc)},
+        ) from exc
+    finally:
+        await downloader.close()
+
+    if submit_save_path != effective_save_path:
+        dir_text = f"{effective_save_path} →（映射）{submit_save_path}"  # i18n-ignore: log
+    else:
+        dir_text = effective_save_path or "（下载器默认）"  # i18n-ignore: log
+    logger.info(
+        "种子已提交到下载器「%s」：site=%s name=%s hash=%s 已存在=%s 目录=%s",
+        row.name,
+        site_id or "direct",
+        submit_result.name,
+        submit_result.info_hash,
+        submit_result.already_exists,
+        dir_text,
+    )
+
+    if save_path and subtitle and subtitle.strip():
+        try:
+            await _upsert_hint(
+                session, save_path=save_path, subtitle=subtitle.strip(), site_id=site_id
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "下载线索写入失败（目录 %s），副标题识别信号将缺失", save_path, exc_info=True
+            )
+    return submit_result, row
+
+
 async def submit_torrent(
     session: AsyncSession,
     *,
@@ -197,6 +545,7 @@ async def submit_torrent(
     category: str = "movieclaw",
     select_units: set[tuple[int, int]] | None = None,
     known_seasons: Collection[int] | None = None,
+    season_mapping: SeasonMapping | None = None,
     before_submit=None,
     selection_owner: str | None = None,
     route_hint: hooks.DownloaderQuery | None = None,
@@ -218,7 +567,9 @@ async def submit_torrent(
     select_units 非空时启用**选择性下载**：种子以暂停态提交，按文件清单
     只保留覆盖这些 (季, 集) 单元的文件，其余标记不下载后恢复——整季包
     只补缺口集用。known_seasons 是条目真实存在的季号，借给规划器做季号
-    守卫。规划或写入失败默认回退全量下载，绝不影响投递本身。
+    守卫；season_mapping 是条目的站点季号映射（issue #1155），让站点 S02
+    的文件能对上订阅在等的 (1, 13)。规划或写入失败默认回退全量下载，
+    绝不影响投递本身。
 
     ``strict_selection``（需同时给 ``selection_owner`` 作任务标签）：带订阅上限的
     订阅用，整包可能是上千集，"多下几个 GB 只是浪费"的前提不再成立。全新任务的
@@ -228,8 +579,7 @@ async def submit_torrent(
     if not download_url:
         raise BadRequestException(message_key="errors.torrent.downloadUrlMissing")
 
-    # 1. 选下载器（先于取种：注定投不出去时不白打站点请求）。
-    # 指定 id 时要求该台"启用 + 验证通过"，否则给指向明确的中文错误
+    # 1. 选下载器（显式指定时不经过钩子，保持既有契约；先于取种避免白打站点请求）
     if downloader_id is not None:
         row = await session.get(DownloaderClient, downloader_id)
         if row is None:
@@ -245,22 +595,8 @@ async def submit_torrent(
     if row is None:
         raise BadRequestException(message_key="errors.torrent.defaultDownloaderMissing")
 
-    # 2. 保存目录（库推导路径 > 下载器配置默认目录，均为 movieclaw 视角）+
-    # 守门：下载器配了路径映射（跨容器部署的声明），保存目录却不在任何映射
-    # 覆盖范围内 → 下载器大概率无法访问，投出去会落进容器黑洞（下载器在
-    # 自己文件系统里凭空创建该路径），movieclaw 永远看不到完成的文件。
-    # 拒绝并给出可操作的中文指引，比静默挂起好得多
-    effective_save_path = save_path or row.save_path
-    if (
-        effective_save_path
-        and row.path_mappings
-        and not mapping_covers(effective_save_path, row.path_mappings)
-    ):
-        raise BadRequestException(
-            message_key="errors.torrent.pathUnmapped",
-            params={"path": effective_save_path, "name": row.name},
-        )
-    submit_save_path = translate_save_path(effective_save_path, row.path_mappings)
+    # 2. 保存目录与路径映射守门
+    effective_save_path, submit_save_path = _resolve_save_path_for_downloader(row, save_path)
 
     # 3. 站点取种：站点不可用（未配置/停用/未验证）是配置问题，站点请求失败是上游问题
     try:
@@ -274,117 +610,141 @@ async def submit_torrent(
             message_key="errors.torrent.fetchFailed", params={"id": site_id, "error": exc}
         ) from exc
 
-    # 4. 提交（幂等，重复种子不报错）
-    repo = DownloaderRepository(session)
-    config = DownloaderConfig(
-        type=row.client_type,
-        url=row.url,
-        username=row.username,
-        password=repo.decrypted_password(row),
+    # 4-5. 公共提交内核（幂等提交 + 刷流接管 + 可选选择性下载 + 落下载线索）
+    request = DownloadRequest(
+        torrent_bytes=torrent_bytes,
+        save_path=submit_save_path,
+        category=category,
+        tags=tags + ([selection_owner] if selection_owner else []),
+        paused=select_units is not None,
     )
-    downloader = create_downloader(config)
-    try:
-        if before_submit is not None:
-            from movieclaw_downloader.torrent import compute_info_hash
+    return await _dispatch_to_downloader(
+        session,
+        row,
+        request=request,
+        submit_save_path=submit_save_path,
+        effective_save_path=effective_save_path,
+        save_path=save_path,
+        subtitle=subtitle,
+        site_id=site_id,
+        category=category,
+        select_units=select_units,
+        known_seasons=known_seasons,
+        season_mapping=season_mapping,
+        before_submit=before_submit,
+        selection_owner=selection_owner,
+        before_resume=before_resume,
+        strict_selection=strict_selection,
+    )
 
-            await before_submit(compute_info_hash(torrent_bytes), row.id)
-        submit_result = await downloader.submit(
-            DownloadRequest(
-                torrent_bytes=torrent_bytes,
-                save_path=submit_save_path,
-                category=category,
-                tags=tags + ([selection_owner] if selection_owner else []),
-                # 选择性下载必须以暂停态入库：先规划文件取舍再恢复下载，
-                # 否则下载器可能瞬间把整包拉完，选择失去意义
-                paused=select_units is not None,
-            )
+
+@dataclass(frozen=True)
+class DirectDownloadSource:
+    """已通过协议/SSRF/bencode 校验的直投来源（magnet 或已拉回的 .torrent 字节）。"""
+
+    magnet: str | None = None
+    torrent_bytes: bytes | None = None
+
+
+async def prepare_direct_download(url: str) -> DirectDownloadSource:
+    """校验直投 URL（磁力 BTIH 或公网 http(s) .torrent），必要时安全拉回字节并验 bencode。
+
+    纯校验与外网拉取，不触碰数据库——调用方应在任何建档/落库写入前先完成此步骤，
+    确保被 SSRF、协议、体积或 bencode 校验拒绝的请求不会留下部分 DB 写入。
+    """
+    cleaned = (url or "").strip()
+    lowered = cleaned.lower()
+    is_magnet = lowered.startswith("magnet:")
+    is_http = lowered.startswith(("http://", "https://"))
+    if not is_magnet and not is_http:
+        raise BadRequestException(message_key="errors.torrent.directUrlScheme")
+
+    if is_magnet:
+        if parse_magnet_info_hash(cleaned) is None:
+            raise BadRequestException(message_key="errors.torrent.directMagnetInvalid")
+        return DirectDownloadSource(magnet=cleaned)
+
+    torrent_bytes = await _fetch_direct_torrent_bytes(cleaned)
+    return DirectDownloadSource(torrent_bytes=torrent_bytes)
+
+
+async def submit_direct_download(
+    session: AsyncSession,
+    *,
+    url: str,
+    tags: list[str],
+    save_path: str | None = None,
+    subtitle: str | None = None,
+    downloader_id: int | None = None,
+    category: str = "movieclaw",
+    route_hint: hooks.DownloaderQuery | None = None,
+    prepared: DirectDownloadSource | None = None,
+) -> tuple[SubmitResult, DownloaderClient]:
+    """直投磁力链或公网 .torrent URL 到下载器（不依赖站点适配器）。
+
+    安全边界：
+    - 仅接受 ``magnet:?xt=urn:btih:...``（须解析出合法 v1 BTIH）或 ``http(s)://`` 公网种子链接；
+    - ``http(s)://`` 由服务端先按防 SSRF 口径拉回字节、校验 10 MiB 上限与合法 bencode，
+      再以 ``torrent_bytes`` 交给下载器，避免下载器代理打内网；
+    - 复用同一套下载器选择、路径映射守门、幂等去重（``already_exists``）与刷流接管内核。
+    """
+    if prepared is None:
+        cleaned = (url or "").strip()
+        lowered = cleaned.lower()
+        is_magnet = lowered.startswith("magnet:")
+        is_http = lowered.startswith(("http://", "https://"))
+        if not is_magnet and not is_http:
+            raise BadRequestException(message_key="errors.torrent.directUrlScheme")
+
+        if is_magnet:
+            if parse_magnet_info_hash(cleaned) is None:
+                raise BadRequestException(message_key="errors.torrent.directMagnetInvalid")
+        else:
+            # 先过首跳 SSRF 校验：协议/端口/IP 字面量/内网域名立即返回 400
+            await _validate_direct_torrent_url(cleaned)
+
+    row = await _resolve_downloader(
+        session,
+        downloader_id=downloader_id,
+        route_hint=route_hint,
+    )
+    effective_save_path, submit_save_path = _resolve_save_path_for_downloader(row, save_path)
+
+    if prepared is not None:
+        request = DownloadRequest(
+            magnet=prepared.magnet,
+            torrent_bytes=prepared.torrent_bytes,
+            save_path=submit_save_path,
+            category=category,
+            tags=list(tags),
         )
-        # 下载器里多了一颗种子：入库用的下载器概览缓存作废，落盘后第一轮巡检就能认出它
-        from movieclaw_api.services.acquisition_ingest import invalidate_downloader_briefs
-
-        invalidate_downloader_briefs()
-        # 「已存在」且是刷流引擎自己抢下的种子 → 接管：把数据迁到本次请求
-        # 的目标目录（否则文件留在刷流目录，入库监听永远看不见），台账转出。
-        # 迁移失败不连累提交——留给刷流的认领转出兜底，订阅按"非自有任务"
-        # 的既有路径处理
-        if selection_owner and select_units and submit_result.info_hash and not strict_selection:
-            submit_result = await apply_strict_file_selection(
-                downloader,
-                submit_result,
-                select_units,
-                known_seasons=known_seasons,
-                owner=selection_owner,
-                before_resume=before_resume,
-            )
-        elif (
-            strict_selection
-            and selection_owner
-            and select_units
-            and submit_result.info_hash
-            and not submit_result.already_exists
-        ):
-            submit_result = await _apply_strict_to_new_task(
-                downloader,
-                submit_result,
-                select_units,
-                known_seasons=known_seasons,
-                owner=selection_owner,
-            )
-        elif submit_result.already_exists and category != "movieclaw-boost":
-            submit_result = await _reclaim_boost_task(
-                session, downloader, submit_result, save_path=submit_save_path
-            )
-        elif not submit_result.already_exists and select_units and submit_result.info_hash:
-            # 全新任务 + 启用选择性下载：在暂停态上做文件取舍，然后恢复。
-            # 已存在/刷流接管的任务不动文件选中集合（可能是用户的在途任务）
-            submit_result = await _apply_file_selection(
-                downloader,
-                submit_result,
-                select_units,
-                known_seasons=known_seasons,
-            )
-    except Exception as exc:
-        from movieclaw_api.services.subscription.file_selection import UnsatisfiableSelection
-        from movieclaw_api.services.subscription.smart_submission import SubmissionRejected
-
-        if isinstance(exc, UnsatisfiableSelection | SubmissionRejected):
-            # 文件清单的确定结论 / 提交前钩子的领域拒绝：调用方要据此收窄或
-            # 终止投递，包成上游故障会进入无限退避重试（issue #998）
-            raise
-        raise UpstreamServiceException(
-            message_key="errors.torrent.submitFailed",
-            params={"name": row.name, "error": exception_reference(exc)},
-        ) from exc
-    finally:
-        await downloader.close()
-
-    # 目录日志：有映射翻译时同时打两个视角，方便核对跨容器部署是否配对
-    if submit_save_path != effective_save_path:
-        dir_text = f"{effective_save_path} →（映射）{submit_save_path}"  # i18n-ignore: log
+    elif is_magnet:
+        request = DownloadRequest(
+            magnet=cleaned,
+            save_path=submit_save_path,
+            category=category,
+            tags=list(tags),
+        )
     else:
-        dir_text = effective_save_path or "（下载器默认）"  # i18n-ignore: log
-    logger.info(
-        "种子已提交到下载器「%s」：site=%s name=%s hash=%s 已存在=%s 目录=%s",
-        row.name,
-        site_id,
-        submit_result.name,
-        submit_result.info_hash,
-        submit_result.already_exists,
-        dir_text,
-    )
+        torrent_bytes = await _fetch_direct_torrent_bytes(cleaned)
+        request = DownloadRequest(
+            torrent_bytes=torrent_bytes,
+            save_path=submit_save_path,
+            category=category,
+            tags=list(tags),
+        )
 
-    # 5. 落下载线索：只锚调用方给的库推导目录（下载器默认目录不在库根、
-    # 扫描器看不见）。提交已成功，线索写失败只损失识别信号，不能连累提交。
-    if save_path and subtitle and subtitle.strip():
-        try:
-            await _upsert_hint(
-                session, save_path=save_path, subtitle=subtitle.strip(), site_id=site_id
-            )
-        except Exception:  # noqa: BLE001
-            logger.warning(
-                "下载线索写入失败（目录 %s），副标题识别信号将缺失", save_path, exc_info=True
-            )
-    return submit_result, row
+    return await _dispatch_to_downloader(
+        session,
+        row,
+        request=request,
+        submit_save_path=submit_save_path,
+        effective_save_path=effective_save_path,
+        save_path=save_path,
+        subtitle=subtitle,
+        site_id=None,
+        category=category,
+    )
 
 
 async def apply_strict_file_selection(
@@ -393,6 +753,7 @@ async def apply_strict_file_selection(
     needed_units: set[tuple[int, int]],
     *,
     known_seasons: Collection[int] | None,
+    season_mapping: SeasonMapping | None = None,
     owner: str,
     before_resume=None,
 ) -> SubmitResult:
@@ -413,6 +774,7 @@ async def apply_strict_file_selection(
         [f.path for f in status.files],
         needed_units,
         known_seasons=known_seasons,
+        season_mapping=season_mapping,
     )
     expected = set(plan.keep_indices)
     actual = {i for i, f in enumerate(status.files) if f.selected}
@@ -453,6 +815,7 @@ async def _apply_strict_to_new_task(
     *,
     known_seasons: Collection[int] | None,
     owner: str,
+    season_mapping: SeasonMapping | None = None,
 ) -> SubmitResult:
     """严格版文件取舍（``strict_selection``）：任何一步失败都不恢复下载，并移除刚加的任务。
 
@@ -466,6 +829,7 @@ async def _apply_strict_to_new_task(
             submit_result,
             select_units,
             known_seasons=known_seasons,
+            season_mapping=season_mapping,
             owner=owner,
         )
     except Exception:
@@ -482,6 +846,7 @@ async def _apply_file_selection(
     select_units: set[tuple[int, int]],
     *,
     known_seasons: Collection[int] | None,
+    season_mapping: SeasonMapping | None = None,
 ) -> SubmitResult:
     """在暂停态任务上应用"只下载缺口单元"的文件取舍，然后恢复下载。
 
@@ -504,6 +869,7 @@ async def _apply_file_selection(
                 select_units,
                 file_sizes=[f.size_bytes for f in status.files],
                 known_seasons=known_seasons,
+                season_mapping=season_mapping,
             )
         if plan is not None and plan.skip_indices:
             await downloader.set_file_selection(info_hash, plan.keep_indices)
@@ -618,7 +984,7 @@ async def anchor_manual_download(
     info_hash: str | None,
     media_item_id: int,
     library_id: int,
-    site_id: str,
+    site_id: str | None = None,
     torrent_id: str | None = None,
     downloader_id: int | None = None,
     download_name: str | None = None,
@@ -722,7 +1088,7 @@ async def anchor_manual_download(
 
 
 async def _upsert_hint(
-    session: AsyncSession, *, save_path: str, subtitle: str, site_id: str
+    session: AsyncSession, *, save_path: str, subtitle: str, site_id: str | None
 ) -> None:
     """按目录幂等落线索：同一条目重复提交（换版本重下）覆盖为最新副标题。"""
     result = await session.execute(select(DownloadHint).where(DownloadHint.save_path == save_path))

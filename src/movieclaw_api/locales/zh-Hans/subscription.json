@@ -73,6 +73,7 @@
     "missingEpisodes": "种子文件里没有 {units}",
     "foreignLanguage": "外语",
     "missingEpisodesUnclear": "种子文件里没有 {units}（另有 {count} 个视频文件无法确定季集或为多集合并，如 {example}）",
+    "episodeBaseAmbiguous": "文件集号存在多个可能落点，无法安全选择文件",
     "unsatisfiedAllRemoved": "{reason}；已退回重找，本次新建的暂停任务已从下载器移除",
     "extensionRefused": "无法在已有的包里补选这些集：{error}"
   },
@@ -95,12 +96,12 @@
     "unknownPublication": "发布时间不明确，只进行一次有上限的观察；不会把本次发现时间当作发布时间。",
     "subtitlesExpired": "等待期已过，仍没有你看得懂的字幕或音轨版本；不会自动下载原版，出现后立即选择。",
     "subtitlesWaiting": "已找到的资源都没有你看得懂的字幕或音轨，继续等待带字幕的版本。",
-    "choice": "优先分辨率与片源；同品质延续跟随版本，再比较版本覆盖、核验记录、单包覆盖和做种数；仍相同时按固定标识选择。本版本覆盖 {groupCount} 集，本资源拟覆盖 {resourceCount} 集；{hasVerified, select, yes {有 {verified} 集成功核验记录。} other {暂无成功核验记录，不推断制作组品质。}}做种数：{hasSeeders, select, yes {{seeders}} other {未知}}。"
+    "choice": "优先分辨率与片源；同品质档内做种存活度过低（濒死）的源降级，再比较版本覆盖、核验记录、单包覆盖和做种数；仍相同时按固定标识选择。本版本覆盖 {groupCount} 集，本资源拟覆盖 {resourceCount} 集；{hasVerified, select, yes {有 {verified} 集成功核验记录。} other {暂无成功核验记录，不推断制作组品质。}}做种数：{hasSeeders, select, yes {{seeders}} other {未知}}。"
   },
   "health": {
     "goSites": "去接入站点",
     "goDownloaders": "去下载器设置",
-    "goWatch": "去监听导入",
+    "goWatch": "去自动入库",
     "goLibraries": "去媒体库",
     "noSites": "没有可用的资源站点——订阅搜不到任何资源",
     "brokenSites": "已配置的站点当前都不可用（验证失败或已停用）——订阅搜不到任何资源",
@@ -145,7 +146,7 @@
     "mappingWhy": "映射按目录前缀覆盖：一条公共父目录的映射即可覆盖其下所有库。适合下载器能直接访问媒体库目录、愿意让下载文件直接落在库内的部署。",
     "mappingSteps": "添加映射：本机 {anchor} → 下载器视角的对应路径（下载器可直达同名路径时，两边填相同的即可）。",
     "goMapping": "去补映射",
-    "watchFix": "改用监听导入（下载区与库分离）",
+    "watchFix": "改用自动入库（下载区与库分离）",
     "watchWhy": "投递改走独立的下载目录，映射只需覆盖下载目录，媒体库分得再细也不影响下载器配置；下载完成后硬链接/复制进库，源文件继续做种、删种不删片——PT 保种推荐。",
     "watchSteps": "为{kinds}各建一条「自动路由」规则，源目录选下载器的下载目录（不能在媒体库根路径之下）。",
     "goRule": "去建规则",
@@ -255,6 +256,7 @@
   },
   "matching": {
     "idConflict": "站点信息与本条目不符（{conflict}）；若确认是站点标错，可在搜索页手动选种投递",
+    "importedUnitConflict": "同一资源已作为 {imported} 入库，与当前目标集号冲突，已跳过",
     "absurdSize": "{reason}；若确认这就是你要的资源，可在搜索页手动选种投递",
     "recheckFailed": "投递前复核后无法确认「{title}」属于本条目，已跳过",
     "identityRejected": "{title}：{reason}",

@@ -1,5 +1,6 @@
 package io.movieclaw.androidtv.core.session
 
+import io.movieclaw.androidtv.i18n.TvStrings
 import io.movieclaw.core.model.generated.LibrarySearchHit
 
 /** 搜索页（TVSearchView）的纯逻辑：翻页合并、卡片下的说明 */
@@ -11,9 +12,9 @@ object SearchResults {
     }
 
     fun kindName(kind: String): String? = when (kind) {
-        "movie" -> "电影"
-        "tv" -> "剧集"
-        "video" -> "视频"
+        "movie" -> TvStrings.mediaKindMovieSingle()
+        "tv" -> TvStrings.mediaKindTvSingle()
+        "video" -> TvStrings.mediaKindVideo()
         else -> null
     }
 

@@ -14,7 +14,8 @@ enum class MainTab { Account, Search, Home }
 /** 压在页签上的二级页（AppRoute） */
 sealed interface Route {
     data class Item(val libraryId: Long, val itemId: Long) : Route
-    data class Library(val id: Long) : Route
+    /** [actor]：详情页没有影人 id 的演员（本地/NFO 库）点进来，同库按演员名筛 */
+    data class Library(val id: Long, val actor: String? = null) : Route
     data class Collection(val id: Long, val name: String) : Route
     data class Person(val tmdbId: Long, val name: String, val avatar: String?, val fromItem: Long?) : Route
     data class RowWall(val title: String, val source: WallSource) : Route
@@ -24,8 +25,8 @@ sealed interface Route {
 
 /** 一面海报墙从哪儿取数（TVRowWallView 的 source） */
 sealed interface WallSource {
-    data class Library(val id: Long, val sort: String, val reversed: Boolean, val unwatched: Boolean, val count: Long? = null) : WallSource
-    data class MediaKind(val kind: String, val sort: String, val reversed: Boolean, val unwatched: Boolean) : WallSource
+    data class Library(val id: Long, val sort: String, val reversed: Boolean, val unwatched: Boolean, val count: Long? = null, val unfinished: Boolean = false) : WallSource
+    data class MediaKind(val kind: String, val sort: String, val reversed: Boolean, val unwatched: Boolean, val unfinished: Boolean = false) : WallSource
     data class Collection(val id: Long, val sort: String, val reversed: Boolean) : WallSource
     data class Genre(val kind: String, val genre: Long, val count: Long) : WallSource
     data class Favorites(val sort: String, val reversed: Boolean, val total: Long?) : WallSource
@@ -85,4 +86,4 @@ class Router {
     }
 }
 
-val LocalRouter = compositionLocalOf<Router> { error("LocalRouter 未提供") }
+val LocalRouter = compositionLocalOf<Router> { error("LocalRouter 未提供") } // i18n-ignore

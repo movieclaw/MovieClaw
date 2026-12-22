@@ -493,12 +493,16 @@ class LlmConfigService:
         )
 
     async def update_defaults(
-        self, *, agent_model: str | None, subtitle_model: str | None
+        self,
+        *,
+        agent_model: str | None | EllipsisType = ...,
+        subtitle_model: str | None | EllipsisType = ...,
     ) -> LlmDefaultsView:
         """保存各用途默认模型；引用必须能在当前清单里找到。
 
-        传 null 表示「回到自动推荐」（最早实例的第一个模型），不会把设定清成
-        空——只要还有实例，两个默认就始终有值，设置页显示的就是真实生效值。
+        ``...`` 表示请求没带该字段，沿用原值；传 null 表示「回到自动推荐」
+        （最早实例的第一个模型），不会把设定清成空——只要还有实例，两个默认
+        就始终有值，设置页显示的就是真实生效值。
         """
         rows = await self._repo.list_all()
         options = build_model_options(rows)
@@ -506,16 +510,22 @@ class LlmConfigService:
             (reference("settings.llm.agentScope"), agent_model),
             (reference("settings.llm.subtitleScope"), subtitle_model),
         ):
-            if ref is not None and qualify_ref(ref, options) is None:
+            if ref is not ... and ref is not None and qualify_ref(ref, options) is None:
                 raise BadRequestException(
                     message_key="errors.llm.defaultModelMissing",
                     params={"scope": label, "ref": ref},
                 )
+        store = get_setting_store()
+        setting = await store.get(LlmDefaultsSetting)
+        if agent_model is ...:
+            agent_model = setting.agent_model
+        if subtitle_model is ...:
+            subtitle_model = setting.subtitle_model
         # API / CLI 直接传裸 id 时存成限定形式
         agent_model = qualify_ref(agent_model, options)
         subtitle_model = qualify_ref(subtitle_model, options)
         recommended = recommended_default(rows, options)
-        await get_setting_store().set(
+        await store.set(
             LlmDefaultsSetting(
                 agent_model=agent_model or recommended,
                 subtitle_model=subtitle_model or recommended,
@@ -729,7 +739,7 @@ class LlmConfigService:
         provider_type: str,
         base_url: str | None,
         api_key: str | None,
-        default_model: str | None = None,
+        default_model: str | None | EllipsisType = ...,
         extra_models: list[ModelInfo] | None = None,
         user_agent: str | None = None,
         api_protocol: str | None | EllipsisType = ...,
@@ -740,8 +750,9 @@ class LlmConfigService:
         ``api_key`` 为 None 时沿用原 Key；但类型或端点变了必须重填——
         否则只改个端点就能把已存的 Key 发到任意地址。
 
-        ``api_protocol`` 为 ``...`` 表示请求没带这个字段（不认识它的老客户端），
-        沿用原值；换了供应商类型时原值未必还合法，回到跟随预设默认。
+        ``default_model`` / ``api_protocol`` / ``catalog_id`` 为 ``...`` 表示请求没带
+        该字段（不认识或未编辑该字段的客户端），在供应商类型不变且原值仍有效时沿用原值；
+        显式传 None 才回退默认。
         """
         row = await self.get(provider_id)
         self._assert_not_verifying(row)
@@ -759,16 +770,44 @@ class LlmConfigService:
         if catalog_id is ...:
             catalog_id = row.catalog_id if provider_type == row.provider_type else None
         extras = extra_models or []
-        test_model = await self._validate(
-            name=name,
-            provider_type=provider_type,
-            base_url=base_url,
-            default_model=default_model,
-            extra_models=extras,
-            api_protocol=api_protocol,
-            catalog_id=catalog_id,
-            exclude_id=provider_id,
-        )
+        preserved_default = False
+        if default_model is ...:
+            removed_from_extras = any(
+                m.get("id") == row.default_model for m in (row.extra_models or [])
+            ) and not any(m.id == row.default_model for m in extras)
+            if provider_type != row.provider_type or removed_from_extras:
+                default_model = None
+            else:
+                default_model = row.default_model
+                preserved_default = True
+        try:
+            test_model = await self._validate(
+                name=name,
+                provider_type=provider_type,
+                base_url=base_url,
+                default_model=default_model,
+                extra_models=extras,
+                api_protocol=api_protocol,
+                catalog_id=catalog_id,
+                exclude_id=provider_id,
+            )
+        except BadRequestException as exc:
+            if not preserved_default or exc.message_key not in {
+                "errors.llm.modelNotInCatalog",
+                "errors.llm.modelParametersRequired",
+                "errors.llm.modelResponsesRequired",
+            }:
+                raise
+            test_model = await self._validate(
+                name=name,
+                provider_type=provider_type,
+                base_url=base_url,
+                default_model=None,
+                extra_models=extras,
+                api_protocol=api_protocol,
+                catalog_id=catalog_id,
+                exclude_id=provider_id,
+            )
         before = build_model_options(await self._repo.list_all())
         updated = await self._repo.update(
             provider_id,

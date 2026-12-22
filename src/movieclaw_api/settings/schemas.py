@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import json
 import re
 import secrets
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from movieclaw_api.i18n import t
 from movieclaw_api.settings.base import SettingSchema, register_setting
 from movieclaw_api.settings.store import get_setting_store
+from movieclaw_db.repositories.setting_repo import SettingRepository
 from movieclaw_tracker.models import TorrentCategory
 
 # ---------------------------------------------------------------------------
@@ -95,7 +97,7 @@ class AdminAccountSetting(SettingSchema):
 class AdminLocaleSetting(SettingSchema):
     """Separate history so request bookkeeping never rewrites account credentials."""
 
-    last_locale: Literal["zh-Hans", "en"] | None = None
+    last_locale: Literal["zh-Hans", "en", "de", "es"] | None = None
 
 
 @register_setting(
@@ -504,11 +506,54 @@ class HomeUiPrefs(BaseModel):
         return self
 
 
+class PosterBadgePrefs(BaseModel):
+    """媒体库海报墙的角标（每个成员一份，超管走全局域）。
+
+    **默认全关**：上线前库存墙的海报上只有收藏的心（评分刻意不印，理由见前端
+    poster-wall.tsx 的 InventoryCell），老用户升级后墙面一格不变，想要哪个自己打开。
+    数据都随海报墙接口批量返回（LibraryItemView 的 rating / resolutions /
+    dynamic_range / has_atmos / air_status / has_chinese_subtitle /
+    progress_percent / unplayed_count），打开开关不会多发请求。
+    """
+
+    rating: bool = Field(default=False, description="左上角评分")
+    year: bool = Field(default=False, description="左上角年份")
+    resolution: bool = Field(default=False, description="右上角最高分辨率（4K / 1080P …）")
+    format: bool = Field(default=False, description="右上角 HDR / 杜比视界 / Atmos")
+    ended: bool = Field(
+        default=False, description="剧集「完结」标记（详情页标题旁同时标注播出状态）"
+    )
+    airing: bool = Field(default=False, description="剧集「更新中」标记")
+    chinese_subtitle: bool = Field(default=False, description="左下角「中」：有中文字幕")
+    progress: bool = Field(default=False, description="底部观看进度条（看到一半的）")
+    unwatched: bool = Field(default=False, description="右下角剧集未看集数")
+    hover_only: bool = Field(
+        default=False, description="顶部角标只在悬停 / 聚焦时显示；底部标记不受影响"
+    )
+    min_rating: float = Field(
+        default=0.0, ge=0.0, le=10.0, description="评分低于此值不显示评分角标；0 = 都显示"
+    )
+
+
+class ReelsUiPrefs(BaseModel):
+    """刷片与首页大图预告的个人偏好（每个成员一份，超管走全局域）。
+
+    仅表达「我愿不愿意使用服务端预切好的小片」：最终是否生效由管理员开关
+    ``PlaybackPolicySetting.reel_clips_enabled`` 与本开关共同决定（docs/design/reels.md §8）。
+    默认关闭；成员改动它不会停止后台预切，也不会删除已切好的文件或影响他人。
+    """
+
+    use_clips: bool = Field(
+        default=False,
+        description="是否在刷片与首页大图预告中优先播放预切好的小片（需管理员先开启服务端片段预切）",
+    )
+
+
 @register_setting(namespace="ui.preferences", title="界面偏好")
 class UiPreferencesSetting(SettingSchema):
     """全站界面样式偏好，按页面分组。新页面的设定加嵌套模型字段即可。"""
 
-    language: Literal["auto", "zh-Hans", "en"] = "auto"
+    language: Literal["auto", "zh-Hans", "en", "de", "es"] = "auto"
     theme: str = Field(
         default="silver",
         max_length=32,
@@ -536,11 +581,48 @@ class UiPreferencesSetting(SettingSchema):
     scrim: ScrimUiPrefs = Field(default_factory=ScrimUiPrefs, description="全站背景蒙版")
     nav: NavUiPrefs = Field(default_factory=NavUiPrefs, description="侧边栏主导航排序")
     home: HomeUiPrefs = Field(default_factory=HomeUiPrefs, description="媒体库首页的行清单")
+    poster_badges: PosterBadgePrefs = Field(
+        default_factory=PosterBadgePrefs, description="媒体库海报墙的角标（默认全关）"
+    )
+    reels: ReelsUiPrefs = Field(
+        default_factory=ReelsUiPrefs,
+        description="刷片与大图预告的个人使用偏好（默认不启用预切小片）",
+    )
+
+
+def parse_stored_ui_preferences(raw: object) -> UiPreferencesSetting:
+    """从持久化 JSON 解析界面偏好；若库里残留已撤回的 ``rated`` 首页行则仅在读出时忽略。"""
+    if not raw:
+        return UiPreferencesSetting()
+    try:
+        return UiPreferencesSetting.model_validate(raw)
+    except ValidationError:
+        if not isinstance(raw, dict):
+            raise
+        home = raw.get("home")
+        if not isinstance(home, dict) or not isinstance(home.get("rows"), list):
+            raise
+        rows = [
+            row
+            for row in home["rows"]
+            if not (isinstance(row, dict) and row.get("id") == "rated")
+        ]
+        if len(rows) == len(home["rows"]):
+            raise
+        return UiPreferencesSetting.model_validate({**raw, "home": {**home, "rows": rows}})
 
 
 async def get_ui_preferences() -> UiPreferencesSetting:
     """读取界面偏好（从未配置则返回各页面的默认值）。"""
-    return await get_setting_store().get(UiPreferencesSetting)
+    store = get_setting_store()
+    try:
+        return await store.get(UiPreferencesSetting)
+    except ValidationError:
+        async with store._db().session() as session:
+            row = await SettingRepository(session).get("ui.preferences")
+        if row is None:
+            return UiPreferencesSetting()
+        return parse_stored_ui_preferences(json.loads(row.value_json))
 
 
 async def save_ui_preferences(prefs: UiPreferencesSetting) -> UiPreferencesSetting:

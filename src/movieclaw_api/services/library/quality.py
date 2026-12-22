@@ -15,6 +15,7 @@ from movieclaw_matcher import (
     QualitySnapshot,
     RuleSetSpec,
     build_snapshot,
+    probe_subtitle_facts,
     resolution_rank,
     source_tier,
 )
@@ -23,11 +24,13 @@ from movieclaw_matcher import (
 NEUTRAL_SPEC = RuleSetSpec()
 
 
-def file_sort_key(file: LibraryFile) -> tuple[int, int, int]:
-    """多版本并存时挑最优文件的排序键：分辨率位次 > 片源档 > 新入库优先。"""
+def file_sort_key(file: LibraryFile) -> tuple[int, int, int, int]:
+    """多版本并存时挑最优文件的排序键：分辨率位次 > 片源档 > 字幕无空壳损坏 > 新入库优先。"""
+    facts = probe_subtitle_facts(file.subtitle_streams, file.external_subtitles, file.audio_streams)
     return (
         resolution_rank(file.resolution, NEUTRAL_SPEC) or 0,
         source_tier(file.media_source, False) or 0,
+        int(not facts["subtitle_broken"]),
         file.id or 0,
     )
 
@@ -69,7 +72,11 @@ def snapshot_from_file(
         name_attrs = name_attrs.model_copy(
             update={"media_source": file.media_source, "remux": False}
         )
-    probed = file.resolution is not None or file.bit_rate is not None
+    probed = (
+        file.resolution is not None
+        or file.bit_rate is not None
+        or file.subtitle_streams is not None
+    )
     snapshot = build_snapshot(
         name_attrs,
         probed=probed,
@@ -77,6 +84,9 @@ def snapshot_from_file(
         probe_hdr_label=file.hdr,
         probe_video_codec=file.video_codec,
         probe_bit_rate=file.bit_rate,
+        probe_subtitle_streams=file.subtitle_streams,
+        probe_external_subtitles=file.external_subtitles,
+        probe_audio_streams=file.audio_streams,
     )
     if not with_evidence:
         return snapshot

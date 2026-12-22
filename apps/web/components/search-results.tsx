@@ -123,10 +123,23 @@ export interface SearchResultsProps {
   /** 手动选种模式（URL 的 for_sub 参数）：每条资源多一颗「投给订阅」按钮，
    *  点击直接投给该订阅（跳过规则组过滤，身份匹配照常）。 */
   grabForSubscriptionId?: number | null;
+  /** 单文件手动换源模式（媒体库文件行「换源」进入）：锁定替换该文件对应的单一单元。 */
+  replaceFileId?: number | null;
+  replaceTitle?: string | null;
+  replaceUnit?: string | null;
+  replaceReturnTo?: string | null;
+}
+
+interface GrabTargetInfo {
+  id: number;
+  title: string;
+  replaceFileId?: number | null;
+  replaceUnit?: string | null;
+  returnTo?: string | null;
 }
 
 /** 手动选种上下文：SearchResults 顶层拉取订阅标题后灌入，行组件按需消费。 */
-const GrabContext = createContext<{ id: number; title: string } | null>(null);
+const GrabContext = createContext<GrabTargetInfo | null>(null);
 
 /**
  * 当前搜索关键词：下载弹窗在种子标题识别失败时拿它检索 TMDB 候选
@@ -801,6 +814,10 @@ export function SearchResults({
   fresh: freshOnMount = false,
   onResearch,
   grabForSubscriptionId,
+  replaceFileId,
+  replaceTitle,
+  replaceUnit,
+  replaceReturnTo,
 }: SearchResultsProps) {
   const locale = useLocale();
   const t = useTranslations();
@@ -818,12 +835,40 @@ export function SearchResults({
     `search:torrent:${query.keyword}:${(query.also ?? []).join("|")}:${query.scope.label ?? "all"}:${query.scope.categories.join(",")}:${query.scope.siteIds.join(",")}:${query.snapshotId ?? "live"}`,
   );
   const [phase, setPhase] = useState<Phase>("connecting");
-  // 手动选种模式：拉一次订阅标题供横幅与按钮提示；订阅不存在则静默退出该模式
-  const [grabTarget, setGrabTarget] = useState<{ id: number; title: string } | null>(null);
+  // 手动选种 / 单文件换源模式：拉一次订阅标题供横幅与按钮提示；单文件换源允许未订阅条目（id=0）
+  const [grabTarget, setGrabTarget] = useState<GrabTargetInfo | null>(null);
   // 没有「手动选种」权限（订阅 + 资源搜索 + 一键下载）时不进入选种模式：
   // 上下文为空，「投给订阅」按钮与横幅都不出现
   useEffect(() => {
-    if (!grabForSubscriptionId || !canGrabForSubscription) {
+    if (!canGrabForSubscription) {
+      setGrabTarget(null);
+      return;
+    }
+    if (replaceFileId != null) {
+      const subId = grabForSubscriptionId ?? 0;
+      setGrabTarget({
+        id: subId,
+        title: replaceTitle || query.keyword,
+        replaceFileId,
+        replaceUnit,
+        returnTo: replaceReturnTo,
+      });
+      if (subId > 0 && !replaceTitle) {
+        let cancelled = false;
+        getSubscription(subId)
+          .then((d) => {
+            if (!cancelled) {
+              setGrabTarget((prev) => (prev ? { ...prev, title: d.media.title } : prev));
+            }
+          })
+          .catch(() => undefined);
+        return () => {
+          cancelled = true;
+        };
+      }
+      return;
+    }
+    if (!grabForSubscriptionId) {
       setGrabTarget(null);
       return;
     }
@@ -836,7 +881,15 @@ export function SearchResults({
     return () => {
       cancelled = true;
     };
-  }, [canGrabForSubscription, grabForSubscriptionId]);
+  }, [
+    canGrabForSubscription,
+    grabForSubscriptionId,
+    query.keyword,
+    replaceFileId,
+    replaceReturnTo,
+    replaceTitle,
+    replaceUnit,
+  ]);
   const [fatalError, setFatalError] = useMessageState();
   // 结果按 site_result 事件到达顺序累加——快站先上屏，排序视图实时并入新结果
   const [items, setItems] = useState<TorrentHit[]>([]);
@@ -1175,17 +1228,24 @@ export function SearchResults({
       {grabTarget && (
         <div className={`page-inset-mx mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[var(--info-soft)]/30 bg-[var(--info-soft)]/12 px-4 py-2.5 text-sub text-[var(--info-text)] backdrop-blur-sm`}>
           <span className="min-w-0">
-            {t("search.results.manualGrab", { title: grabTarget.title })}
+            {grabTarget.replaceFileId != null
+              ? t("search.results.replaceFile", {
+                  title: grabTarget.title,
+                  unit: grabTarget.replaceUnit ? ` ${grabTarget.replaceUnit}` : "",
+                })
+              : t("search.results.manualGrab", { title: grabTarget.title })}
           </span>
-          {/* 「返回订阅」是回到来路的返回语义，箭头却在文字右侧指向前方——
-              方向配错。统一为 ChevronLeft 置于文字前，与全站返回语言一致 */}
-          <Link
-            href={`/subscriptions/${grabTarget.id}` as Route}
-            className="ml-auto flex shrink-0 items-center gap-0.5 font-medium text-white/85 hover:underline"
-          >
-            <ChevronLeftIcon className="size-3.5" />
-            {t("search.results.backSubscription")}
-          </Link>
+          {(grabTarget.returnTo || grabTarget.id > 0) && (
+            <Link
+              href={(grabTarget.returnTo ?? `/subscriptions/${grabTarget.id}`) as Route}
+              className="ml-auto flex shrink-0 items-center gap-0.5 font-medium text-white/85 hover:underline"
+            >
+              <ChevronLeftIcon className="size-3.5" />
+              {grabTarget.replaceFileId != null
+                ? t("search.results.backItem")
+                : t("search.results.backSubscription")}
+            </Link>
+          )}
         </div>
       )}
       {/* 顶部（常驻两行 + 按需一行）：
@@ -1556,14 +1616,14 @@ function GroupHeader({
       type="button"
       onClick={onToggle}
       aria-expanded={open}
-      className={`solid-card flex w-full items-center gap-3 rounded-2xl border border-white/[0.09] bg-white/[0.045] px-4 py-2.5 text-left backdrop-blur-xl transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] ${locale === "en" ? "max-sm:flex-wrap max-sm:gap-y-2" : ""}`}
+      className={`solid-card flex w-full items-center gap-3 rounded-2xl border border-white/[0.09] bg-white/[0.045] px-4 py-2.5 text-left backdrop-blur-xl transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] ${locale !== "zh-Hans" ? "max-sm:flex-wrap max-sm:gap-y-2" : ""}`}
     >
       <span
         className={`shrink-0 text-micro text-[var(--text-faint)] transition-transform ${open ? "rotate-90" : ""}`}
       >
         ▶
       </span>
-      <span className={`min-w-0 flex-1 truncate ${locale === "en" ? "max-sm:basis-[calc(100%-2rem)]" : ""}`}>
+      <span className={`min-w-0 flex-1 truncate ${locale !== "zh-Hans" ? "max-sm:basis-[calc(100%-2rem)]" : ""}`}>
         <span className="text-body font-semibold text-[var(--text)]">
           {unparsed ? t("search.group.unidentified") : (meta.nameZh ?? meta.nameEn)}
         </span>
@@ -1574,7 +1634,7 @@ function GroupHeader({
           <span className="tnum ml-2 text-sub text-[var(--text-faint)]">{info}</span>
         )}
       </span>
-      <span className={`flex shrink-0 items-center gap-1.5 ${locale === "en" ? "max-sm:ml-6 max-sm:w-[calc(100%-1.5rem)] max-sm:shrink max-sm:flex-wrap" : ""}`}>
+      <span className={`flex shrink-0 items-center gap-1.5 ${locale !== "zh-Hans" ? "max-sm:ml-6 max-sm:w-[calc(100%-1.5rem)] max-sm:shrink max-sm:flex-wrap" : ""}`}>
         <span className="tnum rounded-md bg-white/[0.05] px-1.5 py-0.5 text-micro text-[var(--text-muted)]">
           {t("search.group.versions", { count: rows.length })}
         </span>
@@ -1993,11 +2053,11 @@ function FilterSheet({
       {/* 宽度收着点：右侧浮层少遮结果列表，让「选择即生效」的变化被看见 */}
       <div className="solid-popover absolute right-0 top-full z-30 mt-2 max-h-[60dvh] w-[480px] max-w-[82vw] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[rgba(14,16,22,0.96)] p-4 shadow-2xl backdrop-blur-2xl">
         <div className="mb-4 flex items-center justify-between">
-          <div className={locale === "en" ? "min-w-0 flex-1 pr-2" : undefined}>
+          <div className={locale !== "zh-Hans" ? "min-w-0 flex-1 pr-2" : undefined}>
             <p className="text-ui font-medium text-[var(--text)]">{t("search.filters.title")}</p>
             <p className="mt-0.5 text-caption text-[var(--text-faint)]">{t("search.filters.hint")}</p>
           </div>
-          <button type="button" onClick={onClose} className={`grid size-7 place-items-center rounded-full border text-body ${CHIP_IDLE_CLS} ${locale === "en" ? "shrink-0" : ""}`} aria-label={t("search.filters.close")}>
+          <button type="button" onClick={onClose} className={`grid size-7 place-items-center rounded-full border text-body ${CHIP_IDLE_CLS} ${locale !== "zh-Hans" ? "shrink-0" : ""}`} aria-label={t("search.filters.close")}>
             ×
           </button>
         </div>
@@ -2708,7 +2768,7 @@ function SiteStatusSummary({
             {s.phase === "error" && (s.error || s.error_key) && (
               <p
                 title={siteError(s, locale) ?? undefined}
-                className={`mt-0.5 pl-3.5 text-caption leading-4 text-[#ff9a9a]/80 ${locale === "en" ? "" : "line-clamp-2"}`}
+                className={`mt-0.5 pl-3.5 text-caption leading-4 text-[#ff9a9a]/80 ${locale !== "zh-Hans" ? "" : "line-clamp-2"}`}
               >
                 {siteError(s, locale)}
               </p>
@@ -3573,6 +3633,7 @@ function GrabButton({ hit, className }: { hit: TorrentHit; className: string }) 
         is_free: hit.free,
         hit_and_run: hit.hit_and_run,
         publish_time: hit.upload_time,
+        ...(grabFor.replaceFileId != null ? { replace_file_id: grabFor.replaceFileId } : {}),
       });
       setState("done");
       toast.success(t("search.grab.success", { title: grabFor.title, count: units.length }));
@@ -3592,7 +3653,9 @@ function GrabButton({ hit, className }: { hit: TorrentHit; className: string }) 
         state === "submitting" ? " cursor-wait opacity-75" : ""
       }`}
     >
-      {t(GRAB_LABEL[state])}
+      {state === "idle" && grabFor.replaceFileId != null
+        ? t("search.grab.replaceIdle")
+        : t(GRAB_LABEL[state])}
     </button>
   );
 }

@@ -39,6 +39,7 @@ from movieclaw_db.models import (
 )
 from movieclaw_db.models.base import utcnow
 from movieclaw_db.repositories.library_repo import LibraryRepository
+from movieclaw_db.repositories.torrent_repo import TorrentObservation, TorrentRepository
 from movieclaw_downloader.models import SubmitResult
 from movieclaw_enrich.models import TorrentAttrs
 from movieclaw_matcher import RuleVerdict, TorrentCandidate
@@ -339,6 +340,28 @@ async def test_corrupt_watermark_self_heals(db) -> None:
     get_setting_store().invalidate()  # 绕开缓存，从库里读回验证脏行已被修复
     watermark = await get_setting_store().get(MatchWatermark)
     assert watermark.last_id is not None and watermark.last_id >= 1
+
+
+async def test_legacy_watermark_does_not_replay_history(db) -> None:
+    """升级前水位里的旧刷新游标会被忽略，也不把历史缓存当候选重放。"""
+    from movieclaw_api.services.torrent_matcher import MatchWatermark
+    from movieclaw_api.settings.store import get_setting_store
+
+    async with db.session() as session:
+        sub = await _service(session).create(MediaKind.TV, 200, selected_seasons=[1])
+        row = await _insert_torrent(
+            session, "history", "Test Show S01 2160p WEB-DL", _S1_PACK_ATTRS
+        )
+    state = MatchWatermark.model_validate(
+        {"last_id": row.id, "last_updated_at": utcnow(), "last_updated_id": row.id}
+    )
+    await get_setting_store().set(state)
+
+    await process_new_torrents()
+
+    assert (await get_setting_store().get(MatchWatermark)).last_id == row.id
+    async with db.session() as session:
+        assert not [a for a in await _activities(session, sub.id) if a.type == "grabbed"]
 
 
 async def test_dispatch_derives_save_path_from_library(db) -> None:
@@ -2028,3 +2051,306 @@ async def test_subscription_advances_existing_metadata_schedule(
             expected = min(old_due, refreshed + timedelta(hours=delay)) if old_due else None
             assert saved.next_refresh_at == expected
         assert saved.metadata_refreshed_at == refreshed
+
+
+async def test_refreshed_torrent_is_reevaluated_after_seeders_rise(db) -> None:
+    """新种做种不足被拒后，同步刷新同一行达到门槛时应重新匹配。"""
+    async with db.session() as session:
+        rule = await RuleSetService(session).create(
+            "4K 至少 3 做种", {"resolutions": ["2160p"], "min_seeders": 3}
+        )
+        sub = await _service(session).create(
+            MediaKind.TV, 200, selected_seasons=[1], rule_set_id=rule.id
+        )
+    await process_new_torrents()  # 首跑：初始化水位
+
+    async with db.session() as session:
+        row = await _insert_torrent(
+            session, "fresh", "Test Show S01 2160p WEB-DL", _S1_PACK_ATTRS, seeders=1
+        )
+        row_id = row.id
+    await process_new_torrents()  # 刚发布 1 做种：按规则拒绝，水位越过这一行
+    async with db.session() as session:
+        rejected = [a for a in await _activities(session, sub.id) if a.type == "match_rejected"]
+        assert rejected and rejected[-1].payload["reason_code"] == "seeders_too_few"
+
+        # 站点同步 upsert 同一行（id 不变），做种数涨到 25
+        stats = await TorrentRepository(session).bulk_upsert(
+            [
+                TorrentObservation(
+                    site_id="testsite",
+                    torrent_id="fresh",
+                    source=TorrentSource.LIST,
+                    title="Test Show S01 2160p WEB-DL",
+                    seeders=25,
+                )
+            ]
+        )
+        fresh = await session.get(SiteTorrent, row_id)
+        assert stats.updated == 1 and fresh.id == row_id and fresh.seeders == 25
+
+    # 模拟同步落库后进程退出：每小时兜底从持久化水位恢复也必须看到这次刷新。
+    reset_setting_store()
+    init_setting_store()
+    await process_new_torrents(full_forecast_refresh=True)
+    async with db.session() as session:
+        wanted = await _wanted_map(session, sub.id)
+        grabbed = [a for a in await _activities(session, sub.id) if a.type == "grabbed"]
+        assert len(grabbed) == 1
+        assert all(w.status == WantedStatus.GRABBED for w in wanted.values())
+
+
+async def test_refresh_committed_after_scan_is_not_lost(db) -> None:
+    """扫描看不到尚未提交的刷新时，提交后的候选仍须留待下一轮消费。"""
+    from movieclaw_api.services.torrent_matcher import MatchWatermark
+    from movieclaw_api.settings.store import get_setting_store
+
+    async with db.session() as session:
+        rule = await RuleSetService(session).create("至少 3 做种", {"min_seeders": 3})
+        sub = await _service(session).create(
+            MediaKind.TV, 200, selected_seasons=[1], rule_set_id=rule.id
+        )
+    await process_new_torrents()
+    async with db.session() as session:
+        row = await _insert_torrent(
+            session, "commit-race", "Test Show S01 2160p WEB-DL", _S1_PACK_ATTRS, seeders=1
+        )
+        row_id = row.id
+    await process_new_torrents()
+
+    observation = TorrentObservation(
+        site_id="testsite",
+        torrent_id="commit-race",
+        source=TorrentSource.LIST,
+        title="Test Show S01 2160p WEB-DL",
+        seeders=25,
+    )
+    async with db.session() as writer:
+        repo = TorrentRepository(writer)
+        fresh = await repo.get("testsite", "commit-race")
+        repo._merge_into(fresh, observation)
+        await writer.flush()  # updated_at / 待重评标记已写入，但事务尚未提交
+        changed_at = fresh.updated_at
+
+        async with db.session() as scanner:
+            invisible = (
+                await scanner.execute(
+                    select(SiteTorrent.id).where(
+                        SiteTorrent.id == row_id,
+                        SiteTorrent.updated_at == changed_at,
+                    )
+                )
+            ).scalar_one_or_none()
+        assert invisible is None
+        await writer.commit()
+
+    # 复现旧实现：扫描未看到该行，却把墙钟游标推进到了它的提交之后。
+    unsafe_cursor = utcnow()
+    state = MatchWatermark.model_validate(
+        {"last_id": row_id, "last_updated_at": unsafe_cursor, "last_updated_id": 0}
+    )
+    await get_setting_store().set(state)
+
+    await process_new_torrents()
+    async with db.session() as session:
+        grabbed = [a for a in await _activities(session, sub.id) if a.type == "grabbed"]
+        assert len(grabbed) == 1
+
+
+async def test_refresh_queue_tail_survives_repeated_unchanged_upserts(db, monkeypatch) -> None:
+    """超过单批上限时，无变化复看不能反复把前 500 条排到队尾候选之前。"""
+    from movieclaw_api.services import torrent_matcher
+    from movieclaw_api.services.torrent_matcher import MatchWatermark
+    from movieclaw_api.settings.store import get_setting_store
+
+    count = torrent_matcher.MATCH_BATCH_SIZE + 1
+    first = [
+        TorrentObservation(
+            site_id="testsite",
+            torrent_id=f"queued-{index:04d}",
+            source=TorrentSource.LIST,
+            title=f"Queued {index:04d}",
+            seeders=1,
+        )
+        for index in range(count)
+    ]
+    async with db.session() as session:
+        await TorrentRepository(session).bulk_upsert(first)
+        ids = (await session.execute(select(SiteTorrent.id))).scalars().all()
+        last_id = max(int(torrent_id) for torrent_id in ids)
+    state = MatchWatermark.model_validate(
+        {"last_id": last_id, "last_updated_at": utcnow(), "last_updated_id": 0}
+    )
+    await get_setting_store().set(state)
+
+    seen: list[list[str]] = []
+
+    async def capture(_session, rows, *, source):
+        seen.append([row.torrent_id for row in rows])
+
+    async def no_replacement(_session, _rows):
+        return None
+
+    monkeypatch.setattr(torrent_matcher, "evaluate_and_dispatch", capture)
+    monkeypatch.setattr(torrent_matcher, "try_replacement_candidates", no_replacement)
+    refreshed = [observation.model_copy(update={"seeders": 2}) for observation in first]
+    async with db.session() as session:
+        await TorrentRepository(session).bulk_upsert(refreshed)
+
+    await process_new_torrents()
+    assert len(seen) == 1 and len(seen[0]) == torrent_matcher.MATCH_BATCH_SIZE
+
+    # 同一批数据原样复看；旧实现仍重写 updated_at，使前 500 条再次抢在尾项之前。
+    async with db.session() as session:
+        await TorrentRepository(session).bulk_upsert(refreshed)
+    await process_new_torrents()
+
+    assert "queued-0500" in seen[1]
+
+
+async def test_refresh_queue_tail_survives_front_changes_before_ack(db, monkeypatch) -> None:
+    """前 500 条在 ack 前再次变化时，尾项仍须在下一轮获得评估机会。"""
+    from movieclaw_api.services import torrent_matcher
+    from movieclaw_api.services.torrent_matcher import MatchWatermark
+    from movieclaw_api.settings.store import get_setting_store
+
+    count = torrent_matcher.MATCH_BATCH_SIZE + 1
+    observations = [
+        TorrentObservation(
+            site_id="testsite",
+            torrent_id=f"interleaved-{index:04d}",
+            source=TorrentSource.LIST,
+            title=f"Interleaved {index:04d}",
+            seeders=1,
+        )
+        for index in range(count)
+    ]
+    async with db.session() as session:
+        await TorrentRepository(session).bulk_upsert(observations)
+        ids = (await session.execute(select(SiteTorrent.id))).scalars().all()
+        last_id = max(int(torrent_id) for torrent_id in ids)
+    await get_setting_store().set(MatchWatermark(last_id=last_id))
+
+    async with db.session() as session:
+        await TorrentRepository(session).bulk_upsert(
+            [observation.model_copy(update={"seeders": 2}) for observation in observations]
+        )
+
+    seen: list[list[str]] = []
+
+    async def capture(session, rows, *, source):
+        seen.append([row.torrent_id for row in rows])
+        if len(seen) == 1:
+            # 确定性复现 SELECT 与条件 ack 之间的真实变化：revision 使本轮 ack
+            # 全部失败；排序时间若仍保留首次入队值，下一轮还会选中同一批。
+            await TorrentRepository(session).bulk_upsert(
+                [
+                    TorrentObservation(
+                        site_id=row.site_id,
+                        torrent_id=row.torrent_id,
+                        source=TorrentSource.LIST,
+                        title=row.title,
+                        seeders=3,
+                    )
+                    for row in rows
+                ]
+            )
+
+    async def no_replacement(_session, _rows):
+        return None
+
+    monkeypatch.setattr(torrent_matcher, "evaluate_and_dispatch", capture)
+    monkeypatch.setattr(torrent_matcher, "try_replacement_candidates", no_replacement)
+
+    await process_new_torrents()
+    await process_new_torrents()
+
+    assert seen[0] != seen[1]
+    assert "interleaved-0500" in seen[1]
+
+
+async def test_all_persisted_match_input_changes_enqueue_rematch(db) -> None:
+    """被动匹配读取的每个可刷新字段，实际改变时都必须入队。"""
+    published_at = utcnow() - timedelta(minutes=5)
+    cases = {
+        "attrs": {"attrs": _S1_PACK_ATTRS, "enrich_version": 1},
+        "category": {"category": "music"},
+        "subtitle": {"subtitle": "第一季全"},
+        "size": {"size_bytes": 1024},
+        "imdb": {"source": TorrentSource.DETAIL, "imdb_id": "tt1234567"},
+        "douban": {"source": TorrentSource.DETAIL, "douban_id": "12345678"},
+        "publish": {"publish_time": published_at},
+        "download": {"download_url": "https://tracker.invalid/download/1"},
+    }
+    initial = [
+        TorrentObservation(
+            site_id="testsite",
+            torrent_id=f"match-input-{name}",
+            source=TorrentSource.LIST,
+            title=f"Match input {name}",
+            attrs={} if name == "attrs" else None,
+        )
+        for name in cases
+    ]
+    async with db.session() as session:
+        await TorrentRepository(session).bulk_upsert(initial)
+        refreshed = []
+        for name, values in cases.items():
+            values = dict(values)
+            refreshed.append(
+                TorrentObservation(
+                    site_id="testsite",
+                    torrent_id=f"match-input-{name}",
+                    source=values.pop("source", TorrentSource.LIST),
+                    title=f"Match input {name}",
+                    **values,
+                )
+            )
+        await TorrentRepository(session).bulk_upsert(refreshed)
+        rows = (
+            await session.execute(
+                select(SiteTorrent).where(SiteTorrent.torrent_id.startswith("match-input-"))
+            )
+        ).scalars().all()
+
+    assert len(rows) == len(cases)
+    assert all(row.rematch_revision == 1 for row in rows)
+    assert all(row.rematch_enqueued_at is not None for row in rows)
+
+
+async def test_attrs_refresh_makes_old_torrent_passive_matchable(db) -> None:
+    """旧行补出有效 attrs 后，应重走被动匹配并填补订阅缺口。"""
+    async with db.session() as session:
+        sub = await _service(session).create(MediaKind.TV, 200, selected_seasons=[1])
+    await process_new_torrents()
+
+    async with db.session() as session:
+        await _insert_torrent(
+            session,
+            "attrs-refresh",
+            "Test Show S01 2160p WEB-DL",
+            {},
+            seeders=10,
+        )
+    await process_new_torrents()
+
+    async with db.session() as session:
+        wanted = await _wanted_map(session, sub.id)
+        assert all(row.status == WantedStatus.WANTED for row in wanted.values())
+        await TorrentRepository(session).bulk_upsert(
+            [
+                TorrentObservation(
+                    site_id="testsite",
+                    torrent_id="attrs-refresh",
+                    source=TorrentSource.LIST,
+                    title="Test Show S01 2160p WEB-DL",
+                    attrs=_S1_PACK_ATTRS,
+                    enrich_version=1,
+                )
+            ]
+        )
+
+    await process_new_torrents()
+    async with db.session() as session:
+        wanted = await _wanted_map(session, sub.id)
+        assert all(row.status == WantedStatus.GRABBED for row in wanted.values())

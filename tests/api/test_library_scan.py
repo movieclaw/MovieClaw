@@ -13,6 +13,7 @@ import shutil
 from pathlib import Path
 
 import httpx
+import pytest
 import pytest_asyncio
 from fastapi import BackgroundTasks
 from sqlmodel import select
@@ -2180,6 +2181,203 @@ async def test_scan_relinks_renamed_file(db, tmp_path) -> None:
         assert moved.missing_since is None
 
 
+@pytest.mark.parametrize("with_nfo", [False, True])
+@pytest.mark.parametrize("legacy_unit", [False, True])
+async def test_scan_relink_refreshes_episode_unit(db, tmp_path, with_nfo, legacy_unit) -> None:
+    """真实扫描入账后外部改名；只更新季集，作品身份和原台账行必须保留。"""
+    root = _make_tv_library(tmp_path)
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="剧集库", kind="tv", root_paths=[str(root)]
+        )
+    await scan_library(library.id)
+    old = root / "测试剧集 (2024)" / "Season 01" / "测试剧集.S01E01.1080p.mkv"
+    async with db.session() as session:
+        row = (
+            await session.execute(select(LibraryFile).where(LibraryFile.file_path == str(old)))
+        ).scalar_one()
+        old_id, item_id, source = row.id, row.media_item_id, row.identity_source
+        if legacy_unit:
+            row.season_number = row.episode_number = 0
+            await session.commit()
+    new = old.with_name("另一部剧 - S02E03.mkv")
+    old.rename(new)
+    if with_nfo:
+        new.with_suffix(".nfo").write_text(
+            "<episodedetails><season>0</season><episode>4</episode></episodedetails>"
+        )
+    summary = await scan_library(library.id)
+    assert summary.relinked == 1
+    async with db.session() as session:
+        moved = await session.get(LibraryFile, old_id)
+        assert moved.file_path == str(new)
+        assert (moved.media_item_id, moved.identity_source) == (item_id, source)
+        assert (moved.season_number, moved.episode_number) == ((0, 4) if with_nfo else (2, 3))
+
+
+@pytest.mark.parametrize(
+    "source", [None, IdentitySource.NFO, IdentitySource.RESOLVED, IdentitySource.MANUAL]
+)
+async def test_scan_repairs_legacy_relinked_episode_units(db, tmp_path, source) -> None:
+    """模拟旧版归并留下的在位 S0E0；再次扫描应恢复且不触发远程识别。"""
+    root = _make_tv_library(tmp_path)
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="剧集库", kind="tv", root_paths=[str(root)]
+        )
+    await scan_library(library.id)
+    async with db.session() as session:
+        rows = list(
+            (
+                await session.execute(select(LibraryFile).where(LibraryFile.episode_number > 0))
+            ).scalars()
+        )
+        expected = {row.id: (row.media_item_id, source, row.episode_number) for row in rows}
+        for row in rows:
+            row.season_number = row.episode_number = 0
+            row.identity_source = source
+            row.resolved_version = scan_mod.RESOLVER_VERSION
+        await session.commit()
+    summary = await scan_library(library.id)
+    assert summary.relinked == 0
+    async with db.session() as session:
+        for file_id, (item_id, source, episode) in expected.items():
+            row = await session.get(LibraryFile, file_id)
+            assert (row.media_item_id, row.identity_source) == (item_id, source)
+            assert (row.season_number, row.episode_number) == (
+                (0, 0) if source == IdentitySource.MANUAL else (1, episode)
+            )
+
+
+@pytest.mark.parametrize(
+    "kind, overrides, filename, nfo",
+    [
+        (MediaKind.MOVIE, {}, "Show.S02E03.mkv", None),
+        (MediaKind.TV, {"identity_source": IdentitySource.MANUAL}, "Show.S02E03.mkv", None),
+        (MediaKind.TV, {"ignored_at": scan_mod.utcnow()}, "Show.S02E03.mkv", None),
+        (MediaKind.TV, {"state": "trashed"}, "Show.S02E03.mkv", None),
+        (MediaKind.TV, {"container": "bluray"}, "Show.S02E03.mkv", None),
+        (MediaKind.TV, {}, "zzqx.mkv", None),
+        (MediaKind.TV, {}, "zzqx.mkv", "<season>2</season>"),
+        (MediaKind.TV, {}, "zzqx.mkv", "<season>2</season><episode>0</episode>"),
+    ],
+)
+async def test_refresh_episode_unit_preserves_without_safe_replacement(
+    tmp_path, kind, overrides, filename, nfo
+) -> None:
+    file = tmp_path / filename
+    if nfo:
+        file.with_suffix(".nfo").write_text(f"<episodedetails>{nfo}</episodedetails>")
+    row = LibraryFile(
+        library_id=1, file_path=str(file), season_number=1, episode_number=7, **overrides
+    )
+    assert not await scan_mod._refresh_episode_unit(row, kind, file)
+    assert (row.season_number, row.episode_number) == (1, 7)
+
+
+async def test_scan_relink_26_episodes_e2e(db, tmp_path, monkeypatch) -> None:
+    """重放 0.47.1 的 S0E0 台账：25 行归并 + 1 集新入账，HTTP 分集全部在库。"""
+    from movieclaw_api.api.deps import require_admin, require_login
+    from movieclaw_api.app import create_app
+    from movieclaw_api.services.auth import Principal
+    from movieclaw_api.services.media_probe import MediaSpec
+
+    monkeypatch.setitem(
+        _ROUTES,
+        "/3/tv/200/season/1",
+        {
+            "name": "第 1 季",
+            "episodes": [{"episode_number": n, "name": f"E{n}"} for n in range(1, 27)],
+        },
+    )
+    monkeypatch.setattr(
+        scan_mod, "probe_media", lambda _: MediaSpec("1080p", "h264", None, 8, 1200, None)
+    )
+    root = tmp_path / "media"
+    show = root / "测试剧集 (2024)"
+    show.mkdir(parents=True)
+    (show / "tvshow.nfo").write_text("<tvshow><tmdbid>200</tmdbid></tvshow>")
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="剧集库", kind="tv", root_paths=[str(root)]
+        )
+        item = await MediaLibraryService(session, _fake_tmdb()).ensure_media_item(MediaKind.TV, 200)
+        item_id = item.id
+        # 首集未归并、按新文件识别；其余 25 行使用报告中的旧版入账状态。
+        old_ids = set()
+        for n in range(2, 27):
+            old = show / f"[TFSub][Transformers_Prime][{n:02d}][黑暗崛起].mkv"
+            old.write_bytes(b"video" * n)
+            row = LibraryFile(
+                library_id=library.id,
+                media_item_id=item_id,
+                file_path=str(old),
+                season_number=0,
+                episode_number=0,
+                size_bytes=old.stat().st_size,
+                container="mkv",
+                identity_source=IdentitySource.NFO,
+                resolved_version=scan_mod.RESOLVER_VERSION,
+                release_name=old.name,
+                source="scanned",
+                duration_seconds=1200,
+            )
+            session.add(row)
+            await session.flush()
+            old_ids.add(row.id)
+        await session.commit()
+    season = show / "Season 01"
+    season.mkdir()
+    for n in range(1, 27):
+        new = season / f"测试剧集 - S01E{n:02d}.mkv"
+        if n == 1:
+            new.write_bytes(b"video")
+        else:
+            (show / f"[TFSub][Transformers_Prime][{n:02d}][黑暗崛起].mkv").rename(new)
+        new.with_suffix(".nfo").write_text(
+            f"<episodedetails><season>1</season><episode>{n}</episode></episodedetails>"
+        )
+    summary = await scan_library(library.id)
+    assert not summary.errors
+    assert summary.relinked == 25
+    assert summary.identified == 1
+    async with db.session() as session:
+        rows = list((await session.execute(select(LibraryFile))).scalars())
+        assert len(rows) == 26
+        assert old_ids <= {row.id for row in rows}
+        assert all(row.media_item_id == item_id and row.missing_since is None for row in rows)
+        assert {(row.season_number, row.episode_number) for row in rows} == {
+            (1, n) for n in range(1, 27)
+        }
+        for row in rows:
+            if row.id in old_ids:
+                assert row.identity_source == IdentitySource.NFO
+                assert row.release_name.startswith("[TFSub]")
+        # 再重放「已经被旧版归并」的现场，下一次扫描也必须能恢复。
+        for row in rows:
+            if row.id in old_ids:
+                row.season_number = row.episode_number = 0
+        await session.commit()
+    summary = await scan_library(library.id)
+    assert not summary.errors
+    assert summary.relinked == summary.scanned == 0
+    app = create_app()
+    admin = Principal(kind="admin", name="episode-relink-e2e")
+    app.dependency_overrides[require_login] = lambda: admin
+    app.dependency_overrides[require_admin] = lambda: admin
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            f"/api/v1/libraries/{library.id}/items/{item_id}/episodes",
+            params={"season_number": 1},
+        )
+        assert response.status_code == 200, response.text
+        episodes = response.json()["data"]["episodes"]
+        assert len(episodes) == 26
+        assert all(episode["owned"] for episode in episodes)
+
+
 async def test_scan_relink_preserves_manual_claim(db, tmp_path) -> None:
     """人工认领过的待识别文件被改名 → 认领成果随行保留，不用重新认领。"""
     root = _make_tv_library(tmp_path)
@@ -2203,24 +2401,23 @@ async def test_scan_relink_preserves_manual_claim(db, tmp_path) -> None:
         item = await media_service.ensure_media_item(MediaKind.TV, 200)
         await repo.claim_identity(row.id, media_item_id=item.id, season_number=1, episode_number=3)
 
-    junk.rename(junk.with_name("还是认不出的新名字.mkv"))
+    new = junk.with_name("另一部剧 - S02E02.mkv")
+    junk.rename(new)
+    new.with_suffix(".nfo").write_text(
+        "<episodedetails><season>2</season><episode>2</episode></episodedetails>"
+    )
     summary = await scan_library(library.id)
     assert summary.relinked == 1
 
     async with db.session() as session:
         moved = (
-            (
-                await session.execute(
-                    select(LibraryFile).where(
-                        LibraryFile.file_path.endswith("还是认不出的新名字.mkv")
-                    )
-                )
-            )
+            (await session.execute(select(LibraryFile).where(LibraryFile.file_path == str(new))))
             .scalars()
             .one()
         )
         assert moved.media_item_id is not None  # 认领结果延续
         assert (moved.season_number, moved.episode_number) == (1, 3)
+        assert moved.identity_source == IdentitySource.MANUAL
 
 
 async def test_scan_copy_is_not_relink(db, tmp_path) -> None:
@@ -2968,6 +3165,17 @@ def test_unit_for_explicit_sxxeyy(tmp_path) -> None:
     assert explicit_unit("走向共和01") is None
 
 
+def test_unit_for_cross_season_absolute_episode(tmp_path) -> None:
+    from movieclaw_matcher.seasons import EpisodeRange, SeasonMapping
+
+    mapping = SeasonMapping(
+        episode_ranges=(EpisodeRange(1, 1, 61), EpisodeRange(21, 892, 1088))
+    )
+    file = tmp_path / "One.Piece.S01E892.mkv"
+
+    assert scan_mod._unit_for(MediaKind.TV, file, {1, 21}, mapping) == (21, 892)
+
+
 def test_unit_for_season_conflict(tmp_path) -> None:
     """文件名同时含「第一季」与 S09 两个季信号（NAS 实测《妻子的浪漫旅行》
     第 9 季整季错挂到第 1 季）：分集 NFO 的 <season> 是最强证据须优先；
@@ -3456,3 +3664,170 @@ async def test_scanned_files_keep_scan_time_name_for_release_name(db, tmp_path) 
         assert (season_dir / "测试剧集.S01E01.1080p.mkv").read_bytes() == b"e1"
     finally:
         scrape_cfg.reset_scrape_config()
+
+
+async def test_anime_traditional_episode_fallback_and_split_season_scan_e2e(
+    db, tmp_path, monkeypatch
+) -> None:
+    """issue #1327 端到端扫描回归：繁体片名收敛、番剧集号兜底、合季条目第三季平移。
+
+    使用受控假 TMDB 与受控 enrich 输出，验证不依赖 ONNX 模型文件即可在完整
+    scan_library 链路中一次落对条目、季号与集号。
+    """
+    import movieclaw_api.services.library.units as units_mod
+    from movieclaw_enrich.models import TorrentAttrs
+
+    routes = {
+        "/3/tv/210232": {
+            "id": 210232,
+            "name": "魔都精兵的奴隶",
+            "original_name": "魔都精兵のスレイブ",
+            "first_air_date": "2024-01-04",
+            "status": "Ended",
+            "number_of_seasons": 1,
+            "genres": [{"id": 16, "name": "动画"}],
+            "external_ids": {},
+            "alternative_titles": {"results": []},
+            "translations": {"translations": []},
+            "seasons": [{"season_number": 1, "episode_count": 12}],
+        },
+        "/3/tv/210232/season/1": {
+            "name": "第 1 季",
+            "air_date": "2024-01-04",
+            "episodes": [
+                {"episode_number": n, "name": f"E{n}", "air_date": f"2024-01-{n:02d}"}
+                for n in range(1, 13)
+            ],
+        },
+        "/3/tv/65942": {
+            "id": 65942,
+            "name": "Re：从零开始的异世界生活",
+            "original_name": "Re:ゼロから始める異世界生活",
+            "first_air_date": "2016-04-04",
+            "status": "Returning Series",
+            "number_of_seasons": 1,
+            "genres": [{"id": 16, "name": "动画"}],
+            "external_ids": {},
+            "alternative_titles": {"results": []},
+            "translations": {"translations": []},
+            "seasons": [
+                {"season_number": 0, "episode_count": 1},
+                {"season_number": 1, "episode_count": 6},
+            ],
+        },
+        "/3/tv/65942/season/0": {
+            "name": "特别篇",
+            "air_date": "2018-10-06",
+            "episodes": [{"episode_number": 1, "name": "SP1", "air_date": "2018-10-06"}],
+        },
+        "/3/tv/65942/season/1": {
+            "name": "第 1 季",
+            "air_date": "2016-04-04",
+            "episodes": [
+                # 三段相隔 > 90 天：自动推导出站点 S02→(1, 3..4)、S03→(1, 5..6)
+                {"episode_number": 1, "name": "E1", "air_date": "2016-04-04"},
+                {"episode_number": 2, "name": "E2", "air_date": "2016-04-11"},
+                {"episode_number": 3, "name": "E3", "air_date": "2020-07-08"},
+                {"episode_number": 4, "name": "E4", "air_date": "2020-07-15"},
+                {"episode_number": 5, "name": "E5", "air_date": "2024-10-02"},
+                {"episode_number": 6, "name": "E6", "air_date": "2024-10-09"},
+            ],
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/search/tv":
+            query = request.url.params.get("query", "")
+            if "魔都精兵" in query:
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "id": 210232,
+                                "name": "魔都精兵的奴隶",
+                                "original_name": "魔都精兵のスレイブ",
+                                "first_air_date": "2024-01-04",
+                            }
+                        ]
+                    },
+                )
+            if "从零开始" in query:
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "id": 65942,
+                                "name": "Re：从零开始的异世界生活",
+                                "original_name": "Re:ゼロから始める異世界生活",
+                                "first_air_date": "2016-04-04",
+                            }
+                        ]
+                    },
+                )
+            return httpx.Response(200, json={"results": []})
+        payload = routes.get(request.url.path)
+        return httpx.Response(200 if payload is not None else 404, json=payload or {})
+
+    client = TmdbClient(_KEY, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(scan_mod, "get_tmdb_client", lambda: client)
+    monkeypatch.setattr(discover_mod, "get_tmdb_client", lambda: client)
+
+    # 模拟模型对部分集漏抽 episodes（此前会静默落成 E0）
+    enrich_map = {
+        "[ANi] 魔都精兵的奴隸 - 02 [1080P][Baha][WEB-DL][AAC AVC][CHT]": TorrentAttrs(
+            titles_zh=["魔都精兵的奴隸"], episodes=[2]
+        ),
+        "[ANi] 魔都精兵的奴隸 - 05 [1080P][Baha][WEB-DL][AAC AVC][CHT]": TorrentAttrs(
+            titles_zh=["魔都精兵的奴隸"]
+        ),
+        "[Skymoon] 魔都精兵的奴隸 [06][CHS]": TorrentAttrs(titles_zh=["魔都精兵的奴隸"]),
+        "[ANi] Re：從零開始的異世界生活 第三季 - 02 [1080P][Baha][WEB-DL][AAC AVC][CHT]": (
+            TorrentAttrs(titles_zh=["Re：從零開始的異世界生活"], seasons=[3])
+        ),
+    }
+    monkeypatch.setattr(
+        scan_mod, "enrich", lambda text, *_a, **_kw: enrich_map.get(text, TorrentAttrs())
+    )
+    monkeypatch.setattr(
+        units_mod, "enrich", lambda text, *_a, **_kw: enrich_map.get(text, TorrentAttrs())
+    )
+
+    root = tmp_path / "media" / "anime"
+    root.mkdir(parents=True)
+    for idx, stem in enumerate(enrich_map, start=1):
+        (root / f"{stem}.mkv").write_bytes(b"v" * (16 + idx))
+
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="动漫库", kind="tv", root_paths=[str(root)]
+        )
+
+    summary = await scan_library(library.id)
+    assert summary.identified == 4 and summary.unidentified == 0
+
+    async with db.session() as session:
+        rows = list((await session.execute(select(LibraryFile))).scalars().all())
+        items = {
+            item.id: item for item in (await session.execute(select(MediaItem))).scalars().all()
+        }
+
+    by_name = {
+        Path(r.file_path).name: (
+            items[r.media_item_id].tmdb_id,
+            r.season_number,
+            r.episode_number,
+        )
+        for r in rows
+    }
+    assert by_name == {
+        "[ANi] 魔都精兵的奴隸 - 02 [1080P][Baha][WEB-DL][AAC AVC][CHT].mkv": (210232, 1, 2),
+        "[ANi] 魔都精兵的奴隸 - 05 [1080P][Baha][WEB-DL][AAC AVC][CHT].mkv": (210232, 1, 5),
+        "[Skymoon] 魔都精兵的奴隸 [06][CHS].mkv": (210232, 1, 6),
+        "[ANi] Re：從零開始的異世界生活 第三季 - 02 [1080P][Baha][WEB-DL][AAC AVC][CHT].mkv": (
+            65942,
+            1,
+            6,
+        ),
+    }

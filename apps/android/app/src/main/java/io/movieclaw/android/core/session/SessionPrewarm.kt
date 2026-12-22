@@ -80,7 +80,7 @@ class SessionPrewarm @Inject constructor(
             }
             android.util.Log.i(
                 "McPerf",
-                "预热完成：接下来继续=${upNext.size} 收藏=${favorites?.items?.size ?: 0} 首屏图=${urls.size}",
+                "预热完成：接下来继续=${upNext.size} 收藏=${favorites?.items?.size ?: 0} 首屏图=${urls.size}", // i18n-ignore: developer log
             )
         }
     }

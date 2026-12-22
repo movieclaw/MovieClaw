@@ -390,6 +390,7 @@ class TorrentRepository:
     def _merge_into(self, row: SiteTorrent, obs: TorrentObservation) -> None:
         """把一次观测合并进已有行（刷新），遵循三态与分层覆盖规则。"""
         now = utcnow()
+        rematch = _match_relevant_changed(row, obs)
         # 静态层：补空——仅当旧值为空且本次有值才填
         for name in self._STATIC_FILL_FIELDS:
             new_val = getattr(obs, name)
@@ -408,6 +409,11 @@ class TorrentRepository:
         row.last_seen_at = now
         row.source = obs.source
         row.updated_at = now
+        if rematch:
+            row.rematch_revision += 1
+            # 每次真实变化都移到队尾。评估与条件 ack 之间若再变化，revision 会
+            # 阻止旧消费者清标；更新时间则保证这批热行不会永远挡住更早的尾项。
+            row.rematch_enqueued_at = now
 
     def _apply_volatile(self, row: SiteTorrent, obs: TorrentObservation, now: datetime) -> None:
         """写入易变层：只覆盖本次观测到（非 None）的字段。"""
@@ -558,6 +564,29 @@ class TorrentRepository:
             cursor.next_sync_at = now + timedelta(seconds=next_interval_seconds)
         cursor.updated_at = now
         await self._session.commit()
+
+
+def _match_relevant_changed(row: SiteTorrent, obs: TorrentObservation) -> bool:
+    """本次观测是否实际改变了规则或选优会读取的同步字段。"""
+    # 这些字段遵循“旧值为空才补”的静态层语义；只按真正会落库的变化入队。
+    for name in ("subtitle", "category", "size_bytes", "publish_time", "download_url"):
+        observed = getattr(obs, name)
+        if observed not in (None, "") and _is_empty(getattr(row, name)):
+            return True
+    if obs.attrs is not None and obs.attrs != row.attrs:
+        return True
+    if obs.source is TorrentSource.DETAIL:
+        if obs.imdb_id and obs.imdb_id != row.imdb_id:
+            return True
+        if obs.douban_id and obs.douban_id != row.douban_id:
+            return True
+    if obs.seeders is not None and obs.seeders != row.seeders:
+        return True
+    if obs.download_volume_factor is not None:
+        observed_free = obs.download_volume_factor == 0.0
+        if observed_free != row.is_free:
+            return True
+    return obs.hit_and_run is not None and obs.hit_and_run != row.hit_and_run
 
 
 def _is_empty(value: object) -> bool:

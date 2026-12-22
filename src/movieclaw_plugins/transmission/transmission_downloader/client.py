@@ -451,24 +451,37 @@ class TransmissionDownloader(BaseDownloader):
         await asyncio.to_thread(self._set_file_selection_sync, info_hash, selected_indices)
 
     def _set_file_selection_sync(self, info_hash: str, selected_indices: list[int]) -> None:
-        """把选中集合之外的文件标记 files-unwanted（不下载）。
+        """双向同步文件选中集合：集合内未选中的走 files_wanted，集合外已选中的走 files_unwanted。
 
-        前置条件是任务刚以暂停态添加、全部文件默认已选中，因此只写"取消
-        选中"的一侧。Transmission 的文件索引按种子内文件顺序从 0 编号，
-        与 get_torrent 返回的 files 列表位置一致；总数从任务自身的 files
-        数组读取，不依赖客户端版本的字段差异。
+        兼顾首次投递（默认全选，只下发 files_unwanted）与整包扩选（把先前跳过的新增集数重新启用），
+        已符合期望状态的文件不产生多余调用。Transmission 的文件索引按种子内文件顺序从 0 编号，
+        与 get_torrent 返回的 files 列表位置一致。
         """
         client = self._client()
         keep = set(selected_indices)
+        wanted: list[int] = []
+        unwanted: list[int] = []
         with _translate_errors(self.config.url):
-            total = len(client.get_torrent(info_hash.lower()).files())
-            unwanted = [index for index in range(total) if index not in keep]
+            files = client.get_torrent(info_hash.lower()).files()
+            for index, file in enumerate(files):
+                selected = True if file is None else bool(getattr(file, "selected", True))
+                if index in keep:
+                    if not selected:
+                        wanted.append(index)
+                elif selected:
+                    unwanted.append(index)
+            kwargs: dict[str, list[int]] = {}
+            if wanted:
+                kwargs["files_wanted"] = wanted
             if unwanted:
-                client.change_torrent(info_hash.lower(), files_unwanted=unwanted)
+                kwargs["files_unwanted"] = unwanted
+            if kwargs:
+                client.change_torrent(info_hash.lower(), **kwargs)
         logger.info(
-            "已设置 Transmission 文件选中集合: hash=%s 保留 %d 个、跳过 %d 个文件",
+            "已设置 Transmission 文件选中集合: hash=%s 保留 %d（启用 %d、跳过 %d）",
             info_hash,
             len(keep),
+            len(wanted),
             len(unwanted),
         )
 

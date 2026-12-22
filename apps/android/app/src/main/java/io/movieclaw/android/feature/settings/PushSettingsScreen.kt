@@ -41,6 +41,7 @@ import io.movieclaw.android.core.model.PushChannelsView
 import io.movieclaw.android.core.network.ApiFactory
 import io.movieclaw.android.core.network.dataOrThrow
 import io.movieclaw.android.core.session.SessionRepository
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +79,7 @@ class PushSettingsViewModel @Inject constructor(
             _ui.value = _ui.value.copy(loading = true, error = null)
             val origin = repository.ui.value.origin
             if (origin == null) {
-                _ui.value = _ui.value.copy(loading = false, error = "还没有连上服务器")
+                _ui.value = _ui.value.copy(loading = false, error = MobileStrings.setbCommonNotConnected())
                 return@launch
             }
             val api = apiFactory.forOrigin(origin)
@@ -102,7 +103,7 @@ class PushSettingsViewModel @Inject constructor(
                 apiFactory.forOrigin(origin).pushChannelsOfficialSet(OfficialChannelRequest(enabled)).dataOrThrow()
             }
                 .onSuccess { v -> _ui.value = _ui.value.copy(saving = false, channels = v) }
-                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: "保存失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: MobileStrings.setbCommonSaveFailed()) }
         }
     }
 
@@ -114,7 +115,7 @@ class PushSettingsViewModel @Inject constructor(
                 apiFactory.forOrigin(origin).channelsImPushConfigUpdate(next).dataOrThrow()
             }
                 .onSuccess { v -> _ui.value = _ui.value.copy(saving = false, imConfig = v) }
-                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: "保存失败") }
+                .onFailure { e -> _ui.value = _ui.value.copy(saving = false, error = e.message ?: MobileStrings.setbCommonSaveFailed()) }
         }
     }
 }
@@ -125,7 +126,7 @@ fun PushSettingsScreen(onBack: () -> Unit, vm: PushSettingsViewModel = hiltViewM
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.load() }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
-        SettingsTopBar(title = "App 推送 / IM 推送", onBack = onBack)
+        SettingsTopBar(title = MobileStrings.setbPushTitle(), onBack = onBack)
         when {
             ui.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TextMuted)
@@ -143,10 +144,10 @@ fun PushSettingsScreen(onBack: () -> Unit, vm: PushSettingsViewModel = hiltViewM
                 GlassCard(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("官方推送通道", style = McType.subheadlineSemibold)
+                            Text(MobileStrings.setbPushOfficialChannel(), style = McType.subheadlineSemibold)
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                official?.let { it.name.ifBlank { it.id } } ?: "未配置",
+                                official?.let { it.name.ifBlank { it.id } } ?: MobileStrings.setbPushNotConfigured(),
                                 style = McType.caption,
                                 color = TextFaint,
                             )
@@ -162,15 +163,15 @@ fun PushSettingsScreen(onBack: () -> Unit, vm: PushSettingsViewModel = hiltViewM
                 // IM 推送内容开关
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("IM 推送内容", style = McType.subheadlineSemibold)
+                        Text(MobileStrings.setbPushImContentTitle(), style = McType.subheadlineSemibold)
                         Spacer(Modifier.height(6.dp))
                         ToggleRow(
-                            title = "订阅开始下载时推送",
+                            title = MobileStrings.setbPushPushDispatch(),
                             checked = ui.imConfig.pushDispatch,
                             enabled = !ui.saving,
                         ) { vm.setImConfig(ui.imConfig.copy(pushDispatch = it)) }
                         ToggleRow(
-                            title = "入库完成时推送",
+                            title = MobileStrings.setbPushPushImported(),
                             checked = ui.imConfig.pushImported,
                             enabled = !ui.saving,
                         ) { vm.setImConfig(ui.imConfig.copy(pushImported = it)) }
@@ -180,7 +181,7 @@ fun PushSettingsScreen(onBack: () -> Unit, vm: PushSettingsViewModel = hiltViewM
                 if (ui.channels.channels.isNotEmpty()) {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp)) {
-                            Text("推送通道", style = McType.subheadlineSemibold)
+                            Text(MobileStrings.setbPushChannelsTitle(), style = McType.subheadlineSemibold)
                             Spacer(Modifier.height(8.dp))
                             ui.channels.channels.forEach { ch: PushChannelView ->
                                 Row(Modifier.padding(vertical = 5.dp)) {
@@ -195,7 +196,7 @@ fun PushSettingsScreen(onBack: () -> Unit, vm: PushSettingsViewModel = hiltViewM
                                         }
                                     }
                                     Text(
-                                        if (ch.enabled) "已启用" else "未启用",
+                                        if (ch.enabled) MobileStrings.setbCommonEnabled() else MobileStrings.setbCommonNotEnabled(),
                                         style = McType.caption,
                                         color = if (ch.enabled) Accent else TextFaint,
                                     )
@@ -205,7 +206,7 @@ fun PushSettingsScreen(onBack: () -> Unit, vm: PushSettingsViewModel = hiltViewM
                     }
                 }
                 Text(
-                    "Cloud 连接状态：${ui.channels.cloudState}",
+                    MobileStrings.setbPushCloudState(ui.channels.cloudState),
                     style = McType.caption,
                     color = TextFaint,
                 )

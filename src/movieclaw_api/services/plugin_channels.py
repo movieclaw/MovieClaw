@@ -19,6 +19,8 @@ from movieclaw_sdk.channels import Account, ChannelAuthError, ChannelDriver, Rep
 
 logger = logging.getLogger("movieclaw_api.plugin_channels")
 
+_QUIESCE_TIMEOUT_S = 3.0
+
 
 class RemoteChannelDriver(ChannelDriver):
     def __init__(self, session: Any, cid: str, spec: dict[str, Any]) -> None:
@@ -102,6 +104,19 @@ class RemoteChannelDriver(ChannelDriver):
                 del self.accounts[account.id]
                 self._targets.pop(account.id, None)
 
+    async def quiesce(self, account: Account) -> None:
+        from movieclaw_api.services.plugin_runtime import PluginProcessGone, RemoteCallError
+
+        account.quiescing.set()
+        try:
+            await self._call(
+                "quiesce", timeout=_QUIESCE_TIMEOUT_S, account=ch.account_dict(account)
+            )
+        except (PluginProcessGone, RemoteCallError) as exc:
+            # 插件进程先退出是正常竞态：接收端已经不存在，宿主仍须继续关闭
+            # dispatcher、置 stopping 并完成账号清理，不能让 quiesce 异常截断。
+            logger.info("通道插件已退出，跳过远程 quiesce channel=%s: %s", self._cid, exc)
+
     async def send(self, account: Account, reply: ReplyContext, text: str) -> None:
         await self._call(
             "send", account=ch.account_dict(account), reply=ch.reply_dict(reply), text=text
@@ -142,6 +157,8 @@ class RemoteChannelDriver(ChannelDriver):
         if account is None:
             # i18n-ignore: developer error
             raise LookupError(f"账号 {params['account']} 没有在运行")
+        if account.quiescing.is_set() and method in ("channel.inbound", "channel.save_state"):
+            return
         if method == "channel.inbound":
             await account.inbound(ch.message_from(params["message"]))
         elif method == "channel.save_state":

@@ -2,21 +2,25 @@ import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { Context } from '@kit.AbilityKit';
 import { MovieClawApi } from '../api/Endpoints';
+import { WidgetSync } from '../common/WidgetSync';
 import {
   CollectionView,
   FavoritesView,
   HomeRowPref,
   LibraryItemView,
+  LibraryKindGenreView,
   LibraryView,
   UpNextItemView
 } from '../api/Models';
 import {
   CollectionRowKind,
   FavoritesKind,
+  GenresKind,
   HomeRow,
   HomeRows,
   LibrariesKind,
   LibraryRowKind,
+  MediaKindRowKind,
   UpNextKind
 } from './HomeRows';
 
@@ -117,8 +121,11 @@ class HomePlan {
  * 媒体库首页的整页数据（对应 iOS 端 LibraryHomeStore，取数口径同 Web library-view.tsx）。
  *
  * 数据放在跟着账号走的共享对象里，页面只负责渲染：
- * - 刷新：库、接下来继续、收藏、各行条目按依赖并发取；
- * - 库状态、要取的行、合集都没变时不重拉各行条目（空闲时每 30 秒不必打 1+N 个请求）；
+ * - 刷新：库、接下来继续、收藏、各行条目、「按类型找」的类型分布按依赖并发取；
+ * - 库状态、要取的行、合集都没变时不重拉各行条目；类型行的 kind 集合与各 kind
+ *   相关库的扫描/整理状态、台账快照都没变时不重拉类型分布——两道指纹闸各管各
+ *   的，类型分布瞬时失败保留旧格子、不落指纹，下一轮轮询重试（空闲时每 30 秒
+ *   不必打 1+N 个请求）；
  * - 瞬时失败不清已有数据，只置 failed 让页面挂提示条；一次都没成功过才整页报错；
  * - 有库在扫描 / 整理时 busyUntil 往后 12 秒，页面据此保持 3 秒快轮询（同 Web recentlyBusy）。
  * - 整页磁盘快照（cacheDir/library-home-cache.json）：冷启动先上屏缓存，网络完成后二次刷新；
@@ -127,12 +134,21 @@ export class LibraryHomeStore {
   static readonly shared: LibraryHomeStore = new LibraryHomeStore();
   /** 每行取的条数（同 Web） */
   static readonly rowCount: number = 20;
+  /** 行条目要的海报角标分组：首页海报左下角的杜比视界 / HDR / Atmos 徽章靠它才算得出来。
+   *  注意 `libraryItemsList` 的 `badges` 是第 20 个参数——传错位会被当成 `lang`
+   *  语言过滤，整行条目当场全空。 */
+  private static readonly ROW_BADGES: string = 'hdr,atmos';
 
   libraries: LibraryView[] | null = null;
   collections: CollectionView[] = [];
   upNext: UpNextItemView[] | null = null;
   favorites: FavoritesView | null = null;
   itemsByKey: Map<string, LibraryItemView[]> = new Map<string, LibraryItemView[]>();
+  /** 「按类型找」行各自的类型格子（按 kind 存，服务端按部数排好）。
+   *  有自己的一道指纹闸（类型行的 kind 集合 + 各 kind 相关库的扫描/整理状态与
+   *  台账快照）：扫描结束、扫描入库、增删类型行后都会自动重取；瞬时失败保留旧
+   *  格子、不落指纹，下一轮轮询重试——空格子永远不会被指纹记住。 */
+  genresByKind: Record<string, LibraryKindGenreView[]> = {};
   /** 各行条目至少到过一次 */
   rowsLoaded: boolean = false;
   /** 最近一次刷新失败（页面据此挂提示条 / 整页报错） */
@@ -143,6 +159,9 @@ export class LibraryHomeStore {
   private owner: string | null = null;
   /** 各行条目上次拉取时的输入指纹（库状态、要取的行、合集），没变就不重拉 */
   private rowsFingerprint: string | null = null;
+  /** 类型分布上次拉取时的输入指纹（类型行的 kind 集合 + 各 kind 相关库的扫描/
+   *  整理状态与台账快照）；失败不提交，下一轮重试 */
+  private genresFingerprint: string | null = null;
   private refreshedAt: number | null = null;
   private inFlight: Promise<void> | null = null;
 
@@ -167,10 +186,12 @@ export class LibraryHomeStore {
     this.upNext = null;
     this.favorites = null;
     this.itemsByKey = new Map<string, LibraryItemView[]>();
+    this.genresByKind = {};
     this.rowsLoaded = false;
     this.failed = false;
     this.busyUntil = 0;
     this.rowsFingerprint = null;
+    this.genresFingerprint = null;
     this.refreshedAt = null;
     this.inFlight = null;
     this.restoredKey = null;
@@ -209,6 +230,8 @@ export class LibraryHomeStore {
         items.set(pair.key, pair.items as LibraryItemView[]);
       }
       this.itemsByKey = items;
+      const emptyGenres: Record<string, LibraryKindGenreView[]> = {};
+      this.genresByKind = raw.genresByKind ?? emptyGenres;
       this.rowsLoaded = raw.rowsLoaded === true;
       this.rowsFingerprint = raw.rowsFingerprint ?? null;
       this.busyUntil = 0;
@@ -226,6 +249,7 @@ export class LibraryHomeStore {
 
   /** 刷新成功后把整页数据落盘（fire-and-forget；失败静默） */
   private saveToCache(key: string): void {
+    WidgetSync.shared.publishUpNext(this.upNext);
     if (this.cachePath === null || this.libraries === null) {
       return;
     }
@@ -243,6 +267,7 @@ export class LibraryHomeStore {
         upNext: this.upNext,
         favorites: this.favorites,
         itemsByKey: pairs,
+        genresByKind: this.genresByKind,
         rowsLoaded: this.rowsLoaded,
         rowsFingerprint: this.rowsFingerprint,
         rows: LibraryHomePrefs.shared.rows
@@ -320,21 +345,57 @@ export class LibraryHomeStore {
         this.busyUntil = Date.now() + 12000;
       }
 
-      // 各行条目：库状态、要取的行、合集都没变时跳过
+      // 各行条目与类型分布拆成两道闸：行条目看库状态、要取的行、合集；类型分布
+      // 看类型行的 kind 集合与各 kind 相关库的扫描/整理状态、台账快照。两闸各
+      // 管各的——类型接口瞬时失败时保留旧格子、不落指纹（空格子一旦被指纹记住
+      // 就永远不会重试），下一轮轮询再试；行条目照常。
       const rowPrefs: HomeRowPref[] = prefs.rows ?? [];
       const visibleRows: HomeRow[] = HomeRows.build(rowPrefs, libs, cols)
         .filter((row: HomeRow): boolean => !row.hidden);
       const fetches: Map<string, () => Promise<LibraryItemView[]>> =
         LibraryHomeStore.rowFetches(visibleRows, libs, api);
-      const fingerprint: string = LibraryHomeStore.fingerprint(libs, fetches, cols);
-      if (fingerprint !== this.rowsFingerprint) {
-        const next: Map<string, LibraryItemView[]> = await LibraryHomeStore.fetchRows(fetches);
+      const genreKinds: string[] = [];
+      for (const row of visibleRows) {
+        if (row.kind instanceof GenresKind) {
+          const kind: string = row.kind.kind;
+          if (!genreKinds.includes(kind)) {
+            genreKinds.push(kind);
+          }
+        }
+      }
+      const rowFingerprint: string = LibraryHomeStore.fingerprint(libs, fetches, cols);
+      const genreFingerprint: string = LibraryHomeStore.genresFingerprintOf(genreKinds, libs);
+      const rowsNeed: boolean = rowFingerprint !== this.rowsFingerprint;
+      const genresNeed: boolean = genreFingerprint !== this.genresFingerprint;
+      if (rowsNeed || genresNeed) {
+        let rowsTask: Promise<Map<string, LibraryItemView[]> | null>;
+        if (rowsNeed) {
+          rowsTask = LibraryHomeStore.fetchRows(fetches);
+        } else {
+          rowsTask = Promise.resolve(null);
+        }
+        // null 哨兵 = 这轮类型分布没拿到（失败）：不提交、不落指纹，保留旧格子
+        let genresTask: Promise<Record<string, LibraryKindGenreView[]> | null>;
+        if (genresNeed) {
+          genresTask = LibraryHomeStore.fetchGenres(api, genreKinds)
+            .catch((): Record<string, LibraryKindGenreView[]> | null => null);
+        } else {
+          genresTask = Promise.resolve(null);
+        }
+        const next: Map<string, LibraryItemView[]> | null = await rowsTask;
+        const nextGenres: Record<string, LibraryKindGenreView[]> | null = await genresTask;
         if (this.owner !== key) {
           return;
         }
-        this.rowsFingerprint = fingerprint;
-        this.itemsByKey = next;
-        this.rowsLoaded = true;
+        if (next !== null) {
+          this.rowsFingerprint = rowFingerprint;
+          this.itemsByKey = next;
+          this.rowsLoaded = true;
+        }
+        if (nextGenres !== null) {
+          this.genresFingerprint = genreFingerprint;
+          this.genresByKind = nextGenres;
+        }
       }
 
       // 刷新到的偏好若改了这两行的取法（极少见：别处刚改过自定义首页），按新的再取一次
@@ -368,22 +429,26 @@ export class LibraryHomeStore {
     }
   }
 
-  /** 一行取数的缓存键：同一个库同一种排序同一方向（同一个未看开关）只请求一次 */
+  /** 一行取数的缓存键：同一个库同一种排序同一方向（同一个未看/未看完开关）只请求一次 */
   static fetchKey(row: HomeRow): string {
     if (row.kind instanceof LibraryRowKind) {
       const kind = row.kind;
-      return `lib:${kind.library.id}:${kind.sort}:${kind.reversed}:${kind.unwatched}`;
+      return `lib:${kind.library.id}:${kind.sort}:${kind.reversed}:${kind.unwatched}:${kind.unfinished}`;
     }
     if (row.kind instanceof CollectionRowKind) {
       const kind = row.kind;
       return `col:${kind.collection.id}:${kind.sort}:${kind.reversed}`;
     }
+    if (row.kind instanceof MediaKindRowKind) {
+      const kind = row.kind;
+      return `kind:${kind.kind}:${kind.sort}:${kind.reversed}:${kind.unwatched}:${kind.unfinished}`;
+    }
     return row.id;
   }
 
-  /** 库卡片封面用的那批条目，与默认的「最近添加」行共用一份 */
+  /** 库卡片封面用的那批条目，与默认的「最近添加」行共用一份（不反转、不看过滤，同 fetchKey 形状） */
   static coverKey(libraryId: number): string {
-    return `lib:${libraryId}:added_at:false:false`;
+    return `lib:${libraryId}:added_at:false:false:false`;
   }
 
   private static plan(rowPrefs: HomeRowPref[]): HomePlan {
@@ -477,16 +542,17 @@ export class LibraryHomeStore {
     for (const row of rows) {
       if (row.kind instanceof LibraryRowKind) {
         const kind = row.kind;
-        // 「最近观看」行只要播过的（w=seen）
-        const watch: string | undefined =
-          kind.sort === 'last_played' ? 'seen' : (kind.unwatched ? 'unwatched' : undefined);
+        // 「最近观看」行只要播过的（w=seen）；「只看没看完的」优先于「只看没看过的」（同 Web homeRowWatch）
+        const watch: string | undefined = kind.sort === 'last_played' ? 'seen'
+          : (kind.unfinished ? 'unfinished' : (kind.unwatched ? 'unwatched' : undefined));
         const order: string | undefined =
           HomeRows.preset(kind.sort).direction?.orderParam(kind.reversed) ?? undefined;
         const id: number = kind.library.id;
         const sort: string = kind.sort;
         fetches.set(LibraryHomeStore.fetchKey(row), (): Promise<LibraryItemView[]> =>
           api.libraryItemsList(id, sort, order, limit, undefined, undefined, undefined,
-            undefined, undefined, watch));
+            undefined, undefined, watch, undefined, undefined, undefined, undefined, undefined,
+            undefined, undefined, undefined, undefined, LibraryHomeStore.ROW_BADGES));
       } else if (row.kind instanceof CollectionRowKind) {
         const kind = row.kind;
         const order: string | undefined =
@@ -495,6 +561,18 @@ export class LibraryHomeStore {
         const sort: string = kind.sort;
         fetches.set(LibraryHomeStore.fetchKey(row), (): Promise<LibraryItemView[]> =>
           api.collectionItemsList(id, limit, undefined, sort, order));
+      } else if (row.kind instanceof MediaKindRowKind) {
+        const kind = row.kind;
+        // 「最近观看」行只要播过的（w=seen）；「只看没看完的」优先于「只看没看过的」（同 Web homeRowWatch）
+        const watch: string | undefined = kind.sort === 'last_played' ? 'seen'
+          : (kind.unfinished ? 'unfinished' : (kind.unwatched ? 'unwatched' : undefined));
+        const order: string | undefined =
+          HomeRows.preset(kind.sort).direction?.orderParam(kind.reversed) ?? undefined;
+        const mediaKind: string = kind.kind;
+        const sort: string = kind.sort;
+        fetches.set(LibraryHomeStore.fetchKey(row), (): Promise<LibraryItemView[]> =>
+          api.uiLibraryKindItems(mediaKind, sort, order, limit, undefined, undefined,
+            undefined, undefined, watch));
       } else if (row.kind instanceof LibrariesKind) {
         // 库卡片封面与默认的「最近添加」行共用一份条目
         for (const library of libs) {
@@ -505,7 +583,10 @@ export class LibraryHomeStore {
           if (!fetches.has(key)) {
             const id: number = library.id;
             fetches.set(key, (): Promise<LibraryItemView[]> =>
-              api.libraryItemsList(id, 'added_at', undefined, limit));
+              api.libraryItemsList(id, 'added_at', undefined, limit, undefined, undefined,
+                undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+                undefined, undefined, undefined, undefined, undefined, undefined,
+                LibraryHomeStore.ROW_BADGES));
           }
         }
       }
@@ -513,11 +594,53 @@ export class LibraryHomeStore {
     return fetches;
   }
 
-  /** 指纹：库状态、要取的行、合集，任一变化才重拉各行条目 */
+  /** 指纹：库状态、要取的行、合集，任一变化才重拉各行条目（类型分布只看类型行的 kind，独立成闸）。
+   *  前缀 `v2`：修掉 badges 错位传参前，坏版本把「lang 过滤成全空」的结果连同指纹一起落了盘；
+   *  老指纹带不上这个前缀，升级后必重拉一次，中毒的空行立刻自愈。 */
   private static fingerprint(libs: LibraryView[], fetches: Map<string, () => Promise<LibraryItemView[]>>,
     cols: CollectionView[]): string {
     const keys: string[] = Array.from(fetches.keys()).sort();
-    return `${JSON.stringify(libs)}#${keys.join(',')}#${JSON.stringify(cols)}`;
+    return `v2#${JSON.stringify(libs)}#${keys.join(',')}#${JSON.stringify(cols)}`;
+  }
+
+  /** 类型分布指纹：类型行的 kind 集合 + 各 kind 相关库的完整世界——id / 扫描与
+   *  整理状态 / 首页排除 / 可见范围 / 整库刮削刷新中 / 台账快照（item_count /
+   *  file_count）。只拼 kind 集合时，「扫描中类型接口成功返回空 → 提交指纹 →
+   *  扫描结束 kind 没变」会让类型行一直空白——指纹把空结果记成了结论。把相关
+   *  库的世界拼进来后：扫描结束（scanning 翻转）、扫描分批入库（file_count /
+   *  item_count 增长）、库被从首页排除（exclude_from_home）、超管可见范围变化
+   *  （viewer_access）、整库元数据刷新起止（metadata_refresh.refreshing）都会推
+   *  动指纹变化，下一轮轮询自动重取；库台账没动静时指纹不动，闸照常省流量。 */
+  private static genresFingerprintOf(kinds: string[], libs: LibraryView[]): string {
+    const parts: string[] = [];
+    for (const kind of kinds) {
+      const perLib: string[] = [];
+      for (const lib of libs) {
+        if (lib.kind !== kind) { continue; }
+        perLib.push(`${lib.id}:${lib.scanning ? 1 : 0}:${lib.organizing ? 1 : 0}` +
+          `:${lib.exclude_from_home ? 1 : 0}:${lib.viewer_access ? 1 : 0}` +
+          `:${lib.metadata_refresh?.refreshing ? 1 : 0}` +
+          `:${lib.stats.item_count}:${lib.stats.file_count}`);
+      }
+      parts.push(`${kind}=${perLib.join(',')}`);
+    }
+    return parts.join('|');
+  }
+
+  /** 「按类型找」各 kind 的类型分布：并发取、整组成败——任一失败整轮作废，调用
+   *  方保留旧格子、不落指纹，下一轮轮询重试；不把空结果写进指纹导致永久空格子 */
+  private static async fetchGenres(api: MovieClawApi, kinds: string[]):
+  Promise<Record<string, LibraryKindGenreView[]>> {
+    const next: Record<string, LibraryKindGenreView[]> = {};
+    const tasks: Promise<void>[] = [];
+    for (const kind of kinds) {
+      tasks.push(api.uiLibraryKindGenres(kind)
+        .then((list: LibraryKindGenreView[]): void => {
+          next[kind] = list;
+        }));
+    }
+    await Promise.all(tasks);
+    return next;
   }
 }
 
@@ -536,6 +659,7 @@ interface LibraryHomeSnapshot {
   upNext: UpNextItemView[] | null;
   favorites: FavoritesView | null;
   itemsByKey: SnapshotPair[];
+  genresByKind: Record<string, LibraryKindGenreView[]> | null;
   rowsLoaded: boolean;
   rowsFingerprint: string | null;
   rows: HomeRowPref[] | null;

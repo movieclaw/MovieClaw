@@ -37,7 +37,25 @@ class VpnRouteTest {
     }
 
     @Test fun `只剩蜂窝、没开 VPN：先用 https 外网`() {
-        assertEquals(wanHttps, plan(cellular = true, vpn = false).prePick)
+        val p = plan(cellular = true, vpn = false)
+        assertEquals(wanHttps, p.prePick)
+        assertEquals(emptyList<String>(), p.lan)
+        assertEquals(listOf(wanHttps), p.wan)
+    }
+
+    @Test fun `只剩蜂窝、没开 VPN 且记忆残留内网：不预选也不探测内网，直接用 https 外网`() {
+        val p = plan(remembered = lan, cellular = true, vpn = false)
+        assertEquals(emptyList<String>(), p.lan)
+        assertEquals(listOf(wanHttps), p.wan)
+        assertEquals(wanHttps, p.prePick)
+    }
+
+    @Test fun `只剩蜂窝、地址簿只有内网但登录地址是外网域名：外网登录地址保留为候选`() {
+        val lanOnlyBook = listOf(ServerAddressBook.Entry(lan, "lan", "auto"))
+        val p = planRoutes(lanOnlyBook, loginUrl = wanHttps, remembered = null, cellular = true, vpn = false, inSameSubnet = notInSubnet)
+        assertEquals(emptyList<String>(), p.lan)
+        assertEquals(listOf(wanHttps), p.wan)
+        assertEquals(wanHttps, p.prePick)
     }
 
     @Test fun `这个网络（含这条隧道）记过登录地址：VPN 回家照旧直接用`() {

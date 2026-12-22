@@ -1188,6 +1188,7 @@ nonisolated extension API {
         var dolbyVisionRecordAudit: Bool?
         var mp4SampleLimit: Int?
         var hevcTranscode: Bool?
+        var pgsOverlay: Bool?
 
         enum CodingKeys: String, CodingKey {
             case video
@@ -1207,6 +1208,7 @@ nonisolated extension API {
             case dolbyVisionRecordAudit = "dolby_vision_record_audit"
             case mp4SampleLimit = "mp4_sample_limit"
             case hevcTranscode = "hevc_transcode"
+            case pgsOverlay = "pgs_overlay"
         }
     }
 
@@ -1876,12 +1878,15 @@ nonisolated extension API {
         var bytes: Int
         /// 网盘有回收站：删的是进网盘回收站，还能在网盘里还原
         var recycleBin: Bool
+        /// 文件在只读的后端上：这次删除会被拒绝，要到对方那里删
+        var readOnly: Bool?
 
         enum CodingKeys: String, CodingKey {
             case backendTitle = "backend_title"
             case files
             case bytes
             case recycleBin = "recycle_bin"
+            case readOnly = "read_only"
         }
     }
 
@@ -4689,6 +4694,8 @@ nonisolated extension API {
         var name: String?
         /// 只显示没看过的（仅库行与类型行）
         var unwatched: Bool?
+        /// 只显示未看完的（仅库行与类型行，优先于 unwatched）
+        var unfinished: Bool?
         /// 隐藏这一行，位置保留
         var hidden: Bool?
         /// 自加库行的来源库
@@ -4704,6 +4711,7 @@ nonisolated extension API {
             case order
             case name
             case unwatched
+            case unfinished
             case hidden
             case libraryId = "library_id"
             case collectionId = "collection_id"
@@ -4735,6 +4743,8 @@ nonisolated extension API {
         var name: String?
         /// 只显示没看过的（仅库行与类型行）
         var unwatched: Bool?
+        /// 只显示未看完的（仅库行与类型行，优先于 unwatched）
+        var unfinished: Bool?
         /// 隐藏这一行，位置保留
         var hidden: Bool?
         /// 自加库行的来源库
@@ -4750,6 +4760,7 @@ nonisolated extension API {
             case order
             case name
             case unwatched
+            case unfinished
             case hidden
             case libraryId = "library_id"
             case collectionId = "collection_id"
@@ -8706,6 +8717,7 @@ nonisolated extension API {
         var failedTiers: [Int]?
         var audioTrack: String?
         var subtitleTrack: String?
+        var burnRequested: Bool?
         var maxHeight: Int?
         var deviceId: String?
         var downlinkBps: Int?
@@ -8719,6 +8731,7 @@ nonisolated extension API {
             case failedTiers = "failed_tiers"
             case audioTrack = "audio_track"
             case subtitleTrack = "subtitle_track"
+            case burnRequested = "burn_requested"
             case maxHeight = "max_height"
             case deviceId = "device_id"
             case downlinkBps = "downlink_bps"
@@ -8970,6 +8983,7 @@ nonisolated extension API {
         var title: String
         var year: Int?
         var posterUrl: String?
+        var seasons: [Int]?
 
         enum CodingKeys: String, CodingKey {
             case mediaItemId = "media_item_id"
@@ -8978,6 +8992,7 @@ nonisolated extension API {
             case title
             case year
             case posterUrl = "poster_url"
+            case seasons
         }
     }
 
@@ -9132,6 +9147,8 @@ nonisolated extension API {
     /// software_transcode_enabled 一个开关。
     struct PlaybackPolicyPayload: Codable, Hashable, Sendable {
         var softwareTranscodeEnabled: Bool?
+        var playedThresholdPercent: Double?
+        var playedUseOutro: Bool?
         var trickplayEnabled: Bool?
         var transcodeCacheEnabled: Bool?
         var reelClipsEnabled: Bool?
@@ -9139,6 +9156,8 @@ nonisolated extension API {
 
         enum CodingKeys: String, CodingKey {
             case softwareTranscodeEnabled = "software_transcode_enabled"
+            case playedThresholdPercent = "played_threshold_percent"
+            case playedUseOutro = "played_use_outro"
             case trickplayEnabled = "trickplay_enabled"
             case transcodeCacheEnabled = "transcode_cache_enabled"
             case reelClipsEnabled = "reel_clips_enabled"
@@ -9151,6 +9170,8 @@ nonisolated extension API {
     /// 自动推导（services/playback/limits.py），不再是配置项。
     struct PlaybackPolicyView: Codable, Hashable, Sendable {
         var softwareTranscodeEnabled: Bool
+        var playedThresholdPercent: Double?
+        var playedUseOutro: Bool?
         var trickplayEnabled: Bool
         var transcodeCacheEnabled: Bool
         var reelClipsEnabled: Bool?
@@ -9161,6 +9182,8 @@ nonisolated extension API {
 
         enum CodingKeys: String, CodingKey {
             case softwareTranscodeEnabled = "software_transcode_enabled"
+            case playedThresholdPercent = "played_threshold_percent"
+            case playedUseOutro = "played_use_outro"
             case trickplayEnabled = "trickplay_enabled"
             case transcodeCacheEnabled = "transcode_cache_enabled"
             case reelClipsEnabled = "reel_clips_enabled"
@@ -9254,6 +9277,7 @@ nonisolated extension API {
         var failedTiers: [Int]?
         var audioTrack: String?
         var subtitleTrack: String?
+        var burnRequested: Bool?
         var maxHeight: Int?
         var deviceId: String?
         var downlinkBps: Int?
@@ -9270,6 +9294,7 @@ nonisolated extension API {
             case failedTiers = "failed_tiers"
             case audioTrack = "audio_track"
             case subtitleTrack = "subtitle_track"
+            case burnRequested = "burn_requested"
             case maxHeight = "max_height"
             case deviceId = "device_id"
             case downlinkBps = "downlink_bps"

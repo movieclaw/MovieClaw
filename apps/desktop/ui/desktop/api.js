@@ -35,7 +35,7 @@ const API = {
       try {
         url = await window.__TAURI__.core.invoke('get_server_url');
       } catch (e) {
-        throw new APIError('无法读取服务器配置：' + (e.message || e), { code: 'CONFIG_UNAVAILABLE' });
+        throw new APIError(t('api.configUnavailable', { reason: e.message || e }), { code: 'CONFIG_UNAVAILABLE' });
       }
     }
     if (sequence !== this._initSequence) return;
@@ -77,7 +77,7 @@ const API = {
     // Session creation is a side effect: its late response must reach the player so it can release it.
     const cancelable = options.cancelable ?? (method === 'GET' || method === 'HEAD');
     const epoch = API.contextEpoch;
-    if (cancelable && signal?.aborted) throw new DOMException('请求已取消', 'AbortError');
+    if (cancelable && signal?.aborted) throw new DOMException(t('api.requestAborted'), 'AbortError');
     let timer;
     let abort;
     try {
@@ -91,7 +91,7 @@ const API = {
       const canceled = new Promise((_, reject) => {
         abort = () => {
           window.__TAURI__.core.invoke('cancel_proxy_request', { requestId }).catch(() => {});
-          reject(new DOMException('请求已取消', 'AbortError'));
+          reject(new DOMException(t('api.requestAborted'), 'AbortError'));
         };
         if (cancelable) {
           API._pending.set(requestId, abort);
@@ -100,11 +100,11 @@ const API = {
         const timeout = options.timeoutMs ?? 20000;
         if (timeout > 0) timer = setTimeout(() => {
           if (cancelable) window.__TAURI__.core.invoke('cancel_proxy_request', { requestId }).catch(() => {});
-          reject(new APIError('连接服务器超时，请检查网络后重试', { code: 'TIMEOUT' }));
+          reject(new APIError(t('api.timeout'), { code: 'TIMEOUT' }));
         }, timeout);
       });
       const result = await Promise.race([pending, canceled]);
-      if (cancelable && (signal?.aborted || epoch !== API.contextEpoch)) throw new DOMException('请求已取消', 'AbortError');
+      if (cancelable && (signal?.aborted || epoch !== API.contextEpoch)) throw new DOMException(t('api.requestAborted'), 'AbortError');
       const headerValues = result.headers || {};
       const headers = new Headers(headerValues);
       if (started != null) window.MovieClawPerf?.network(path, window.performance.now() - started, headers.get('server-timing'));
@@ -117,7 +117,7 @@ const API = {
       };
     } catch (e) {
       if (e.name === 'AbortError' || e instanceof APIError) throw e;
-      throw new APIError('网络请求失败：' + (e.message || e), { code: 'NETWORK_ERROR' });
+      throw new APIError(t('api.networkError', { reason: e.message || e }), { code: 'NETWORK_ERROR' });
     } finally {
       clearTimeout(timer);
       API._pending.delete(requestId);
@@ -162,7 +162,7 @@ const API = {
     try { data = JSON.parse(text); } catch { data = text; }
 
     if (!res.ok) {
-      const msg = (data && data.message) || (typeof data?.detail === 'string' ? data.detail : '') || `请求失败（HTTP ${res.status}）`;
+      const msg = (data && data.message) || (typeof data?.detail === 'string' ? data.detail : '') || t('api.httpError', { status: res.status });
       const error = new APIError(msg, { status: res.status, code: data?.code || '', body: data, headers: res.headers });
       if (res.status === 401 && !path.startsWith('/auth/')) API.onUnauthorized?.(error);
       throw error;

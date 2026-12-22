@@ -35,6 +35,7 @@ from enum import StrEnum
 import httpx
 
 from movieclaw_net.breaker import CircuitBreaker, get_breaker
+from movieclaw_net.socks import build_async_http_transport
 
 logger = logging.getLogger("movieclaw_net.egress")
 
@@ -181,7 +182,7 @@ class EgressTransport(httpx.AsyncBaseTransport):
                 logger.info(
                     "服务 %s 的出口配置变更，已切换连接（代理=%s）", self._service, proxy or "直连"
                 )
-            self._inner = httpx.AsyncHTTPTransport(
+            self._inner = build_async_http_transport(
                 proxy=proxy, http2=self._http2, verify=self._verify
             )
             self._inner_epoch = current_epoch()
@@ -193,13 +194,17 @@ class EgressTransport(httpx.AsyncBaseTransport):
         # reset_all_breakers()（配置保存/测试隔离）清空注册表后，
         # 已存在的 transport 必须立刻跟随新状态，不能攥着旧熔断器不放
         breaker: CircuitBreaker | None = get_breaker(self._service) if self._use_breaker else None
-        if breaker is not None:
-            breaker.before_request()
+        probe_token = breaker.before_request() if breaker is not None else None
         try:
             response = await inner.handle_async_request(request)
         except _NETWORK_FAILURES:
             if breaker is not None:
                 breaker.record_failure()
+            raise
+        except BaseException:
+            # 包含任务取消；只有持有探测槽的请求才能归还，且不改变失败统计。
+            if breaker is not None and probe_token is not None:
+                breaker.release_probe(probe_token)
             raise
         if breaker is not None:
             breaker.record_success()

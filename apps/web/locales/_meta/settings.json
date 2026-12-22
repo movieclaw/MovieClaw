@@ -1158,6 +1158,9 @@
   "scrape.frenchLanguage": {
     "sourceHash": "e495d53b967a7b049c8a2c25baa519fe124b49c1d0cf9cd8bdffa00d2f9d8ed6"
   },
+  "scrape.germanLanguage": {
+    "sourceHash": "801cfe0fa1182664d16f4aaf7856cc73412f79ef508a866eebc2e5ccf125ff0a"
+  },
   "controls.enabled": {
     "sourceHash": "8a4ef3e48e4e8a5a35b62a6738659ffc2e43f81964e27ecf3704fd020945a07f"
   },
@@ -6607,6 +6610,9 @@
   "imChannels.finishLinking": {
     "sourceHash": "6efdcc41c075a92d51709a46d9a368aefe46b3dc55e4e293f7b6006c225f9671"
   },
+  "imChannels.scanCreate": {
+    "sourceHash": "32eb2aaedc874bf18cb2240c6b8d14cb145d5ffe2efc95c459f60bb584c723a7"
+  },
   "imChannels.done": {
     "sourceHash": "c0b3fbff51ccc40b8bf1a81666e7ecced016187cbe2ac6f1d627e0d7a287e04d"
   },
@@ -6615,6 +6621,18 @@
   },
   "imChannels.codeHelp": {
     "sourceHash": "7121a7f3a5b1918e9d3ee77dc712ba7f5f6cec7ce9cc6ff52124b84c2fdb22fe"
+  },
+  "imChannels.pushToMe": {
+    "sourceHash": "d4709f422c48f84ba722b890c12c202f0c87382562b247c7718240ce76b5134d"
+  },
+  "imChannels.backToForm": {
+    "sourceHash": "19b4304bd71100b36a29c250722a5e99d811093c799d62a29b9296e3378d9465"
+  },
+  "imChannels.secretKept": {
+    "sourceHash": "e672ee1f99942092c5150958e0c7339f6a8a869a9f578dad0ad24383cbf95b14"
+  },
+  "imChannels.scanKeptHint": {
+    "sourceHash": "7a014c709f08b9bdbeef60f9aeec95986e2de3f0b4ffd9f0ac5c2c5383430fad"
   },
   "mcp.controls.create": {
     "sourceHash": "2432e75587514627983db633bcfb6176fc37c5ee1d3f4cf559bc5276368008c0"
@@ -7269,5 +7287,47 @@
   },
   "devices.labels.windowsBody": {
     "sourceHash": "c5f282f55b6a412a5d65d79ce7750b3efb43e6143b6258b9f5cac2b827bcc8b3"
+  },
+  "playback.completion.title": {
+    "sourceHash": "3ca65c9e3447c33d78980260b78a2d0adc13fd17032e65985b9a02fdd6af81ac"
+  },
+  "playback.completion.description": {
+    "sourceHash": "a2d0d4b36286390c08700bdc4fc0b726ec93885292cc3ad6098a6801b98f6877"
+  },
+  "playback.completion.percent": {
+    "sourceHash": "4c01ebec3863a38fd6068508197cd425fbb8aa783ea568ba3d5d208befa9afdb"
+  },
+  "playback.completion.range": {
+    "sourceHash": "1d2c23df704b75f6400dc8a1d7e902ba6ed70820dff2cf8d6201fa89d3f77698"
+  },
+  "playback.completion.outro": {
+    "sourceHash": "5a6f8a8bdaca292517577a58c515b7c76edf7f4b4e73dc9699d944482e0ec3d1"
+  },
+  "playback.completion.outroHint": {
+    "sourceHash": "19c4dc25e6962e6143ca885bc3fb916a34e10d00cd2e4cdc4572f5c2265fe28d"
+  },
+  "playback.completion.footnote": {
+    "sourceHash": "63d52fcfd81f7321bb94ce3f090ffff8bc92ae869417f45782e6c8a1cefcbb88"
+  },
+  "playback.completion.detection": {
+    "sourceHash": "07adcfc7f684451796348158f651423b7369f5c6258264ce9da641491dec345c"
+  },
+  "playback.completion.upgrade": {
+    "sourceHash": "e238060b2c0613ffe1f48861ee2242cd6dc4f8f9a771dd5805410ca1e3346546"
+  },
+  "playback.personalTitle": {
+    "sourceHash": "95f816970efdf0d4af30a77e5fe0ae82c156d754406264522456ca1d62dc8892"
+  },
+  "playback.controls.myClipsTitle": {
+    "sourceHash": "86a8621000ffecb6589ae6ecc2adc05c194b05954aea70ba666c7bfe2ecf39b2"
+  },
+  "playback.controls.myClipsHint": {
+    "sourceHash": "e512b0a716ee97737c90c4ffa89a0c878f5562da4f7f7383ed99ec1d8d54158b"
+  },
+  "playback.controls.myClipsSaveFailed": {
+    "sourceHash": "606ab29cd64d80b591eaef3c825bda9d11467c4d996af41f180ee32785a2bbbe"
+  },
+  "scrape.spanishLanguage": {
+    "sourceHash": "94b382b61b9dde0ff8d45a44a34b61971d98df5bd810c803a3f33ce5b115eae8"
   }
 }

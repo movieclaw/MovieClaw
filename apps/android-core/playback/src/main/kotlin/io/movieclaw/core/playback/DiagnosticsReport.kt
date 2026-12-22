@@ -1,5 +1,6 @@
 package io.movieclaw.core.playback
 
+import io.movieclaw.core.i18n.CoreStrings
 import io.movieclaw.core.model.generated.PlaybackArtifactUploadView
 import io.movieclaw.core.model.generated.PlaybackDiagnosticsView
 import io.movieclaw.core.model.generated.PlaybackSessionView
@@ -43,17 +44,41 @@ data class PlaybackLive(
 )
 
 object DiagnosticsReport {
-    private val tierLabels = mapOf(0L to "原文件直出", 1L to "换壳直通", 2L to "换壳 + 转音轨", 3L to "硬件转码", 4L to "软件转码")
-    private val processingLabels = mapOf(
-        "direct" to "原文件直出", "remux" to "仅容器重封装", "audio-transcode" to "仅音频转码",
-        "transcode-pending" to "硬件转码（执行端读取中）", "local-hardware" to "本地硬件转码",
-        "local-software" to "本地软件转码", "remote-hardware" to "远程硬件转码",
-    )
-    private val locationLabels = mapOf("client" to "客户端", "nas" to "NAS", "remote_worker" to "远程 Worker")
-    private val jobStateLabels = mapOf(
-        "job.pending" to "排队中", "job.accepted" to "已接单", "job.progress" to "转码中",
-        "job.failed" to "任务失败", "job.finished" to "已完成",
-    )
+    private fun tierLabelOf(tier: Long?): String = when (tier) {
+        0L -> CoreStrings.diagTierDirect()
+        1L -> CoreStrings.diagTierRemux()
+        2L -> CoreStrings.diagTierAudioTranscode()
+        3L -> CoreStrings.diagTierHardware()
+        4L -> CoreStrings.diagTierSoftware()
+        else -> CoreStrings.diagTierUnknown()
+    }
+
+    private fun processingLabelOf(mode: String): String = when (mode) {
+        "direct" -> CoreStrings.diagProcessingDirect()
+        "remux" -> CoreStrings.diagProcessingRemux()
+        "audio-transcode" -> CoreStrings.diagProcessingAudioTranscode()
+        "transcode-pending" -> CoreStrings.diagProcessingTranscodePending()
+        "local-hardware" -> CoreStrings.diagProcessingLocalHardware()
+        "local-software" -> CoreStrings.diagProcessingLocalSoftware()
+        "remote-hardware" -> CoreStrings.diagProcessingRemoteHardware()
+        else -> mode
+    }
+
+    private fun locationLabelOf(loc: String): String = when (loc) {
+        "client" -> CoreStrings.diagLocationClient()
+        "nas" -> CoreStrings.diagLocationNas()
+        "remote_worker" -> CoreStrings.diagLocationRemoteWorker()
+        else -> loc
+    }
+
+    private fun jobStateLabelOf(state: String): String = when (state) {
+        "job.pending" -> CoreStrings.diagJobPending()
+        "job.accepted" -> CoreStrings.diagJobAccepted()
+        "job.progress" -> CoreStrings.diagJobProgress()
+        "job.failed" -> CoreStrings.diagJobFailed()
+        "job.finished" -> CoreStrings.diagJobFinished()
+        else -> state
+    }
 
     fun build(
         session: PlaybackSessionView?,
@@ -61,33 +86,33 @@ object DiagnosticsReport {
         engine: EngineReading,
         live: PlaybackLive,
     ): List<DiagSection> {
-        if (session == null) return listOf(DiagSection(null, listOf(DiagLine("正在建立播放会话…", DiagLine.Kind.Muted))))
+        if (session == null) return listOf(DiagSection(null, listOf(DiagLine(CoreStrings.diagEstablishingSession(), DiagLine.Kind.Muted))))
         val decision = session.decision
         val source = session.source
-        val tierLabel = tierLabels[decision.tier ?: -1] ?: "未知档位"
+        val tierLabel = tierLabelOf(decision.tier)
         val sections = mutableListOf<DiagSection>()
 
-        sections += DiagSection("引擎", listOf(src(engine.engine)) + engine.details.map(::act))
+        sections += DiagSection(CoreStrings.diagSectionEngine(), listOf(src(engine.engine)) + engine.details.map(::act))
 
         sections += DiagSection(
-            "流媒体",
+            CoreStrings.diagSectionStream(),
             buildList {
-                add(src(listOfNotNull((source?.container ?: decision.container ?: "未知").uppercase(Locale.ROOT), mbps(source?.bitRate)).joinToString(" · ")))
+                add(src(listOfNotNull((source?.container ?: decision.container ?: CoreStrings.diagUnknown()).uppercase(Locale.ROOT), mbps(source?.bitRate)).joinToString(" · ")))
                 add(
                     act(
                         when {
-                            live.playsOriginalFile && decision.tier != 0L -> "原文件直出（本机解码；服务端判定为$tierLabel）"
-                            decision.tier == 0L -> "原文件直出"
-                            else -> "HLS · fMP4（$tierLabel）"
+                            live.playsOriginalFile && decision.tier != 0L -> CoreStrings.diagStreamLocalOverride(tierLabel)
+                            decision.tier == 0L -> CoreStrings.diagTierDirect()
+                            else -> CoreStrings.diagStreamHlsTarget(tierLabel)
                         },
                     ),
                 )
-                if (decision.degradedFrom != null) add(act("上一档播放失败，自动降档而来", alert = true))
+                if (decision.degradedFrom != null) add(act(CoreStrings.diagStreamDegraded(), alert = true))
             },
         )
 
         sections += DiagSection(
-            "执行",
+            CoreStrings.diagSectionExecution(),
             buildList {
                 val direct = live.activeSessionId == null
                 val fallbackMode = when {
@@ -98,69 +123,80 @@ object DiagnosticsReport {
                     else -> "local-software"
                 }
                 val mode = server?.processingMode?.takeIf { it.isNotEmpty() } ?: fallbackMode
-                add(src(processingLabels[mode] ?: mode))
-                add(act("位置：" + (server?.let { locationLabels[it.executionLocation] ?: it.executionLocation } ?: if (direct) "客户端直出" else "读取中")))
+                add(src(processingLabelOf(mode)))
+                val locationText = server?.let { locationLabelOf(it.executionLocation) }
+                    ?: if (direct) CoreStrings.diagLocationClientDirect() else CoreStrings.diagLocationReading()
+                add(act(CoreStrings.diagExecLocation(locationText)))
                 (server?.backend ?: session.hwBackend)?.let { backend ->
-                    add(act("后端：$backend" + (server?.encoder?.let { " · $it" } ?: "")))
+                    add(act(CoreStrings.diagExecBackend(backend + (server?.encoder?.let { " · $it" } ?: ""))))
                 }
                 server?.workerId?.let { worker ->
-                    add(act("Worker：$worker" + when (server.workerOnline) { true -> " · 在线"; false -> " · 离线"; null -> " · 切换中" }))
+                    val statusSuffix = when (server.workerOnline) {
+                        true -> CoreStrings.diagExecWorkerOnline()
+                        false -> CoreStrings.diagExecWorkerOffline()
+                        null -> CoreStrings.diagExecWorkerSwitching()
+                    }
+                    add(act(CoreStrings.diagExecWorkerLine(worker + statusSuffix)))
                 }
                 if (server?.workerVersion != null || server?.ffmpegVersion != null) {
                     add(act(listOfNotNull(server.workerVersion?.let { "Worker $it" }, server.ffmpegVersion?.let { "ffmpeg $it" }).joinToString(" · ")))
                 }
                 server?.jobId?.let { job ->
-                    add(act("任务：$job" + (server.jobState?.let { " · ${jobStateLabels[it] ?: it}" } ?: "") + (server.jobSpeed?.let { " · $it" } ?: "")))
+                    val jobBody = job + (server.jobState?.let { " · ${jobStateLabelOf(it)}" } ?: "") + (server.jobSpeed?.let { " · $it" } ?: "")
+                    add(act(CoreStrings.diagExecJobLine(jobBody)))
                 }
-                server?.jobExitCode?.let { add(act("ffmpeg 退出码：$it", alert = true)) }
-                server?.jobError?.takeIf { it != server.sessionError }?.let { add(act("Worker：$it", alert = true)) }
-                server?.jobStderrTail?.let { add(act("ffmpeg stderr：$it", alert = true)) }
+                server?.jobExitCode?.let { add(act(CoreStrings.diagExecFfmpegExitCode(it), alert = true)) }
+                server?.jobError?.takeIf { it != server.sessionError }?.let { add(act(CoreStrings.diagExecWorkerLine(it), alert = true)) }
+                server?.jobStderrTail?.let { add(act(CoreStrings.diagExecFfmpegStderr(it), alert = true)) }
                 server?.sessionError?.let { add(act(it, alert = true)) }
             },
         )
 
         sections += DiagSection(
-            "视频",
+            CoreStrings.diagSectionVideo(),
             buildList {
                 if (source != null) {
                     add(src(listOfNotNull(source.resolution, source.videoCodec?.uppercase(Locale.ROOT), source.hdr, source.frameRate?.let { "%s fps".format(Locale.US, trim(it)) }).joinToString(" · ")))
                 }
                 decision.video?.let { video ->
                     if (video.action == "copy" || live.playsOriginalFile) {
-                        add(act("直通"))
+                        add(act(CoreStrings.diagDirectCopy()))
                     } else {
                         val parts = buildString {
                             append((video.codec ?: "h264").uppercase(Locale.ROOT))
                             video.height?.let { append(" ${it}p") }
-                            append(session.hwBackend?.let { " · $it" } ?: " · 软件")
-                            if (video.toneMap) append(" · HDR 转 SDR")
-                            video.bitrateCapBps?.let { append(" · 按线路限 %.2f Mbps".format(Locale.US, it / 1_000_000.0)) }
+                            append(session.hwBackend?.let { " · $it" } ?: CoreStrings.diagVideoSoftwareSuffix())
+                            if (video.toneMap) append(CoreStrings.diagVideoToneMapSuffix())
+                            video.bitrateCapBps?.let { append(CoreStrings.diagVideoBitrateCapSuffix(it / 1_000_000.0)) }
                         }
-                        add(act("转码（$parts）"))
+                        add(act(CoreStrings.diagTranscodeFormat(parts)))
                     }
-                    if (video.burnSubtitle != null) add(act("字幕压制进画面"))
+                    if (video.burnSubtitle != null) add(act(CoreStrings.diagVideoBurnedSubtitles()))
                 }
                 val dropped = engine.droppedFrames
                 val total = engine.totalFrames
                 val ratio = if (dropped != null && total != null && total > 0) dropped.toDouble() / total else 0.0
-                add(DiagLine("掉帧 " + (dropped?.let { "$it / ${total ?: "?"}" } ?: "—"), alert = ratio > 0.02))
+                add(DiagLine(CoreStrings.diagVideoDroppedFrames(dropped?.let { "$it / ${total ?: "?"}" } ?: "—"), alert = ratio > 0.02))
             },
         )
 
         val track = decision.audioTracks.firstOrNull { it.ref == (live.currentAudio ?: decision.audio?.trackRef) }
         sections += DiagSection(
-            "音频",
+            CoreStrings.diagSectionAudio(),
             buildList {
                 track?.let {
-                    add(src(listOfNotNull(LanguageLabel.of(it.language), it.codec?.uppercase(Locale.ROOT), it.channels?.let { c -> "$c 声道" }).joinToString(" ") + if (it.isDefault) "（默认）" else ""))
+                    add(src(listOfNotNull(LanguageLabel.of(it.language), it.codec?.uppercase(Locale.ROOT), it.channels?.let { c -> CoreStrings.diagAudioChannels(c) }).joinToString(" ") + if (it.isDefault) CoreStrings.diagAudioDefaultSuffix() else ""))
                 }
                 decision.audio?.let { audio ->
                     add(
                         act(
                             if (audio.action == "copy" || live.playsOriginalFile) {
-                                "直通"
+                                CoreStrings.diagDirectCopy()
                             } else {
-                                "转码（${(audio.codec ?: "aac").uppercase(Locale.ROOT)}${audio.channels?.let { " $it 声道" } ?: ""}${if (audio.downmix) " · 已降混" else ""}）"
+                                val fmt = (audio.codec ?: "aac").uppercase(Locale.ROOT) +
+                                    (audio.channels?.let { " ${CoreStrings.diagAudioChannels(it)}" } ?: "") +
+                                    (if (audio.downmix) CoreStrings.diagAudioDownmixSuffix() else "")
+                                CoreStrings.diagTranscodeFormat(fmt)
                             },
                         ),
                     )
@@ -169,57 +205,73 @@ object DiagnosticsReport {
         )
 
         sections += DiagSection(
-            "传输",
+            CoreStrings.diagSectionTransfer(),
             listOf(
                 DiagLine(
                     listOfNotNull(
-                        mbps(engine.bitrateBps)?.let { "实时 $it" },
+                        mbps(engine.bitrateBps)?.let { CoreStrings.diagTransferLiveBitrate(it) },
                         // 「带宽」是线路能跑多快（缓冲满了也保持实测值），不是此刻在下多快
-                        bandwidth(engine.downlinkBps)?.let { "带宽 $it" },
-                        "缓冲 %.1f 秒".format(Locale.US, engine.bufferedSeconds),
-                        "播放头 %.1f 秒".format(Locale.US, engine.positionSeconds),
+                        bandwidth(engine.downlinkBps)?.let { CoreStrings.diagTransferBandwidth(it) },
+                        CoreStrings.diagTransferBuffered(engine.bufferedSeconds),
+                        CoreStrings.diagTransferPlayhead(engine.positionSeconds),
                     ).joinToString(" · "),
                 ),
-                DiagLine(if (live.phase == Phase.Buffering) "缓冲中" else if (live.paused) "已暂停" else "播放中"),
-                DiagLine("卡顿 ${live.rebufferCount} 次" + if (live.rebufferCount > 0) " · 累计 %.1f 秒".format(Locale.US, live.rebufferMs / 1000.0) else ""),
-                DiagLine("会话 ${live.activeSessionId ?: "无（直出）"}", DiagLine.Kind.Muted),
+                DiagLine(
+                    when {
+                        live.phase == Phase.Buffering -> CoreStrings.diagTransferStateBuffering()
+                        live.paused -> CoreStrings.diagTransferStatePaused()
+                        else -> CoreStrings.diagTransferStatePlaying()
+                    },
+                ),
+                DiagLine(
+                    CoreStrings.diagTransferRebufferCount(live.rebufferCount) +
+                        if (live.rebufferCount > 0) CoreStrings.diagTransferRebufferTotalSuffix(live.rebufferMs / 1000.0) else "",
+                ),
+                DiagLine(CoreStrings.diagTransferSession(live.activeSessionId ?: CoreStrings.diagTransferNoSession()), DiagLine.Kind.Muted),
             ),
         )
 
         val total = server?.totalSegments
         if (server != null && total != null) {
             sections += DiagSection(
-                "供片",
+                CoreStrings.diagSectionSegments(),
                 buildList {
                     add(
                         src(
-                            server.pendingSegments.firstOrNull()?.let { "等待 ${segment(it)}" }
-                                ?: server.requestedSegment?.let { "最近请求 ${segment(it)}" }
-                                ?: "当前无等待分片",
+                            server.pendingSegments.firstOrNull()?.let { CoreStrings.diagSegmentsPending(segment(it)) }
+                                ?: server.requestedSegment?.let { CoreStrings.diagSegmentsRequested(segment(it)) }
+                                ?: CoreStrings.diagSegmentsNoPending(),
                         ),
                     )
-                    add(act("连续产出 ${segment(server.highestProducedSegment)} · 头部 ${segment(server.headSegment)} · 共 $total 段"))
+                    add(act(CoreStrings.diagSegmentsProduced(segment(server.highestProducedSegment), segment(server.headSegment), total)))
                     server.leadSeconds?.let { lead ->
                         add(
                             act(
-                                "转码领先 ${Math.round(lead)} 秒" + when {
-                                    "lead" in server.pauseReasons -> " · 已领先足够，转码暂停"
-                                    "disk" in server.pauseReasons -> " · 磁盘空间告急，转码暂停"
+                                CoreStrings.diagSegmentsLead(Math.round(lead)) + when {
+                                    "lead" in server.pauseReasons -> CoreStrings.diagSegmentsPauseLeadSuffix()
+                                    "disk" in server.pauseReasons -> CoreStrings.diagSegmentsPauseDiskSuffix()
                                     else -> ""
                                 },
                             ),
                         )
                     }
-                    add(act("NAS 会话缓存 ${bytes(server.cacheBytes)}" + if (server.cacheHit) " · 命中上次转码产物（${server.cachedSegments} 段免转）" else ""))
+                    add(
+                        act(
+                            CoreStrings.diagSegmentsCache(bytes(server.cacheBytes)) +
+                                if (server.cacheHit) CoreStrings.diagSegmentsCacheHitSuffix(server.cachedSegments) else "",
+                        ),
+                    )
                     server.failedSegments.firstOrNull()?.let { failed ->
-                        add(act("当前缺口 ${segment(failed)}" + if (server.failedSegments.size > 1) " 等 ${server.failedSegments.size} 段" else " · 上传失败待重试", alert = true))
+                        val suffix = if (server.failedSegments.size > 1) CoreStrings.diagSegmentsMultipleSuffix(server.failedSegments.size) else CoreStrings.diagSegmentsRetryUploadSuffix()
+                        add(act(CoreStrings.diagSegmentsCurrentGap(segment(failed)) + suffix, alert = true))
                     }
                     server.historicalFailedSegments.firstOrNull()?.let { historical ->
-                        add(act("历史失败 ${segment(historical)}" + if (server.historicalFailedSegments.size > 1) " 等 ${server.historicalFailedSegments.size} 段" else " · 已落后当前播放位置"))
+                        val suffix = if (server.historicalFailedSegments.size > 1) CoreStrings.diagSegmentsMultipleSuffix(server.historicalFailedSegments.size) else CoreStrings.diagSegmentsBehindPlayheadSuffix()
+                        add(act(CoreStrings.diagSegmentsHistoricalFailure(segment(historical)) + suffix))
                     }
-                    server.recentUploads.firstOrNull()?.let { add(act("最近上传 ${uploadLabel(it)}", alert = it.status >= 400)) }
+                    server.recentUploads.firstOrNull()?.let { add(act(CoreStrings.diagSegmentsRecentUpload(uploadLabel(it)), alert = it.status >= 400)) }
                     server.segmentWaitMs?.let { wait ->
-                        add(act("最近供片等待 %.1f 秒".format(Locale.US, wait / 1000.0) + (server.segmentStatus?.let { " · HTTP $it" } ?: "")))
+                        add(act(CoreStrings.diagSegmentsRecentWait(wait / 1000.0) + (server.segmentStatus?.let { " · HTTP $it" } ?: "")))
                     }
                 },
             )
@@ -252,8 +304,8 @@ object DiagnosticsReport {
 
     /** 「seg00012.m4s · 成功 · 2.1 MB · 2.1 MB 期望」（同 Web uploadLabel） */
     private fun uploadLabel(upload: PlaybackArtifactUploadView): String {
-        val status = if (upload.status == 201L) "成功" else "HTTP ${upload.status}"
-        val expected = upload.contentLength?.let { "${bytes(it)} 期望" } ?: if (upload.transferEncoding == "chunked") "chunked" else null
+        val status = if (upload.status == 201L) CoreStrings.diagUploadSuccess() else "HTTP ${upload.status}"
+        val expected = upload.contentLength?.let { CoreStrings.diagUploadExpected(bytes(it)) } ?: if (upload.transferEncoding == "chunked") "chunked" else null
         return listOfNotNull(upload.name, status, bytes(upload.receivedBytes), expected).joinToString(" · ")
     }
 }

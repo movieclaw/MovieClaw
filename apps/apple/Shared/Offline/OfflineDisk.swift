@@ -138,20 +138,11 @@ nonisolated enum OfflineDisk {
             var hasUnit = false
             for unitDir in children(itemDir.appending(path: "units")) {
                 guard let unit = read(OfflineUnit.self, from: unitDir.appending(path: "unit.json")), unit.format == 1 else { continue }
-                var loaded = unit
-                // 下完了却没来得及标（移动文件与写状态之间被杀）：视频文件只在下载任务完整结束后才移进来，
-                // 文件在就是下完了
-                if loaded.state != .done {
-                    let media = unitDir.appending(path: loaded.mediaFileName)
-                    if let size = (try? media.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0 {
-                        loaded.state = .done
-                        loaded.receivedBytes = Int64(size)
-                        loaded.expectedBytes = Int64(size)
-                        loaded.completedAt = loaded.completedAt ?? Date()
-                        try? write(loaded, to: unitDir.appending(path: "unit.json"))
-                    }
+                let healed = healSnapshotUnit(unit, unitDir: unitDir)
+                if healed.rewrote {
+                    try? write(healed.unit, to: unitDir.appending(path: "unit.json"))
                 }
-                snapshot.units[loaded.fileId] = loaded
+                snapshot.units[healed.unit.fileId] = healed.unit
                 hasUnit = true
             }
             guard hasUnit else {
@@ -165,6 +156,29 @@ nonisolated enum OfflineDisk {
             }
         }
         return snapshot
+    }
+
+    static func healSnapshotUnit(_ unit: OfflineUnit, unitDir: URL) -> (unit: OfflineUnit, rewrote: Bool) {
+        var loaded = unit
+        var rewrote = false
+        let media = unitDir.appending(path: loaded.mediaFileName)
+        let size = (try? media.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        // 下完了却没来得及标（移动文件与写状态之间被杀）：视频文件只在下载任务完整结束后才移进来，文件在就是下完了
+        if loaded.state != .done, let size, size > 0 {
+            loaded.state = .done
+            loaded.receivedBytes = Int64(size)
+            loaded.expectedBytes = Int64(size)
+            loaded.completedAt = loaded.completedAt ?? Date()
+            rewrote = true
+        }
+        // 旧版曾把隔空播放卡顿、临时空间不足等播放期回退一律写成 `damaged = true`（`damageVerified == nil`）：
+        // 只要本机媒体文件仍在位且字节数与完成记录一致，启动时自动清掉误标的损坏状态
+        if loaded.state == .done, loaded.damaged, loaded.damageVerified != true,
+           let size, size > 0, loaded.receivedBytes <= 0 || Int64(size) == loaded.receivedBytes {
+            loaded.damaged = false
+            rewrote = true
+        }
+        return (loaded, rewrote)
     }
 }
 #endif

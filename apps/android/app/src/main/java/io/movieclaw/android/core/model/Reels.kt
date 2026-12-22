@@ -1,5 +1,6 @@
 package io.movieclaw.android.core.model
 
+import io.movieclaw.android.i18n.MobileStrings
 import kotlinx.serialization.Serializable
 
 /* ══════════ 刷片 / 片段（docs/design/reels.md） ══════════ */
@@ -198,8 +199,8 @@ data class ReelFilter(
 
     /** 顶栏筛选键的文字：没条件「全部」、一个条件写它的值、多个写「已筛选 N 项」 */
     fun summary(labels: List<String>): String = when {
-        activeCount == 0 -> "全部"
-        activeCount == 1 -> labels.firstOrNull() ?: "已筛选 1 项"
-        else -> "已筛选 $activeCount 项"
+        activeCount == 0 -> MobileStrings.coreReelsFilterAll()
+        activeCount == 1 -> labels.firstOrNull() ?: MobileStrings.coreReelsFilterOne()
+        else -> MobileStrings.coreReelsFilterCount(activeCount)
     }
 }
