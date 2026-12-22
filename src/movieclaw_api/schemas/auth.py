@@ -100,6 +100,9 @@ class SessionCapabilities(BaseModel):
     #: 下载影片到设备（docs/design/offline-download.md §9）。可空给生成的客户端类型看：
     #: 旧服务器没有这个字段，客户端把「缺失」当成「服务器不支持离线下载」
     allow_video_download: bool | None = True
+    #: 服务器有没有媒体库助手（会话的 scope=library）和按 App 过滤的推送（登记类型 library）。
+    #: 旧服务器没有这个字段，Apple 客户端据此隐藏助手并提示升级
+    library_assistant: bool | None = True
 
 
 class DeviceBrief(BaseModel):

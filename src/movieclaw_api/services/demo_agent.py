@@ -16,6 +16,10 @@ AI 助手长什么样、能做什么。这里做三件事：
    一套属于它自己的预置对话副本（会话编号由「设备 + 用例」推导，重启后仍对得上）；
    访客自己新开的对话只记在进程内存里、只对发起它的设备可见，重启后一律隐藏，
    每日还原时随 data/ 一起清掉。访客打的字因此永远不会出现在别人的列表里。
+
+Apple 客户端的「媒体库助手」（services/library_assistant.py）走同一套，但各处带
+``library=True``：预置对话另有一份、不含订阅，回复只讲媒体库与播放，卡片工具也是
+没有订阅卡片的那一版。
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 
 from sqlalchemy import func, select
 
@@ -44,6 +49,7 @@ from movieclaw_api.services.agent_sessions import (
     SessionMessageEntry,
     get_agent_session_store,
 )
+from movieclaw_api.services.library_assistant import LIBRARY_OWNER
 from movieclaw_db.engine import get_database
 from movieclaw_db.models import (
     FileState,
@@ -212,9 +218,15 @@ _DEMO_NOTE = (
     "（这里是 MovieClaw 的公开演示站，AI 助手用的是**预设回复**，不连真实大模型。"
     "自己部署并接入模型后，它能听懂任意说法，还能直接帮你订阅、整理媒体库、排查播放问题。）"
 )
+_LIBRARY_DEMO_NOTE = (
+    "（这里是演示，回答是**预先准备好的**。"
+    "正式使用时它能听懂任意说法，还能帮你建合集、刷新元数据、补字幕。）"
+)
 
 
-async def _plan_recommend_kids(films: list[_Film], rng: random.Random) -> list[_Step]:
+async def _plan_recommend_kids(
+    films: list[_Film], rng: random.Random, *, library: bool
+) -> list[_Step]:
     shorts = [f for f in films if f.library == "动画短片"] or films
     picks = sorted(rng.sample(shorts, k=min(3, len(shorts))), key=lambda f: f.duration_s)
     total = sum(f.duration_s for f in picks) // 60
@@ -227,13 +239,14 @@ async def _plan_recommend_kids(films: list[_Film], rng: random.Random) -> list[_
             f"这几部加起来大约 {max(total, 1)} 分钟，一部接一部刚好。"
             + ("Caminandes 系列讲的是一只小羊驼的日常，笑点全靠动作，小朋友最容易看懂。"
                if any("Caminandes" in f.original for f in picks) else "")
-            + "\n\n想让孩子自己看的话，可以用「小朋友」账号登录：它只看得到「动画短片」和「图片」，"
-            "内容分级也限在 7 岁以下。"
+            + ("\n\n点卡片就能直接播放。" if library else
+               "\n\n想让孩子自己看的话，可以用「小朋友」账号登录：它只看得到「动画短片」和「图片」，"
+               "内容分级也限在 7 岁以下。")
         ),
     ]  # fmt: skip
 
 
-async def _plan_new_arrivals(films: list[_Film], rng: random.Random) -> list[_Step]:
+async def _plan_new_arrivals(films: list[_Film], *, library: bool) -> list[_Step]:
     async with get_database().session() as session:
         rows = await session.execute(
             select(WantedItem.media_item_id, WantedItem.imported_at)
@@ -249,7 +262,9 @@ async def _plan_new_arrivals(films: list[_Film], rng: random.Random) -> list[_St
         _query("library items list --sort added --limit 3", _table(picks)),
         _Step(f"最近一周新入库了 {len(picks)} 部："),
         _cards(picks, "本周新入库"),
-        _Step(
+        _Step("海报和简介都已经配好，点卡片就能直接播放。首页的「最近添加」里也能看到它们。")
+        if library
+        else _Step(
             "它们都是跟着订阅自动收进来的：下载完成后按命名规则整理、刮削海报和简介，"
             "然后直接出现在海报墙上。订阅页的「刚刚入库」一栏也能看到。"
         ),
@@ -378,7 +393,7 @@ async def _plan_subscribe(films: list[_Film]) -> list[_Step]:
     return steps
 
 
-async def _plan_playback(films: list[_Film]) -> list[_Step]:
+async def _plan_playback(films: list[_Film], *, library: bool) -> list[_Step]:
     sample = max(films, key=lambda f: f.bit_rate or 0) if films else None
     detail = (
         f"片名: {sample.name}\n规格: {sample.resolution} {(sample.video_codec or '').upper()} "
@@ -393,6 +408,12 @@ async def _plan_playback(films: list[_Film]) -> list[_Step]:
             detail,
         ),
         _Step(
+            "一般不会卡。这些片子都是 H.264 + AAC 的 MP4，手机能**直接播放原画质**。\n\n"
+            "4K 这类码率高的片子，用流量看可能跟不上网速：可以在播放器里把画质调到 720p，"
+            "省流量也更稳；这个选择会记住，不用每部片重选。"
+        )
+        if library
+        else _Step(
             "一般不会卡。演示站的片子都是 H.264 + AAC 的 MP4，网页和 iOS App 都能**直连播放**，"
             "服务器不用转码。\n\n"
             "判断规则大致是：\n"
@@ -416,7 +437,18 @@ async def _plan_search(film: _Film) -> list[_Step]:
     ]
 
 
-async def _plan_intro(films: list[_Film]) -> list[_Step]:
+async def _plan_intro(*, library: bool) -> list[_Step]:
+    if library:
+        return [
+            _Step(
+                "你好！我是你的媒体库助手，可以帮你：\n\n"
+                "- 按心情、按人推荐库里的片子，直接给出能播放的卡片；\n"
+                "- 查字幕、查音轨、看看播放会不会卡；\n"
+                "- 看看家里最近谁在看什么。\n\n"
+                "可以试试问我：「今晚想和孩子看点轻松的」「这周新添了哪些片」"
+                "「钢铁之泪有中文字幕吗」「家里最近谁看得最多」。\n\n" + _LIBRARY_DEMO_NOTE
+            )
+        ]
     return [
         _Step(
             "你好！我是 MovieClaw 的 AI 助手。平时我能帮你：\n\n"
@@ -430,13 +462,19 @@ async def _plan_intro(films: list[_Film]) -> list[_Step]:
     ]
 
 
-async def _plan_fallback(films: list[_Film], rng: random.Random) -> list[_Step]:
+async def _plan_fallback(films: list[_Film], rng: random.Random, *, library: bool) -> list[_Step]:
     picks = rng.sample(films, k=min(3, len(films))) if films else []
     steps = [
         _Step(
-            "这个问题超出了演示站预设回复的范围 🙂\n\n" + _DEMO_NOTE + "\n\n"
-            "演示站能回答这类问题：推荐片子、这周新入库了什么、某部片有没有中文字幕、"
-            "家里最近谁看得最多、订阅怎么用、手机上看会不会卡。先送你几部库里的片子："
+            (
+                "这个问题超出了演示能回答的范围 🙂\n\n" + _LIBRARY_DEMO_NOTE + "\n\n演示里"
+                if library
+                else "这个问题超出了演示站预设回复的范围 🙂\n\n" + _DEMO_NOTE + "\n\n演示站"
+            )
+            + "能回答这类问题：推荐片子、这周新入库了什么、某部片有没有中文字幕、"
+            "家里最近谁看得最多、"
+            + ("" if library else "订阅怎么用、")
+            + "手机上看会不会卡。先送你几部库里的片子："
         )
     ]
     if picks:
@@ -456,8 +494,10 @@ _INTENTS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
-async def plan_reply(text: str) -> list[_Step]:
-    """按关键词给出这一轮回复的完整计划（同一问题结果确定，便于重放与测试）。"""
+async def plan_reply(text: str, *, library: bool = False) -> list[_Step]:
+    """按关键词给出这一轮回复的完整计划（同一问题结果确定，便于重放与测试）。
+
+    ``library``：媒体库助手的会话，问到订阅、下载一律按「答不了」回。"""
     films = await _films()
     rng = random.Random(hashlib.sha1(text.encode()).hexdigest())
     lowered = text.lower()
@@ -470,18 +510,20 @@ async def plan_reply(text: str) -> list[_Step]:
     if intent == "stats":
         return await _plan_stats(films)
     if intent == "new":
-        return await _plan_new_arrivals(films, rng)
+        return await _plan_new_arrivals(films, library=library)
     if intent == "subscribe":
+        if library:
+            return await _plan_fallback(films, rng, library=True)
         return await _plan_subscribe(films)
     if intent == "playback":
-        return await _plan_playback(films)
+        return await _plan_playback(films, library=library)
     if mentioned is not None:
         return await _plan_search(mentioned)
     if intent in ("kids", "recommend") and films:
-        return await _plan_recommend_kids(films, rng)
+        return await _plan_recommend_kids(films, rng, library=library)
     if intent == "intro":
-        return await _plan_intro(films)
-    return await _plan_fallback(films, rng)
+        return await _plan_intro(library=library)
+    return await _plan_fallback(films, rng, library=library)
 
 
 def _merge(steps: list[_Step]) -> list[_Step]:
@@ -537,8 +579,9 @@ def _current_turn(messages: list[ChatMessage]) -> tuple[str, int]:
 class DemoLlmRouter(LlmRouter):
     """顶替真实模型路由：解析永远落到演示模型，回复按计划流式吐出。"""
 
-    def __init__(self) -> None:
+    def __init__(self, *, library: bool = False) -> None:
         super().__init__([_CONFIG])
+        self._library = library
 
     def resolve(self, model_ref: str) -> tuple[LlmProviderConfig, str]:
         return _CONFIG, DEMO_MODEL
@@ -555,7 +598,7 @@ class DemoLlmRouter(LlmRouter):
 
     async def chat_stream(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
         question, done = _current_turn(request.messages)
-        steps = _merge(await plan_reply(question))
+        steps = _merge(await plan_reply(question, library=self._library))
         step = steps[min(done, len(steps) - 1)]
         _remember_output(step)
         partial = ChatResponse(model=DEMO_MODEL, provider=DEMO_PROVIDER)
@@ -591,24 +634,19 @@ class DemoLlmRouter(LlmRouter):
         yield ChatStreamEvent(type="done", partial=partial)
 
 
-_router: DemoLlmRouter | None = None
+@lru_cache(maxsize=2)
+def router(*, library: bool = False) -> DemoLlmRouter:
+    return DemoLlmRouter(library=library)
 
 
-def router() -> DemoLlmRouter:
-    global _router
-    if _router is None:
-        _router = DemoLlmRouter()
-    return _router
-
-
-def tools() -> list[AgentTool]:
+def tools(*, library: bool = False) -> list[AgentTool]:
     """演示运行的全部工具：媒体卡片 + 只读查库。不挂 bash / 文件读写 / 真命令行。"""
 
     async def query(args: dict) -> str:
         return _command_outputs.get(str(args.get("args", "")), "（演示站：这条查询没有预设结果）")
 
     return [
-        make_media_ui_tool(),
+        make_media_ui_tool(library=library),
         AgentTool(
             definition=ToolDefinition(
                 name="mclaw",
@@ -639,6 +677,10 @@ _CASES: tuple[tuple[str, str, float], ...] = (
     ("subscribe", "Blender 以后出新片的话，能自动帮我收进来吗？", 4.6),
     ("playback", "在手机上用流量看这些片，会不会卡？要不要转码？", 6.0),
 )
+# 媒体库助手的那一套：没有订阅，编号另起，两边的转录互不覆盖
+_LIBRARY_CASES = tuple(
+    (f"library-{case}", question, days) for case, question, days in _CASES if case != "subscribe"
+)
 _NAMESPACE = uuid.UUID("4c6f7a66-6d6f-7669-6563-6c61772d6465")
 
 # 访客自己新开的会话 → 发起它的设备（只在进程内存里；重启后这些会话一律隐藏）
@@ -656,7 +698,7 @@ def _case_session_id(device_key: str, case: str) -> str:
 
 
 def _device_session_ids(device_key: str) -> set[str]:
-    return {_case_session_id(device_key, case) for case, _, _ in _CASES}
+    return {_case_session_id(device_key, case) for case, _, _ in (*_CASES, *_LIBRARY_CASES)}
 
 
 def is_visible(session_id: str, principal) -> bool:
@@ -710,9 +752,11 @@ def ensure_can_send(principal, *, new_session: bool) -> None:
     times.append(now)
 
 
-async def _transcript(question: str, start: datetime) -> list[SessionMessageEntry]:
+async def _transcript(
+    question: str, start: datetime, *, library: bool
+) -> list[SessionMessageEntry]:
     """把一个问题完整跑一遍演示模型的计划，得到可直接落盘的转录（不流式、不等待）。"""
-    steps = _merge(await plan_reply(question))
+    steps = _merge(await plan_reply(question, library=library))
     entries: list[SessionMessageEntry] = []
     at = start
 
@@ -746,25 +790,28 @@ async def _transcript(question: str, start: datetime) -> list[SessionMessageEntr
     return entries
 
 
-async def ensure_device_sessions(principal) -> None:
-    """给这台设备补齐一套预置对话（已有的跳过）。演示数据缺席时静默跳过。"""
+async def ensure_device_sessions(principal, *, library: bool = False) -> None:
+    """给这台设备补齐一套预置对话（已有的跳过）。演示数据缺席时静默跳过。
+
+    ``library``：补媒体库助手的那一套，会话归属记成 ``LIBRARY_OWNER``，续聊时据此认档位。"""
+    owner = LIBRARY_OWNER if library else None
     key = _device_key(principal)
     store = get_agent_session_store()
     now = datetime.now(UTC)
     # 串行化：同一台新设备同时发两次列表请求时，两边都会发现预置对话缺席、
     # 都去插同一个主键——加锁后第二个请求会看到第一个已经写好的记录直接跳过
     async with _seed_lock, get_database().session() as session:
-        for case, question, days in _CASES:
+        for case, question, days in _LIBRARY_CASES if library else _CASES:
             session_id = _case_session_id(key, case)
             if await session.get(AgentSession, session_id) is not None:
                 continue
             start = now - timedelta(days=days)
             try:
-                entries = await _transcript(question, start)
+                entries = await _transcript(question, start, library=library)
             except Exception:  # noqa: BLE001 - 单个用例出错不影响其它用例
                 logger.exception("生成预置对话失败 case=%s", case)
                 continue
-            header = SessionHeader(session_id=session_id, created_at=start.isoformat())
+            header = SessionHeader(session_id=session_id, created_at=start.isoformat(), owner=owner)
             store.root.mkdir(parents=True, exist_ok=True)
             with store.path(session_id).open("w", encoding="utf-8") as f:
                 f.write(header.model_dump_json() + "\n")
@@ -774,6 +821,7 @@ async def ensure_device_sessions(principal) -> None:
             session.add(
                 AgentSession(
                     id=session_id,
+                    owner=owner,
                     title=_title(question),
                     last_prompt=question,
                     entry_count=len(entries),

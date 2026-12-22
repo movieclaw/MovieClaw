@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import time
@@ -521,9 +522,11 @@ async def _rebuild_states(
         row.position_ms = 0
         if latest_per_member.get(member_id) is last or not last.completed:
             # 续播点：停在最后一场的位置（最近一场强制留成半截）
-            position = last.end_position_ms
+            duration = durations.get(item_id, last.end_position_ms)
+            # 最多停在七成：再往后多半是片尾字幕，访客点开就是黑底白字
+            position = min(last.end_position_ms, int(duration * 0.7))
             if last.completed:
-                position = int(durations.get(item_id, last.end_position_ms) * 0.45)
+                position = int(duration * 0.45)
             row.position_ms = position
             row.played = False
         row.updated_at = last.ended_at or now
@@ -537,6 +540,34 @@ async def _rebuild_states(
                 days=rng.randrange(1, 120), minutes=rng.randrange(600)
             )
             row.updated_at = max(row.updated_at or row.favorited_at, row.favorited_at)
+
+
+_visitors_ready: set[int] = set()
+_visitor_lock = asyncio.Lock()
+
+
+def reset_visitors() -> None:
+    """仅供测试：换了数据库，已抄过的名单作废。"""
+    _visitors_ready.clear()
+
+
+async def ensure_visitor_states(member_id: int) -> None:
+    """访客第一次来：把超管那份演示用的续播、已看、收藏抄给他，之后各改各的。"""
+    if member_id in _visitors_ready:
+        return
+    # 串行化：App 一进来就并发好几个请求，同一份不能抄两遍
+    async with _visitor_lock, get_database().session() as session:
+        if member_id in _visitors_ready:
+            return
+        mine = select(PlaybackState.id).where(PlaybackState.member_id == member_id).limit(1)
+        if (await session.execute(mine)).first() is None:
+            rows = await session.execute(select(PlaybackState).where(PlaybackState.member_id == 0))
+            session.add_all(
+                PlaybackState(**{**row.model_dump(exclude={"id"}), "member_id": member_id})
+                for row in rows.scalars()
+            )
+            await session.commit()
+        _visitors_ready.add(member_id)
 
 
 # ---------------------------------------------------------------------------

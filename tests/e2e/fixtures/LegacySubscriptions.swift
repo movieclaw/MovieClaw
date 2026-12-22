@@ -1,6 +1,6 @@
 import Foundation
 
-// Compile with the App's existing generated models, without regenerating them.
+// Compiled with the frozen models of already published Apps (PublishedSubscriptionModels.swift).
 struct Envelope<Value: Decodable>: Decodable {
     let data: Value
 }

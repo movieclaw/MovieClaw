@@ -17,6 +17,7 @@ from movieclaw_api.core.config import get_settings
 from movieclaw_api.services import auth as auth_service
 from movieclaw_api.services import demo as demo_service
 from movieclaw_api.services.auth import Principal
+from movieclaw_api.services.library_assistant import LIBRARY_OWNER, check_command, service_block
 from movieclaw_api.services.mclaw_tool import render_service_block
 from movieclaw_api.services.web_search_config import (
     attach_web_search_tool,
@@ -28,8 +29,9 @@ from movieclaw_db.models.member import Member
 
 #: 工具档位：web = 网页会话与 IM 通道（bash / 文件 / mclaw，网页另加卡片绘制）；
 #: full = 同 web 但不带卡片；mclaw = 只有服务操作；none = 不带工具。
-#: mclaw / none 只给插件驱动的会话用（docs/design/plugin-agent.md 的授权档位）。
-ToolProfile = Literal["web", "full", "mclaw", "none"]
+#: mclaw / none 只给插件驱动的会话用（docs/design/plugin-agent.md 的授权档位）；
+#: library = Apple 客户端的媒体库助手（services/library_assistant.py）。
+ToolProfile = Literal["web", "full", "mclaw", "none", "library"]
 
 
 async def agent_cli_env(session_id: str) -> dict[str, str]:
@@ -70,6 +72,21 @@ def get_agent_tools(cli_env: dict[str, str], *, generative_ui: bool = False) -> 
     return tools
 
 
+def library_tools(cli_env: dict[str, str]) -> list[AgentTool]:
+    """媒体库助手的工具：限定命令的 mclaw + 没有订阅的卡片，不带搜索与工作区。"""
+    workdir = Path(get_settings().agent_workspace_dir).resolve() / LIBRARY_OWNER
+    workdir.mkdir(parents=True, exist_ok=True)
+    return [
+        make_mclaw_tool(workdir, cli_env, check=check_command),
+        make_media_ui_tool(library=True),
+    ]
+
+
+def session_profile(owner: str | None, default: ToolProfile = "web") -> ToolProfile:
+    """已有会话用哪一档：媒体库助手的会话永远是 ``library``，其余按调用方。"""
+    return "library" if owner == LIBRARY_OWNER else default
+
+
 async def profile_tools(
     profile: ToolProfile, session_id: str, owner: str | None
 ) -> list[AgentTool]:
@@ -79,6 +96,8 @@ async def profile_tools(
     """
     if profile == "none":
         return []
+    if profile == "library":
+        return library_tools(await agent_cli_env(session_id))
     cli_env = await agent_cli_env(session_id)
     web_search = await load_web_search_provider()
     if profile == "mclaw":
@@ -113,7 +132,7 @@ async def _nickname(member_id: int) -> str:
 
 
 async def agent_system_prompt(
-    tools: Sequence[AgentTool], *, speaker: int | None = None
+    tools: Sequence[AgentTool], *, speaker: int | None = None, library: bool = False
 ) -> str:
     """组装本次运行的系统提示词：通用正文 + 部署环境事实 + 技能清单 + 服务目录。
 
@@ -128,6 +147,8 @@ async def agent_system_prompt(
     - 带 mclaw 时末尾接 <mclaw_service> 服务目录。
     - ``speaker`` 是这一轮说话人的成员 id（0=超管，见 ``speaker_member_id``），
       给了就写上他的昵称；插件驱动等没有真人在说话的会话不给。
+
+    - ``library``：媒体库助手的会话，末尾换成它自己的职责与服务目录。
 
     技能清单每次运行现扫：改技能无需重启，下一轮生效。
     """
@@ -154,7 +175,9 @@ async def agent_system_prompt(
         fragment = build_skills_fragment(discover_skills(user_skills_dir), user_skills_dir)
         if fragment is not None:
             sections.append(fragment)
-    if "mclaw" in names:
+    if library:
+        sections.append(service_block())
+    elif "mclaw" in names:
         sections.append(render_service_block())
     from movieclaw_api.i18n import current_locale
 

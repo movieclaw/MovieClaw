@@ -27,6 +27,7 @@ from movieclaw_api.schemas.playback import (
     PlaybackFileSpec,
 )
 from movieclaw_api.services import auth as auth_service
+from movieclaw_api.services import demo as demo_service
 from movieclaw_api.services import login_devices, playback_progress
 from movieclaw_api.services.media_scrape import asset_version
 from movieclaw_api.services.network_egress import effective_tmdb_image_base_url
@@ -240,9 +241,10 @@ async def _member_names(session: AsyncSession, member_ids: set[int]) -> dict[int
     """成员 ID → 展示名；0 = 超管（哨兵），-1 = 分享访客（哨兵），
     已删除成员给可读兜底。"""
     names: dict[int, str] = {}
-    if 0 in member_ids:
+    # 演示站访客的编号（services/demo.py）也算超管
+    if admin_ids := {i for i in member_ids if demo_service.account_member_id(i) == 0}:
         account = await auth_service.get_admin_account()
-        names[0] = account.username
+        names.update(dict.fromkeys(admin_ids, account.username))
     if -1 in member_ids:
         # docs/design/media-share.md §4.5：分享出去的影片被不登录的人播放
         names[-1] = t("activity.playbackLabels.shareGuest")

@@ -80,6 +80,7 @@ ALLOWED_WRITE_OPERATIONS: frozenset[str] = frozenset(
         "playback.session.stop",
         "playback.progress",
         "playback.marks.set",  # 收藏 / 已看：只落当前账号自己的播放状态
+        "playback.viewings",  # App 播放下载好的影片后补传的观看记录
         "playback.metric.report",
         "playback.client-log",
         "reels.events",  # 刷片曝光与播放事件：只记行为，不修改媒体库
@@ -186,6 +187,26 @@ _MEDIA_MESSAGE = "演示站的媒体库与合集是只读的"
 def is_demo_mode() -> bool:
     """当前进程是否以公开演示站模式运行（按请求实时读配置，测试可随时切换）。"""
     return get_settings().demo_mode
+
+
+# ---------------------------------------------------------------------------
+# 访客各看各的：公开超管账号按登录设备分开观看状态（demo-site.md §4）
+# ---------------------------------------------------------------------------
+# 全体访客共用同一个超管，续播点、已看、收藏原本落在同一份（member_id=0）里，
+# 前一位访客看到片尾，后一位点开就从片尾开始。做法：公开超管的请求主体带上一个
+# 按设备推导的编号，凡是按成员存的个人状态自然各归各的。播放记录仍记在超管名下，
+# 活动页与统计不会为每位访客多出一个「成员」。
+_VISITOR_BASE = -1_000_000
+
+
+def visitor_member_id(device_id: int) -> int:
+    """这台登录设备的个人状态归在哪个编号下（负数，不与成员 id、分享访客 -1 重叠）。"""
+    return _VISITOR_BASE - device_id
+
+
+def account_member_id(member_id: int) -> int:
+    """访客编号 → 它真正登录的账号（0=超管）；其余编号原样返回。"""
+    return 0 if member_id <= _VISITOR_BASE else member_id
 
 
 def ensure_app_pairing_allowed(client_type: str) -> None:
@@ -491,8 +512,11 @@ def _prune_login_attempts(now: float) -> None:
 
 
 def reset_demo_state() -> None:
-    """仅供测试：清掉账号清单缓存、登录计数与审核名单缓存。"""
+    """仅供测试：清掉账号清单缓存、登录计数、访客状态与审核名单缓存。"""
+    from movieclaw_api.services import demo_activity
+
     global _review_hashes
+    demo_activity.reset_visitors()
     _load_accounts_file.cache_clear()
     _login_attempts.clear()
     _review_hashes = None

@@ -56,7 +56,7 @@
     "moreEpisodesTitle": "There may be more episodes",
     "moreEpisodesDescription": "When a tracker or Douban lists more episodes than TMDB; confirm the count to continue following",
     "libraryArrivedTitle": "New in your library",
-    "libraryArrivedDescription": "When a library you follow receives new movies or episodes, regardless of who downloaded them",
+    "libraryArrivedDescription": "When a library you follow receives new movies or episodes",
     "deviceSignedInTitle": "New device signed in",
     "deviceSignedInDescription": "When an app, player, command-line client or transcoder signs in to your account",
     "alertRaisedTitle": "Action needed",

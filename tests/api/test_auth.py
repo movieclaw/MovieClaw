@@ -194,6 +194,7 @@ _ADMIN_VIEW_EXTRAS = {
         "allow_search": True,
         "allow_direct_download": True,
         "allow_video_download": True,
+        "library_assistant": True,
     },
     # 登录 / 建号的响应不带当前设备（客户端要看就调 /auth/me）
     "device": None,

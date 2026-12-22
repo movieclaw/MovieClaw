@@ -31,6 +31,7 @@ from movieclaw_api.schemas.offline import (
     PlaybackViewingResultView,
     PlaybackViewingsRequest,
 )
+from movieclaw_api.services import demo as demo_service
 from movieclaw_api.services.auth import Principal
 from movieclaw_api.services.library.access import assert_item_visible, visible_library_ids
 from movieclaw_api.services.playback import events as playback_events
@@ -157,6 +158,7 @@ async def _apply_one(
     member_id: int,
     client: ClientInfo,
 ) -> str:
+    log_member_id = demo_service.account_member_id(member_id)
     started, updated = clock.times(record)
     fresh = clock.now - updated <= _FRESH
     files = await playback_state.unit_files(session, unit)
@@ -178,7 +180,8 @@ async def _apply_one(
     log = (
         await session.execute(
             select(PlaybackLog).where(
-                PlaybackLog.viewing_id == record.viewing_id, PlaybackLog.member_id == member_id
+                PlaybackLog.viewing_id == record.viewing_id,
+                PlaybackLog.member_id == log_member_id,
             )
         )
     ).scalar_one_or_none()
@@ -198,7 +201,7 @@ async def _apply_one(
     if log is None:
         item = await session.get(MediaItem, unit[0])
         log = PlaybackLog(
-            member_id=member_id,
+            member_id=log_member_id,
             media_item_id=unit[0],
             kind=item.kind if item else "movie",
             title=item.title if item else "",

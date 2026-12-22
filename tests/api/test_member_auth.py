@@ -194,6 +194,7 @@ def test_member_session_view_carries_role_and_capabilities(client: TestClient) -
         "allow_direct_download": False,
         # 下载影片到设备：默认开（member-permissions-v2.md §3.5「家人」预设）
         "allow_video_download": True,
+        "library_assistant": True,
     }
 
 

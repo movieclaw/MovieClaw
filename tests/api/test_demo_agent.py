@@ -92,8 +92,10 @@ def _principal(device_id: int):
 async def test_every_case_runs_through_the_real_runner(db) -> None:
     """每个预置问题 + 一句认不出的话，放进真实 AgentRunner 都能正常结束。"""
     questions = [q for _, q, _ in demo_agent._CASES] + ["你好", "帮我写一首诗", "Sintel 在吗"]
-    for question in questions:
-        runner = AgentRunner(demo_agent.router(), tools=demo_agent.tools())
+    for question, library in [(q, lib) for q in questions for lib in (False, True)]:
+        runner = AgentRunner(
+            demo_agent.router(library=library), tools=demo_agent.tools(library=library)
+        )
         events = [
             e
             async for e in runner.start(
@@ -121,10 +123,12 @@ async def test_device_sessions_are_isolated_complete_and_idempotent(db) -> None:
     await demo_agent.ensure_device_sessions(alice)
     await demo_agent.ensure_device_sessions(alice)  # 再打开一次列表：不翻倍
     await demo_agent.ensure_device_sessions(bob)
+    for visitor in (alice, bob):
+        await demo_agent.ensure_device_sessions(visitor, library=True)
 
     async with db.session() as session:
         total = (await session.execute(select(func.count(AgentSession.id)))).scalar_one()
-    assert total == 2 * len(demo_agent._CASES)
+    assert total == 2 * (len(demo_agent._CASES) + len(demo_agent._LIBRARY_CASES))
 
     alice_ids = set(demo_agent.visible_ids(alice))
     assert alice_ids.isdisjoint(demo_agent.visible_ids(bob))

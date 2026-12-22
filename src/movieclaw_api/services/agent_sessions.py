@@ -587,6 +587,7 @@ class AgentSessionStore:
         *,
         source_title: str | None = None,
         source_title_ref: dict | None = None,
+        owner: str | None = None,
     ) -> tuple[SessionHeader, SessionHandoffEntry]:
         """从源会话的有效上下文创建一个完全独立的新会话。
 
@@ -598,7 +599,7 @@ class AgentSessionStore:
         if not history:
             raise BadRequestException(message_key="errors.agent.noInheritedContext")
         source_leaf_uuid = source_entries[-1].uuid if source_entries else None
-        header = self.create()
+        header = self.create(owner=owner)
         handoff = self.append_handoff(
             header.session_id,
             source_session_id=source_session_id,

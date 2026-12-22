@@ -24,6 +24,7 @@ frontend tool）：
 
 from __future__ import annotations
 
+import copy
 import re
 from typing import Any
 
@@ -190,11 +191,60 @@ def validate_items(component: str, items: list[dict]) -> None:
             _positive_int(item, "subscription_id", index)
 
 
-def make_media_ui_tool() -> AgentTool:
-    """构建卡片展示工具。无运行时依赖：它不读任何数据，也不碰任何状态。"""
+#: 媒体库助手（Apple 客户端）能画的组件：没有订阅卡片，影片只认 TMDB 编号
+LIBRARY_COMPONENTS = ("library", "title", "library_item")
+
+_LIBRARY_DESCRIPTION = """\
+向用户展示可交互的影音卡片（生成式 UI）。你只需给出编号，会话页就会画出带封面/海报的\
+卡片，用户可以直接在卡片上播放、进入详情。
+
+什么时候用：只要用户的问题涉及影片/剧集、媒体库、库里的内容——例如问库里有什么、\
+要推荐、查某部片有没有、建议看什么——就主动用本工具把结果展示成卡片，再用文字讲结论，\
+不要只用文字列片名或编号。编号必须来自本轮 mclaw 的真实结果，不要凭记忆编。
+
+可展示的组件（component）及每项（items[]）的字段，从 mclaw 结果里原样搬过来即可：
+- library_item：库内条目播放卡片（剧照、一键播放、观看进度、片源规格）。库里有的片用它。\
+media_item_id ← library items list / search library 结果的 media_item_id；\
+剧集可加 season_number + episode_number 指定播放哪一集。
+- title：影片/剧集海报卡片（海报、年份，点开看资料）。介绍库里没有的片用它。\
+title_ref ← search titles / discover 结果的 title_ref（tmdb:movie:123、tmdb:tv:456）；\
+手头只有 TMDB 编号时改传 tmdb_id + media_type（movie/tv）。
+- library：媒体库卡片（封面拼贴、库名、类型与库存统计）。library_id ← library list 的 id。
+
+同一组件的多项放进一次调用，不同组件分别调用；可用 title 给卡片组加一行小标题。\
+卡片内容由界面实时加载，展示后不要再用文字复述卡片上已有的信息。"""
+
+
+def _library_parameters() -> dict[str, Any]:
+    params = copy.deepcopy(_PARAMETERS)
+    params["properties"]["component"].update(
+        enum=list(LIBRARY_COMPONENTS),
+        description="要展示的组件：library_item=库内条目播放卡片；title=影片/剧集海报卡片；"
+        "library=媒体库卡片",
+    )
+    item = params["properties"]["items"]["items"]["properties"]
+    del item["subscription_id"]
+    item["title_ref"]["description"] = (
+        "component=title：影视条目稳定引用，原样取自 search titles / discover 结果"
+        "（tmdb:movie:123 / tmdb:tv:456）"
+    )
+    return params
+
+
+def make_media_ui_tool(*, library: bool = False) -> AgentTool:
+    """构建卡片展示工具。无运行时依赖：它不读任何数据，也不碰任何状态。
+
+    ``library``：媒体库助手用的版本，见 :data:`LIBRARY_COMPONENTS`。
+    """
 
     async def handler(args: dict) -> str:
-        validate_items(args["component"], args["items"])
+        component, items = args["component"], args["items"]
+        if library:
+            if component not in LIBRARY_COMPONENTS:
+                raise ValueError(f"未知组件 {component!r}；可选：{', '.join(LIBRARY_COMPONENTS)}")
+            if any(str(i.get("title_ref") or "").startswith("douban:") for i in items):
+                raise ValueError("title_ref 只支持 TMDB 条目（tmdb:movie:123 / tmdb:tv:456）")
+        validate_items(component, items)
         # 回执只表示「成功」：展示由前端按 tool_call 参数完成，与本文本无关；
         # 怎么用、用后别复述，全在 description 里说过，不在回执里重复占上下文
         return "ok"
@@ -202,8 +252,8 @@ def make_media_ui_tool() -> AgentTool:
     return AgentTool(
         definition=ToolDefinition(
             name=TOOL_NAME,
-            description=_DESCRIPTION,
-            parameters=_PARAMETERS,
+            description=_LIBRARY_DESCRIPTION if library else _DESCRIPTION,
+            parameters=_library_parameters() if library else _PARAMETERS,
         ),
         handler=handler,
     )

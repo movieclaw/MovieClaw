@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import Cookie, Depends, Header, Query, WebSocketException, status
@@ -110,6 +111,19 @@ async def optional_login(
             # 插件令牌只在插件网关上有效：泄露了也不能从网络入口使用（plugin-ipc-http.md §4.6）
             raise UnauthorizedException(message_key="errors.auth.pluginGatewayOnly")
         principal = await auth_service.verify_bearer_token(bearer, ip=ip, user_agent=user_agent)
+    if (
+        principal is not None
+        and principal.kind == "admin"
+        and principal.device is not None
+        and demo_service.is_demo_mode()
+        and not demo_service.is_review_request()
+    ):
+        # 公开演示站：访客共用超管账号，个人观看状态按登录设备分开
+        from movieclaw_api.services import demo_activity
+
+        visitor = demo_service.visitor_member_id(principal.device.id)
+        await demo_activity.ensure_visitor_states(visitor)
+        principal = replace(principal, member_id=visitor)
     if principal is not None:
         from movieclaw_api.services.locale_preferences import record_request_language
 

@@ -60,6 +60,7 @@ from movieclaw_api.i18n.content import (
     in_reader_language,
 )
 from movieclaw_api.schemas.playback import UpNextItemView
+from movieclaw_api.services import demo as demo_service
 from movieclaw_api.services import playback_progress
 from movieclaw_api.services.library.thumbs import primary_aspect
 from movieclaw_api.services.media_scrape import asset_version
@@ -193,7 +194,7 @@ async def _device_anchors(session: AsyncSession, member_id: int, device_id: str)
             .label("item_rank"),
         )
         .where(
-            PlaybackLog.member_id == member_id,
+            PlaybackLog.member_id == demo_service.account_member_id(member_id),
             PlaybackLog.device_id == device_id,
             PlaybackLog.season_number >= 0,
             PlaybackLog.episode_number >= 0,

@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from movieclaw_api.i18n import t
+from movieclaw_api.services import demo as demo_service
 from movieclaw_api.services.playback import events as playback_events
 from movieclaw_api.services.playback.completion import completion_options, completion_runtime_ms
 from movieclaw_api.services.playback.track_context import unit_files_with_contexts
@@ -276,6 +277,7 @@ async def _start_log(
 async def _log_start(
     session: AsyncSession, unit: Unit, *, member_id: int, client: ClientInfo, position_ms: int
 ) -> None:
+    member_id = demo_service.account_member_id(member_id)
     now = utcnow()
     current = await _open_log(session, unit, member_id=member_id, device_id=client.device_id)
     if current is not None and (now - current.last_seen_at).total_seconds() < _LOG_REUSE_SECONDS:
@@ -299,6 +301,7 @@ async def _log_progress(
     stopped: bool,
     completed: bool,
 ) -> PlaybackLog:
+    member_id = demo_service.account_member_id(member_id)
     now = utcnow()
     row = await _open_log(session, unit, member_id=member_id, device_id=client.device_id)
     if row is None:

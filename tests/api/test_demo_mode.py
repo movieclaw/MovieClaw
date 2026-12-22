@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from movieclaw_api.core.config import get_settings
 from movieclaw_api.exceptions import BadRequestException
 from movieclaw_api.services import demo as demo_service
+from movieclaw_api.services.agent_sessions import reset_agent_session_store
 from movieclaw_api.services.auth import reset_auth_state
 from movieclaw_api.services.image_proxy import ImageProxy
 from movieclaw_api.settings.store import reset_setting_store
@@ -58,12 +59,15 @@ def client(tmp_path, monkeypatch, accounts_file):
     monkeypatch.setenv("TMDB_API_KEY", "test-key-not-used")
     monkeypatch.setenv("MOVIECLAW_DEMO_ACCOUNTS_FILE", str(accounts_file))
     monkeypatch.setenv("MOVIECLAW_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("AGENT_SESSIONS_DIR", str(tmp_path / "agent-sessions"))
+    monkeypatch.setenv("AGENT_WORKSPACE_DIR", str(tmp_path / "agent-workspace"))
     monkeypatch.delenv("MOVIECLAW_DEMO_MODE", raising=False)
     monkeypatch.delenv("MOVIECLAW_DEMO_REVIEW_PASSWORD", raising=False)
     get_settings.cache_clear()
     reset_setting_store()
     reset_secret_box()
     reset_auth_state()
+    reset_agent_session_store()
 
     from movieclaw_api.app import create_app
 
@@ -71,6 +75,7 @@ def client(tmp_path, monkeypatch, accounts_file):
     with TestClient(app) as c:
         yield c
 
+    reset_agent_session_store()
     reset_setting_store()
     reset_secret_box()
     reset_auth_state()
@@ -734,3 +739,246 @@ def test_demo_guard_covers_dynamic_plugin_routes(client: TestClient, monkeypatch
     _login(client, _REVIEW)
     assert client.post("/api/v1/plugins/demo-sync-write/write").status_code == 200
     assert calls == [True]
+
+
+# ---------------------------------------------------------------------------
+# 访客各看各的：公开超管账号的个人观看状态按登录设备分开
+# ---------------------------------------------------------------------------
+
+
+async def _add_films(tmp_path) -> list[int]:
+    from movieclaw_db.engine import get_database
+    from movieclaw_db.models import FileSource, FileState, LibraryFile, MediaItem
+    from movieclaw_db.repositories.library_repo import LibraryRepository
+
+    async with get_database().session() as session:
+        library = await LibraryRepository(session).create(
+            name="动画短片", kind="movie", root_paths=[str(tmp_path)]
+        )
+        films = [
+            MediaItem(kind="movie", tmdb_id=900 + i, title=f"短片 {i}", original_title=f"Short {i}")
+            for i in range(6)
+        ]
+        session.add_all(films)
+        await session.flush()
+        for film in films:
+            path = tmp_path / f"{film.id}.mp4"
+            path.write_bytes(b"x")
+            session.add(
+                LibraryFile(
+                    library_id=library.id,
+                    media_item_id=film.id,
+                    file_path=str(path),
+                    size_bytes=1,
+                    source=FileSource.SCANNED,
+                    duration_seconds=600,
+                    state=FileState.IN_PLACE,
+                )
+            )
+        await session.commit()
+        return [film.id for film in films]
+
+
+def _visitor(client: TestClient, installation: str, account: dict = _ADMIN) -> dict[str, str]:
+    """一位用 App 进来的访客，返回他的请求头。"""
+    client.cookies.clear()
+    resp = client.post(
+        f"{_AUTH}/device/login",
+        json={
+            **account,
+            "client": {
+                "kind": "ios",
+                "installation_id": f"visitor-{installation}",
+                "name": "iPhone",
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    client.cookies.clear()
+    return {"Authorization": f"Bearer {resp.json()['data']['token']}"}
+
+
+def _continue_watching(client: TestClient, headers: dict) -> dict[int, int]:
+    rows = client.get("/api/v1/playback/up-next", headers=headers).json()["data"]["items"]
+    return {row["media_item_id"]: row["position_ms"] for row in rows}
+
+
+def _favorites(client: TestClient, headers: dict) -> set[int]:
+    rows = client.get("/api/v1/playback/favorites", headers=headers).json()["data"]["items"]
+    return {row["media_item_id"] for row in rows}
+
+
+def test_visitors_watch_state_is_separate_per_device(
+    client: TestClient, monkeypatch, tmp_path
+) -> None:
+    """两位访客同用公开超管：开局都有演示的续播与收藏，之后互不影响。"""
+    from movieclaw_api.services.demo_activity import seed_demo_data
+
+    _provision(client)
+    films = client.portal.call(_add_films, tmp_path)
+    client.portal.call(seed_demo_data)
+    _enable_demo(monkeypatch)
+    alice, bob = _visitor(client, "phone-a"), _visitor(client, "phone-b")
+
+    opening = _continue_watching(client, alice)
+    assert opening and opening == _continue_watching(client, bob)
+    assert all(position <= 420_000 for position in opening.values()), "续播点不落在片尾"
+    favorites = _favorites(client, alice)
+    assert favorites and favorites == _favorites(client, bob)
+
+    # Alice 把一部看到九分钟、收藏一部、取消一部
+    film = next(iter(opening))
+    fresh = next(i for i in films if i not in favorites)
+    dropped = next(iter(favorites))
+    for event, position in (("start", None), ("progress", 300_000), ("stop", 500_000)):
+        resp = client.post(
+            "/api/v1/playback/progress",
+            json={
+                "media_item_id": film,
+                "event": event,
+                "position_ms": position,
+                "device_id": "player-a",
+            },
+            headers=alice,
+        )
+        assert resp.status_code == 200, resp.text
+    for item, favorite in ((fresh, True), (dropped, False)):
+        resp = client.post(
+            "/api/v1/playback/marks",
+            json={"media_item_id": item, "favorite": favorite},
+            headers=alice,
+        )
+        assert resp.status_code == 200, resp.text
+
+    assert _continue_watching(client, alice)[film] == 500_000
+    assert _favorites(client, alice) == favorites - {dropped} | {fresh}
+    # Bob 与之后才来的 Carol 看到的仍是开局的样子；服务重启后 Alice 的还在
+    assert _continue_watching(client, bob) == opening
+    assert _favorites(client, bob) == favorites
+    carol = _visitor(client, "phone-c")
+    assert _continue_watching(client, carol) == opening
+    demo_service.reset_demo_state()
+    assert _continue_watching(client, alice)[film] == 500_000
+
+    # 播放记录仍记在超管名下：活动页不会多出一个陌生成员
+    history = client.get("/api/v1/playback/history?limit=50", headers=bob).json()["data"]["entries"]
+    assert {e["member_name"] for e in history} <= {"admin", "family"}
+    assert any(e["watched_ms"] and e["client"] for e in history)
+    stats = client.get("/api/v1/playback/stats/watch", headers=bob).json()["data"]
+    assert {m["member_id"] for m in stats["by_member"]} <= {0, 1}
+
+
+def test_visitor_can_report_offline_viewings(client: TestClient, monkeypatch, tmp_path) -> None:
+    """App 播放下载好的影片后补传观看记录：重发不翻倍，也只影响自己。"""
+    _provision(client)
+    films = client.portal.call(_add_films, tmp_path)
+    _enable_demo(monkeypatch)
+    alice, bob = _visitor(client, "phone-a"), _visitor(client, "phone-b")
+    record = {
+        "viewing_id": "a-viewing-0001",
+        "media_item_id": films[0],
+        "started_at": "2026-01-01T10:00:00Z",
+        "updated_at": "2026-01-01T10:05:00Z",
+        "position_ms": 300_000,
+        "watched_ms": 300_000,
+        "duration_ms": 600_000,
+        "ended": True,
+    }
+    body = {"sent_at": "2026-01-01T10:06:00Z", "records": [record]}
+    for _ in range(2):
+        resp = client.post("/api/v1/playback/viewings", json=body, headers=alice)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["data"]["results"][0]["status"] == "applied"
+    assert _continue_watching(client, alice) == {films[0]: 300_000}
+    assert _continue_watching(client, bob) == {}
+    history = client.get("/api/v1/playback/history", headers=bob).json()["data"]["entries"]
+    assert [e["member_name"] for e in history] == ["admin"]
+
+
+def test_member_and_normal_mode_keep_account_state(
+    client: TestClient, monkeypatch, tmp_path
+) -> None:
+    """只有公开超管按设备分开：成员账号照旧按人；不开演示模式时超管各设备同步。"""
+    _provision(client)
+    films = client.portal.call(_add_films, tmp_path)
+
+    def _shared(first: dict, second: dict, item: int) -> bool:
+        body = {"media_item_id": item, "favorite": True}
+        assert client.post("/api/v1/playback/marks", json=body, headers=first).status_code == 200
+        return item in _favorites(client, second)
+
+    assert _shared(_visitor(client, "pad-a"), _visitor(client, "pad-b"), films[0])
+    _enable_demo(monkeypatch)
+    member = [_visitor(client, f"m-{i}", _MEMBER) for i in range(2)]
+    assert _shared(*member, films[1])
+    assert not _shared(_visitor(client, "pad-c"), _visitor(client, "pad-d"), films[2])
+
+
+# ---------------------------------------------------------------------------
+# App 里的媒体库助手
+# ---------------------------------------------------------------------------
+
+
+def test_library_assistant_in_demo_mode(client: TestClient, monkeypatch, tmp_path) -> None:
+    """App 的助手：预置对话与回复只讲媒体库；网页的助手仍是原来那一套。"""
+    import time
+
+    from movieclaw_api.services import demo_agent
+    from movieclaw_api.services.demo_activity import seed_demo_data
+
+    _provision(client)
+    client.portal.call(_add_films, tmp_path)
+    client.portal.call(seed_demo_data)
+    _enable_demo(monkeypatch)
+    app, web = _visitor(client, "phone-a"), _visitor(client, "phone-b")
+    me = client.get(f"{_AUTH}/me", headers=app).json()["data"]
+    assert me["demo"] and me["capabilities"]["library_assistant"]
+
+    def _list(headers: dict, scope: str) -> list[dict]:
+        resp = client.get("/api/v1/sessions", params={"scope": scope}, headers=headers)
+        return resp.json()["data"]
+
+    def _transcript(session_id: str, headers: dict) -> str:
+        resp = client.get(f"/api/v1/sessions/{session_id}", headers=headers)
+        assert resp.status_code == 200, resp.text
+        return json.dumps(resp.json()["data"], ensure_ascii=False)
+
+    def _wait(session_id: str, headers: dict) -> str:
+        for _ in range(200):
+            row = next(s for s in _list(headers, "library") if s["id"] == session_id)
+            if not row["running"]:
+                return _transcript(session_id, headers)
+            time.sleep(0.1)
+        raise AssertionError("回复没有结束")
+
+    banned = ("订阅", "下载", "资源", "subscription", "服务器")
+    presets = _list(app, "library")
+    assert len(presets) == len(demo_agent._LIBRARY_CASES)
+    for row in presets:
+        text = _transcript(row["id"], app)
+        assert not [w for w in banned if w in text], text
+    assert len(_list(web, "full")) == len(demo_agent._CASES)
+    assert any("订阅" in _transcript(s["id"], web) for s in _list(web, "full"))
+    assert client.get(f"/api/v1/sessions/{presets[0]['id']}", headers=web).status_code == 404
+
+    # 在预置对话里接着聊、重试，再新开一个问订阅：都只讲媒体库
+    ask = {"session_id": presets[0]["id"], "content": "你好，你能做什么？"}
+    assert client.post("/api/v1/sessions", json=ask, headers=app).status_code == 202
+    text = _wait(presets[0]["id"], app)
+    assert "媒体库助手" in text and not [w for w in banned if w in text], text
+    created = client.post(
+        "/api/v1/sessions", json={"content": "帮我追剧", "scope": "library"}, headers=app
+    )
+    assert created.status_code == 202, created.text
+    session_id = created.json()["data"]["session_id"]
+    text = _wait(session_id, app)
+    assert "预先准备好" in text and not [w for w in banned if w in text], text
+    retried = client.post(
+        f"/api/v1/sessions/{session_id}/retry",
+        json={"message_id": created.json()["data"]["message_id"], "content": "你好"},
+        headers=app,
+    )
+    assert retried.status_code == 202, retried.text
+    assert "媒体库助手" in _wait(session_id, app)
+    assert session_id in {s["id"] for s in _list(app, "library")}
+    assert session_id not in {s["id"] for s in _list(web, "library")}

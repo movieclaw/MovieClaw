@@ -162,7 +162,10 @@ def test_demo_login_read_only_and_review_flow(stack, browser):
             mobile.wait_for_url(f"{stack}/library", wait_until="domcontentloaded")
             identity = member.request.get(f"{stack}/api/v1/auth/me").json()["data"]
             assert identity["role"] == "member" and identity["demo"] is True
-            expect(mobile.get_by_role("status").filter(has_text="全站只读")).to_be_visible()
+            notice = mobile.get_by_role("status").filter(has_text="全站只读")
+            expect(notice).to_be_visible()
+            box, bar = notice.bounding_box(), mobile.locator(".glass-tabbar").bounding_box()
+            assert box["y"] + box["height"] <= bar["y"], "提示条不能被底栏盖住"
             mobile.screenshot(path=str(artifacts / "member-mobile.png"), full_page=True)
         assert not errors, errors
     finally:

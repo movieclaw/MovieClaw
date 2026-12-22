@@ -68,10 +68,13 @@ from movieclaw_api.services.agent_toolkit import (
     ToolProfile,
     agent_system_prompt,
     get_agent_tools,
+    library_tools,
     profile_tools,
+    session_profile,
     speaker_member_id,
 )
 from movieclaw_api.services.auth import Principal
+from movieclaw_api.services.library_assistant import LIBRARY_OWNER
 from movieclaw_api.services.llm_config import acquire_llm_router
 from movieclaw_db.engine import get_session
 from movieclaw_db.models.agent_session import AgentSession
@@ -182,6 +185,7 @@ async def _accept_user_message(
             raise NotFoundException(message_key="errors.agent.sessionMissing")
         if is_running(row):
             raise BadRequestException(message_key="errors.agent.sessionBusy")
+        tool_profile = session_profile(row.owner, tool_profile)
         # 接受路径兜底（三层 seal 的最后一层，见 docs/design/
         # agent-runtime-resilience.md §4.2）：启动自愈自身出异常时孤儿
         # tool_call 仍可能残留，这里再补一次配对，保证喂给供应商的历史
@@ -197,9 +201,11 @@ async def _accept_user_message(
         _, existing_entries = store.read(session_id)
         entry_count = len(existing_entries)
     else:
-        header = store.create(owner=owner)
+        session_owner = LIBRARY_OWNER if payload.scope == "library" else owner
+        header = store.create(owner=session_owner)
         session_id = header.session_id
-        await repo.create(session_id, title=None, owner=owner)
+        await repo.create(session_id, title=None, owner=session_owner)
+        tool_profile = session_profile(session_owner, tool_profile)
         if demo:
             demo_agent.claim(session_id, identity)
         elif demo_service.is_demo_mode():
@@ -207,6 +213,9 @@ async def _accept_user_message(
         history = []
         existing_entries = []
         entry_count = 0
+
+    if demo and tool_profile == "library":
+        llm_router = demo_agent.router(library=True)
 
     # 思维链档位三态：显式档位 / "default" 清回默认 / 未传沿用会话最近一条
     # user 消息的档位（新会话即默认）。生效值存进消息信封供下次沿用。
@@ -230,7 +239,7 @@ async def _accept_user_message(
         entry_count=entry_count,
         llm_router=llm_router,
         # 演示站只挂卡片与只读查库两个工具，不给 bash / 真命令行
-        tools=demo_agent.tools() if demo else None,
+        tools=demo_agent.tools(library=tool_profile == "library") if demo else None,
         system_prompt=demo_agent.SYSTEM_PROMPT if demo else None,
         owner=owner,
         tool_profile=tool_profile,
@@ -280,23 +289,24 @@ async def _launch_user_message(
         tools if tools is not None else await profile_tools(tool_profile, session_id, owner)
     )
     # 提示词按实际挂上的工具推导（技能清单、源码与日志只给带 read 的工具集）
+    library = tool_profile == "library"
     actual_system_prompt = system_prompt or await agent_system_prompt(
-        actual_tools, speaker=speaker
+        actual_tools, speaker=speaker, library=library
     )
     if instructions:
         actual_system_prompt = f"{actual_system_prompt}\n\n{instructions}"
     # 显式技能调用：把 /skill:名字 占位符展开为技能正文块（docs/design/
     # agent-skills.md §9）。展开结果入转录（内容冻结在调用时刻）；已展开
     # 文本不含裸 token，retry 复用旧文本时这里天然是 no-op。
+    # 媒体库助手没有技能，原样当普通文字
     expansion = prepare_skill_invocations(
-        content, discover_skills(Path(get_settings().agent_skills_dir).resolve())
+        content,
+        [] if library else discover_skills(Path(get_settings().agent_skills_dir).resolve()),
     )
     content = expansion.text
     bound = get_agent_attachment_store().bind(session_id, attachment_ids) if attachment_ids else []
     user_content = compose_user_content(content, bound)
-    recorder = AgentSessionRecorder(
-        get_agent_session_store(), session_id, entry_count=entry_count
-    )
+    recorder = AgentSessionRecorder(get_agent_session_store(), session_id, entry_count=entry_count)
     message_id = await recorder.record_user_message(
         user_content,
         thinking_level=thinking_level,
@@ -449,6 +459,9 @@ async def download_session_attachment(
 async def list_sessions(
     limit: int = Query(default=50, description="返回条数上限"),
     offset: int = Query(default=0, description="分页偏移（跳过前 N 条）"),
+    scope: Literal["full", "library"] = Query(
+        default="full", description="full = 全部会话；library = 只列媒体库助手的会话"
+    ),
     identity: Principal = Depends(require_login),
     session: AsyncSession = Depends(get_session),
 ) -> ApiResponse[list[SessionSummary]]:
@@ -463,12 +476,15 @@ async def list_sessions(
         if demo_service.is_review_request():
             visible = list(demo_service.review_agent_session_ids())
         else:
-            await demo_agent.ensure_device_sessions(identity)
+            await demo_agent.ensure_device_sessions(identity, library=scope == "library")
             visible = demo_agent.visible_ids(identity)
         rows = (
             await session.execute(
                 select(AgentSession)
-                .where(AgentSession.id.in_(visible))
+                .where(
+                    AgentSession.id.in_(visible),
+                    *([AgentSession.owner == LIBRARY_OWNER] if scope == "library" else []),
+                )
                 .order_by(AgentSession.updated_at.desc(), AgentSession.created_at.desc())
                 .offset(max(offset, 0))
                 .limit(min(limit, 200))
@@ -476,7 +492,9 @@ async def list_sessions(
         ).scalars()
         return ok([SessionSummary.from_model(row) for row in rows])
     rows = await AgentSessionRepository(session).list_recent(
-        limit=min(limit, 200), offset=max(offset, 0)
+        limit=min(limit, 200),
+        offset=max(offset, 0),
+        owner=LIBRARY_OWNER if scope == "library" else None,
     )
     return ok([SessionSummary.from_model(row) for row in rows])
 
@@ -657,7 +675,11 @@ async def fork_session(
 
     source_title = source.title or source.last_prompt
     source_ref = source.title_ref if source.title else source.last_prompt_ref
-    header, handoff = store.fork(session_id, source_title=source_title, source_title_ref=source_ref)
+    # 媒体库助手的会话分叉出来还是媒体库助手；其余归属不继承（插件会话分叉后归管理员）
+    owner = LIBRARY_OWNER if source.owner == LIBRARY_OWNER else None
+    header, handoff = store.fork(
+        session_id, source_title=source_title, source_title_ref=source_ref, owner=owner
+    )
     # 快照里引用的图片按同 id 复制到新会话目录（目录按会话隔离，id 不冲突，
     # 引用无需改写）——handoff 的既有原则是「新会话不依赖源文件」，源会话
     # 之后被删除，新会话的图仍可水合。源附件缺失只跳过，不阻断 fork。
@@ -671,7 +693,9 @@ async def fork_session(
             session_id, header.session_id, referenced
         )
     target_title, target_ref = continuation_title(source_title, source_ref)
-    target = await repo.create(header.session_id, title=target_title, title_ref=target_ref)
+    target = await repo.create(
+        header.session_id, title=target_title, title_ref=target_ref, owner=owner
+    )
     if demo_service.is_review_request():
         demo_service.remember_review_agent_session(header.session_id)
     await repo.touch_after_append(
@@ -743,8 +767,11 @@ async def compact_session_context(
     model = latest_user_model(entries) or ""
 
     # 手动压缩不跑工具，提示词只需与网页会话同口径；空环境建工具不签发令牌
+    library = row.owner == LIBRARY_OWNER
     system_prompt = await agent_system_prompt(
-        get_agent_tools({}), speaker=speaker_member_id(identity)
+        library_tools({}) if library else get_agent_tools({}),
+        speaker=speaker_member_id(identity),
+        library=library,
     )
     messages = [ChatMessage(role="system", content=system_prompt), *history]
     # 手动压缩不经过 runner，历史里的图片引用必须在这里水合——否则视觉模型
@@ -836,15 +863,19 @@ async def retry_session_message(
     model = _resolve_model_choice(payload.model, target.model)
 
     # 供应商校验和运行所需上下文在删除轨迹前准备完成；下面才进入不可逆阶段。
+    tool_profile = session_profile(row.owner)
+    library = tool_profile == "library"
     if _scripted_demo():
         demo_agent.ensure_can_send(identity, new_session=False)
-        llm_router: LlmRouter = demo_agent.router()
+        llm_router: LlmRouter = demo_agent.router(library=library)
         system_prompt = demo_agent.SYSTEM_PROMPT
-        tools = demo_agent.tools()
+        tools = demo_agent.tools(library=library)
     else:
         llm_router = await acquire_llm_router(session)
-        tools = await profile_tools("web", session_id, None)
-        system_prompt = await agent_system_prompt(tools, speaker=speaker_member_id(identity))
+        tools = await profile_tools(tool_profile, session_id, None)
+        system_prompt = await agent_system_prompt(
+            tools, speaker=speaker_member_id(identity), library=library
+        )
 
     store.discard_from_user_message(session_id, payload.message_id)
     # 重试路径同款兜底：截断后若仍残留未配对的工具调用（上次异常停机遗留），
@@ -875,6 +906,7 @@ async def retry_session_message(
         llm_router=llm_router,
         tools=tools,
         system_prompt=system_prompt,
+        tool_profile=tool_profile,
     )
 
 

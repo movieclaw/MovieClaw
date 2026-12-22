@@ -32,6 +32,7 @@ from movieclaw_api.schemas.library import (
     SeriesPartView,
 )
 from movieclaw_api.schemas.response import ApiResponse, ok
+from movieclaw_api.services import demo as demo_service
 from movieclaw_api.services.auth import Principal
 from movieclaw_api.services.library.access import (
     ContentLimit,
@@ -265,7 +266,7 @@ def _manageable(row: Collection, member_id: int) -> bool:
     - 全家合集：只有创建者，且内置合集（系列合集等）只有超管——它们是全家共用的
       系统产物，一个成员把它隐藏或改名，全家都跟着变。
     """
-    if member_id == 0:
+    if demo_service.account_member_id(member_id) == 0:
         return True
     if row.visibility == "private":
         return row.member_id == member_id
