@@ -3221,6 +3221,7 @@ data class SessionCapabilities(
     @SerialName("allow_search") val allowSearch: Boolean = false,
     @SerialName("allow_direct_download") val allowDirectDownload: Boolean = false,
     @SerialName("allow_video_download") val allowVideoDownload: Boolean? = null,
+    @SerialName("library_assistant") val libraryAssistant: Boolean? = null,
 )
 
 /**
