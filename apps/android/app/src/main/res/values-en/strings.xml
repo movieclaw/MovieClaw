@@ -3249,6 +3249,8 @@
     <string name="subs_offline_storagedownloadsbytes">Downloads %1$s</string>
     <string name="subs_offline_storagemovieclawbytes">MovieClaw downloads %1$s</string>
     <string name="subs_offline_storageotherused">Other used</string>
+    <string name="subs_offline_subtitlesempty">This version has no usable subtitles</string>
+    <string name="subs_offline_subtitlesemptycount">Episodes without usable subtitles: %1$d</string>
     <string name="subs_offline_suggestions">Suggestions</string>
     <string name="subs_offline_thisdevice">This device</string>
     <string name="subs_offline_thisseries">This series</string>

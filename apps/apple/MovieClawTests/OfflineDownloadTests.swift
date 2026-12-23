@@ -1610,3 +1610,25 @@ struct OfflineSpeedSamplingTests {
         }
     }
 }
+
+/// 下载面板「没有可用字幕」的提醒（#1365）
+struct OfflineEmptySubtitlesTests {
+    private func entry(_ extra: String) throws -> API.OfflineFileProfilesView {
+        let json = #"{"file_id": 1, "media_item_id": 1, "season_number": 1, "episode_number": 1, "profiles": []"# + extra + "}"
+        return try JSONDecoder().decode(API.OfflineFileProfilesView.self, from: Data(json.utf8))
+    }
+
+    @Test func countsOnlyDownloadableFilesWithoutSubtitles() throws {
+        let files = [
+            try entry(#", "subtitles_empty": true"#),
+            try entry(#", "subtitles_empty": false"#),
+            try entry(#", "subtitles_empty": true, "unavailable_reason": "原盘不能下载""#),
+        ]
+        #expect(OfflineProfileSheet.emptySubtitleCount(files) == 1)
+    }
+
+    /// 旧服务器没有这个字段：照常解码，不提醒
+    @Test func olderServerWithoutTheFieldStillDecodes() throws {
+        #expect(OfflineProfileSheet.emptySubtitleCount([try entry("")]) == 0)
+    }
+}

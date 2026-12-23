@@ -124,7 +124,8 @@
     "arrivedTitle": "{title}: {episodes} neu eingetroffen",
     "behindBody": "Du hast {episodes} noch nicht gesehen. Antippen, um bei {episode} weiterzuschauen",
     "caughtUpBody": "Du hast bis {episode} geschaut – hier geht es direkt weiter",
-    "nextAir": "{body} · {episode} erscheint am {date}"
+    "nextAir": "{body} · {episode} erscheint am {date}",
+    "emptySubtitles": "{body} · {hasScope, select, yes {Eingebettete Untertitel sind leer: {episodes}} other {Eingebettete Untertitel sind leer}}"
   },
   "summary": {
     "separator": ", ",

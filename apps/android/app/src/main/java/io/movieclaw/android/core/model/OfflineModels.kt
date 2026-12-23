@@ -75,6 +75,8 @@ data class OfflineFileProfiles(
     val container: String? = null,
     val profiles: List<OfflineProfile>? = null,
     val unavailableReason: String? = null,
+    /** 内封字幕是空的、也没有外挂字幕：只作提醒 */
+    val subtitlesEmpty: Boolean = false,
 )
 
 @Serializable

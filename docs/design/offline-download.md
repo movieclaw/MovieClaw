@@ -239,7 +239,7 @@ VideoToolbox 只给上限、码率由编码器按画面定，偏差主要来自�
 | 接口 | 作用 |
 |---|---|
 | `GET /offline/manifest?file_id=` | 一次给齐打包所需的一切：`item`（LibraryItemDetailView）、`library`、`season`（SeasonEpisodesView）、单元信息、`playback`（时长、片段、章节、音轨与字幕清单、默认轨）、要下载的字幕/字体/图片地址、可用档位与预计大小 |
-| `POST /offline/profiles` | 选档面板用：一批文件（≤500）各自的可选档位与预计大小、季集与容器，不带展示与播放数据。面板打开时把所有范围的文件一次问完，切范围不再请求；点「下载」才取第一集的完整清单（存条目展示数据），其余集先建「准备中」单元、由下载器逐集取清单。旧服务器没有这个接口（404）时退回逐集取清单。真机实测逐集取 43 份清单（每份约 97 KB，服务端串行约 0.3 秒一份）要十几秒 |
+| `POST /offline/profiles` | 选档面板用：一批文件（≤500）各自的可选档位与预计大小、季集与容器，不带展示与播放数据。面板打开时把所有范围的文件一次问完，切范围不再请求；点「下载」才取第一集的完整清单（存条目展示数据），其余集先建「准备中」单元、由下载器逐集取清单。`subtitles_empty` 为真时面板加一行「没有可用字幕」，只提醒、不拦下载（#1365）。旧服务器没有这个接口（404）时退回逐集取清单。真机实测逐集取 43 份清单（每份约 97 KB，服务端串行约 0.3 秒一份）要十几秒 |
 | `GET /offline/files/{file_id}/content` | 原画字节，用 `DisconnectAwareFileResponse`，Range、ETag、If-Range 都是现成的（movieclaw_playback/streaming.py:174）。同时登记到活动页「正在下载」，复用 Jellyfin 下载的登记方式（movieclaw_jellyfin/routes/playback.py:796 那段，抽成共用函数） |
 | `POST /offline/exports` | 参数 `{file_id, profile, audio_track?}`；新建或复用一个导出，返回 `export_id`、状态、ETag、预计大小 |
 | `GET /offline/exports/{id}/content` | 导出文件（§5.3） |

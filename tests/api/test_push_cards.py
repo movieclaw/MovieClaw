@@ -270,8 +270,16 @@ class Show:
 
         self.call(go)
 
-    def land(self, episodes: range | list[int]) -> None:
-        """这几集的文件入库，库存对账（真实的 close_fulfilled_wanted）关掉工单、投「入库」事件。"""
+    def land(
+        self,
+        episodes: range | list[int],
+        *,
+        subtitles: dict[int, list[dict]] | None = None,
+    ) -> None:
+        """这几集的文件入库，库存对账（真实的 close_fulfilled_wanted）关掉工单、投「入库」事件。
+
+        ``subtitles``：集号 → 内封字幕轨。
+        """
         from movieclaw_api.services.push import hub
         from movieclaw_api.services.subscription.wanted_fulfillment import close_fulfilled_wanted
         from movieclaw_db.engine import get_database
@@ -292,6 +300,7 @@ class Show:
                             file_path=f"/media/tv/{TITLE}/S01E{episode:02d}-{self.files}.mkv",
                             size_bytes=1,
                             source=FileSource.IMPORTED,
+                            subtitle_streams=(subtitles or {}).get(episode),
                         )
                     )
                 await session.commit()
@@ -807,6 +816,36 @@ def test_weekly_episode_speaks_to_each_viewer(
     assert member["title"] == "余红旧事 更新到第 9 集了"
     assert member["body"] == "第 1–9 集都能看，点开从第 1 集开始"
     assert member["open"].endswith("?season=1&episode=1")
+
+
+def test_empty_subtitles_are_mentioned_on_the_import_card(
+    client: TestClient, world: World, clock: FakeClock, phones
+) -> None:  # type: ignore[no-untyped-def]
+    """#1365：入库的集内封字幕全是空壳，原来那张卡加半句；不多发通知，换到好版本就不再说"""
+    admin_key, _, _, _ = phones
+    empty = [{"codec": "subrip", "language": "chi", "default": True, "empty": True}]
+    good = [{"codec": "subrip", "language": "chi"}]
+    show = Show(client, clock)
+    show.seed(episodes=16, aired=8)
+
+    def import_card(episodes: list[int], subtitles: dict[int, list[dict]]) -> dict:
+        world.relays["push.test"].messages.clear()
+        clock.t += 7 * 3600
+        show.grab(episodes)
+        show.land(episodes, subtitles=subtitles)
+        show.advance(3 * 60)
+        return _open(_expect(world, ADMIN_TOKEN, 1)[0], admin_key)
+
+    # 一批里只有几集是空的：点名是哪几集
+    card = import_card([1, 2, 3, 4, 5], {1: empty, 2: empty, 3: empty, 4: good, 5: good})
+    assert card["body"] == "第 6–8 集还没找到资源，找到了再告诉你 · 第 1–3 集的内封字幕是空的"
+    # 单集：不重复集号
+    card = import_card([6], {6: empty})
+    assert card["title"] == "余红旧事 更新到第 6 集了"
+    assert card["body"].endswith(" · 内封字幕是空的")
+    # 正常的、没有字幕轨的（可能是硬字幕）、没探测过的都不提
+    for episode, tracks in ((7, {7: good}), (8, {8: []})):
+        assert "字幕" not in import_card([episode], tracks)["body"]
 
 
 # ----------------------------------------------------------------------

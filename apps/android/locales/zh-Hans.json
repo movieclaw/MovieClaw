@@ -3247,6 +3247,8 @@
   "subs.offline.storageDownloadsBytes": "下载 %1$s",
   "subs.offline.storageMovieClawBytes": "MovieClaw 下载 %1$s",
   "subs.offline.storageOtherUsed": "其他已用",
+  "subs.offline.subtitlesEmpty": "这个版本没有可用字幕",
+  "subs.offline.subtitlesEmptyCount": "其中 %1$d 集没有可用字幕",
   "subs.offline.suggestions": "建议",
   "subs.offline.thisDevice": "本机",
   "subs.offline.thisSeries": "这部剧",

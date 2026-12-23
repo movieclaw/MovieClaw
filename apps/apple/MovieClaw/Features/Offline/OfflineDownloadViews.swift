@@ -418,6 +418,14 @@ struct OfflineProfileSheet: View {
                 }
             }
             if ready, let first = current.first {
+                let empty = Self.emptySubtitleCount(current)
+                if empty > 0 {
+                    Section {
+                        Label(batch ? String(localized: .offlineSubtitlesEmptyCount(empty)) : String(localized: .offlineSubtitlesEmpty), systemImage: "captions.bubble")
+                            .font(.footnote).foregroundStyle(Theme.warning)
+                            .accessibilityIdentifier("offline-subtitles-empty")
+                    }
+                }
                 profiles(first, current, free: free)
             } else if ready {
                 Section { Text(error ?? String(localized: .offlineNoDownloadInfo)).foregroundStyle(Theme.warning) }
@@ -504,6 +512,11 @@ struct OfflineProfileSheet: View {
         files.contains { entry in
             entry.unavailableReason == nil && (pick(profile, in: entry)?.profile ?? "original") != "original"
         }
+    }
+
+    /// 能下的文件里有几个没有可用字幕（内封是空壳、也没有外挂）：只提醒，不拦下载。旧服务器没有这个字段，当作没有
+    static func emptySubtitleCount(_ files: [API.OfflineFileProfilesView]) -> Int {
+        files.filter { $0.unavailableReason == nil && $0.subtitlesEmpty == true }.count
     }
 
     /// 整批按这一档的总大小

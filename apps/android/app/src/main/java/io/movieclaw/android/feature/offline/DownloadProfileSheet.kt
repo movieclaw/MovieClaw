@@ -101,6 +101,8 @@ fun OfflineProfileSheet(
     val ready = fileIds.isNotEmpty() && fileIds.all { it in asked }
     val missing = fileIds.count { entries[it] == null }
     val current = fileIds.mapNotNull { entries[it] }
+    /** 能下的文件里有几个没有可用字幕：只提醒，不拦下载 */
+    val emptySubtitles = current.count { it.unavailableReason == null && it.subtitlesEmpty }
     val free = remember { OfflineDisk.availableBytes() }
 
     fun pick(profile: String, entry: OfflineFileProfiles): OfflineProfile? {
@@ -255,6 +257,14 @@ fun OfflineProfileSheet(
                                     val skipped = if (ready && missing > 0) MobileStrings.subsOfflineMissingSkippedSuffix(missing) else ""
                                     Text(detail + skipped, style = McType.footnote, color = TextMuted, modifier = Modifier.padding(top = 6.dp).testTag("offline-scope-detail"))
                                 }
+                            }
+                        }
+                        if (ready && emptySubtitles > 0) {
+                            Section {
+                                Text(
+                                    if (batch) MobileStrings.subsOfflineSubtitlesEmptyCount(emptySubtitles) else MobileStrings.subsOfflineSubtitlesEmpty(),
+                                    style = McType.footnote, color = Warning, modifier = Modifier.testTag("offline-subtitles-empty"),
+                                )
                             }
                         }
                         when {

@@ -308,6 +308,20 @@ export class OfflineProfileCalc {
     return sum;
   }
 
+  /** 没有可用字幕的提醒（内封是空壳、也没有外挂）：只提醒，不拦下载；没有这种文件返回空串 */
+  static emptySubtitlesText(files: OfflineFileProfilesView[], batch: boolean): string {
+    let count: number = 0;
+    for (const entry of files) {
+      if (entry.unavailable_reason == null && entry.subtitles_empty === true) {
+        count += 1;
+      }
+    }
+    if (count === 0) {
+      return '';
+    }
+    return batch ? `其中 ${count} 集没有可用字幕` : '这个版本没有可用字幕';
+  }
+
   /** 旧服务器：用逐集清单换算成批量档位（iOS loadManifests 里那段构造） */
   static entryOf(manifest: OfflineManifestView): OfflineFileProfilesView {
     return {
@@ -1205,6 +1219,12 @@ export struct OfflineProfileSheet {
 
             if (this.ranged() && this.currentScope() !== null) {
               this.ScopeSection()
+            }
+            if (this.ready() && OfflineProfileCalc.emptySubtitlesText(this.current(), this.batch()) !== '') {
+              Text(OfflineProfileCalc.emptySubtitlesText(this.current(), this.batch()))
+                .fontSize(13)
+                .fontColor(Theme.warning)
+                .padding({ left: 20, right: 20, bottom: 12 })
             }
             if (this.ready() && this.current().length > 0) {
               this.ProfileSection()

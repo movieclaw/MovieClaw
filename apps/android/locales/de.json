@@ -3247,6 +3247,8 @@
   "subs.offline.storageDownloadsBytes": "Downloads %1$s",
   "subs.offline.storageMovieClawBytes": "MovieClaw-Downloads %1$s",
   "subs.offline.storageOtherUsed": "Sonstiges",
+  "subs.offline.subtitlesEmpty": "Diese Version hat keine nutzbaren Untertitel",
+  "subs.offline.subtitlesEmptyCount": "Folgen ohne nutzbare Untertitel: %1$d",
   "subs.offline.suggestions": "Vorschläge",
   "subs.offline.thisDevice": "Dieses Gerät",
   "subs.offline.thisSeries": "Diese Serie",

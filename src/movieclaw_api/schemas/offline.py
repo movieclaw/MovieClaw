@@ -89,6 +89,9 @@ class OfflineFileProfilesView(BaseModel):
     unavailable_reason: str | None = Field(
         default=None, description="整个文件下不了的原因（原盘等）"
     )
+    subtitles_empty: bool = Field(
+        default=False, description="内封字幕是空的、也没有外挂字幕；只作提醒，不影响下载"
+    )
 
 
 class OfflineProfilesView(BaseModel):

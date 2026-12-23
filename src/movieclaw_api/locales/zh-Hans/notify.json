@@ -124,7 +124,8 @@
     "arrivedTitle": "{title} {episodes}来了",
     "behindBody": "你还有{episodes}没看，点开接着看{episode}",
     "caughtUpBody": "你看到{episode}，正好接上",
-    "nextAir": "{body} · {episode} {date}更新"
+    "nextAir": "{body} · {episode} {date}更新",
+    "emptySubtitles": "{body} · {hasScope, select, yes {{episodes}的内封字幕是空的} other {内封字幕是空的}}"
   },
   "summary": {
     "separator": "、",
