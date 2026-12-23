@@ -35,6 +35,18 @@ def file_sort_key(file: LibraryFile) -> tuple[int, int, int, int]:
     )
 
 
+def subtitles_all_empty(
+    subtitle_streams: list[dict] | None, external_subtitles: list[dict] | None
+) -> bool:
+    """内封字幕轨实测是空壳，又没有别的字幕可用（issue #1365，入库通知与下载面板的提醒）。
+
+    只认实测证据：没有字幕轨的不算（可能是硬字幕），没探测过的也不算。外挂和 AI 字幕都算可用；
+    强制轨只有零星几句，不算。
+    """
+    full = [s for s in subtitle_streams or [] if not s.get("forced")]
+    return bool(full) and all(s.get("empty") for s in full) and not external_subtitles
+
+
 def snapshot_from_file(
     file: LibraryFile, name_attrs: QualitySnapshot | None, *, with_evidence: bool = False
 ) -> QualitySnapshot:

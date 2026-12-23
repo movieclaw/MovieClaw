@@ -3262,6 +3262,8 @@ object MobileStrings {
     fun subsOfflineStorageDownloadsBytes(arg1: String, locale: String = AppLocale.current): String = format("subs.offline.storageDownloadsBytes", locale, arg1)
     fun subsOfflineStorageMovieClawBytes(arg1: String, locale: String = AppLocale.current): String = format("subs.offline.storageMovieClawBytes", locale, arg1)
     fun subsOfflineStorageOtherUsed(locale: String = AppLocale.current): String = get("subs.offline.storageOtherUsed", locale)
+    fun subsOfflineSubtitlesEmpty(locale: String = AppLocale.current): String = get("subs.offline.subtitlesEmpty", locale)
+    fun subsOfflineSubtitlesEmptyCount(arg1: Number, locale: String = AppLocale.current): String = format("subs.offline.subtitlesEmptyCount", locale, arg1.toLong())
     fun subsOfflineSuggestions(locale: String = AppLocale.current): String = get("subs.offline.suggestions", locale)
     fun subsOfflineThisDevice(locale: String = AppLocale.current): String = get("subs.offline.thisDevice", locale)
     fun subsOfflineThisSeries(locale: String = AppLocale.current): String = get("subs.offline.thisSeries", locale)
@@ -6731,6 +6733,8 @@ object MobileStrings {
         map["subs.offline.storageDownloadsBytes"] = "下载 %1\$s" // i18n-ignore
         map["subs.offline.storageMovieClawBytes"] = "MovieClaw 下载 %1\$s" // i18n-ignore
         map["subs.offline.storageOtherUsed"] = "其他已用" // i18n-ignore
+        map["subs.offline.subtitlesEmpty"] = "这个版本没有可用字幕" // i18n-ignore
+        map["subs.offline.subtitlesEmptyCount"] = "其中 %1\$d 集没有可用字幕" // i18n-ignore
         map["subs.offline.suggestions"] = "建议" // i18n-ignore
         map["subs.offline.thisDevice"] = "本机" // i18n-ignore
         map["subs.offline.thisSeries"] = "这部剧" // i18n-ignore
@@ -6881,11 +6885,11 @@ object MobileStrings {
         map["subs.time.hoursDecimal"] = "%1\$.1f 小时" // i18n-ignore
         map["subs.time.hoursInt"] = "%1\$d 小时" // i18n-ignore
         map["subs.time.imminent"] = "即将" // i18n-ignore
-        map["subs.time.later"] = "稍后" // i18n-ignore
-        map["subs.time.minutes"] = "%1\$d 分钟" // i18n-ignore
     }
 
     private fun build_zh_hans_17(map: MutableMap<String, String>) {
+        map["subs.time.later"] = "稍后" // i18n-ignore
+        map["subs.time.minutes"] = "%1\$d 分钟" // i18n-ignore
         map["subs.time.minutesAgo"] = "%1\$d 分钟前" // i18n-ignore
         map["subs.time.seconds"] = "%1\$d 秒" // i18n-ignore
         map["subs.time.tbd"] = "待定" // i18n-ignore
@@ -6907,7 +6911,7 @@ object MobileStrings {
         map["subs.weekday.wed"] = "周三" // i18n-ignore
     }
 
-    private val ZH_HANS: Map<String, String> = HashMap<String, String>(6838).also { map ->
+    private val ZH_HANS: Map<String, String> = HashMap<String, String>(6842).also { map ->
         build_zh_hans_0(map)
         build_zh_hans_1(map)
         build_zh_hans_2(map)
@@ -10225,6 +10229,8 @@ object MobileStrings {
         map["subs.offline.storageDownloadsBytes"] = "Downloads %1\$s"
         map["subs.offline.storageMovieClawBytes"] = "MovieClaw downloads %1\$s"
         map["subs.offline.storageOtherUsed"] = "Other used"
+        map["subs.offline.subtitlesEmpty"] = "This version has no usable subtitles"
+        map["subs.offline.subtitlesEmptyCount"] = "Episodes without usable subtitles: %1\$d"
         map["subs.offline.suggestions"] = "Suggestions"
         map["subs.offline.thisDevice"] = "This device"
         map["subs.offline.thisSeries"] = "This series"
@@ -10375,11 +10381,11 @@ object MobileStrings {
         map["subs.time.hoursDecimal"] = "%1\$.1f hr"
         map["subs.time.hoursInt"] = "%1\$d hr"
         map["subs.time.imminent"] = "Soon"
-        map["subs.time.later"] = "Later"
-        map["subs.time.minutes"] = "%1\$d min"
     }
 
     private fun build_en_17(map: MutableMap<String, String>) {
+        map["subs.time.later"] = "Later"
+        map["subs.time.minutes"] = "%1\$d min"
         map["subs.time.minutesAgo"] = "%1\$d min ago"
         map["subs.time.seconds"] = "%1\$d s"
         map["subs.time.tbd"] = "TBD"
@@ -10401,7 +10407,7 @@ object MobileStrings {
         map["subs.weekday.wed"] = "Wed"
     }
 
-    private val EN: Map<String, String> = HashMap<String, String>(6838).also { map ->
+    private val EN: Map<String, String> = HashMap<String, String>(6842).also { map ->
         build_en_0(map)
         build_en_1(map)
         build_en_2(map)
@@ -13719,6 +13725,8 @@ object MobileStrings {
         map["subs.offline.storageDownloadsBytes"] = "Downloads %1\$s"
         map["subs.offline.storageMovieClawBytes"] = "MovieClaw-Downloads %1\$s"
         map["subs.offline.storageOtherUsed"] = "Sonstiges"
+        map["subs.offline.subtitlesEmpty"] = "Diese Version hat keine nutzbaren Untertitel"
+        map["subs.offline.subtitlesEmptyCount"] = "Folgen ohne nutzbare Untertitel: %1\$d"
         map["subs.offline.suggestions"] = "Vorschläge"
         map["subs.offline.thisDevice"] = "Dieses Gerät"
         map["subs.offline.thisSeries"] = "Diese Serie"
@@ -13869,11 +13877,11 @@ object MobileStrings {
         map["subs.time.hoursDecimal"] = "%1\$.1f Std."
         map["subs.time.hoursInt"] = "%1\$d Std."
         map["subs.time.imminent"] = "Bald"
-        map["subs.time.later"] = "Später"
-        map["subs.time.minutes"] = "%1\$d Min."
     }
 
     private fun build_de_17(map: MutableMap<String, String>) {
+        map["subs.time.later"] = "Später"
+        map["subs.time.minutes"] = "%1\$d Min."
         map["subs.time.minutesAgo"] = "vor %1\$d Min."
         map["subs.time.seconds"] = "%1\$d Sek."
         map["subs.time.tbd"] = "Offen"
@@ -13895,7 +13903,7 @@ object MobileStrings {
         map["subs.weekday.wed"] = "Mi"
     }
 
-    private val DE: Map<String, String> = HashMap<String, String>(6838).also { map ->
+    private val DE: Map<String, String> = HashMap<String, String>(6842).also { map ->
         build_de_0(map)
         build_de_1(map)
         build_de_2(map)
@@ -17213,6 +17221,8 @@ object MobileStrings {
         map["subs.offline.storageDownloadsBytes"] = "Descargas %1\$s"
         map["subs.offline.storageMovieClawBytes"] = "Descargas de MovieClaw %1\$s"
         map["subs.offline.storageOtherUsed"] = "Otros datos"
+        map["subs.offline.subtitlesEmpty"] = "Esta versión no tiene subtítulos utilizables"
+        map["subs.offline.subtitlesEmptyCount"] = "Episodios sin subtítulos utilizables: %1\$d"
         map["subs.offline.suggestions"] = "Sugerencias"
         map["subs.offline.thisDevice"] = "Este dispositivo"
         map["subs.offline.thisSeries"] = "Esta serie"
@@ -17363,11 +17373,11 @@ object MobileStrings {
         map["subs.time.hoursDecimal"] = "%1\$.1f h"
         map["subs.time.hoursInt"] = "%1\$d h"
         map["subs.time.imminent"] = "Pronto"
-        map["subs.time.later"] = "Más tarde"
-        map["subs.time.minutes"] = "%1\$d min"
     }
 
     private fun build_es_17(map: MutableMap<String, String>) {
+        map["subs.time.later"] = "Más tarde"
+        map["subs.time.minutes"] = "%1\$d min"
         map["subs.time.minutesAgo"] = "hace %1\$d min"
         map["subs.time.seconds"] = "%1\$d s"
         map["subs.time.tbd"] = "Pend."
@@ -17389,7 +17399,7 @@ object MobileStrings {
         map["subs.weekday.wed"] = "mié"
     }
 
-    private val ES: Map<String, String> = HashMap<String, String>(6838).also { map ->
+    private val ES: Map<String, String> = HashMap<String, String>(6842).also { map ->
         build_es_0(map)
         build_es_1(map)
         build_es_2(map)

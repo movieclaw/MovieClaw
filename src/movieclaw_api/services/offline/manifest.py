@@ -25,6 +25,7 @@ from movieclaw_api.schemas.playback import ClientCapabilityIn, PlaybackSegmentVi
 from movieclaw_api.services.auth import Principal
 from movieclaw_api.services.library import skip_segments
 from movieclaw_api.services.library.access import assert_item_visible, visible_library_ids
+from movieclaw_api.services.library.quality import subtitles_all_empty
 from movieclaw_api.services.offline import exports
 from movieclaw_api.services.playback import plan as playback_plan
 from movieclaw_api.services.playback.signing import issue_stream_token
@@ -248,6 +249,7 @@ async def build_profiles(
             season_number=file.season_number or 0,
             episode_number=file.episode_number or 0,
             container=file.container,
+            subtitles_empty=subtitles_all_empty(file.subtitle_streams, file.external_subtitles),
         )
         if file.is_disc():
             entry.profiles = []

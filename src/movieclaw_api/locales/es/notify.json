@@ -124,7 +124,8 @@
     "arrivedTitle": "{title}: ya tienes {episodes}",
     "behindBody": "Aún no has visto {episodes}. Toca para seguir con {episode}",
     "caughtUpBody": "Viste hasta {episode}. Sigue justo donde lo dejaste",
-    "nextAir": "{body} · {episode} se estrena el {date}"
+    "nextAir": "{body} · {episode} se estrena el {date}",
+    "emptySubtitles": "{body} · {hasScope, select, yes {Los subtítulos integrados están vacíos: {episodes}} other {Los subtítulos integrados están vacíos}}"
   },
   "summary": {
     "separator": ", ",

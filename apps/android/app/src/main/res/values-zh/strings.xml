@@ -3249,6 +3249,8 @@
     <string name="subs_offline_storagedownloadsbytes">下载 %1$s</string>
     <string name="subs_offline_storagemovieclawbytes">MovieClaw 下载 %1$s</string>
     <string name="subs_offline_storageotherused">其他已用</string>
+    <string name="subs_offline_subtitlesempty">这个版本没有可用字幕</string>
+    <string name="subs_offline_subtitlesemptycount">其中 %1$d 集没有可用字幕</string>
     <string name="subs_offline_suggestions">建议</string>
     <string name="subs_offline_thisdevice">本机</string>
     <string name="subs_offline_thisseries">这部剧</string>

@@ -124,7 +124,8 @@
     "arrivedTitle": "{title}: {episodes} just arrived",
     "behindBody": "You haven’t watched {episodes} yet. Tap to continue with {episode}",
     "caughtUpBody": "You watched through {episode}. Pick up where you left off",
-    "nextAir": "{body} · {episode} airs {date}"
+    "nextAir": "{body} · {episode} airs {date}",
+    "emptySubtitles": "{body} · {hasScope, select, yes {Embedded subtitles are empty for {episodes}} other {Embedded subtitles are empty}}"
   },
   "summary": {
     "separator": ", ",

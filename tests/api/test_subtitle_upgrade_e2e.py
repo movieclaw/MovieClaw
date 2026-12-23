@@ -490,6 +490,14 @@ def test_subtitle_upgrade_and_single_file_replace_end_to_end(tmp_path: Path, mon
         assert detail_files[0]["subtitle_streams"][0]["empty"] is True
         assert detail_files[0]["playback_defaults"]["subtitle_track"] is None
         assert detail_files[1]["subtitle_streams"][0]["empty"] is False
+        # 下载面板据此提醒「没有可用字幕」（#1365），只提醒，档位照给
+        profiles_res = client.post(
+            "/api/v1/offline/profiles", json={"file_ids": [f["id"] for f in detail_files[:2]]}
+        )
+        assert profiles_res.status_code == 200, profiles_res.text
+        profile_files = profiles_res.json()["data"]["files"]
+        assert [f["subtitles_empty"] for f in profile_files] == [True, False]
+        assert all(f["profiles"] for f in profile_files)
         assert detail_files[1]["playback_defaults"]["subtitle_track"] == "embedded:0"
 
         async def _check_ai_preview() -> None:

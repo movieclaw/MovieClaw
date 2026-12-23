@@ -357,6 +357,46 @@ def test_profiles_batch_matches_manifest_rules(client: TestClient, tmp_path: Pat
     assert [p["profile"] for p in files[0]["profiles"]] == ["original", "720p", "480p"]
 
 
+def test_profiles_flag_files_whose_embedded_subtitles_are_all_empty(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """#1365：内封字幕全是空壳、也没有外挂字幕的才标；只是没有字幕轨的（可能是硬字幕）不标"""
+    empty = {"codec": "subrip", "language": "chi", "empty": True}
+    english = {"codec": "subrip", "language": "eng"}
+    untagged = {"codec": "subrip"}
+    forced = {"codec": "subrip", "language": "eng", "forced": True}
+    sidecar = [{"filename": "a.chs.srt", "format": "srt", "language": "chi"}]
+    ai = [{"filename": "a.ai-zh-Hans.srt", "format": "srt", "language": "chi"}]
+    cases: list[tuple[list[dict] | None, list[dict], bool]] = [
+        ([empty, empty], [], True),
+        ([empty, forced], [], True),
+        ([empty, english], [], False),
+        ([empty, untagged], [], False),
+        ([empty], sidecar, False),
+        ([empty], ai, False),
+        ([], [], False),
+        (None, [], False),
+    ]
+    ids = [seed(client, tmp_path, real=False)[2] for _ in cases]
+
+    async def set_tracks() -> None:
+        async with get_database().session() as session:
+            for file_id, (streams, external, _) in zip(ids, cases, strict=True):
+                row = await session.get(LibraryFile, file_id)
+                assert row is not None
+                row.subtitle_streams = streams
+                row.external_subtitles = external
+                session.add(row)
+            await session.commit()
+
+    client.portal.call(set_tracks)  # type: ignore[attr-defined]
+    resp = client.post(f"{_API}/offline/profiles", json={"file_ids": ids})
+    assert resp.status_code == 200, resp.text
+    files = resp.json()["data"]["files"]
+    assert [f["subtitles_empty"] for f in files] == [flag for _, _, flag in cases]
+    assert all(f["profiles"] and f["unavailable_reason"] is None for f in files)  # 只提醒，不拦
+
+
 def test_profiles_batch_skips_invisible_files(client: TestClient, tmp_path: Path) -> None:
     _library, _item, hidden = seed(client, tmp_path, real=False)
     other_library, _other_item, shown = seed(client, tmp_path, real=False)

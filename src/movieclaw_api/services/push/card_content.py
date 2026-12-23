@@ -32,6 +32,7 @@ from movieclaw_api.services.push.labels import (
 )
 from movieclaw_api.services.push.notify import AlertContent
 from movieclaw_db.models import (
+    LibraryFile,
     MediaEpisode,
     MediaItem,
     MediaSeason,
@@ -162,6 +163,34 @@ async def in_place_units(session: AsyncSession, member_id: int, item_id: int) ->
 
     visible = await member_visible_ids(session, member_id)
     return (await _in_place_units(session, [item_id], set(visible))).get(item_id, {})
+
+
+async def empty_subtitle_units(
+    session: AsyncSession, member_id: int, item_id: int, units: list[Unit]
+) -> list[Unit]:
+    """``units`` 里内封字幕是空的、也没有别的字幕的集；有多个版本时每个版本都这样才算。"""
+    from movieclaw_api.services.library.access import member_visible_ids
+    from movieclaw_api.services.library.quality import subtitles_all_empty
+
+    rows = (
+        await session.execute(
+            select(  # type: ignore[call-overload]
+                LibraryFile.season_number,
+                LibraryFile.episode_number,
+                LibraryFile.subtitle_streams,
+                LibraryFile.external_subtitles,
+            ).where(
+                LibraryFile.media_item_id == item_id,
+                LibraryFile.in_place(),
+                LibraryFile.library_id.in_(await member_visible_ids(session, member_id)),  # type: ignore[union-attr]
+            )
+        )
+    ).all()
+    found: dict[Unit, bool] = {}
+    for season, episode, streams, external in rows:
+        unit = (int(season), int(episode))
+        found[unit] = found.get(unit, True) and subtitles_all_empty(streams, external)
+    return [u for u in units if found.get(u)]
 
 
 @dataclass
@@ -440,6 +469,15 @@ async def build(
         )
         if snap.quiet_finish:
             level = "passive"
+
+    silent = await empty_subtitle_units(session, member_id, snap.item_id, arrived)
+    if silent:
+        body = t(
+            "notify.cards.emptySubtitles",
+            body=body,
+            hasScope="yes" if len(arrived) > 1 else "no",
+            episodes=label(silent),
+        )
 
     image_url = backdrop
     if single_image is not None:

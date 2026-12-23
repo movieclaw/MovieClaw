@@ -4269,6 +4269,8 @@ export interface OfflineFileProfilesView {
   profiles?: OfflineProfileView[] | null
   /// 整个文件下不了的原因（原盘等）
   unavailable_reason?: string | null
+  /// 内封字幕是空的、也没有外挂字幕；只作提醒，不影响下载
+  subtitles_empty?: boolean | null
 }
 
 /** 一个播放单元打包所需的一切：展示数据、播放数据、要下载的文件与可选档位。 */

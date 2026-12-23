@@ -4008,6 +4008,8 @@ nonisolated extension API {
         var profiles: [API.OfflineProfileView]?
         /// 整个文件下不了的原因（原盘等）
         var unavailableReason: String?
+        /// 内封字幕是空的、也没有外挂字幕；只作提醒，不影响下载
+        var subtitlesEmpty: Bool?
 
         enum CodingKeys: String, CodingKey {
             case fileId = "file_id"
@@ -4017,6 +4019,7 @@ nonisolated extension API {
             case container
             case profiles
             case unavailableReason = "unavailable_reason"
+            case subtitlesEmpty = "subtitles_empty"
         }
     }
 

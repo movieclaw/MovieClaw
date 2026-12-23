@@ -51,6 +51,7 @@ BACKWARD_COMPATIBLE_RESPONSE_FIELDS = {
     "UiPreferencesSetting": {"language", "poster_badges", "reels"},
     "LibraryView": {"source_configured"},
     "SubtitleStreamView": {"empty"},
+    "OfflineFileProfilesView": {"subtitles_empty"},
     "TrashedQualityView": {"tier_labels"},
     "MetadataScrapeSetting": {
         "logo_language_priority",

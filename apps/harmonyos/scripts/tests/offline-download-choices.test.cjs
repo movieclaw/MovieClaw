@@ -109,3 +109,21 @@ test('specials season uses 特别篇 and distinguishes downloaded vs empty seaso
   assert.equal(unowned.hasLocal, false);
   assert.equal(unowned.seasonLabel, '第 3 季');
 });
+
+test('download sheet reminds about files without usable subtitles (#1365)', () => {
+  const calcStart = fullText.indexOf('export class OfflineProfileCalc');
+  const calcEnd = fullText.indexOf('/** 单元状态的一句话文案');
+  assert.ok(calcStart >= 0 && calcEnd > calcStart, 'Expected OfflineProfileCalc in OfflineUi.ets');
+  const calc = { exports: {} };
+  new Function('exports', ts.transpileModule(fullText.slice(calcStart, calcEnd), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
+  }).outputText)(calc.exports);
+  const text = calc.exports.OfflineProfileCalc.emptySubtitlesText;
+
+  const empty = { subtitles_empty: true };
+  assert.equal(text([empty], false), '这个版本没有可用字幕');
+  assert.equal(text([empty, { subtitles_empty: false }, empty], true), '其中 2 集没有可用字幕');
+  // 下不了的不算；旧服务器没有这个字段，不提醒
+  assert.equal(text([{ subtitles_empty: true, unavailable_reason: '原盘不能下载' }], false), '');
+  assert.equal(text([{}], false), '');
+});
