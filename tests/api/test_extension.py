@@ -328,3 +328,120 @@ def test_push_to_new_site_creates_enabled(client: TestClient, monkeypatch) -> No
     d = client.get("/api/v1/sites/ttg").json()["data"]
     assert d["enabled"] is True
     assert d["status"] == "active"
+
+
+# ---------------------------------------------------------------------------
+# 端到端回归：后台验证遭遇 QueuePool TimeoutError 后不卡死 VERIFYING（Issue #1434）
+# ---------------------------------------------------------------------------
+
+
+def test_push_cookie_recovers_after_verification_db_timeouts(
+    client: TestClient, monkeypatch
+) -> None:
+    """模拟扩展推送 Cookie 时后台验证在「读凭据」与「写回结论」阶段遇到数据库连接池超时：
+
+    1. 首次推送的后台验证在读凭据阶段抛 TimeoutError → 接口 200、站点落为 failed 并记
+       last_error（绝非永久 verifying）；
+    2. 扩展后续重推同一站点不再被 409 拒绝，正常验证通过转为 active；
+    3. 再次推送时后台验证在写回结论阶段首抛 TimeoutError、重试后恢复 → 站点落为 failed
+       并记 last_error，随后手动删除站点配置不再 409。
+    """
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.exc import TimeoutError as SATimeoutError
+
+    import movieclaw_api.services.verification as verification
+
+    token = _new_token(client)
+    profile = SimpleNamespace(
+        user_id="10086",
+        username="tester",
+        user_class="User",
+        uploaded_bytes=0,
+        downloaded_bytes=0,
+        ratio=1.0,
+        bonus=0.0,
+        seeding_count=0,
+        leeching_count=0,
+        avatar_url=None,
+        join_date=None,
+    )
+    fake_site = SimpleNamespace(
+        authenticate=AsyncMock(return_value=SimpleNamespace(success=True, message=None)),
+        get_user_profile=AsyncMock(return_value=profile),
+        client=SimpleNamespace(close=AsyncMock()),
+    )
+
+    async def _fake_create_site(site_id, **kwargs):
+        return fake_site
+
+    pool_timeout = SATimeoutError(
+        "QueuePool limit of size 5 overflow 10 reached, connection timed out, timeout 30.00"
+    )
+    real_db = get_database()
+    # 控制 verify_site 内部 db.session() 哪些调用抛超时：
+    # 推送 1（读超时）：call 1 抛超时，call 2 写回 FAILED 成功；
+    # 推送 2（正常重推）：call 3 读凭据成功，call 4 写回 ACTIVE 成功；
+    # 推送 3（写超时）：call 5 读凭据成功，call 6 主写回抛超时，call 7 兜底重试写回 FAILED 成功。
+    fail_on_calls = {1, 6}
+    verify_session_calls = 0
+
+    class _VerifyDbProxy:
+        def session(self):
+            nonlocal verify_session_calls
+            verify_session_calls += 1
+            if verify_session_calls in fail_on_calls:
+
+                class _FailingSession:
+                    async def __aenter__(self):
+                        raise pool_timeout
+
+                    async def __aexit__(self, exc_type, exc_val, exc_tb):
+                        return False
+
+                return _FailingSession()
+            return real_db.session()
+
+    monkeypatch.setattr(ext_routes, "verify_site", verification.verify_site)
+    monkeypatch.setattr(verification, "get_database", lambda: _VerifyDbProxy())
+    monkeypatch.setattr(verification, "_PERSIST_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(verification, "build_auth_provider", lambda cred: None)
+    monkeypatch.setattr(verification, "create_site", _fake_create_site)
+
+    # 1. 首次推送：读凭据阶段抛 TimeoutError → 不再 500、站点落为 failed 而非永久 verifying
+    r1 = client.post(
+        "/api/v1/extension/cookies",
+        headers=_auth(token),
+        json={"domain": "totheglory.im", "cookie": "c_secure_uid=1; c_secure_pass=a"},
+    )
+    assert r1.status_code == 200
+    site1 = client.get("/api/v1/sites/ttg").json()["data"]
+    assert site1["status"] == "failed"
+    assert site1["last_error"] and "TimeoutError" in site1["last_error"]
+
+    # 2. 扩展再次重推：不再 409，恢复为 active
+    r2 = client.post(
+        "/api/v1/extension/cookies",
+        headers=_auth(token),
+        json={"domain": "totheglory.im", "cookie": "c_secure_uid=1; c_secure_pass=b"},
+    )
+    assert r2.status_code == 200
+    site2 = client.get("/api/v1/sites/ttg").json()["data"]
+    assert site2["status"] == "active"
+    assert site2["last_error"] is None
+
+    # 3. 第三次推送：写回结论阶段首抛 TimeoutError，兜底重试落为 failed，后续可正常删除（非 409）
+    r3 = client.post(
+        "/api/v1/extension/cookies",
+        headers=_auth(token),
+        json={"domain": "totheglory.im", "cookie": "c_secure_uid=1; c_secure_pass=c"},
+    )
+    assert r3.status_code == 200
+    site3 = client.get("/api/v1/sites/ttg").json()["data"]
+    assert site3["status"] == "failed"
+    assert site3["last_error"] and "TimeoutError" in site3["last_error"]
+
+    delete_resp = client.delete("/api/v1/sites/ttg")
+    assert delete_resp.status_code == 200
+    assert verify_session_calls == 7

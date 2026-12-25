@@ -944,3 +944,182 @@ async def _cursor_error(db, site_id: str) -> str:
     async with db.session() as session:
         cursor = await TorrentRepository(session).get_cursor(site_id)
     return cursor.last_error or ""
+
+
+# ---------------------------------------------------------------------------
+# 后台验证在数据库连接池超时等异常下的兜底（Issue #1434）
+# ---------------------------------------------------------------------------
+
+
+def _fake_success_site():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    profile = SimpleNamespace(
+        user_id="1",
+        username="tester",
+        user_class=None,
+        uploaded_bytes=0,
+        downloaded_bytes=0,
+        ratio=None,
+        bonus=None,
+        seeding_count=None,
+        leeching_count=None,
+        avatar_url=None,
+        join_date=None,
+    )
+    return SimpleNamespace(
+        authenticate=AsyncMock(return_value=SimpleNamespace(success=True, message=None)),
+        get_user_profile=AsyncMock(return_value=profile),
+        client=SimpleNamespace(close=AsyncMock()),
+    )
+
+
+class _FlakySessionDb:
+    """包装真实 Database：按指定调用序号让 db.session() 抛异常（模拟 QueuePool 超时）。"""
+
+    def __init__(self, real_db, *, fail_calls: set[int], exc: Exception) -> None:
+        self._real_db = real_db
+        self._fail_calls = fail_calls
+        self._exc = exc
+        self.calls = 0
+
+    def session(self):
+        self.calls += 1
+        if self.calls in self._fail_calls:
+            exc = self._exc
+
+            class _FailingSession:
+                async def __aenter__(self):
+                    raise exc
+
+                async def __aexit__(self, exc_type, exc_val, exc_tb):
+                    return False
+
+            return _FailingSession()
+        return self._real_db.session()
+
+
+async def test_verify_site_db_timeout_on_read_marks_failed(db, monkeypatch) -> None:
+    """读凭据阶段抛 QueuePool TimeoutError：落为 FAILED 并记 last_error，不卡在 VERIFYING。"""
+    from sqlalchemy.exc import TimeoutError as SATimeoutError
+    from sqlmodel import select
+
+    import movieclaw_api.services.verification as verification
+    from movieclaw_db.models import NoticeStatus, SystemNotice
+
+    await _make_verifying(db, "mteam")
+
+    pool_timeout = SATimeoutError(
+        "QueuePool limit of size 5 overflow 10 reached, connection timed out, timeout 30.00"
+    )
+    flaky_db = _FlakySessionDb(db, fail_calls={1}, exc=pool_timeout)
+    monkeypatch.setattr(verification, "get_database", lambda: flaky_db)
+    monkeypatch.setattr(verification, "invalidate_site_access", _noop_invalidate)
+
+    # 后台任务不得向外抛异常
+    await verification.verify_site("mteam")
+
+    assert flaky_db.calls == 2  # 第 1 次读凭据超时，第 2 次写回 FAILED
+    async with db.session() as session:
+        row = await CredentialRepository(session).get_by_site("mteam")
+        notice = (
+            await session.execute(
+                select(SystemNotice).where(SystemNotice.dedupe_key == "site:mteam")
+            )
+        ).scalar_one()
+    assert row is not None
+    assert row.status == ConfigStatus.FAILED
+    assert row.last_error is not None and "TimeoutError" in row.last_error
+    assert row.last_error_ref is not None
+    assert row.last_checked_at is not None
+    assert notice.status == NoticeStatus.ACTIVE
+
+    # 脱离 VERIFYING 后，重新验证与删除均不再被 409 锁死
+    async with db.session() as session:
+        service = SiteConfigService(session)
+        restarted = await service.start_verification("mteam")
+        assert restarted.status == ConfigStatus.VERIFYING
+
+
+async def test_verify_site_db_timeout_on_write_retries_and_marks_failed(db, monkeypatch) -> None:
+    """写回结论阶段抛 QueuePool TimeoutError 时，经有限重试降级落库为 FAILED 并记 last_error。"""
+    from sqlalchemy.exc import TimeoutError as SATimeoutError
+
+    import movieclaw_api.services.verification as verification
+
+    await _make_verifying(db, "mteam")
+
+    fake_site = _fake_success_site()
+
+    async def _fake_create_site(site_id, **kwargs):
+        return fake_site
+
+    pool_timeout = SATimeoutError(
+        "QueuePool limit of size 5 overflow 10 reached, connection timed out, timeout 30.00"
+    )
+    # 第 1 次（读凭据）成功；第 2 次（主写回）和第 3 次（第 1 次兜底重试）超时；第 4 次恢复
+    flaky_db = _FlakySessionDb(db, fail_calls={2, 3}, exc=pool_timeout)
+    monkeypatch.setattr(verification, "get_database", lambda: flaky_db)
+    monkeypatch.setattr(verification, "_PERSIST_RETRY_DELAYS", (0.0, 0.0, 0.0))
+    monkeypatch.setattr(verification, "build_auth_provider", lambda cred: None)
+    monkeypatch.setattr(verification, "create_site", _fake_create_site)
+    monkeypatch.setattr(verification, "invalidate_site_access", _noop_invalidate)
+
+    await verification.verify_site("mteam")
+
+    assert flaky_db.calls == 4
+    async with db.session() as session:
+        row = await CredentialRepository(session).get_by_site("mteam")
+    assert row is not None
+    assert row.status == ConfigStatus.FAILED
+    assert row.last_error is not None and "TimeoutError" in row.last_error
+    assert row.last_error_ref is not None
+    assert row.last_checked_at is not None
+
+
+async def test_verify_site_db_timeout_through_all_retries_never_raises(db, monkeypatch) -> None:
+    """写回兜底全部重试均超时时，verify_site 仍绝不向外抛异常。"""
+    from sqlalchemy.exc import TimeoutError as SATimeoutError
+
+    import movieclaw_api.services.verification as verification
+
+    await _make_verifying(db, "mteam")
+
+    pool_timeout = SATimeoutError("QueuePool limit reached")
+    flaky_db = _FlakySessionDb(db, fail_calls={1, 2, 3, 4}, exc=pool_timeout)
+    monkeypatch.setattr(verification, "get_database", lambda: flaky_db)
+    monkeypatch.setattr(verification, "_PERSIST_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(verification, "invalidate_site_access", _noop_invalidate)
+
+    await verification.verify_site("mteam")
+
+    # 1 次读凭据 + 1 次主写回 + 2 次兜底重试
+    assert flaky_db.calls == 4
+
+
+async def test_verify_site_side_effect_error_keeps_persisted_status(db, monkeypatch) -> None:
+    """主状态已提交为 ACTIVE 后，若资料快照等附属写入失败，不抛异常且保留 ACTIVE 终态。"""
+    import movieclaw_api.services.verification as verification
+
+    await _make_verifying(db, "mteam")
+
+    fake_site = _fake_success_site()
+
+    async def _fake_create_site(site_id, **kwargs):
+        return fake_site
+
+    async def _boom_upsert(self, **kwargs):
+        raise RuntimeError("profile upsert failed")
+
+    monkeypatch.setattr(verification, "build_auth_provider", lambda cred: None)
+    monkeypatch.setattr(verification, "create_site", _fake_create_site)
+    monkeypatch.setattr(verification, "invalidate_site_access", _noop_invalidate)
+    monkeypatch.setattr(ProfileRepository, "upsert", _boom_upsert)
+
+    await verification.verify_site("mteam")
+
+    async with db.session() as session:
+        row = await CredentialRepository(session).get_by_site("mteam")
+    assert row is not None
+    assert row.status == ConfigStatus.ACTIVE

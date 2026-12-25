@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -19,7 +21,16 @@ from movieclaw_tracker.exceptions import (
     TrackerParseError,
 )
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from movieclaw_db.engine import Database
+
 logger = logging.getLogger("movieclaw_api.verification")
+
+# 写回结论遇到瞬时数据库异常（如 QueuePool TimeoutError）时的兜底重试退避（秒）。
+# 正常路径首写即成功，不会触发等待。
+_PERSIST_RETRY_DELAYS: tuple[float, ...] = (0.5, 1.0, 2.0)
 
 
 def friendly_error_message(exc: Exception) -> dict:
@@ -70,6 +81,140 @@ def is_transient_error(exc: Exception) -> bool:
     return False
 
 
+async def _persist_side_effects(
+    session: AsyncSession,
+    site_id: str,
+    *,
+    status: ConfigStatus,
+    error: str | None,
+    error_ref: dict | None,
+    profile: Any,
+) -> None:
+    """写回验证结论后的附属动作：系统告警、同步游标复位与用户资料快照。"""
+    # 全局红灯：凭据失效意味着该站点的搜索/投递静默缺席，必须被感受到；
+    # 验证恢复则红灯熄灭
+    from movieclaw_api.services.system_notice import resolve_notices, upsert_notice
+    from movieclaw_db.models import NoticeSeverity
+
+    if status == ConfigStatus.ACTIVE:
+        await resolve_notices(session, dedupe_key=f"site:{site_id}")
+        # 复位同步游标的失败状态：熔断/连续失败留下的旧错误文案与小时级
+        # 退避排期，在凭据重验成功后已无意义——清掉并标记立即到期，
+        # 下一个 tick（≤2 分钟）即恢复同步，页面不再挂着过时的失败提示
+        from movieclaw_db.repositories.torrent_repo import TorrentRepository
+
+        await TorrentRepository(session).reset_failure_state(site_id)
+    else:
+        await upsert_notice(
+            session,
+            dedupe_key=f"site:{site_id}",
+            severity=NoticeSeverity.ERROR,
+            source="site",
+            title_key="notify.siteVerification.title",
+            message_key="notify.siteVerification.body",
+            message_params={
+                "site": site_id,
+                "reason": error_ref
+                or error
+                or {"message_key": "notify.siteVerification.unknown"},
+            },
+            payload={"site_id": site_id},
+        )
+    # 验证成功时顺手把刚拉到的用户资料落为快照（零额外站点请求）；
+    # 失败不动旧快照，保留上一次成功的数据供页面继续展示
+    if status == ConfigStatus.ACTIVE and profile is not None:
+        await ProfileRepository(session).upsert(
+            site_id=site_id,
+            user_id=profile.user_id,
+            username=profile.username,
+            user_class=profile.user_class,
+            uploaded_bytes=profile.uploaded_bytes,
+            downloaded_bytes=profile.downloaded_bytes,
+            ratio=profile.ratio,
+            bonus=profile.bonus,
+            seeding_count=profile.seeding_count,
+            leeching_count=profile.leeching_count,
+            avatar_url=profile.avatar_url,
+            join_date=profile.join_date,
+        )
+
+
+async def _persist_verification_result(
+    db: Database,
+    site_id: str,
+    *,
+    status: ConfigStatus,
+    error: str | None,
+    error_ref: dict | None,
+    profile: Any,
+) -> None:
+    """将验证结论写入数据库（独立短会话）。
+
+    主状态（update_status）提交失败会向外抛出，供调用方降级重试；
+    主状态落库后，告警/游标/资料快照等附属写入失败仅记日志并回滚未提交事务，
+    不推翻已落库的终态，也不让站点重新滞留在 VERIFYING。
+    """
+    async with db.session() as session:
+        repo = CredentialRepository(session)
+        await repo.update_status(site_id, status, last_error=error, last_error_ref=error_ref)
+        try:
+            await _persist_side_effects(
+                session,
+                site_id,
+                status=status,
+                error=error,
+                error_ref=error_ref,
+                profile=profile,
+            )
+        except Exception:  # noqa: BLE001 -- 主状态已落库，附属写入失败不推翻终态
+            logger.warning(
+                "站点验证附属数据写回失败（主状态已更新为 %s）：site=%s",
+                status.value,
+                site_id,
+                exc_info=True,
+            )
+            try:
+                await session.rollback()
+            except Exception:  # noqa: BLE001
+                logger.debug("回滚站点验证附属写入事务失败（忽略）", exc_info=True)
+
+
+async def _persist_fallback_failure(
+    db: Database,
+    site_id: str,
+    *,
+    error: str,
+    error_ref: dict | None,
+) -> None:
+    """主写回失败后的有限重试兜底，尽力将站点从 VERIFYING 落为 FAILED。"""
+    for attempt, delay in enumerate(_PERSIST_RETRY_DELAYS, start=1):
+        if delay > 0:
+            await asyncio.sleep(delay)
+        try:
+            await _persist_verification_result(
+                db,
+                site_id,
+                status=ConfigStatus.FAILED,
+                error=error,
+                error_ref=error_ref,
+                profile=None,
+            )
+            return
+        except Exception:  # noqa: BLE001 -- 重试耗尽前继续尝试，绝不向外抛异常
+            logger.warning(
+                "站点验证兜底写回失败（第 %d/%d 次）：site=%s",
+                attempt,
+                len(_PERSIST_RETRY_DELAYS),
+                site_id,
+                exc_info=True,
+            )
+    logger.error(
+        "站点验证兜底写回已耗尽 %d 次重试，放弃写回：site=%s",
+        len(_PERSIST_RETRY_DELAYS),
+        site_id,
+    )
+
+
 async def verify_site(site_id: str) -> None:
     """异步验证某站点配置是否真实可用，并把结论写回状态字段。
 
@@ -90,23 +235,23 @@ async def verify_site(site_id: str) -> None:
     """
     db = get_database()
 
-    # 1. 读取待验证凭据快照（独立短会话）
-    async with db.session() as session:
-        repo = CredentialRepository(session)
-        credential = await repo.get_by_site(site_id)
-        if credential is None:
-            logger.warning("待验证的站点配置不存在，跳过：site=%s", site_id)
-            return
-        # 取出验证需要的快照（会话关闭后仍可用，expire_on_commit=False 已保证）
-        credential_snapshot = credential
-
-    # 2. 执行真实认证 + 拉取资料
     status = ConfigStatus.FAILED
     error: str | None = None
     error_ref: dict | None = None
     profile = None  # 验证成功时保留资料，稍后落库为站点资料快照
     site = None
     try:
+        # 1. 读取待验证凭据快照（独立短会话）
+        async with db.session() as session:
+            repo = CredentialRepository(session)
+            credential = await repo.get_by_site(site_id)
+            if credential is None:
+                logger.warning("待验证的站点配置不存在，跳过：site=%s", site_id)
+                return
+            # 取出验证需要的快照（会话关闭后仍可用，expire_on_commit=False 已保证）
+            credential_snapshot = credential
+
+        # 2. 执行真实认证 + 拉取资料
         provider = build_auth_provider(credential_snapshot)
         site = await create_site(
             site_id,
@@ -142,55 +287,37 @@ async def verify_site(site_id: str) -> None:
             except Exception:  # noqa: BLE001
                 logger.debug("关闭站点 HTTP 客户端时出错（忽略）", exc_info=True)
 
-    # 3. 写回最终结论（又一个独立短会话）
-    async with db.session() as session:
-        repo = CredentialRepository(session)
-        await repo.update_status(site_id, status, last_error=error, last_error_ref=error_ref)
-        # 全局红灯：凭据失效意味着该站点的搜索/投递静默缺席，必须被感受到；
-        # 验证恢复则红灯熄灭
-        from movieclaw_api.services.system_notice import resolve_notices, upsert_notice
-        from movieclaw_db.models import NoticeSeverity
-
-        if status == ConfigStatus.ACTIVE:
-            await resolve_notices(session, dedupe_key=f"site:{site_id}")
-            # 复位同步游标的失败状态：熔断/连续失败留下的旧错误文案与小时级
-            # 退避排期，在凭据重验成功后已无意义——清掉并标记立即到期，
-            # 下一个 tick（≤2 分钟）即恢复同步，页面不再挂着过时的失败提示
-            from movieclaw_db.repositories.torrent_repo import TorrentRepository
-
-            await TorrentRepository(session).reset_failure_state(site_id)
+    # 3. 写回最终结论（又一个独立短会话；异常时降级落为 FAILED 并有限重试）
+    try:
+        await _persist_verification_result(
+            db,
+            site_id,
+            status=status,
+            error=error,
+            error_ref=error_ref,
+            profile=profile,
+        )
+    except Exception as exc:  # noqa: BLE001 -- 写回异常不可逃逸，否则站点永久停在 VERIFYING
+        if error is not None:
+            fallback_error, fallback_ref = error, error_ref
         else:
-            await upsert_notice(
-                session,
-                dedupe_key=f"site:{site_id}",
-                severity=NoticeSeverity.ERROR,
-                source="site",
-                title_key="notify.siteVerification.title",
-                message_key="notify.siteVerification.body",
-                message_params={
-                    "site": site_id,
-                    "reason": error_ref
-                    or error
-                    or {"message_key": "notify.siteVerification.unknown"},
-                },
-                payload={"site_id": site_id},
-            )
-        # 验证成功时顺手把刚拉到的用户资料落为快照（零额外站点请求）；
-        # 失败不动旧快照，保留上一次成功的数据供页面继续展示
-        if status == ConfigStatus.ACTIVE and profile is not None:
-            await ProfileRepository(session).upsert(
-                site_id=site_id,
-                user_id=profile.user_id,
-                username=profile.username,
-                user_class=profile.user_class,
-                uploaded_bytes=profile.uploaded_bytes,
-                downloaded_bytes=profile.downloaded_bytes,
-                ratio=profile.ratio,
-                bonus=profile.bonus,
-                seeding_count=profile.seeding_count,
-                leeching_count=profile.leeching_count,
-                avatar_url=profile.avatar_url,
-                join_date=profile.join_date,
-            )
+            fallback_ref = friendly_error_message(exc)
+            fallback_error = fallback_ref["message"]
+        logger.warning(
+            "站点验证结论写回失败，尝试降级落库为 FAILED：site=%s，原因：%s",
+            site_id,
+            fallback_error,
+            exc_info=True,
+        )
+        await _persist_fallback_failure(
+            db,
+            site_id,
+            error=fallback_error,
+            error_ref=fallback_ref,
+        )
+
     # 4. 验证结论已变（尤其转 ACTIVE）：作废共享缓存，下次访问按新状态/新会话重建
-    await invalidate_site_access(site_id)
+    try:
+        await invalidate_site_access(site_id)
+    except Exception:  # noqa: BLE001 -- 背景任务绝不向外抛异常
+        logger.warning("作废站点共享缓存失败（忽略）：site=%s", site_id, exc_info=True)
