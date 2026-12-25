@@ -768,15 +768,31 @@ async def dispatch(
                     )
                 )
             else:
-                existing_units = {
-                    (int(unit[0]), int(unit[1]))
-                    for unit in existing_attempt.units
-                    if isinstance(unit, list) and len(unit) == 2
-                }
-                existing_units.update(
-                    (wanted.season_number, wanted.episode_number) for wanted in all_targets
-                )
-                values["units"] = [[season, episode] for season, episode in sorted(existing_units)]
+                fresh_resubmit = extended is None and not submit_result.already_exists
+                if fresh_resubmit:
+                    # 同一 hash 先前任务已不在下载器中（如网盘库腾空后已删种），本次按新缺口
+                    # 重新投递并可能选择性下载：台账单元刷新为当前在途单元与本次目标单元，
+                    # 不再保留已过时的旧交付单元（issue #1433）。
+                    refreshed_units = {
+                        (wanted.season_number, wanted.episode_number) for wanted in all_targets
+                    } | {
+                        (wanted.season_number, wanted.episode_number) for wanted in active_targets
+                    }
+                    values["units"] = [
+                        [season, episode] for season, episode in sorted(refreshed_units)
+                    ]
+                else:
+                    existing_units = {
+                        (int(unit[0]), int(unit[1]))
+                        for unit in existing_attempt.units
+                        if isinstance(unit, list) and len(unit) == 2
+                    }
+                    existing_units.update(
+                        (wanted.season_number, wanted.episode_number) for wanted in all_targets
+                    )
+                    values["units"] = [
+                        [season, episode] for season, episode in sorted(existing_units)
+                    ]
                 # 同一 hash 是同一份内容的续用，不抹掉首次投递时已经证明的
                 # 所有权/来源/品质历史；旧字段缺失时才用本次更完整的证据回填。
                 values["owned_by_movieclaw"] = existing_attempt.owned_by_movieclaw or owned
@@ -792,7 +808,7 @@ async def dispatch(
                     values["matched_alias"] = existing_attempt.matched_alias
                 if existing_attempt.download_name:
                     values["download_name"] = existing_attempt.download_name
-                if existing_attempt.save_path:
+                if existing_attempt.save_path and not fresh_resubmit:
                     values["save_path"] = existing_attempt.save_path
                 if existing_attempt.quality:
                     values["quality"] = existing_attempt.quality

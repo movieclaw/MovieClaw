@@ -25,6 +25,8 @@
     "skipNotOwned": "Dieser Torrent wurde nicht von MovieClaw hinzugefügt",
     "skipHitAndRun": "Für diesen Torrent gilt eine Hit-and-Run-Pflicht; das Löschen könnte gegen Tracker-Regeln verstoßen",
     "skipSharedFiles": "Dieser Torrent stellt auch {others} bereit; beim Löschen würden sie ebenfalls entfernt",
+    "skipPendingIngest": "Im Download-Ordner gibt es noch ausstehende oder fehlgeschlagene Auto-Import-Einträge",
+    "skipUningestedFiles": "Im Download-Ordner liegen noch Videodateien, die noch nicht importiert wurden",
     "taskCount": "{text} ({count} Aufgaben)",
     "kept": "„{name}“ wird behalten: {reason}",
     "missingInDownloader": "„{name}“ ist nicht mehr im Downloader „{downloader}“ vorhanden",

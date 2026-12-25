@@ -583,15 +583,27 @@ async def _try_candidates(
         title=item.title,
         year=item.year,
     )
-    existing_hashes = set(
-        (
+    from movieclaw_api.services.subscription.smart_submission import SubmissionRejected
+
+    class _DuplicateReplacementHash(SubmissionRejected):
+        """替代候选的真实 infohash 已尝试过，在写入下载器前直接拒掉（issue #1433）。"""
+
+        def __init__(self, info_hash: str) -> None:
+            self.info_hash = info_hash
+            super().__init__("subscription.smart.duplicateAttempt")
+
+    attempt_hash = attempt.info_hash.lower()
+    existing_hashes = {
+        h.lower()
+        for h in (
             await session.execute(
                 select(SubscriptionDownloadAttempt.info_hash).where(
                     SubscriptionDownloadAttempt.subscription_id == attempt.subscription_id
                 )
             )
         ).scalars()
-    )
+        if h
+    }
     # 本轮投递用的站点季号映射：选文件与试用台账的快照必须是同一份
     snapshot = item.season_mapping or []
     for candidate, covered, _verdict, match in accepted:
@@ -610,6 +622,14 @@ async def _try_candidates(
                 selection_versions={r.id: r.selection_version for r in covered},
                 replacing_attempt=attempt,
             )
+
+        async def before_submit(info_hash: str | None, _downloader_id: int | None) -> None:
+            if not info_hash:
+                return
+            normalized = info_hash.lower()
+            if normalized == attempt_hash or normalized in existing_hashes:
+                raise _DuplicateReplacementHash(normalized)
+
         try:
             result, downloader = await submit_torrent(
                 session,
@@ -628,6 +648,7 @@ async def _try_candidates(
                 # 站点季号映射（issue #1155）：替代源整季包里的站点 S02 文件
                 # 要能对上订阅在等的 (1, 13)，否则会被当成"不需要"跳过
                 season_mapping=mapping_from_json(snapshot),
+                before_submit=before_submit,
                 route_hint=hooks.DownloaderQuery(
                     site_id=candidate.site_id,
                     title=candidate.title,
@@ -637,6 +658,9 @@ async def _try_candidates(
                     tags=("movieclaw-sub", "movieclaw-replacement"),
                 ),
             )
+        except _DuplicateReplacementHash as exc:
+            logger.info("替代候选实际 infohash 已尝试过，跳过：%s", exc.info_hash)
+            continue
         except Exception as exc:  # noqa: BLE001 -- 单个候选失败继续尝试下一名
             logger.warning(
                 "替代源投递失败，继续尝试下一候选：%s/%s：%s",
@@ -648,7 +672,7 @@ async def _try_candidates(
         if not result.info_hash:
             continue
         normalized_hash = result.info_hash.lower()
-        if normalized_hash == attempt.info_hash or normalized_hash in existing_hashes:
+        if normalized_hash == attempt_hash or normalized_hash in existing_hashes:
             logger.info("替代候选实际 infohash 已尝试过，跳过：%s", normalized_hash)
             if not result.already_exists and candidate.hit_and_run is False:
                 await _remove_just_submitted_task(session, downloader, normalized_hash)

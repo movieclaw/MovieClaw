@@ -537,7 +537,7 @@ async def load_delivery_provenance(
     media_item_id: int | None = None,
 ) -> _DeliveryProvenance:
     """按条目匹配到的 hash 载入投递记录；确有投递时再向下载器取文件清单作逐文件证据。"""
-    from movieclaw_db.models import Subscription
+    from movieclaw_db.models import DownloadAttemptStatus, Subscription
 
     normalized = {value.lower() for value in info_hashes if value}
     hashes = sorted({h for value in info_hashes if value for h in (value, value.lower())})
@@ -554,10 +554,22 @@ async def load_delivery_provenance(
         ).all()
     )
     attempts = tuple(attempt for attempt, _item_id in rows if attempt.site_id)
+    # 仅在途/未终结的投递记录提供目标单元线索；已取消/已入库/失败/被替代的旧台账
+    # 不再充当 delivery_unit_hint，避免同 hash 后续再下其他集时造成永久冲突（issue #1433）。
+    active_unit_statuses = {
+        DownloadAttemptStatus.ACTIVE,
+        DownloadAttemptStatus.REPLACEMENT_PENDING,
+        DownloadAttemptStatus.TRIAL,
+        DownloadAttemptStatus.CLEANUP_PENDING,
+        DownloadAttemptStatus.RETAINED,
+        DownloadAttemptStatus.COMPLETED,
+    }
     unit_attempts = tuple(
         attempt
         for attempt, item_id in rows
-        if (media_item_id is None or item_id == media_item_id) and _attempt_units(attempt)
+        if (media_item_id is None or item_id == media_item_id)
+        and attempt.status in active_unit_statuses
+        and _attempt_units(attempt)
     )
     file_hashes = await file_writers() if (attempts or unit_attempts) else {}
     return _DeliveryProvenance(
