@@ -119,6 +119,12 @@
   "removal.skipSharedFiles": {
     "sourceHash": "e13da7f5e0c7528c34ca94f3740291a1b18277026d583335882671bfd10b080c"
   },
+  "removal.skipPendingIngest": {
+    "sourceHash": "4e0bdae0e038d258ae44546a17a7479838c28e0eedc2af08c00839e532c467db"
+  },
+  "removal.skipUningestedFiles": {
+    "sourceHash": "1aec809b46dbfcb352d5357bd373681e8a2e85f1dff92248b6b66093e9b63dc6"
+  },
   "removal.taskCount": {
     "sourceHash": "0ec4575dade506811dfb6e2105b07e01f0a4735b9944ff9a2a554c6e97e2ced5"
   },

@@ -15,16 +15,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from movieclaw_api.exceptions import AppException
+from movieclaw_api.exceptions import AppException, UpstreamServiceException, exception_fields
 from movieclaw_api.i18n import messages, t
 from movieclaw_api.i18n.stored import (
     exception_reference,
@@ -41,14 +45,22 @@ from movieclaw_api.services.library.delete_participants import (
     Preview,
     PreviewLine,
 )
+from movieclaw_api.services.library.layout import (
+    IN_PROGRESS_MARKERS,
+    VIDEO_EXTS,
+    explicit_unit,
+)
 from movieclaw_db.engine import get_database
 from movieclaw_db.models import (
     DownloadFileSource,
     FileState,
+    IngestEntry,
+    IngestStatus,
     LibraryFile,
     MediaItem,
     NoticeSeverity,
     Subscription,
+    SubscriptionDownloadAttempt,
     SubscriptionStatus,
 )
 
@@ -336,6 +348,325 @@ async def run_remove_source(context: jobs.JobContext, input_data: dict[str, Any]
 # ---------------------------------------------------------------------- 网盘库腾空本地之后
 
 _SWEEP_HASH_CHUNK = 500
+_MAX_LANDING_SCAN_DEPTH = 32
+_MAX_LANDING_SCAN_ENTRIES = 10_000
+_IGNORE_VIDEO_MARKERS = ("sample",)
+_BLOCKING_INGEST_STATUSES = (IngestStatus.PENDING, IngestStatus.FAILED)
+
+
+@dataclass(frozen=True)
+class _LandingScan:
+    fingerprint: str
+    videos: tuple[tuple[Path, int], ...]
+    has_in_progress: bool = False
+    has_disc: bool = False
+    unsafe: bool = False
+
+
+def _safe_relative_parts(raw: str | None) -> tuple[str, ...] | None:
+    """校验下载器/台账上报的相对路径，拒绝绝对路径、空字符与 ``..`` 逃逸。"""
+    if not raw or "\x00" in raw:
+        return None
+    rel = PurePosixPath(raw.replace("\\", "/"))
+    if rel.is_absolute() or not rel.parts or any(part in ("", ".", "..") for part in rel.parts):
+        return None
+    return rel.parts
+
+
+def _paths_overlap(entry_path: str, landing_path: str) -> bool:
+    ep = os.path.normpath(entry_path)
+    lp = os.path.normpath(landing_path)
+    return ep == lp or ep.startswith(lp + "/") or lp.startswith(ep + "/")
+
+
+def _scan_landing_path(landing_path: Path, unselected_incomplete: set[str]) -> _LandingScan:
+    """只读扫描任务落点路径（线程池内运行）：不跟随符号链接、忽略隐藏项与未选分片。"""
+    try:
+        root_stat = os.lstat(landing_path)
+    except FileNotFoundError:
+        return _LandingScan(fingerprint="0:0:0", videos=())
+    except OSError:
+        return _LandingScan(fingerprint="", videos=(), unsafe=True)
+    if stat.S_ISLNK(root_stat.st_mode):
+        return _LandingScan(fingerprint="0:0:0", videos=())
+
+    total = 0
+    count = 0
+    max_mtime = 0.0
+    has_in_progress = False
+    has_disc = False
+    videos: list[tuple[Path, int]] = []
+    visited = 0
+
+    def visit_file(path: Path, st: os.stat_result, *, inside_disc: bool) -> None:
+        nonlocal total, count, max_mtime, has_in_progress
+        norm = os.path.normpath(str(path))
+        total += st.st_size
+        count += 1
+        max_mtime = max(max_mtime, st.st_mtime)
+        if norm in unselected_incomplete:
+            return
+        lower = path.name.lower()
+        if any(lower.endswith(marker) for marker in IN_PROGRESS_MARKERS):
+            has_in_progress = True
+            return
+        if (
+            not inside_disc
+            and path.suffix.lower() in VIDEO_EXTS
+            and not any(marker in lower for marker in _IGNORE_VIDEO_MARKERS)
+        ):
+            videos.append((path, st.st_size))
+
+    if not stat.S_ISDIR(root_stat.st_mode):
+        visit_file(landing_path, root_stat, inside_disc=False)
+        return _LandingScan(
+            fingerprint=f"{total}:{count}:{int(max_mtime)}",
+            videos=tuple(videos),
+            has_in_progress=has_in_progress,
+        )
+
+    stack: list[tuple[Path, int, bool]] = [(landing_path, 0, False)]
+    while stack:
+        current, depth, inside_disc = stack.pop()
+        if depth > _MAX_LANDING_SCAN_DEPTH:
+            return _LandingScan(fingerprint="", videos=(), unsafe=True)
+        if current.name.upper() in ("BDMV", "VIDEO_TS"):
+            has_disc = True
+            inside_disc = True
+        try:
+            with os.scandir(current) as it:
+                children = sorted(it, key=lambda e: e.name)
+        except OSError:
+            return _LandingScan(fingerprint="", videos=(), unsafe=True)
+        for child in children:
+            visited += 1
+            if visited > _MAX_LANDING_SCAN_ENTRIES:
+                return _LandingScan(fingerprint="", videos=(), unsafe=True)
+            if child.name.startswith("."):
+                continue
+            try:
+                if child.is_symlink():
+                    continue
+                if child.is_dir(follow_symlinks=False):
+                    stack.append((Path(child.path), depth + 1, inside_disc))
+                elif child.is_file(follow_symlinks=False):
+                    visit_file(
+                        Path(child.path),
+                        child.stat(follow_symlinks=False),
+                        inside_disc=inside_disc,
+                    )
+            except OSError:
+                continue
+
+    return _LandingScan(
+        fingerprint=f"{total}:{count}:{int(max_mtime)}",
+        videos=tuple(sorted(videos)),
+        has_in_progress=has_in_progress,
+        has_disc=has_disc,
+    )
+
+
+async def _resolve_task_landing(
+    session: AsyncSession, *, downloader_id: int, info_hash: str
+) -> tuple[list[Path], set[str]]:
+    """解析下载任务在本机视角的落点路径（顶层目录或单文件），以及未选中的未完成文件路径。"""
+    from movieclaw_api.services.download_tasks import _adapter_for
+    from movieclaw_api.services.torrent_submit import translate_to_local
+    from movieclaw_db.repositories.downloader_repo import DownloaderRepository
+    from movieclaw_downloader import DownloaderException
+
+    normalized_hash = info_hash.lower()
+    landing_paths: list[Path] = []
+    seen: set[str] = set()
+    unselected_incomplete: set[str] = set()
+
+    def add_landing(base: str, root_segment: str) -> None:
+        candidate = os.path.normpath(os.path.join(base, root_segment))
+        if candidate not in seen:
+            seen.add(candidate)
+            landing_paths.append(Path(candidate))
+
+    repository = DownloaderRepository(session)
+    row = await repository.get(downloader_id)
+    if row is not None:
+        adapter = _adapter_for(repository, row)
+        try:
+            status = await adapter.get_torrent(normalized_hash, include_files=True)
+        except DownloaderException as exc:
+            raise UpstreamServiceException(**exception_fields(exc)) from exc
+        finally:
+            try:
+                await adapter.close()
+            except Exception:  # noqa: BLE001
+                logger.warning("关闭下载器「%s」连接失败", row.name, exc_info=True)
+        if status is not None and status.save_path:
+            local_save = translate_to_local(status.save_path, row.path_mappings)
+            if local_save:
+                for torrent_file in status.files or ():
+                    parts = _safe_relative_parts(torrent_file.path)
+                    if parts is None:
+                        continue
+                    add_landing(local_save, parts[0])
+                    if (
+                        not torrent_file.selected
+                        and (torrent_file.completed_bytes or 0) < torrent_file.size_bytes
+                    ):
+                        unselected_incomplete.add(
+                            os.path.normpath(os.path.join(local_save, *parts))
+                        )
+                if not landing_paths:
+                    name_parts = _safe_relative_parts(status.name)
+                    if name_parts is not None and len(name_parts) == 1:
+                        add_landing(local_save, name_parts[0])
+
+    if not landing_paths:
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt)
+                .where(func.lower(SubscriptionDownloadAttempt.info_hash) == normalized_hash)
+                .order_by(SubscriptionDownloadAttempt.id.desc())  # type: ignore[union-attr]
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if attempt is not None and attempt.save_path:
+            name_parts = _safe_relative_parts(attempt.download_name)
+            if name_parts is not None and len(name_parts) == 1:
+                add_landing(attempt.save_path, name_parts[0])
+
+    return landing_paths, unselected_incomplete
+
+
+async def _release_cleanup_blocker(
+    session: AsyncSession, *, downloader_id: int, info_hash: str
+) -> dict | None:
+    """删种前复核任务落点目录：存在待处理/失败入库条目或未入库视频文件时返回保留原因
+    （issue #1433）。
+    """
+    landing_paths, unselected_incomplete = await _resolve_task_landing(
+        session, downloader_id=downloader_id, info_hash=info_hash
+    )
+    if not landing_paths:
+        return None
+
+    normalized_landings = [os.path.normpath(str(p)) for p in landing_paths]
+    exact_and_ancestors: set[str] = set()
+    for lp in normalized_landings:
+        exact_and_ancestors.add(lp)
+        for parent in Path(lp).parents:
+            parent_str = os.path.normpath(str(parent))
+            if parent_str not in ("", "/"):
+                exact_and_ancestors.add(parent_str)
+
+    conditions: list[Any] = [IngestEntry.entry_path.in_(exact_and_ancestors)]  # type: ignore[union-attr]
+    for lp in normalized_landings:
+        if lp != "/":
+            conditions.append(
+                IngestEntry.entry_path.startswith(lp + "/", autoescape=True)  # type: ignore[attr-defined]
+            )
+    candidate_entries = list(
+        (await session.execute(select(IngestEntry).where(or_(*conditions)))).scalars().all()
+    )
+    overlapping_entries = [
+        entry
+        for entry in candidate_entries
+        if any(_paths_overlap(entry.entry_path, lp) for lp in normalized_landings)
+    ]
+    if any(entry.status in _BLOCKING_INGEST_STATUSES for entry in overlapping_entries):
+        return reference("download.removal.skipPendingIngest")
+
+    entries_by_path = {os.path.normpath(e.entry_path): e for e in overlapping_entries}
+    source_files: list[LibraryFile] | None = None
+    normalized_hash = info_hash.lower()
+
+    for landing_path, lp in zip(landing_paths, normalized_landings, strict=True):
+        scan = await asyncio.to_thread(_scan_landing_path, landing_path, unselected_incomplete)
+        if scan.unsafe or scan.has_in_progress:
+            return reference("download.removal.skipUningestedFiles")
+        if not scan.videos and not scan.has_disc:
+            continue
+        exact_entry = entries_by_path.get(lp)
+        if exact_entry is not None:
+            if exact_entry.status in (IngestStatus.IGNORED, IngestStatus.SKIPPED):
+                continue
+            if (
+                exact_entry.status == IngestStatus.IMPORTED
+                and exact_entry.fingerprint == scan.fingerprint
+            ):
+                continue
+
+        if scan.has_disc and not scan.videos:
+            if source_files is None:
+                source_files = await _source_library_files(session, normalized_hash)
+            if not source_files:
+                return reference("download.removal.skipUningestedFiles")
+            continue
+
+        video_norm_paths = [os.path.normpath(str(path)) for path, _ in scan.videos]
+        direct_paths = {
+            os.path.normpath(p)
+            for p in (
+                await session.execute(
+                    select(LibraryFile.file_path).where(
+                        LibraryFile.state == FileState.IN_PLACE,
+                        LibraryFile.file_path.in_(video_norm_paths),  # type: ignore[union-attr]
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+        remaining = [
+            (path, size)
+            for path, size in scan.videos
+            if os.path.normpath(str(path)) not in direct_paths
+        ]
+        if not remaining:
+            continue
+
+        if source_files is None:
+            source_files = await _source_library_files(session, normalized_hash)
+        unused = set(range(len(source_files)))
+        for video_path, video_size in remaining:
+            video_unit = explicit_unit(video_path.stem)
+            matched = next(
+                (
+                    idx
+                    for idx in unused
+                    if source_files[idx].size_bytes == video_size
+                    and (
+                        video_unit is None
+                        or source_files[idx].season_number is None
+                        or source_files[idx].episode_number is None
+                        or (
+                            source_files[idx].season_number,
+                            source_files[idx].episode_number,
+                        )
+                        == video_unit
+                    )
+                ),
+                None,
+            )
+            if matched is None:
+                return reference("download.removal.skipUningestedFiles")
+            unused.remove(matched)
+    return None
+
+
+async def _source_library_files(session: AsyncSession, normalized_hash: str) -> list[LibraryFile]:
+    return list(
+        (
+            await session.execute(
+                select(LibraryFile)
+                .join(DownloadFileSource, DownloadFileSource.library_file_id == LibraryFile.id)
+                .where(
+                    func.lower(DownloadFileSource.info_hash) == normalized_hash,
+                    LibraryFile.state == FileState.IN_PLACE,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
 
 
 async def _still_local_file_ids(session: AsyncSession, torrents: list[FileTorrent]) -> set[int]:
@@ -361,7 +692,7 @@ async def _still_local_file_ids(session: AsyncSession, torrents: list[FileTorren
 
 
 async def _notify_release_cleanup_failed(
-    db: Any, *, dedupe_key: str, failures: list[str]
+    db: Any, *, dedupe_key: str, failures: list[Any]
 ) -> None:
     from movieclaw_api.services.system_notice import upsert_notice
 
@@ -398,8 +729,9 @@ async def after_local_released(released: Any) -> None:
 
     保留的：设置里关了、不是 MovieClaw 投递的、有 H&R 考核的、下载器配置没了的、还供着库里别的
     本地文件的、还没下完或名下还有没入库单元的（季包一集先腾空不代表整包干完，issue #943；
-    等最后一个文件腾空时再判一次，并由 ``sweep_released_download_tasks`` 在腾空巡检中兜底重判）。
-    硬链接入库时这一步才让空间真正回来。删不掉发系统通知。
+    等最后一个文件腾空时再判一次，并由 ``sweep_released_download_tasks`` 在腾空巡检中兜底重判）、
+    落点目录里仍有待处理/失败入库条目或未入库视频文件的（issue #1433）。
+    硬链接入库时这一步才让空间真正回来。删不掉或因目录保护保留时发系统通知。
     """
     from movieclaw_api.services.download_tasks import (
         delete_download_task,
@@ -414,11 +746,12 @@ async def after_local_released(released: Any) -> None:
     async with db.session() as session:
         torrents = await torrents_for_files(session, [released.file_id])
         still_local = await _still_local_file_ids(session, torrents)
-    failures: list[str] = []
+    failures: list[Any] = []
     for torrent in torrents:
         if not _eligible_for_release_cleanup(torrent, still_local):
             continue
         assert torrent.downloader_id is not None
+        blocker: dict | None = None
         try:
             async with db.session() as session:
                 if not await download_task_finished(
@@ -426,19 +759,37 @@ async def after_local_released(released: Any) -> None:
                 ):
                     logger.info("网盘库腾空本地，但下载任务还没干完，先保留：%s", _name(torrent))
                     continue
-                await delete_download_task(
-                    session,
-                    downloader_id=torrent.downloader_id,
-                    info_hash=torrent.info_hash,
-                    delete_files=True,
-                    by_user=False,
+                blocker = await _release_cleanup_blocker(
+                    session, downloader_id=torrent.downloader_id, info_hash=torrent.info_hash
                 )
-            logger.info("网盘库腾空本地后删除下载任务：%s", _name(torrent))
+                if blocker is None:
+                    await delete_download_task(
+                        session,
+                        downloader_id=torrent.downloader_id,
+                        info_hash=torrent.info_hash,
+                        delete_files=True,
+                        by_user=False,
+                    )
         except AppException as exc:
             failures.append(f"「{_name(torrent)}」：{exc.message}")
+            continue
         except Exception as exc:  # noqa: BLE001 -- 单项异常不中断其余
             failures.append(f"「{_name(torrent)}」：{exc}")
             logger.warning("腾空后删种异常 hash=%s", torrent.info_hash, exc_info=True)
+            continue
+        if blocker is not None:
+            logger.warning(
+                "网盘库腾空本地后保留下载任务 hash=%s：%s",
+                torrent.info_hash,
+                source_render(blocker),
+            )
+            await _notify_release_cleanup_failed(
+                db,
+                dedupe_key=f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}",
+                failures=[reference("download.removal.kept", name=_name(torrent), reason=blocker)],
+            )
+            continue
+        logger.info("网盘库腾空本地后删除下载任务：%s", _name(torrent))
     if failures:
         await _notify_release_cleanup_failed(
             db, dedupe_key=f"{NOTICE_PREFIX}released:{released.file_id}", failures=failures
@@ -448,8 +799,8 @@ async def after_local_released(released: Any) -> None:
 async def sweep_released_download_tasks() -> int:
     """兜底清种：本地已腾空但下载器里仍残留的已完成任务，重跑 ``after_local_released`` 口径。
 
-    腾空那一刻可能因整包未下完、尚有未入库单元或下载器短暂不可达而保留（issue #1422）；
-    挂在 ``drive_release_sweep`` 末尾，避免一次返回 False 后永久跳过。
+    腾空那一刻可能因整包未下完、尚有未入库单元、下载器短暂不可达或落点目录仍有未入库文件而保留
+    （issue #1422、#1433）；挂在 ``drive_release_sweep`` 末尾，避免一次返回 False 后永久跳过。
     """
     from movieclaw_api.services.download_tasks import (
         delete_download_task,
@@ -532,6 +883,7 @@ async def sweep_released_download_tasks() -> int:
         if torrent.info_hash.lower() not in completed_by_dl.get(torrent.downloader_id, ()):
             continue
         notice_key = f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}"
+        blocker: dict | None = None
         try:
             async with db.session() as session:
                 if not await download_task_finished(
@@ -539,13 +891,17 @@ async def sweep_released_download_tasks() -> int:
                 ):
                     logger.debug("腾空巡检重判：下载任务还没干完，继续保留：%s", _name(torrent))
                     continue
-                await delete_download_task(
-                    session,
-                    downloader_id=torrent.downloader_id,
-                    info_hash=torrent.info_hash,
-                    delete_files=True,
-                    by_user=False,
+                blocker = await _release_cleanup_blocker(
+                    session, downloader_id=torrent.downloader_id, info_hash=torrent.info_hash
                 )
+                if blocker is None:
+                    await delete_download_task(
+                        session,
+                        downloader_id=torrent.downloader_id,
+                        info_hash=torrent.info_hash,
+                        delete_files=True,
+                        by_user=False,
+                    )
         except AppException as exc:
             logger.warning("腾空巡检补删下载任务失败 hash=%s：%s", torrent.info_hash, exc.message)
             await _notify_release_cleanup_failed(
@@ -560,6 +916,18 @@ async def sweep_released_download_tasks() -> int:
                 db,
                 dedupe_key=notice_key,
                 failures=[f"「{_name(torrent)}」：{exc}"],
+            )
+            continue
+        if blocker is not None:
+            logger.warning(
+                "腾空巡检保留下载任务 hash=%s：%s",
+                torrent.info_hash,
+                source_render(blocker),
+            )
+            await _notify_release_cleanup_failed(
+                db,
+                dedupe_key=notice_key,
+                failures=[reference("download.removal.kept", name=_name(torrent), reason=blocker)],
             )
             continue
         removed += 1

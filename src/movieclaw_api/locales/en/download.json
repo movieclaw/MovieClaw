@@ -25,6 +25,8 @@
     "skipNotOwned": "This torrent wasn’t added by MovieClaw",
     "skipHitAndRun": "This torrent has a hit-and-run requirement; deleting it may break site rules",
     "skipSharedFiles": "This torrent also provides {others}; deleting it would remove them too",
+    "skipPendingIngest": "The download folder still has pending or failed auto-import entries",
+    "skipUningestedFiles": "The download folder still has video files that haven’t been imported yet",
     "taskCount": "{text} ({count} tasks)",
     "kept": "Keeping “{name}”: {reason}",
     "missingInDownloader": "“{name}” is no longer in the downloader “{downloader}”",

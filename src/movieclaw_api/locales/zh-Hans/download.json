@@ -25,6 +25,8 @@
     "skipNotOwned": "不是 MovieClaw 投递的种子",
     "skipHitAndRun": "有 H&R 考核风险，删了可能违反站点规则",
     "skipSharedFiles": "这个种子还供着{others}，删了会连带删掉它们",
+    "skipPendingIngest": "下载目录里还有待处理或失败的自动入库条目",
+    "skipUningestedFiles": "下载目录里还有尚未入库的视频文件",
     "taskCount": "{text}（{count} 个任务）",
     "kept": "保留「{name}」：{reason}",
     "missingInDownloader": "「{name}」已经不在下载器「{downloader}」里了",
