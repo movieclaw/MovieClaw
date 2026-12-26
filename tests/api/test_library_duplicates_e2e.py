@@ -18,6 +18,7 @@ ffprobe，而真实部署里它是有的，桩掉才能测到"探测成功"这�
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -273,6 +274,57 @@ async def _build_scanned_library(db, tmp_path) -> tuple[int, int, Path, Path]:
         assert summary.errors == [], summary.errors
     await _rescan_duplicates(db)
     return movie_lib, tv_lib, movies, tv
+
+
+async def test_movie_added_order_survives_rescan(client, db, tmp_path, monkeypatch):
+    """先入库新片，再搬入旧片，修改旧片目录后重扫也不应把它排到前面。"""
+    from movieclaw_api.services import scrape_config
+    from movieclaw_api.settings import MetadataScrapeSetting
+
+    root = tmp_path / "movies"
+    library_id = await _make_library(db, name="电影", kind="movie", root=root)
+    old = _write(tmp_path / "某电影.2020.1080p.mkv", b"A" * 1024)
+    await asyncio.sleep(0.05)
+    _write(root / "另一部电影 (2021)" / "另一部电影.2021.1080p.mkv", b"B" * 2048)
+    assert (await scan_library(library_id)).identified == 1
+    folder = root / "某电影 (2020)"
+    folder.mkdir()
+    old.rename(folder / old.name)
+    assert (await scan_library(library_id)).identified == 1
+
+    async def recent(path, order):
+        response = await client.get(f"/api/v1/libraries/{path}/items?sort=added_at&order={order}")
+        assert response.status_code == 200, response.text
+        return [(r["title"], r["added_at"]) for r in response.json()["data"]]
+
+    movies = await recent(library_id, "desc")
+    assert [title for title, _ in movies] == ["另一部电影", "某电影"]
+    assert movies[0][1] > movies[1][1]
+    assert await recent("kinds/movie", "asc") == movies[::-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            scrape_config,
+            "_current_scrape",
+            MetadataScrapeSetting(use_file_creation_time_for_date_added=False),
+        )
+        imported = await recent(library_id, "desc")
+        assert [title for title, _ in imported] == ["某电影", "另一部电影"]
+        assert imported[0][1] > imported[1][1]
+
+    # 模拟升级前的已识别台账，补齐时间不应改变实际入账记录。
+    async with db.session() as session:
+        rows = (await session.execute(select(LibraryFile))).scalars().all()
+        original = {row.id: row.created_at for row in rows}
+        for row in rows:
+            row.file_created_at = None
+        await session.commit()
+    _write(folder / "poster.jpg", b"art")
+    assert (await scan_library(library_id)).skipped_known == 2
+    assert await recent(library_id, "desc") == movies
+    async with db.session() as session:
+        rows = (await session.execute(select(LibraryFile))).scalars().all()
+        assert {row.id: row.created_at for row in rows} == original
 
 
 @pytest.mark.asyncio

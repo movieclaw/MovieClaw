@@ -132,7 +132,7 @@ def test_existing_aliases_converge_without_deleting_local_files(tmp_path, monkey
 
 
 async def test_lowercase_migration_then_purge_keeps_live_cloud_file(tmp_path, monkeypatch):
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, insert
     from sqlmodel import Session, select
 
     from movieclaw_api.services.drives import deletes, gateway
@@ -197,8 +197,9 @@ async def test_lowercase_migration_then_purge_keeps_live_cloud_file(tmp_path, mo
             (5, FileState.IN_PLACE, "unknown", "imported"),
             (6, FileState.IN_PLACE, "ignored", "imported"),
         ):
-            session.add(
-                LibraryFile(
+            # _BEFORE 还没有 file_created_at，只写旧表已有的字段。
+            session.execute(
+                insert(LibraryFile).values(
                     id=file_id,
                     library_id=1,
                     file_path=str(tmp_path / f"virtual-{file_id}.mkv"),
@@ -235,7 +236,8 @@ async def test_lowercase_migration_then_purge_keeps_live_cloud_file(tmp_path, mo
             ("in_place",),
             ("in_place",),
         ]
-    command.upgrade(config, _REVISION)
+    # 用当前版本的清理服务读写前，先走完包含副本去重在内的全部迁移。
+    command.upgrade(config, "head")
     cloud = tmp_path / "fake-cloud"
     cloud.mkdir()
     for remote in ("shared", "discard", "unknown", "ignored"):

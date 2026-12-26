@@ -16,6 +16,12 @@ vm.runInNewContext(compiled, { exports, TextEncoder, require: (name) => {
 } });
 const { describeScrapeValues } = exports;
 
+test("date added summary matches the selected card", () => {
+  const key = "use_file_creation_time_for_date_added";
+  assert.equal(describeScrapeValues([key], { [key]: true }, "zh-Hans"), "使用文件创建日期");
+  assert.equal(describeScrapeValues([key], { [key]: false }, "zh-Hans"), "使用首次入库日期");
+});
+
 // Explicit locale must work in SSR, including nested summaries and language factories.
 test("scraping summaries preserve Chinese and translate nested values without browser globals", () => {
   const setting = { language_priority: ["zh-CN", "ja-JP"], cert_country_priority: ["CN", "JP"],

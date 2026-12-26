@@ -64,6 +64,7 @@ from movieclaw_api.schemas.library import (
 from movieclaw_api.services import playback_progress
 from movieclaw_api.services.drives import deletes as drive_deletes
 from movieclaw_api.services.library.access import ContentLimit
+from movieclaw_api.services.library.added_date import added_at_expr
 from movieclaw_api.services.library.artwork import (
     ART_EXTS,
     DirListing,
@@ -241,7 +242,7 @@ class _FileFacts(NamedTuple):
     size_bytes: int
     resolution: str | None
     state: str
-    created_at: datetime
+    added_at: datetime
     added_batch_id: str | None
     # 尚未探出介质规格（audio_streams IS NULL 在 SQL 里算好，不取 JSON 本体）
     unprobed: bool
@@ -1418,8 +1419,8 @@ def _sorted_ids_query(
     query = select(LibraryFile.media_item_id).where(*scope).group_by(LibraryFile.media_item_id)  # type: ignore[arg-type]
 
     if sort == "added_at":
-        # 「最近添加」：条目的入账时间取它名下最新的一次文件入账
-        added = func.max(LibraryFile.created_at)
+        # 「最近添加」：多版本取最新的文件加入日期
+        added = func.max(added_at_expr())
         if with_measure:
             query = query.add_columns(added)
         return query.order_by(
@@ -2366,7 +2367,7 @@ async def _aggregate_wall_views(
             LibraryFile.size_bytes,
             LibraryFile.resolution,
             LibraryFile.state,
-            LibraryFile.created_at,
+            added_at_expr(),
             LibraryFile.added_batch_id,
             # strm 占位文件永远探不出规格，不算「待补探」
             and_(
@@ -2453,7 +2454,7 @@ async def _aggregate_wall_views(
         available_units = {
             (f.season_number, f.episode_number) for f in files if f.state == FileState.IN_PLACE
         }
-        latest_file = max(files, key=lambda file: file.created_at)
+        latest_file = max(files, key=lambda file: file.added_at)
         recent_addition: LibraryRecentAdditionView | None = None
         if item.kind == "tv" and latest_file.added_batch_id is not None:
             recent_units = sorted(
@@ -2529,7 +2530,7 @@ async def _aggregate_wall_views(
             missing_count=sum(1 for f in files if f.state == FileState.MISSING),
             air_status=derive_air_status(item.status) if item.kind == "tv" else None,
             missing_episode_count=missing_episodes,
-            added_at=latest_file.created_at,
+            added_at=latest_file.added_at,
             recent_addition=recent_addition,
             inventory_summary=(
                 _build_inventory_summary(available_units, season_episode_counts)

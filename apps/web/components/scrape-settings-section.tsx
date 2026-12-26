@@ -227,6 +227,9 @@ export function describeScrapeValues(
   const parts: string[] = [];
   for (const key of keys) {
     switch (key) {
+      case "use_file_creation_time_for_date_added":
+        parts.push(t(setting.use_file_creation_time_for_date_added ? "settings.scrape.fileCreated" : "settings.scrape.firstAdded"));
+        break;
       case "language_priority":
         parts.push(joinPriority(commonMetaLangs(t), setting.language_priority));
         break;
@@ -589,6 +592,30 @@ export interface CardShell {
   follow?: CardFollowState;
   /** 折叠头右侧的一句即时反馈（全局页自动保存的「保存中… / 已保存」） */
   note?: string;
+}
+
+function RadioCard({
+  name, title, desc, checked, onChange,
+}: {
+  name: string;
+  title: string;
+  desc: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <label
+      className={`cursor-pointer rounded-xl border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--accent)] ${
+        checked
+          ? "border-[var(--accent-2)] bg-[var(--accent-soft)]"
+          : "border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.07]"
+      }`}
+    >
+      <input type="radio" name={name} className="sr-only" checked={checked} onChange={onChange} />
+      <span className="block text-ui font-semibold">{title}</span>
+      <span className="mt-0.5 block text-caption text-[var(--text-faint)]">{desc}</span>
+    </label>
+  );
 }
 
 export function Card({
@@ -1771,26 +1798,14 @@ export function ImagesTab({
               },
             ] as const
           ).map((mode) => (
-            <label
+            <RadioCard
               key={mode.id}
-              className={`cursor-pointer rounded-xl border p-3 transition-colors ${
-                setting.poster_mode === mode.id
-                  ? "border-[var(--accent-2)] bg-[var(--accent-soft)]"
-                  : "border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.07]"
-              }`}
-            >
-              <input
-                type="radio"
-                name="poster-mode"
-                className="sr-only"
-                checked={setting.poster_mode === mode.id}
-                onChange={() => patch({ poster_mode: mode.id })}
-              />
-              <span className="block text-ui font-semibold">{mode.title}</span>
-              <span className="mt-0.5 block text-caption text-[var(--text-faint)]">
-                {mode.desc}
-              </span>
-            </label>
+              name="poster-mode"
+              title={mode.title}
+              desc={mode.desc}
+              checked={setting.poster_mode === mode.id}
+              onChange={() => patch({ poster_mode: mode.id })}
+            />
           ))}
         </div>
         {/* 默认模式下语言优先级本不生效（置灰）；启用 Fanart 时 TMDB 默认的那张要和
@@ -1957,8 +1972,8 @@ export function ScrapeSettingsSection() {
   const [error, setError] = useState<string | null>(null);
   // 自动保存的状态：显示在展开的那一行右侧（「保存中… / 已保存」）
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
-  // 最新的编辑值与待发的保存：连续点芯片时合并成一次请求，只采纳最后一次的响应
-  const latest = useRef<ScrapeSetting | null>(null);
+  // 仅保存用户修改的字段，避免切换加入日期时把跟随环境的语言写死。
+  const pending = useRef<Partial<ScrapeSetting>>({});
   const timer = useRef<number | null>(null);
   const seq = useRef(0);
   // 「本地图片画质」各档的磁盘估算；拉不到（非管理员、网络）就不显示数字，设置照常可用
@@ -1974,19 +1989,21 @@ export function ScrapeSettingsSection() {
 
   const load = useCallback(async () => {
     setError(null);
+    const mine = ++seq.current;
     try {
       const config = await getScrapeConfig();
+      if (mine !== seq.current) return;
       setView(config);
       // 编辑态用"生效值"起步：跟随 env 的空列表在界面上就是当前生效的语言，
       // 用户看到的即所得；未改动不保存则语义不变
-      latest.current = {
+      setSetting({
         ...config.setting,
         language_priority: config.setting.language_priority.length
           ? config.setting.language_priority
           : config.effective.language_priority,
-      };
-      setSetting(latest.current);
+      });
     } catch (err) {
+      if (mine !== seq.current) return;
       setError(err instanceof Error ? err.message : appTranslator()("settings.scrape.loadFailed"));
     }
   }, []);
@@ -2045,8 +2062,8 @@ export function ScrapeSettingsSection() {
 
   const persist = useCallback(async () => {
     timer.current = null;
-    const current = latest.current;
-    if (!current) return;
+    const current = pending.current;
+    pending.current = {};
     const mine = ++seq.current;
     setSaveState("saving");
     try {
@@ -2089,9 +2106,8 @@ export function ScrapeSettingsSection() {
   /** 改完即存：控件都是离散的（芯片、单选、开关、下拉），没有写到一半的中间态 */
   const patch = useCallback(
     (changes: Partial<ScrapeSetting>) => {
-      if (!latest.current) return;
-      latest.current = { ...latest.current, ...changes };
-      setSetting(latest.current);
+      pending.current = { ...pending.current, ...changes };
+      setSetting((current) => current && { ...current, ...changes });
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => void persist(), 400);
     },
@@ -2121,8 +2137,35 @@ export function ScrapeSettingsSection() {
 
   return (
     <div className="space-y-10">
-      {/* 「可按库覆盖」这件事在分区顶部统一说一句：P4 之后所有字段都能按库
-          覆盖，逐卡贴徽标不区分任何东西，只是噪音（设计文档 §14.5） */}
+      <ScrapeSection label={t("settings.scrape.libraryDisplay")}>
+        <Card
+          title={t("settings.scrape.dateAdded")}
+          shell={shellFor(t("settings.scrape.dateAdded"), ["use_file_creation_time_for_date_added"])}
+          desc={t("settings.scrape.dateAddedHint")}
+        >
+          <div
+            role="radiogroup"
+            aria-label={t("settings.scrape.dateAdded")}
+            className="grid gap-2 md:grid-cols-2"
+          >
+            <RadioCard
+              name="date-added"
+              title={t("settings.scrape.fileCreated")}
+              desc={t("settings.scrape.fileCreatedHint")}
+              checked={setting.use_file_creation_time_for_date_added}
+              onChange={() => patch({ use_file_creation_time_for_date_added: true })}
+            />
+            <RadioCard
+              name="date-added"
+              title={t("settings.scrape.firstAdded")}
+              desc={t("settings.scrape.firstAddedHint")}
+              checked={!setting.use_file_creation_time_for_date_added}
+              onChange={() => patch({ use_file_creation_time_for_date_added: false })}
+            />
+          </div>
+        </Card>
+      </ScrapeSection>
+
       <p className="px-1 text-sub leading-relaxed text-[var(--text-muted)]">
         {t.rich("settings.scrape.globalIntro", { strong: (chunks) => <strong className="font-medium text-[var(--text)]">{chunks}</strong> })}
       </p>
