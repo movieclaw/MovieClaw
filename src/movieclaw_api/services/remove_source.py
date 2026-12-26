@@ -359,7 +359,7 @@ class _LandingScan:
     fingerprint: str
     videos: tuple[tuple[Path, int], ...]
     has_in_progress: bool = False
-    has_disc: bool = False
+    disc_count: int = 0
     unsafe: bool = False
 
 
@@ -380,7 +380,11 @@ def _paths_overlap(entry_path: str, landing_path: str) -> bool:
 
 
 def _scan_landing_path(landing_path: Path, unselected_incomplete: set[str]) -> _LandingScan:
-    """只读扫描任务落点路径（线程池内运行）：不跟随符号链接、忽略隐藏项与未选分片。"""
+    """只读扫描任务落点路径（线程池内运行）：不跟随符号链接、忽略隐藏目录与未选分片。
+
+    常规隐藏文件（如 ``.DS_Store``）与 ``ingest._snapshot`` 同口径计入指纹，
+    但不收集为待入库视频或下载中标记，避免指纹恒失配造成误拦。
+    """
     try:
         root_stat = os.lstat(landing_path)
     except FileNotFoundError:
@@ -394,20 +398,26 @@ def _scan_landing_path(landing_path: Path, unselected_incomplete: set[str]) -> _
     count = 0
     max_mtime = 0.0
     has_in_progress = False
-    has_disc = False
+    disc_roots: set[Path] = set()
     videos: list[tuple[Path, int]] = []
     visited = 0
 
-    def visit_file(path: Path, st: os.stat_result, *, inside_disc: bool) -> None:
+    def visit_file(
+        path: Path, st: os.stat_result, *, inside_disc: bool, hidden: bool = False
+    ) -> None:
         nonlocal total, count, max_mtime, has_in_progress
         norm = os.path.normpath(str(path))
         total += st.st_size
         count += 1
         max_mtime = max(max_mtime, st.st_mtime)
-        if norm in unselected_incomplete:
+        if hidden or norm in unselected_incomplete:
             return
         lower = path.name.lower()
-        if any(lower.endswith(marker) for marker in IN_PROGRESS_MARKERS):
+        matched_marker = next((m for m in IN_PROGRESS_MARKERS if lower.endswith(m)), None)
+        if matched_marker is not None:
+            # 开启 .!qB/.part 后缀时，未选中分片在磁盘上会附带未完成后缀，剥离后再比对
+            if norm[: -len(matched_marker)] in unselected_incomplete:
+                return
             has_in_progress = True
             return
         if (
@@ -418,7 +428,12 @@ def _scan_landing_path(landing_path: Path, unselected_incomplete: set[str]) -> _
             videos.append((path, st.st_size))
 
     if not stat.S_ISDIR(root_stat.st_mode):
-        visit_file(landing_path, root_stat, inside_disc=False)
+        visit_file(
+            landing_path,
+            root_stat,
+            inside_disc=False,
+            hidden=landing_path.name.startswith("."),
+        )
         return _LandingScan(
             fingerprint=f"{total}:{count}:{int(max_mtime)}",
             videos=tuple(videos),
@@ -431,7 +446,7 @@ def _scan_landing_path(landing_path: Path, unselected_incomplete: set[str]) -> _
         if depth > _MAX_LANDING_SCAN_DEPTH:
             return _LandingScan(fingerprint="", videos=(), unsafe=True)
         if current.name.upper() in ("BDMV", "VIDEO_TS"):
-            has_disc = True
+            disc_roots.add(current.parent)
             inside_disc = True
         try:
             with os.scandir(current) as it:
@@ -442,18 +457,18 @@ def _scan_landing_path(landing_path: Path, unselected_incomplete: set[str]) -> _
             visited += 1
             if visited > _MAX_LANDING_SCAN_ENTRIES:
                 return _LandingScan(fingerprint="", videos=(), unsafe=True)
-            if child.name.startswith("."):
-                continue
             try:
                 if child.is_symlink():
                     continue
                 if child.is_dir(follow_symlinks=False):
-                    stack.append((Path(child.path), depth + 1, inside_disc))
+                    if not child.name.startswith("."):
+                        stack.append((Path(child.path), depth + 1, inside_disc))
                 elif child.is_file(follow_symlinks=False):
                     visit_file(
                         Path(child.path),
                         child.stat(follow_symlinks=False),
                         inside_disc=inside_disc,
+                        hidden=child.name.startswith("."),
                     )
             except OSError:
                 continue
@@ -462,7 +477,7 @@ def _scan_landing_path(landing_path: Path, unselected_incomplete: set[str]) -> _
         fingerprint=f"{total}:{count}:{int(max_mtime)}",
         videos=tuple(sorted(videos)),
         has_in_progress=has_in_progress,
-        has_disc=has_disc,
+        disc_count=len(disc_roots),
     )
 
 
@@ -576,28 +591,31 @@ async def _release_cleanup_blocker(
 
     entries_by_path = {os.path.normpath(e.entry_path): e for e in overlapping_entries}
     source_files: list[LibraryFile] | None = None
+    attempt_submission: dict | None = None
+    attempt_loaded = False
+    item_mappings: dict[int, list | dict | None] | None = None
     normalized_hash = info_hash.lower()
 
     for landing_path, lp in zip(landing_paths, normalized_landings, strict=True):
         scan = await asyncio.to_thread(_scan_landing_path, landing_path, unselected_incomplete)
         if scan.unsafe or scan.has_in_progress:
             return reference("download.removal.skipUningestedFiles")
-        if not scan.videos and not scan.has_disc:
+        if not scan.videos and not scan.disc_count:
             continue
         exact_entry = entries_by_path.get(lp)
         if exact_entry is not None:
-            if exact_entry.status in (IngestStatus.IGNORED, IngestStatus.SKIPPED):
+            if exact_entry.status == IngestStatus.IGNORED:
                 continue
             if (
-                exact_entry.status == IngestStatus.IMPORTED
+                exact_entry.status in (IngestStatus.IMPORTED, IngestStatus.SKIPPED)
                 and exact_entry.fingerprint == scan.fingerprint
             ):
                 continue
 
-        if scan.has_disc and not scan.videos:
+        if scan.disc_count and not scan.videos:
             if source_files is None:
                 source_files = await _source_library_files(session, normalized_hash)
-            if not source_files:
+            if len(source_files) < scan.disc_count:
                 return reference("download.removal.skipUningestedFiles")
             continue
 
@@ -625,6 +643,33 @@ async def _release_cleanup_blocker(
 
         if source_files is None:
             source_files = await _source_library_files(session, normalized_hash)
+        if not attempt_loaded:
+            attempt_row = (
+                await session.execute(
+                    select(SubscriptionDownloadAttempt.submission)
+                    .where(func.lower(SubscriptionDownloadAttempt.info_hash) == normalized_hash)
+                    .order_by(SubscriptionDownloadAttempt.id.desc())  # type: ignore[union-attr]
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            attempt_submission = attempt_row if isinstance(attempt_row, dict) else None
+            attempt_loaded = True
+        if item_mappings is None:
+            media_ids = {lf.media_item_id for lf in source_files if lf.media_item_id is not None}
+            if media_ids:
+                rows = (
+                    await session.execute(
+                        select(MediaItem.id, MediaItem.season_mapping).where(
+                            MediaItem.id.in_(media_ids)  # type: ignore[union-attr]
+                        )
+                    )
+                ).all()
+                item_mappings = {item_id: mapping for item_id, mapping in rows}
+            else:
+                item_mappings = {}
+
+        from movieclaw_matcher.seasons import mapping_for_task, translate_unit
+
         unused = set(range(len(source_files)))
         for video_path, video_size in remaining:
             video_unit = explicit_unit(video_path.stem)
@@ -633,15 +678,13 @@ async def _release_cleanup_blocker(
                     idx
                     for idx in unused
                     if source_files[idx].size_bytes == video_size
-                    and (
-                        video_unit is None
-                        or source_files[idx].season_number is None
-                        or source_files[idx].episode_number is None
-                        or (
-                            source_files[idx].season_number,
-                            source_files[idx].episode_number,
-                        )
-                        == video_unit
+                    and _library_file_unit_matches(
+                        source_files[idx],
+                        video_unit,
+                        attempt_submission=attempt_submission,
+                        item_mappings=item_mappings,
+                        mapping_for_task=mapping_for_task,
+                        translate_unit=translate_unit,
                     )
                 ),
                 None,
@@ -650,6 +693,27 @@ async def _release_cleanup_blocker(
                 return reference("download.removal.skipUningestedFiles")
             unused.remove(matched)
     return None
+
+
+def _library_file_unit_matches(
+    lf: LibraryFile,
+    raw_unit: tuple[int, int] | None,
+    *,
+    attempt_submission: dict | None,
+    item_mappings: dict[int, list | dict | None],
+    mapping_for_task: Any,
+    translate_unit: Any,
+) -> bool:
+    if raw_unit is None or lf.season_number is None or lf.episode_number is None:
+        return True
+    target = (lf.season_number, lf.episode_number)
+    if target == raw_unit:
+        return True
+    mapping = mapping_for_task(
+        attempt_submission,
+        item_mappings.get(lf.media_item_id) if lf.media_item_id is not None else None,
+    )
+    return translate_unit(mapping, raw_unit[0], raw_unit[1]) == target
 
 
 async def _source_library_files(session: AsyncSession, normalized_hash: str) -> list[LibraryFile]:
@@ -737,6 +801,7 @@ async def after_local_released(released: Any) -> None:
         delete_download_task,
         download_task_finished,
     )
+    from movieclaw_api.services.system_notice import resolve_notices
     from movieclaw_api.settings import DriveReleaseSetting, get_setting_store
 
     policy = await get_setting_store().get(DriveReleaseSetting)
@@ -751,6 +816,7 @@ async def after_local_released(released: Any) -> None:
         if not _eligible_for_release_cleanup(torrent, still_local):
             continue
         assert torrent.downloader_id is not None
+        notice_key = f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}"
         blocker: dict | None = None
         try:
             async with db.session() as session:
@@ -785,11 +851,16 @@ async def after_local_released(released: Any) -> None:
             )
             await _notify_release_cleanup_failed(
                 db,
-                dedupe_key=f"{NOTICE_PREFIX}released-sweep:{torrent.info_hash.lower()}",
+                dedupe_key=notice_key,
                 failures=[reference("download.removal.kept", name=_name(torrent), reason=blocker)],
             )
             continue
         logger.info("网盘库腾空本地后删除下载任务：%s", _name(torrent))
+        try:
+            async with db.session() as session:
+                await resolve_notices(session, dedupe_key=notice_key)
+        except Exception:  # noqa: BLE001 -- 告警消退失败不能把已成功的删种误报成失败
+            logger.warning("消退腾空删种告警失败 key=%s", notice_key, exc_info=True)
     if failures:
         await _notify_release_cleanup_failed(
             db, dedupe_key=f"{NOTICE_PREFIX}released:{released.file_id}", failures=failures

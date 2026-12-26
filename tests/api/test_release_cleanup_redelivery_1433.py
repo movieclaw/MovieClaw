@@ -575,6 +575,8 @@ async def test_release_cleanup_allows_movie_with_bonus_when_imported_fingerprint
     bonus_vid = movie_dir / "Bonus.Featurette.mkv"
     main_vid.write_bytes(b"main-movie-data-0000")
     bonus_vid.write_bytes(b"bonus")
+    # 常规隐藏文件（如 .DS_Store）应与 ingest._snapshot 同口径计入指纹，不造成误拦
+    (movie_dir / ".DS_Store").write_bytes(b"finder-meta")
     snap = ingest_mod._snapshot(movie_dir)
 
     info_hash = "c" * 40
@@ -1278,3 +1280,193 @@ async def test_issue_1433_season_pack_release_redelivery_and_sweep_e2e(
     await drive_release.release_sweep()
     assert fake_dl.delete_calls == [(pack_hash, True), (pack_hash, True)]
     assert fake_dl.torrents == {}
+
+
+@pytest.mark.asyncio
+async def test_release_cleanup_skipped_checks_fingerprint_and_ignored_stays_permanent(
+    env, tmp_path, monkeypatch
+) -> None:
+    """P1-1：SKIPPED 仅在指纹未变时放行；目录新增未入库视频后必须拦删；IGNORED 永久放行。"""
+    dl_id = await _add_downloader(env)
+    fake_dl = _MemoryDownloader()
+    monkeypatch.setattr("movieclaw_downloader.create_downloader", lambda _cfg: fake_dl)
+    monkeypatch.setattr(
+        "movieclaw_api.services.download_tasks.create_downloader", lambda _cfg: fake_dl
+    )
+
+    watch = tmp_path / "watch"
+    pack_name = "Skipped.Show.S01"
+    pack_dir = watch / pack_name
+    pack_dir.mkdir(parents=True)
+    e13 = pack_dir / "Skipped.Show.S01E13.mkv"
+    e16 = pack_dir / "Skipped.Show.S01E16.mkv"
+    e13.write_bytes(b"e13-imported")
+    e16.write_bytes(b"e16-new-uningested")
+
+    info_hash = "1" * 40
+    lib_id, file_id = await _seed_released_pack(
+        env,
+        dl_id=dl_id,
+        info_hash=info_hash,
+        watch_dir=watch,
+        pack_name=pack_name,
+        episode_size=e13.stat().st_size,
+    )
+    fake_dl.torrents[info_hash] = TorrentStatus(
+        info_hash=info_hash,
+        name=pack_name,
+        progress=1.0,
+        completed=True,
+        save_path=str(watch),
+        files=[
+            TorrentFile(
+                path=f"{pack_name}/{e13.name}",
+                size_bytes=e13.stat().st_size,
+                completed_bytes=e13.stat().st_size,
+                selected=True,
+            ),
+            TorrentFile(
+                path=f"{pack_name}/{e16.name}",
+                size_bytes=e16.stat().st_size,
+                completed_bytes=e16.stat().st_size,
+                selected=True,
+            ),
+        ],
+    )
+
+    # 1. SKIPPED 且指纹已过时（目录里新增了未入库的 E16）→ 拦删并发告警
+    async with env.session() as session:
+        entry = IngestEntry(
+            library_id=lib_id,
+            entry_path=str(pack_dir),
+            fingerprint="old-fp:1:1",
+            status=IngestStatus.SKIPPED,
+        )
+        session.add(entry)
+        await session.commit()
+        entry_id = entry.id
+
+    await remove_source.after_local_released(
+        LocalReleased(library_id=lib_id, file_id=file_id, bytes=12, hardlinked=True)
+    )
+    assert fake_dl.delete_calls == []
+
+    # 2. 用户显式 IGNORED（即使指纹不同）→ 永久放行删种，并消退先前告警（P1-2）
+    async with env.session() as session:
+        row = await session.get(IngestEntry, entry_id)
+        assert row is not None
+        row.status = IngestStatus.IGNORED
+        session.add(row)
+        await session.commit()
+
+    await remove_source.after_local_released(
+        LocalReleased(library_id=lib_id, file_id=file_id, bytes=12, hardlinked=True)
+    )
+    assert fake_dl.delete_calls == [(info_hash, True)]
+
+    notice_key = f"{remove_source.NOTICE_PREFIX}released-sweep:{info_hash}"
+    async with env.session() as session:
+        notice = (
+            await session.execute(
+                select(SystemNotice).where(SystemNotice.dedupe_key == notice_key)
+            )
+        ).scalar_one()
+        assert notice.status == NoticeStatus.RESOLVED.value
+
+
+@pytest.mark.asyncio
+async def test_release_cleanup_unselected_in_progress_suffix_and_season_mapping(
+    env, tmp_path, monkeypatch
+) -> None:
+    """P1-3 + P2-2：未选中未完成分片带 .!qB 后缀不误拦，而真实下载中 .!qB 仍拦；
+    站点 season_mapping（S02E01 → TMDB S01E13）场景逐文件匹配不误判为未入库。
+    """
+    from movieclaw_matcher.seasons import SNAPSHOT_KEY
+
+    dl_id = await _add_downloader(env)
+    fake_dl = _MemoryDownloader()
+    monkeypatch.setattr("movieclaw_downloader.create_downloader", lambda _cfg: fake_dl)
+    monkeypatch.setattr(
+        "movieclaw_api.services.download_tasks.create_downloader", lambda _cfg: fake_dl
+    )
+
+    watch = tmp_path / "watch"
+    pack_name = "Mapped.Show.S02"
+    pack_dir = watch / pack_name
+    pack_dir.mkdir(parents=True)
+    s02e01 = pack_dir / "Mapped.Show.S02E01.mkv"
+    s02e01.write_bytes(b"mapped-e13-bytes")
+    # 未选中分片带 qB 未完成后缀 .!qB（含大写 B）
+    unselected_qb = pack_dir / "Mapped.Show.S02E02.mkv.!qB"
+    unselected_qb.write_bytes(b"boundary-piece")
+    # 真实正在下载的另一集带 .!qB（不在 unselected_incomplete 中）
+    active_qb = pack_dir / "Mapped.Show.S02E04.mkv.!qB"
+    active_qb.write_bytes(b"downloading-e16")
+
+    info_hash = "2" * 40
+    lib_id, file_id = await _seed_released_pack(
+        env,
+        dl_id=dl_id,
+        info_hash=info_hash,
+        watch_dir=watch,
+        pack_name=pack_name,
+        episode_size=s02e01.stat().st_size,
+    )
+    # 写入站点季号映射快照：站点 S02 → TMDB S01E13..E24
+    season_mapping = [{"site_season": 2, "season": 1, "start": 13, "end": 24}]
+    async with env.session() as session:
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.info_hash == info_hash
+                )
+            )
+        ).scalar_one()
+        attempt.submission = {SNAPSHOT_KEY: season_mapping}
+        session.add(attempt)
+        await session.commit()
+
+    fake_dl.torrents[info_hash] = TorrentStatus(
+        info_hash=info_hash,
+        name=pack_name,
+        progress=1.0,
+        completed=True,
+        save_path=str(watch),
+        files=[
+            TorrentFile(
+                path=f"{pack_name}/Mapped.Show.S02E01.mkv",
+                size_bytes=s02e01.stat().st_size,
+                completed_bytes=s02e01.stat().st_size,
+                selected=True,
+            ),
+            TorrentFile(
+                path=f"{pack_name}/Mapped.Show.S02E02.mkv",
+                size_bytes=10_000,
+                completed_bytes=len(b"boundary-piece"),
+                selected=False,
+            ),
+        ],
+    )
+
+    # 1. 存在非未选中的 .!qB 文件 → 正确拦删
+    await remove_source.after_local_released(
+        LocalReleased(library_id=lib_id, file_id=file_id, bytes=16, hardlinked=True)
+    )
+    assert fake_dl.delete_calls == []
+
+    # 2. 移除真实下载中 .!qB 后，仅剩映射匹配的 S02E01（→ TMDB S01E13）与未选中 .!qB
+    #    → 正常删种并消退告警
+    active_qb.unlink()
+    await remove_source.after_local_released(
+        LocalReleased(library_id=lib_id, file_id=file_id, bytes=16, hardlinked=True)
+    )
+    assert fake_dl.delete_calls == [(info_hash, True)]
+
+    notice_key = f"{remove_source.NOTICE_PREFIX}released-sweep:{info_hash}"
+    async with env.session() as session:
+        notice = (
+            await session.execute(
+                select(SystemNotice).where(SystemNotice.dedupe_key == notice_key)
+            )
+        ).scalar_one()
+        assert notice.status == NoticeStatus.RESOLVED.value
