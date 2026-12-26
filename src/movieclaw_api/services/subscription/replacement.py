@@ -615,6 +615,8 @@ async def _try_candidates(
                 session,
                 site_id=candidate.site_id,
                 download_url=candidate.download_url,
+                torrent_id=candidate.torrent_id,
+                torrent_title=candidate.title,
                 tags=["movieclaw-sub", "movieclaw-replacement"],
                 save_path=decision.path,
                 subtitle=candidate.subtitle if decision.entry_level else None,

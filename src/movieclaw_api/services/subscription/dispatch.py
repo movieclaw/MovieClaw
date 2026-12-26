@@ -22,6 +22,7 @@ from sqlmodel import select
 from movieclaw_api import hooks
 from movieclaw_api.core.config import get_settings
 from movieclaw_api.i18n.stored import (
+    exception_reference,
     localize_fields,
     reference,
     reference_fields,
@@ -332,6 +333,7 @@ async def dispatch(
         target_ref = reference("activity.subscription.targetNoLibrary")
 
     extended = None
+    refreshed_urls: list[str] = []
     if not dry_run:
         try:
             submit_options = {}
@@ -373,6 +375,7 @@ async def dispatch(
                     "downloader_id": intent.downloader_id,
                     "selection_owner": (intent.submission or {}).get("selection_owner"),
                     "before_resume": before_resume,
+                    "on_url_refreshed": refreshed_urls.append,
                 }
             elif not is_trial:
                 async def before_submit(info_hash, _downloader_id):
@@ -514,11 +517,76 @@ async def dispatch(
                     )
                     return False
                 from movieclaw_api.services.subscription.smart_submission import (
+                    SMART_LINK_FAILURE_MAX_ATTEMPTS,
                     SMART_RECOVER_BASE_DELAY,
                     SMART_RECOVER_MAX_DELAY,
+                    remove_own_paused_task,
                 )
+                from movieclaw_api.services.torrent_submit import TorrentFetchClientError
 
                 payload = dict(intent.submission or {})
+                if refreshed_urls and isinstance(payload.get("candidate"), dict):
+                    payload["candidate"] = {
+                        **payload["candidate"],
+                        "download_url": refreshed_urls[-1],
+                    }
+                is_link_invalid = isinstance(exc, TorrentFetchClientError)
+                if is_link_invalid:
+                    link_failures = int(payload.get("link_failures", 0)) + 1
+                    if link_failures >= SMART_LINK_FAILURE_MAX_ATTEMPTS:
+                        await remove_own_paused_task(session, intent)
+                        reason_ref = exception_reference(exc)
+                        note_ref = reference(
+                            "subscription.smart.unsatisfiedRetry", reason=reason_ref
+                        )
+                        intent.submission = {
+                            **payload,
+                            "link_failures": link_failures,
+                            "last_error_kind": "link_invalid",
+                        }
+                        await reject_intent(
+                            session, intent, all_targets, note_ref, explanation=note_ref
+                        )
+                        pending_targets = [
+                            row for row in all_targets if row.status != WantedStatus.IMPORTED
+                        ] or all_targets
+                        await repo.add_activity(
+                            SubscriptionActivity(
+                                subscription_id=subscription.id,
+                                wanted_item_id=pending_targets[0].id,
+                                type=ActivityType.DISPATCH_FAILED,
+                                payload={
+                                    "site_id": candidate.site_id,
+                                    "torrent_id": candidate.torrent_id,
+                                    "source": source,
+                                    "error_kind": "link_invalid",
+                                    "status_code": exc.upstream_status_code,
+                                },
+                                **stored_fields(
+                                    "activity.subscription.releaseMissingUnits",
+                                    units=units_reference(pending_targets),
+                                    title=candidate.title,
+                                    reason=reason_ref,
+                                ),
+                            )
+                        )
+                        await recompute_subscription_status(session, subscription, item)
+                        await session.commit()
+                        logger.warning(
+                            "智能投递 #%s 连续 %d 次取种链接失效（HTTP %s），已终结并释放重找：%s",
+                            intent.id,
+                            link_failures,
+                            exc.upstream_status_code,
+                            reason,
+                        )
+                        return False
+                    payload["link_failures"] = link_failures
+                    payload["last_error_kind"] = "link_invalid"
+                else:
+                    if refreshed_urls:
+                        payload["link_failures"] = 0
+                    payload["last_error_kind"] = "transient"
+
                 failures = int(payload.get("recover_failures", 0)) + 1
                 retry_after = min(
                     SMART_RECOVER_BASE_DELAY * (2 ** min(max(0, failures - 1), 20)),
@@ -532,7 +600,10 @@ async def dispatch(
                 intent.updated_at = utcnow()
                 set_note(intent, reference("subscription.smart.recoverPending", reason=reason))
                 explanation = reference("subscription.smart.submitPending", reason=reason)
+                upgrade_id_set = set(payload.get("upgrade_ids") or [])
                 for row in all_targets:
+                    if row.status == WantedStatus.IMPORTED and row.id not in upgrade_id_set:
+                        continue
                     row.selection_state = {
                         **(row.selection_state or {}),
                         "reason": "reconciling",
@@ -1282,6 +1353,7 @@ async def _submit_real(
     before_resume=None,
     media_kind: str | None = None,
     strict_selection: bool = False,
+    on_url_refreshed=None,
 ):
     """真实投递：委托公共编排（站点取种 → 默认下载器提交，幂等判重）。
 
@@ -1298,6 +1370,9 @@ async def _submit_real(
         session,
         site_id=candidate.site_id,
         download_url=candidate.download_url,
+        torrent_id=candidate.torrent_id,
+        torrent_title=candidate.title,
+        on_url_refreshed=on_url_refreshed,
         tags=["movieclaw-sub"],
         save_path=save_path,
         subtitle=subtitle,

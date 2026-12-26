@@ -85,6 +85,15 @@ class NexusPHPSite(BaseSite):
         )
 
     async def get_torrent_detail(self, url: str) -> TorrentDetail:
+        # 兼容仅传种子 ID 的调用方（如快照缺失 detail_url 时的回退）
+        if (
+            url
+            and not url.startswith(("http://", "https://", "/"))
+            and "/" not in url
+            and "?" not in url
+            and "." not in url
+        ):
+            url = f"details.php?id={url}"
         # url 可能是网页域名的 detail_url，抓取前换回请求域名（base_url）
         full_url = self._to_request_url(self._ensure_absolute(url))
         response = await self.client.get(full_url)
@@ -99,8 +108,7 @@ class NexusPHPSite(BaseSite):
                 details={"url": full_url},
             )
 
-        download_href = doc.css(self.selectors.detail_download_css).get("")
-        download_url = self._ensure_absolute(download_href) if download_href else None
+        download_url = self._extract_detail_download_url(doc, torrent_id)
 
         imdb_href = doc.css(self.selectors.detail_imdb_css).get("")
         imdb_id = self._extract_imdb_id(imdb_href) if imdb_href else None
@@ -392,6 +400,57 @@ class NexusPHPSite(BaseSite):
         return self._parse_size_bytes(self._css_text(sel, css)) or 0
 
     # -- 工具方法 ----------------------------------------------------------
+
+    def _extract_detail_download_url(self, doc: Selector, torrent_id: str) -> str | None:
+        """从详情页提取最可靠的下载链接，优先选择同种子的长期 passkey 链接。
+
+        列表页常见带时效签名的临时链接（如 ``download.php?id=…&t=…&sign=…``），
+        而详情页往往同时提供或单独提供长期有效的 ``passkey`` 链接，且部分站点
+        放在 ``form[action*='download.php']`` 而非 ``a[href*='download.php']``。
+        """
+        primary_raw = (
+            doc.css(self.selectors.detail_download_css).getall()
+            if self.selectors.detail_download_css
+            else []
+        )
+        primary: list[str] = []
+        for raw in primary_raw:
+            href = raw.strip()
+            if not href:
+                continue
+            href_id = self._extract_id_from_url(href, "id")
+            if torrent_id and href_id and href_id != torrent_id:
+                continue
+            primary.append(href)
+
+        fallback_raw = doc.css(
+            "a[href*='download.php']::attr(href), form[action*='download.php']::attr(action)"
+        ).getall()
+        fallback: list[str] = []
+        for raw in fallback_raw:
+            href = raw.strip()
+            if not href:
+                continue
+            href_id = self._extract_id_from_url(href, "id")
+            if torrent_id:
+                if href_id != torrent_id:
+                    continue
+            elif primary:
+                continue
+            fallback.append(href)
+
+        def _has_passkey(href: str) -> bool:
+            query = parse_qs(urlparse(href).query)
+            return any(k.lower() == "passkey" and any(v) for k, v in query.items())
+
+        for group in (primary, fallback):
+            for href in group:
+                if _has_passkey(href):
+                    return self._ensure_absolute(href)
+        for group in (primary, fallback):
+            if group:
+                return self._ensure_absolute(group[0])
+        return None
 
     def _ensure_absolute(self, url: str) -> str:
         if url.startswith(("http://", "https://")):

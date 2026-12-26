@@ -31,6 +31,9 @@ logger = logging.getLogger("movieclaw_api.download_dispatch")
 # 但不会每 30 秒刷一次日志
 SMART_RECOVER_BASE_DELAY = timedelta(minutes=1)
 SMART_RECOVER_MAX_DELAY = timedelta(hours=1)
+# 下载链接失效（4xx 且刷新链接后仍失败）的有限重试上限：达上限即终结意图并释放重找，
+# 避免已被站点删除或永久失效的种子无限重放
+SMART_LINK_FAILURE_MAX_ATTEMPTS = 3
 
 
 class SubmissionRejected(Exception):
@@ -329,17 +332,44 @@ async def ensure_can_submit(session, intent):
         raise conflict()
 
 
-async def reject_intent(session, intent, targets, reason: dict):
+async def reject_intent(
+    session, intent, targets, reason: dict, *, explanation: dict | None = None
+):
     intent.status = DownloadAttemptStatus.FAILED
     intent.submission = {**(intent.submission or {}), "stage": "rejected"}
     set_note(intent, reason)
     intent.updated_at = utcnow()
+    upgrade_ids = set((intent.submission or {}).get("upgrade_ids") or [])
     for row in targets:
-        row.selection_state = {**(row.selection_state or {}), "reason": "candidate_rejected"}
-        if not intent.replaces_attempt_id and row.id in intent.submission["wanted_ids"]:
+        if row.status == WantedStatus.IMPORTED and row.id not in upgrade_ids:
+            continue
+        state = {**(row.selection_state or {}), "reason": "candidate_rejected"}
+        if explanation is not None:
+            state["choice_explanation"] = source_render(explanation)
+            row.selection_messages = {
+                **(row.selection_messages or {}),
+                "choice_explanation": explanation,
+            }
+        row.selection_state = state
+        if (
+            not intent.replaces_attempt_id
+            and row.id in intent.submission["wanted_ids"]
+            and row.status == WantedStatus.GRABBED
+        ):
             row.status = WantedStatus.WANTED
             row.grabbed_at = None
             row.next_selection_at = utcnow()
+    await session.commit()
+
+
+async def cancel_satisfied_intent(session, intent, *, now=None) -> None:
+    """目标追踪项已入库（或已删除）时直接结束待恢复意图，避免僵尸意图无限重放。"""
+    now = now or utcnow()
+    await remove_own_paused_task(session, intent)
+    intent.status = DownloadAttemptStatus.CANCELLED
+    intent.submission = {**(intent.submission or {}), "stage": "cancelled"}
+    set_note(intent, reference("subscription.attempt.targetSatisfied"))
+    intent.updated_at = now
     await session.commit()
 
 

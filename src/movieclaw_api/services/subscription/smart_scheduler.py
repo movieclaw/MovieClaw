@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from pydantic import TypeAdapter
@@ -12,9 +13,11 @@ from movieclaw_db.engine import get_database
 from movieclaw_db.models import (
     DownloadAttemptStatus,
     MediaItem,
+    SiteTorrent,
     Subscription,
     SubscriptionDownloadAttempt,
     WantedItem,
+    WantedStatus,
     utcnow,
 )
 from movieclaw_db.models.scheduled_task import TriggerType
@@ -27,6 +30,7 @@ _lock = asyncio.Lock()
 
 async def recover_submissions(session, *, now=None):
     from movieclaw_api.services.subscription.dispatch import dispatch
+    from movieclaw_api.services.subscription.smart_submission import cancel_satisfied_intent
 
     now = now or utcnow()
     intents = (
@@ -48,25 +52,46 @@ async def recover_submissions(session, *, now=None):
         payload = intent.submission
         if not payload:
             continue
-        retry_at = payload.get("retry_at")
-        if retry_at and datetime.fromisoformat(retry_at) > now:
-            continue  # 上次恢复失败，退避中
         subscription = await session.get(Subscription, intent.subscription_id)
-        if subscription is None:
-            continue
+        wanted_ids = payload.get("wanted_ids") or []
+        upgrade_ids = payload.get("upgrade_ids") or []
         rows = (
             (
                 await session.execute(
-                    select(WantedItem).where(
-                        WantedItem.id.in_(payload["wanted_ids"] + payload["upgrade_ids"])
-                    )
+                    select(WantedItem).where(WantedItem.id.in_(wanted_ids + upgrade_ids))
                 )
             )
             .scalars()
             .all()
         )
-        if not rows:
+        wanted_rows = [r for r in rows if r.id in wanted_ids]
+        upgrade_rows = [r for r in rows if r.id in upgrade_ids]
+        # 恢复前先核对目标单元状态：订阅已删除、目标工单不存在，或全部缺口工单已入库
+        # （且无待洗版目标）时直接取消意图，绝不继续重放或重新下载已入库剧集
+        already_satisfied = (
+            subscription is None
+            or not rows
+            or (not upgrade_rows and all(r.status == WantedStatus.IMPORTED for r in wanted_rows))
+        )
+        if already_satisfied:
+            leased = await session.execute(
+                update(SubscriptionDownloadAttempt)
+                .where(
+                    SubscriptionDownloadAttempt.id == intent.id,
+                    SubscriptionDownloadAttempt.status == DownloadAttemptStatus.SUBMITTING,
+                    SubscriptionDownloadAttempt.updated_at == intent.updated_at,
+                )
+                .values(updated_at=now)
+            )
+            if leased.rowcount != 1:
+                await session.rollback()
+                return
+            await cancel_satisfied_intent(session, intent, now=now)
+            logger.info("智能提交意图 #%s 目标单元已入库或已不存在，取消恢复", intent_id)
             continue
+        retry_at = payload.get("retry_at")
+        if retry_at and datetime.fromisoformat(retry_at) > now:
+            continue  # 上次恢复失败，退避中
         leased = await session.execute(
             update(SubscriptionDownloadAttempt)
             .where(
@@ -82,13 +107,33 @@ async def recover_submissions(session, *, now=None):
         await session.commit()
         item = await session.get(MediaItem, subscription.media_item_id)
         candidate = TypeAdapter(TorrentCandidate).validate_python(payload["candidate"])
+        # 快照里的下载链接可能已被同步/搜索刷新，恢复前优先同步最新链接避免重放旧签名
+        torrent_row = (
+            await session.execute(
+                select(SiteTorrent).where(
+                    SiteTorrent.site_id == candidate.site_id,
+                    SiteTorrent.torrent_id == candidate.torrent_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if (
+            torrent_row is not None
+            and torrent_row.download_url
+            and torrent_row.download_url != candidate.download_url
+        ):
+            candidate = replace(candidate, download_url=torrent_row.download_url)
+            intent.submission = {
+                **(intent.submission or {}),
+                "candidate": TypeAdapter(TorrentCandidate).dump_python(candidate, mode="json"),
+            }
+            await session.commit()
         try:
             await dispatch(
                 session,
                 subscription=subscription,
                 item=item,
-                wanted_rows=[r for r in rows if r.id in payload["wanted_ids"]],
-                upgrade_rows=[r for r in rows if r.id in payload["upgrade_ids"]],
+                wanted_rows=wanted_rows,
+                upgrade_rows=upgrade_rows,
                 candidate=candidate,
                 verdict=RuleVerdict(accepted=True),
                 # i18n-ignore: audit source label for logs and activity payload

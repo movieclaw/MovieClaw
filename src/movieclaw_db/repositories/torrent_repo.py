@@ -175,7 +175,9 @@ class TorrentRepository:
     方言相关的原生 UPSERT。
     """
 
-    # 首次入库时按静态层字段整体赋值的白名单（缺失则各自为 None，符合三态）
+    # 首次入库时按静态层字段整体赋值的白名单（缺失则各自为 None，符合三态）。
+    # download_url 不在此列：部分 PT 站（如 HDSky）的列表下载链接带时效签名，
+    # 每次同步/搜索观测到非空链接时必须覆盖刷新，不能当作永久静态值。
     _STATIC_FILL_FIELDS = (
         "subtitle",
         "category",
@@ -185,7 +187,6 @@ class TorrentRepository:
         "publish_time",
         "uploader",
         "detail_url",
-        "download_url",
     )
     _VOLATILE_FIELDS = (
         "seeders",
@@ -378,6 +379,7 @@ class TorrentRepository:
         # 静态层：整体赋值（观测里缺失的本就是 None，符合三态）
         for name in self._STATIC_FILL_FIELDS:
             setattr(row, name, getattr(obs, name))
+        row.download_url = obs.download_url
         # 易变层：仅写本次观测到的；派生 is_free / free_deadline
         self._apply_volatile(row, obs, now)
         # H&R 与扩充层：仅写本次带到的
@@ -398,6 +400,9 @@ class TorrentRepository:
                 continue
             if _is_empty(getattr(row, name)):
                 setattr(row, name, new_val)
+        # 下载链接：带时效签名的站点每次同步/搜索都会刷新签名，非空即覆盖
+        if obs.download_url not in (None, ""):
+            row.download_url = obs.download_url
         # 易变层：只覆盖本次非 None 的字段
         self._apply_volatile(row, obs, now)
         # H&R 与扩充层：只覆盖本次带到的
