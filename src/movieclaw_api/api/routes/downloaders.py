@@ -277,6 +277,8 @@ async def submit_download(
         session,
         site_id=payload.site_id,
         download_url=payload.download_url,
+        torrent_id=payload.torrent_id,
+        torrent_title=payload.title,
         tags=["movieclaw-manual"],
         save_path=derived_path,
         # 线索只锚**条目级**目录；锚到库主根/监听目录会波及目录下所有文件

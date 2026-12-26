@@ -21,11 +21,12 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 import socket
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from sqlalchemy import delete
@@ -37,7 +38,13 @@ from movieclaw_api import hooks
 from movieclaw_api.exceptions import BadRequestException, UpstreamServiceException, exception_fields
 from movieclaw_api.i18n.stored import exception_reference, keyed_error
 from movieclaw_api.services.site_access import SiteUnavailableError, get_site_access
-from movieclaw_db.models import DownloaderClient, DownloadHint, ManualDownloadIntent, utcnow
+from movieclaw_db.models import (
+    DownloaderClient,
+    DownloadHint,
+    ManualDownloadIntent,
+    SiteTorrent,
+    utcnow,
+)
 from movieclaw_db.models.manual_download_intent import MANUAL_DOWNLOAD_INTENT_TTL
 from movieclaw_db.models.site_credential import ConfigStatus
 from movieclaw_db.repositories.downloader_repo import DownloaderRepository
@@ -71,6 +78,228 @@ _DIRECT_TORRENT_MAX_BYTES = 10 * 1024 * 1024
 _DIRECT_TORRENT_MAX_REDIRECTS = 3
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 _DIRECT_USER_AGENT = "MovieClaw/1.0"
+
+# 408（请求超时）与 429（限流）属瞬态上游故障，不应归类为下载链接失效
+_TRANSIENT_CLIENT_STATUSES = frozenset({408, 429})
+_SENSITIVE_QUERY_RE = re.compile(r"([?&](?:passkey|sign)=)[^&\s'\"]+", re.IGNORECASE)
+
+
+class TorrentFetchClientError(UpstreamServiceException):
+    """站点取种返回 4xx（非 408/429）且刷新链接重试后仍失败。
+
+    作为 ``UpstreamServiceException`` 子类，对 HTTP API 调用方保持既有 502 契约；
+    同时通过 ``upstream_status_code`` 保留站点返回的 4xx 状态码，供订阅投递恢复层
+    区分「链接失效/种子不存在」与瞬态网络/下载器故障。
+    """
+
+    def __init__(self, *args, upstream_status_code: int, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.upstream_status_code = upstream_status_code
+
+
+def _http_status_code(exc: BaseException) -> int | None:
+    cur: BaseException | None = exc
+    for _ in range(5):
+        if isinstance(cur, httpx.HTTPStatusError) and cur.response is not None:
+            return cur.response.status_code
+        cur = cur.__cause__
+        if cur is None:
+            break
+    return None
+
+
+def _is_link_invalid_error(exc: BaseException) -> bool:
+    status = _http_status_code(exc)
+    return status is not None and 400 <= status < 500 and status not in _TRANSIENT_CLIENT_STATUSES
+
+
+def _extract_torrent_id_from_url(url: str) -> str | None:
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    ids = parse_qs(parsed.query).get("id")
+    if ids and ids[0]:
+        return ids[0]
+    return None
+
+
+def _redact_fetch_error(exc: BaseException) -> str:
+    return _SENSITIVE_QUERY_RE.sub(r"\1***", str(exc))
+
+
+async def _find_site_torrent(
+    session: AsyncSession,
+    *,
+    site_id: str,
+    torrent_id: str | None,
+    download_url: str,
+) -> SiteTorrent | None:
+    if torrent_id:
+        row = (
+            await session.execute(
+                select(SiteTorrent).where(
+                    SiteTorrent.site_id == site_id,
+                    SiteTorrent.torrent_id == torrent_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is not None:
+            return row
+    return (
+        await session.execute(
+            select(SiteTorrent).where(
+                SiteTorrent.site_id == site_id,
+                SiteTorrent.download_url == download_url,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _fetch_site_torrent_bytes(
+    session: AsyncSession,
+    *,
+    site,
+    site_id: str,
+    download_url: str,
+    torrent_id: str | None = None,
+    detail_url: str | None = None,
+    torrent_title: str | None = None,
+    on_url_refreshed: Callable[[str], None] | None = None,
+) -> bytes:
+    """从站点取回 .torrent 字节；遇 4xx 链接失效时自动刷新链接并重试一次。
+
+    刷新顺序按站点请求代价从低到高：
+    1. 本地快照（``SiteTorrent.download_url`` 可能已被近期同步/搜索刷新，零请求）；
+    2. 详情页（``site.get_torrent_detail``，NexusPHP 详情页常提供长期 passkey 链接）；
+    3. 站点重搜兜底（``site.search``，按标题找回同 ``torrent_id`` 的新链接）。
+    """
+    last_exc: Exception
+    try:
+        return await site.download_torrent(download_url)
+    except Exception as initial_exc:
+        if not _is_link_invalid_error(initial_exc):
+            raise UpstreamServiceException(
+                message_key="errors.torrent.fetchFailed",
+                params={"id": site_id, "error": _redact_fetch_error(initial_exc)},
+            ) from initial_exc
+        initial_status = _http_status_code(initial_exc) or 404
+        last_exc = initial_exc
+
+    resolved_tid = torrent_id or _extract_torrent_id_from_url(download_url)
+    snapshot = await _find_site_torrent(
+        session, site_id=site_id, torrent_id=resolved_tid, download_url=download_url
+    )
+    if resolved_tid is None and snapshot is not None:
+        resolved_tid = snapshot.torrent_id
+
+    tried_urls: set[str] = {download_url}
+    saw_transient = False
+
+    async def _try_fresh_url(fresh_url: str, source_label: str) -> bytes | None:
+        nonlocal last_exc, saw_transient
+        if not fresh_url or fresh_url in tried_urls:
+            return None
+        tried_urls.add(fresh_url)
+        try:
+            data = await site.download_torrent(fresh_url)
+        except Exception as retry_exc:
+            last_exc = retry_exc
+            if not _is_link_invalid_error(retry_exc):
+                saw_transient = True
+            return None
+        if snapshot is not None and snapshot.download_url != fresh_url:
+            snapshot.download_url = fresh_url
+            snapshot.updated_at = utcnow()
+            session.add(snapshot)
+            await session.commit()
+        if on_url_refreshed is not None:
+            on_url_refreshed(fresh_url)
+        logger.info(
+            "站点 %s 种子 %s 原下载链接返回 HTTP %s，已刷新链接并取种成功（来源=%s）",
+            site_id,
+            resolved_tid or "unknown",
+            initial_status,
+            source_label,
+        )
+        return data
+
+    # 1. 本地快照可能已被同步/搜索刷新
+    if snapshot is not None and snapshot.download_url:
+        data = await _try_fresh_url(snapshot.download_url, "snapshot")
+        if data is not None:
+            return data
+
+    from movieclaw_tracker.exceptions import TrackerAuthError, TrackerParseError
+
+    # 2. 详情页刷新（优先长期 passkey 链接）
+    get_detail = getattr(site, "get_torrent_detail", None)
+    detail_target = (
+        detail_url or (snapshot.detail_url if snapshot is not None else None) or resolved_tid
+    )
+    if callable(get_detail) and detail_target:
+        detail = None
+        try:
+            detail = await get_detail(detail_target)
+        except NotImplementedError:
+            detail = None
+        except Exception as detail_exc:
+            if not _is_link_invalid_error(detail_exc) and not isinstance(
+                detail_exc, (TrackerAuthError, TrackerParseError)
+            ):
+                saw_transient = True
+            logger.warning(
+                "站点 %s 种子 %s 下载链接失效（HTTP %s），拉取详情页刷新失败：%s",
+                site_id,
+                resolved_tid or "unknown",
+                initial_status,
+                _redact_fetch_error(detail_exc),
+            )
+        if detail is not None and detail.download_url:
+            data = await _try_fresh_url(detail.download_url, "detail")
+            if data is not None:
+                return data
+
+    # 3. 站点重搜兜底
+    search_fn = getattr(site, "search", None)
+    keyword = (torrent_title or (snapshot.title if snapshot is not None else "") or "").strip()
+    if callable(search_fn) and resolved_tid and keyword:
+        from movieclaw_tracker.models import SearchQuery
+
+        search_res = None
+        try:
+            search_res = await search_fn(SearchQuery(keyword=keyword, page=1))
+        except Exception as search_exc:
+            if not _is_link_invalid_error(search_exc) and not isinstance(
+                search_exc, (TrackerAuthError, TrackerParseError)
+            ):
+                saw_transient = True
+            logger.warning(
+                "站点 %s 种子 %s 下载链接失效（HTTP %s），重新搜索刷新失败：%s",
+                site_id,
+                resolved_tid,
+                initial_status,
+                _redact_fetch_error(search_exc),
+            )
+        if search_res is not None:
+            for item in getattr(search_res, "items", None) or ():
+                if item.torrent_id == resolved_tid and item.download_url:
+                    data = await _try_fresh_url(item.download_url, "search")
+                    if data is not None:
+                        return data
+                    break
+
+    if saw_transient:
+        raise UpstreamServiceException(
+            message_key="errors.torrent.fetchFailed",
+            params={"id": site_id, "error": _redact_fetch_error(last_exc)},
+        ) from last_exc
+    final_status = _http_status_code(last_exc) or initial_status
+    raise TorrentFetchClientError(
+        upstream_status_code=final_status,
+        message_key="errors.torrent.fetchFailed",
+        params={"id": site_id, "error": _redact_fetch_error(last_exc)},
+    ) from last_exc
 
 
 async def _resolve_direct_host_ips(host: str) -> list[str]:
@@ -551,6 +780,10 @@ async def submit_torrent(
     route_hint: hooks.DownloaderQuery | None = None,
     before_resume=None,
     strict_selection: bool = False,
+    torrent_id: str | None = None,
+    detail_url: str | None = None,
+    torrent_title: str | None = None,
+    on_url_refreshed: Callable[[str], None] | None = None,
 ) -> tuple[SubmitResult, DownloaderClient]:
     """从站点取回种子并提交到下载器，返回（提交结果, 所用下载器记录）。
 
@@ -598,17 +831,22 @@ async def submit_torrent(
     # 2. 保存目录与路径映射守门
     effective_save_path, submit_save_path = _resolve_save_path_for_downloader(row, save_path)
 
-    # 3. 站点取种：站点不可用（未配置/停用/未验证）是配置问题，站点请求失败是上游问题
+    # 3. 站点取种：站点不可用（未配置/停用/未验证）是配置问题，站点请求失败是上游问题；
+    # 遇 4xx 时效签名失效会自动从快照/详情页/搜索刷新链接并重试
     try:
         site = await get_site_access().get(site_id)
     except SiteUnavailableError as exc:
         raise BadRequestException(**exception_fields(exc)) from exc
-    try:
-        torrent_bytes = await site.download_torrent(download_url)
-    except Exception as exc:
-        raise UpstreamServiceException(
-            message_key="errors.torrent.fetchFailed", params={"id": site_id, "error": exc}
-        ) from exc
+    torrent_bytes = await _fetch_site_torrent_bytes(
+        session,
+        site=site,
+        site_id=site_id,
+        download_url=download_url,
+        torrent_id=torrent_id,
+        detail_url=detail_url,
+        torrent_title=torrent_title,
+        on_url_refreshed=on_url_refreshed,
+    )
 
     # 4-5. 公共提交内核（幂等提交 + 刷流接管 + 可选选择性下载 + 落下载线索）
     request = DownloadRequest(
