@@ -9,6 +9,7 @@ import asyncio
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import parse_qs
 
 import movieclaw_api.services.site_search as site_search
 from movieclaw_api.app import create_app
@@ -17,7 +18,9 @@ from movieclaw_tracker.models import SearchQuery, SearchResult, TorrentListItem
 
 SITES = ("fast", "slow", "flaky")
 search_log: dict[str, list[str]] = {site_id: [] for site_id in SITES}
+stream_requests: list[dict[str, str | None]] = []
 _gate: asyncio.Event | None = None
+_drop_until_resumed_keyword: str | None = None
 
 
 def _slow_gate() -> asyncio.Event:
@@ -95,12 +98,77 @@ async def _active_sites():
 site_search._active_sites = _active_sites
 site_search.get_site_access = _FakeAccess
 
+class _SimulatedStreamDrop(Exception):
+    """用于中止当前 SSE 响应并提前关闭流，模拟网络/代理中途断流。"""
+
+
+class _StreamDropMiddleware:
+    """实验台纯 ASGI 中间件：记录流式搜索请求并在布防时于首个 site_result 后提前截断流。"""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    async def __call__(self, scope, receive, send):
+        global _drop_until_resumed_keyword
+        if scope["type"] != "http" or scope["path"] != "/api/v1/search/torrents/stream":
+            await self._inner(scope, receive, send)
+            return
+
+        headers = {k.lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
+        last_event_id = headers.get(b"last-event-id")
+        qs = parse_qs(scope.get("query_string", b"").decode("utf-8", errors="ignore"))
+        keyword = (qs.get("keyword") or [""])[0]
+        stream_requests.append({"keyword": keyword, "last_event_id": last_event_id})
+
+        should_drop = False
+        if _drop_until_resumed_keyword and keyword == _drop_until_resumed_keyword:
+            if last_event_id:
+                _drop_until_resumed_keyword = None
+            else:
+                should_drop = True
+
+        if not should_drop:
+            await self._inner(scope, receive, send)
+            return
+
+        received = b""
+
+        async def dropping_send(message):
+            nonlocal received
+            await send(message)
+            if message["type"] == "http.response.body":
+                received += message.get("body", b"")
+                if b"event: site_result" in received:
+                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+                    raise _SimulatedStreamDrop
+
+        try:
+            await self._inner(scope, receive, dropping_send)
+        except _SimulatedStreamDrop:
+            return
+
+
 app = create_app()
+app.add_middleware(_StreamDropMiddleware)
 
 
 @app.get("/__lab/search-log")
 async def get_search_log():
     return search_log
+
+
+@app.get("/__lab/stream-requests")
+async def get_stream_requests():
+    return stream_requests
+
+
+@app.post("/__lab/stream/drop-until-resumed")
+async def arm_stream_drop(keyword: str):
+    """布防：该关键词不带 Last-Event-ID 的搜索流在吐出首个 site_result 后强行断开，
+    直到收到带 Last-Event-ID 的续传请求才解除。"""
+    global _drop_until_resumed_keyword
+    _drop_until_resumed_keyword = keyword
+    return {"ok": True}
 
 
 @app.post("/__lab/slow/hold")

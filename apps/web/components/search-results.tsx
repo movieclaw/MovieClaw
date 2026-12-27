@@ -2716,7 +2716,7 @@ function SiteStatusSummary({
   const failed = sites.filter((s) => s.phase === "error").length;
   const dotCls = streaming
     ? "animate-pulse bg-[var(--accent)]"
-    : failed > 0
+    : failed > 0 || settled < sites.length
       ? "bg-[#ff6b6b]"
       : "bg-[var(--ok)]";
 
