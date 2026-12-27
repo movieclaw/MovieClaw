@@ -390,6 +390,10 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   adjustBase: number = 0;
   /** 调节胶囊松手 0.9 秒后收起 */
   adjustHideTimer: number = -1;
+  /** 竖滑手势正在调音量：系统音量回执这时候不抢胶囊 */
+  private volumeAdjusting: boolean = false;
+  /** 系统媒体音量变化监听（硬件音量键）：系统音量条被 AVVolumePanel 屏外挂载隐藏，靠它弹同一颗胶囊 */
+  private volumeKeyHandler: ((event: audio.StreamVolumeEvent) => void) | null = null;
   /** 横滑定位的落点（-1 = 没在拖）；松手才跳 */
   @Trace scrubMs: number = -1;
   scrubBaseMs: number = 0;
@@ -493,6 +497,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       this.controller.setSubtitleStyle(style);
     });
     this.initSystemVolume();
+    this.bindVolumeKeys();
   }
 
   aboutToDisappear(): void {
@@ -505,6 +510,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       }
       this.foldListener = null;
     }
+    this.unbindVolumeKeys();
     if (this.pipActive) { this.chrome.pop('player'); this.restoreBrightness(); this.restoreOrientation(); return; }
     if (this.disposed) { return; }
     PlaybackTestProbe.record('dispose');
@@ -2776,8 +2782,50 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     return this.maxVolumeLevel > 0 ? this.volumeLevel / this.maxVolumeLevel : 0.5;
   }
 
+  /** 监听系统媒体音量变化：硬件音量键按下时（系统音量条已被 AVVolumePanel 屏外挂载隐藏） */
+  private bindVolumeKeys(): void {
+    if (this.volumeKeyHandler !== null) { return; }
+    const handler = (event: audio.StreamVolumeEvent): void => {
+      this.onStreamVolumeChanged(event);
+    };
+    this.volumeKeyHandler = handler;
+    try {
+      const volumeManager = audio.getAudioManager().getVolumeManager();
+      // 两个引擎的流使用类型都听：AVPlayer 缺省 MUSIC，mpv 的 ohaudio AO 报 MOVIE，同属媒体音量组
+      const usages: audio.StreamUsage[] = [audio.StreamUsage.STREAM_USAGE_MUSIC, audio.StreamUsage.STREAM_USAGE_MOVIE];
+      for (const usage of usages) {
+        try {
+          volumeManager.on('streamVolumeChange', usage, handler);
+        } catch (error) {
+        }
+      }
+    } catch (error) {
+    }
+  }
+
+  private unbindVolumeKeys(): void {
+    const handler = this.volumeKeyHandler;
+    if (handler === null) { return; }
+    this.volumeKeyHandler = null;
+    try {
+      audio.getAudioManager().getVolumeManager().off('streamVolumeChange', handler);
+    } catch (error) {
+    }
+  }
+
+  private onStreamVolumeChanged(event: audio.StreamVolumeEvent): void {
+    const max: number = Math.max(1, this.maxVolumeLevel);
+    this.volumeLevel = Math.max(0, Math.min(max, event.volume));
+    // updateUi=true 时系统自己弹音量条，不叠自己的胶囊；竖滑调音量中也不抢胶囊
+    if (event.updateUi || this.volumeAdjusting || this.adjustSide === 'brightness') { return; }
+    this.adjustSide = 'volume';
+    this.adjustValue = this.volumeLevel / max;
+    this.adjustEnded();
+  }
+
   adjustBegan(side: string): void {
     this.disarmAdjustHide();
+    this.volumeAdjusting = side === 'volume';
     this.adjustSide = side;
     if (side === 'brightness') {
       this.adjustBase = this.currentBrightness();
@@ -2805,6 +2853,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   }
 
   adjustEnded(): void {
+    this.volumeAdjusting = false;
     // 松手 0.9 秒后收起胶囊；期间再有动作就重新计时
     this.disarmAdjustHide();
     this.adjustHideTimer = setTimeout((): void => {
