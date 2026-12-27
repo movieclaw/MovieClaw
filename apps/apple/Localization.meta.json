@@ -38,7 +38,7 @@
       "sourceHash": "835b700e028c9b20ed2af3f3dcaac3ec92697377c637f492707e6eb3077b105f"
     },
     "settings.appearance.systemHint": {
-      "sourceHash": "df1d0281437b2f1854a41504e8ccd2e6c698ba521f0976682205c17524fa9665"
+      "sourceHash": "f79a67b42db11794100be641f3443579bb0a9122d946c2ba50023a6d967e9428"
     },
     "settings.appearance.macHint": {
       "sourceHash": "b57b7521f390c4e58c6c0318b8ae6cb52971085230f96dd47f67c0f631818d76"
@@ -142,7 +142,7 @@
       "sourceHash": "b276e2fd209800a6507c5326cc649d7a6e1baf879a71a8a4860ef5ebfd82dbe0"
     },
     "errors.network.offlinePhone": {
-      "sourceHash": "bd9c83ccad3026e7bc2feec6529e902e81705229c35f6e4c838485a8c4807770"
+      "sourceHash": "17c84058d38729c97c4109439eae81d3617bc9d1828eeee6f63b687b839780ab"
     },
     "errors.network.offline": {
       "sourceHash": "6e524c15b2ab2c529d750eefcedf337cf1f5bf8d1640f04ca5bf75d235765ddf",
@@ -151,7 +151,7 @@
       ]
     },
     "errors.network.cellularDenied": {
-      "sourceHash": "3f9362584d497d6346597a1d73f1f432c9f043c8748215ec60e850abf8bffb67"
+      "sourceHash": "b4f9ca3e0227c6374e7ba1438f99f676e8c55ad050495790a6016e39359e8546"
     },
     "errors.network.dns": {
       "sourceHash": "5c797404f193431df9e35a2810a2446ac376295c040ff3ddd5226b9da73a08b3",
@@ -554,6 +554,9 @@
     },
     "settings.about.privacySummary": {
       "sourceHash": "5cf67730a917d21ffcd53421d923e2814da34565dfcc7f74d2bed776759b5cf3"
+    },
+    "settings.about.iosPrivacySummary": {
+      "sourceHash": "f016c95410d0aba220e55c3041d0dd3f1aaff2465ffa60881bbd6bb888e799e5"
     },
     "auth.server.filled": {
       "sourceHash": "1e4098812174b18782d651b8a710a7c12812e058e71b63fb1e787dc21d33820d",
@@ -9411,7 +9414,7 @@
       "sourceHash": "12d355e0c216295d5fdce883c628e6da87070e19c69547f66e764e67e38f29b9"
     },
     "settings.phonePush.deniedHint": {
-      "sourceHash": "c8635da5aa0e84bfdfa32bbeafb32aea99eb5a9066403aa46331e2117e817a19"
+      "sourceHash": "db03ff79fcab212b27052d81dfcaeb35cf9ecef484b53bb97c4e4349504a40ef"
     },
     "settings.phonePush.adminPending": {
       "sourceHash": "616a03c37accfe828e632f2c820b01d08643cc8f55605e0325fe9b7619265d77"
@@ -9463,7 +9466,7 @@
       ]
     },
     "settings.phonePush.connectPitch": {
-      "sourceHash": "e02fecdcc5b64741a29c9885140d839d3687db77e04708079b28ead71f057e8f",
+      "sourceHash": "182b160e2c161e9f4b9c68f929d7d313cdf84b61e17c6cacb0b47da7e2b56a87",
       "parameters": [
         "server"
       ]
@@ -9737,7 +9740,7 @@
       "sourceHash": "904dd029c768820dedff355f6c98fc425858b7a7d9e6eb1a7bef2ad8657bdae9"
     },
     "settings.index.about": {
-      "sourceHash": "5cbbe37cf8933ede3e04eb78cada2d62528e125b11db45b062a26d98defa07fe"
+      "sourceHash": "f3ae1e2cb761bc36d17c0b01ee51efe406440c531b2cb6bb026cfe0b5065f920"
     },
     "settings.kit.copyLabel": {
       "sourceHash": "7c39d528680839a08c7fa107808662fb21504dd94c5d21d945114638092d4262",
@@ -10151,7 +10154,7 @@
       "sourceHash": "0b7e2876922e466201eee0e5f89c721c18634953150783a9bcdc671162f9d93c"
     },
     "offline.saveLocationValue": {
-      "sourceHash": "10c38835bcc9598837406f3502f9b9cc76dbe0b1b752cd2027169c4e05a2d86b",
+      "sourceHash": "38b048f05375b4b8ad31f22c3f02a524a0fe8cc63fe70efae1ed04b087a2b189",
       "parameters": [
         "device"
       ]
@@ -10417,7 +10420,7 @@
       ]
     },
     "offline.movieclawDownloads": {
-      "sourceHash": "04c11fdc9af96c8cefcf66a412e76ad042f8ce7114984771754880709d970c0c",
+      "sourceHash": "53f134dd2af029feba777fb7a5965830095a69dd0c6e1f4c282306fe0e598f9c",
       "parameters": [
         "size"
       ]
@@ -11725,7 +11728,7 @@
       "sourceHash": "7b691b5102d177765177f5f8412fa34e20506ad6f290f612061da4839903f2ed"
     },
     "agent.consent.privacy": {
-      "sourceHash": "f1e2ca6c6a8947fa2359ff72a9eaa2da32e90921125e55418a8c2d626daf3a1b"
+      "sourceHash": "849e37dc5e65ec72f082310ce9a17c68b6d77df6b368309510d05d626ac8ead2"
     },
     "agent.consent.agree": {
       "sourceHash": "c9d24d75c953340e6adfdf91bc7ba8c4963baeba226e70a6dc6813c92061f64d"
@@ -12491,7 +12494,7 @@
       "sourceHash": "8cfb75ae3fbc6ddbcc560e838bb26140bb6d0adcd38cd3d21e61cce62efd24fd"
     },
     "auth.pairing.cameraPermissionHint": {
-      "sourceHash": "37de2ad7b0eda6484d051a3765873b34f0d18246cd3e78de67c373910772f16c"
+      "sourceHash": "d625c0df6e4d5ca09cf11f0d60bb1708b363ac0eb552c2b65fa9835c986a1503"
     },
     "auth.pairing.cameraUnavailable": {
       "sourceHash": "2dbea8eacdc624914e08015700061b32153b0ce2ea3720b6d7c3907705463aee"
@@ -13071,7 +13074,7 @@
   },
   "MovieClaw/InfoPlist.xcstrings": {
     "NSLocalNetworkUsageDescription": {
-      "sourceHash": "56099b9a3e4f61bb939af0fcbd2c2279142a789cb2a87d0492354dd7770bb180"
+      "sourceHash": "2cff9dd7693e80632c518fd4e5cd730be451a61fc87b940e3d1f40c07b7a5b08"
     },
     "NSPhotoLibraryUsageDescription": {
       "sourceHash": "6fb9b6d93073b2708319910a080189dcc6198d4b3356ea72479ccce7a8f58d53"
@@ -13092,12 +13095,12 @@
   },
   "MovieClawNotificationService/InfoPlist.xcstrings": {
     "NSLocalNetworkUsageDescription": {
-      "sourceHash": "33a82ee06c9d7ca8fe42bc21d3b875868e4dab5e45bd850675d3731feb9c18e1"
+      "sourceHash": "b55a0d726b582fa799626e54c967d8ff55448a2d7cac288c4170d216c76a8a0e"
     }
   },
   "MovieClawNotificationContent/InfoPlist.xcstrings": {
     "NSLocalNetworkUsageDescription": {
-      "sourceHash": "33a82ee06c9d7ca8fe42bc21d3b875868e4dab5e45bd850675d3731feb9c18e1"
+      "sourceHash": "b55a0d726b582fa799626e54c967d8ff55448a2d7cac288c4170d216c76a8a0e"
     }
   },
   "AetherCore/Localizable.xcstrings": {

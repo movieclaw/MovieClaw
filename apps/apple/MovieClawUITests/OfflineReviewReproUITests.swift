@@ -430,7 +430,7 @@ final class OfflineReviewReproUITests: XCTestCase {
         setMode(["mode": "pass"])
         XCTAssertTrue(waitUntil(timeout: 120) { !row.exists }, "应下完")
         XCTAssertTrue(waitUntil(timeout: 10) { summary.label != during }, "下完应更新一次：\(summary.label)")
-        XCTAssertFalse(summary.label.contains("MovieClaw 下载 0 KB") || summary.label.contains("MovieClaw 下载 Zero KB"), summary.label)
+        XCTAssertFalse(summary.label.contains("MCPlay 下载 0 KB") || summary.label.contains("MCPlay 下载 Zero KB"), summary.label)
         snapshot("capacity-after-download")
     }
 
@@ -657,7 +657,7 @@ final class OfflineReviewReproUITests: XCTestCase {
 
         // 展开：信息与源文件一致，保存位置写本机
         local.tap()
-        XCTAssertTrue(app.staticTexts["本机（iPhone · MovieClaw 下载）"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["本机（iPhone · MCPlay 下载）"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts["从服务器下载 · 原画"].exists)
         XCTAssertTrue(app.staticTexts["视频编码"].exists, "原画应照抄源文件的规格")
         snapshot("movie-local-file-row")

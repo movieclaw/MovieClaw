@@ -155,7 +155,7 @@ struct ShareItemView: View {
                 .buttonStyle(.glass)
                 .accessibilityIdentifier("share-back-collection")
             }
-            Text("MOVIECLAW").font(.footnote.weight(.semibold)).tracking(3).foregroundStyle(.white.opacity(0.7))
+            Text("MCPLAY").font(.footnote.weight(.semibold)).tracking(3).foregroundStyle(.white.opacity(0.7))
             Spacer()
             Text(String(localized: .libraryShareLinkExpiryText(ShareLinkKit.expiryHint(item.expiresAt))))
                 .font(.caption.monospacedDigit())

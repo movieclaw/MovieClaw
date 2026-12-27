@@ -8,31 +8,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 需要访问局域网，用于从你自己部署的 MovieClaw 服务器下载通知配图。"
+            "value": "MCPlay 需要访问局域网，用于从你自己部署的 MovieClaw 服务器下载通知配图。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 需要访问局域网，用于从你自己部署的 MovieClaw 服务器下载通知配图。"
+            "value": "MCPlay 需要访问局域网，用于从你自己部署的 MovieClaw 服务器下载通知配图。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw uses your local network to download notification images from your self-hosted server."
+            "value": "MCPlay uses your local network to download notification images from your self-hosted server."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw verwendet dein lokales Netzwerk, um Bilder für Mitteilungen von deinem selbst gehosteten Server zu laden."
+            "value": "MCPlay verwendet dein lokales Netzwerk, um Bilder für Mitteilungen von deinem selbst gehosteten Server zu laden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw usa tu red local para descargar imágenes de notificaciones desde tu servidor autoalojado."
+            "value": "MCPlay usa tu red local para descargar imágenes de notificaciones desde tu servidor autoalojado."
           }
         }
       },

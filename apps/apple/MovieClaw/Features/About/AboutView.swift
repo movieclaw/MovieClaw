@@ -21,7 +21,7 @@ struct AboutView: View {
                     Label(String(localized: .settingsAboutPrivacyPolicy), systemImage: "hand.raised")
                 }
             } footer: {
-                Text(String(localized: .settingsAboutPrivacySummary))
+                Text(String(localized: .settingsAboutIosPrivacySummary))
             }
 
             SettingsFormSection {

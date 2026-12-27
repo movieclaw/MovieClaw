@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>MovieClaw</string>
+	<string>MCPlay</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -46,6 +46,6 @@
 		<string>$(PRODUCT_MODULE_NAME).NotificationViewController</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>MovieClaw 需要访问局域网，用于从你自己部署的 MovieClaw 服务器下载通知配图。</string>
+	<string>MCPlay 需要访问局域网，用于从你自己部署的 MovieClaw 服务器下载通知配图。</string>
 </dict>
 </plist>

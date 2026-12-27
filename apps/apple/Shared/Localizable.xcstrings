@@ -413,31 +413,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在系统设置中为 MovieClaw 单独选择语言。若没有该选项，请先在「通用 → 语言与地区」添加语言。"
+            "value": "在系统设置中为 MCPlay 单独选择语言。若没有该选项，请先在「通用 → 语言与地区」添加语言。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在系统设置中为 MovieClaw 单独选择语言。若没有该选项，请先在「通用 → 语言与地区」添加语言。"
+            "value": "在系统设置中为 MCPlay 单独选择语言。若没有该选项，请先在「通用 → 语言与地区」添加语言。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a language for MovieClaw in Settings. If the option is missing, add a language under General > Language & Region first."
+            "value": "Choose a language for MCPlay in Settings. If the option is missing, add a language under General > Language & Region first."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wähle eine Sprache für MovieClaw in den Einstellungen. Falls die Option fehlt, füge eine Sprache unter Allgemein > Sprache & Region zuerst hinzu."
+            "value": "Wähle eine Sprache für MCPlay in den Einstellungen. Falls die Option fehlt, füge eine Sprache unter Allgemein > Sprache & Region zuerst hinzu."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Elige un idioma para MovieClaw en Ajustes. Si no aparece la opción, añade primero un idioma en General > Idioma y región."
+            "value": "Elige un idioma para MCPlay en Ajustes. Si no aparece la opción, añade primero un idioma en General > Idioma y región."
           }
         }
       },
@@ -1390,31 +1390,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "手机没有联网：请检查 Wi-Fi 或蜂窝网络；如果其他 App 能上网，请到「设置 → MovieClaw」允许它使用无线局域网与蜂窝数据"
+            "value": "手机没有联网：请检查 Wi-Fi 或蜂窝网络；如果其他 App 能上网，请到「设置 → MCPlay」允许它使用无线局域网与蜂窝数据"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "手机没有联网：请检查 Wi-Fi 或蜂窝网络；如果其他 App 能上网，请到「设置 → MovieClaw」允许它使用无线局域网与蜂窝数据"
+            "value": "手机没有联网：请检查 Wi-Fi 或蜂窝网络；如果其他 App 能上网，请到「设置 → MCPlay」允许它使用无线局域网与蜂窝数据"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your phone is offline. Check Wi-Fi or cellular data. If other apps can connect, allow MovieClaw to use Wi-Fi and cellular data in Settings > MovieClaw."
+            "value": "Your phone is offline. Check Wi-Fi or cellular data. If other apps can connect, allow MCPlay to use Wi-Fi and cellular data in Settings > MCPlay."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dein Smartphone ist offline. Prüfe WLAN und mobile Daten. Wenn andere Apps eine Verbindung haben, erlaube MovieClaw unter „Einstellungen → MovieClaw“ den Zugriff auf WLAN und mobile Daten."
+            "value": "Dein Smartphone ist offline. Prüfe WLAN und mobile Daten. Wenn andere Apps eine Verbindung haben, erlaube MCPlay unter „Einstellungen → MCPlay“ den Zugriff auf WLAN und mobile Daten."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tu teléfono no tiene conexión. Comprueba la red Wi-Fi o los datos móviles. Si otras apps pueden conectarse, permite que MovieClaw use Wi-Fi y datos móviles en Ajustes > MovieClaw."
+            "value": "Tu teléfono no tiene conexión. Comprueba la red Wi-Fi o los datos móviles. Si otras apps pueden conectarse, permite que MCPlay use Wi-Fi y datos móviles en Ajustes > MCPlay."
           }
         }
       }
@@ -1462,31 +1462,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "蜂窝数据不可用：请连接 Wi-Fi，或到「设置 → 蜂窝网络」为 MovieClaw 打开蜂窝数据"
+            "value": "蜂窝数据不可用：请连接 Wi-Fi，或到「设置 → 蜂窝网络」为 MCPlay 打开蜂窝数据"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "蜂窝数据不可用：请连接 Wi-Fi，或到「设置 → 蜂窝网络」为 MovieClaw 打开蜂窝数据"
+            "value": "蜂窝数据不可用：请连接 Wi-Fi，或到「设置 → 蜂窝网络」为 MCPlay 打开蜂窝数据"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cellular data is unavailable. Connect to Wi-Fi or enable cellular data for MovieClaw in Settings > Cellular."
+            "value": "Cellular data is unavailable. Connect to Wi-Fi or enable cellular data for MCPlay in Settings > Cellular."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mobilfunkdaten sind nicht verfügbar. Verbinde dich mit einem WLAN oder erlaube MovieClaw unter „Einstellungen > Mobilfunk“ die Nutzung mobiler Daten."
+            "value": "Mobilfunkdaten sind nicht verfügbar. Verbinde dich mit einem WLAN oder erlaube MCPlay unter „Einstellungen > Mobilfunk“ die Nutzung mobiler Daten."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los datos móviles no están disponibles. Conéctate a una red Wi-Fi o activa los datos móviles para MovieClaw en Ajustes > Datos móviles."
+            "value": "Los datos móviles no están disponibles. Conéctate a una red Wi-Fi o activa los datos móviles para MCPlay en Ajustes > Datos móviles."
           }
         }
       }
@@ -5591,6 +5591,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "MovieClaw es un cliente para un servicio autoalojado. Tus medios, cuentas e historial de visualización permanecen en tu propio servidor. La app no sube datos al desarrollador ni a terceros."
+          }
+        }
+      }
+    },
+    "settings.about.iosPrivacySummary": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay is a client for a self-hosted service. Your media, accounts and watch history stay on your own server. The app does not upload data to the developer or any third party."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay verbindet sich mit deinem selbst gehosteten Dienst. Medien, Konten und Wiedergabeverlauf bleiben auf deinem eigenen Server. Die App überträgt keine Daten an den Entwickler oder an Dritte."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay es un cliente para un servicio autoalojado. Tus medios, cuentas e historial de visualización permanecen en tu propio servidor. La app no sube datos al desarrollador ni a terceros."
           }
         }
       }
@@ -95311,31 +95346,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台手机在系统设置里关掉了 MovieClaw 的通知，哪台服务器的通知都收不到。"
+            "value": "这台手机在系统设置里关掉了 MCPlay 的通知，哪台服务器的通知都收不到。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "这台手机在系统设置里关掉了 MovieClaw 的通知，哪台服务器的通知都收不到。"
+            "value": "这台手机在系统设置里关掉了 MCPlay 的通知，哪台服务器的通知都收不到。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notifications for MovieClaw are off in this phone’s Settings, so no server can notify it."
+            "value": "Notifications for MCPlay are off in this phone’s Settings, so no server can notify it."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Benachrichtigungen für MovieClaw sind in den Einstellungen dieses Telefons deaktiviert, daher kann kein Server es benachrichtigen."
+            "value": "Benachrichtigungen für MCPlay sind in den Einstellungen dieses Telefons deaktiviert, daher kann kein Server es benachrichtigen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Las notificaciones de MovieClaw están desactivadas en los Ajustes de este teléfono, por lo que ningún servidor puede enviarle avisos."
+            "value": "Las notificaciones de MCPlay están desactivadas en los Ajustes de este teléfono, por lo que ningún servidor puede enviarle avisos."
           }
         }
       },
@@ -95903,31 +95938,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "把「%@」连到你的 MovieClaw 账号，全家人的 MovieClaw App 都能收到通知。"
+            "value": "把「%@」连到你的 MovieClaw 账号，全家人的 MCPlay App 都能收到通知。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "把「%@」连到你的 MovieClaw 账号，全家人的 MovieClaw App 都能收到通知。"
+            "value": "把「%@」连到你的 MovieClaw 账号，全家人的 MCPlay App 都能收到通知。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect “%@” to your MovieClaw account so everyone’s MovieClaw app can receive notifications."
+            "value": "Connect “%@” to your MovieClaw account so everyone’s MCPlay app can receive notifications."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verbinde „%@“ mit deinem MovieClaw-Konto, damit alle MovieClaw-Apps Benachrichtigungen erhalten."
+            "value": "Verbinde „%@“ mit deinem MovieClaw-Konto, damit alle MCPlay-Apps Benachrichtigungen erhalten."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conecta «%@» a tu cuenta de MovieClaw para que la app de MovieClaw de toda la familia pueda recibir notificaciones."
+            "value": "Conecta «%@» a tu cuenta de MovieClaw para que la app de MCPlay de toda la familia pueda recibir notificaciones."
           }
         }
       },
@@ -98488,31 +98523,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关于 MovieClaw"
+            "value": "关于 MCPlay"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "关于 MovieClaw"
+            "value": "关于 MCPlay"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "About MovieClaw"
+            "value": "About MCPlay"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Über MovieClaw"
+            "value": "Über MCPlay"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Acerca de MovieClaw"
+            "value": "Acerca de MCPlay"
           }
         }
       },
@@ -102057,31 +102092,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "本机（%@ · MovieClaw 下载）"
+            "value": "本机（%@ · MCPlay 下载）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "本机（%@ · MovieClaw 下载）"
+            "value": "本机（%@ · MCPlay 下载）"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On this device (%@ · MovieClaw downloads)"
+            "value": "On this device (%@ · MCPlay downloads)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auf diesem Gerät (%@ · MovieClaw-Downloads)"
+            "value": "Auf diesem Gerät (%@ · MCPlay-Downloads)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "En este dispositivo (%@ · descargas de MovieClaw)"
+            "value": "En este dispositivo (%@ · descargas de MCPlay)"
           }
         }
       }
@@ -104145,31 +104180,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 下载 %@"
+            "value": "MCPlay 下载 %@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 下载 %@"
+            "value": "MCPlay 下载 %@"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw downloads %@"
+            "value": "MCPlay downloads %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw-Downloads %@"
+            "value": "MCPlay-Downloads %@"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Descargas de MovieClaw %@"
+            "value": "Descargas de MCPlay %@"
           }
         }
       }
@@ -116817,31 +116852,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 的开发者不会收到这些内容。服务商如何处理数据以其隐私政策为准；服务器管理员可以在服务器网页的设置里更换或移除服务商。"
+            "value": "MCPlay 的开发者不会收到这些内容。服务商如何处理数据以其隐私政策为准；服务器管理员可以在服务器网页的设置里更换或移除服务商。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 的开发者不会收到这些内容。服务商如何处理数据以其隐私政策为准；服务器管理员可以在服务器网页的设置里更换或移除服务商。"
+            "value": "MCPlay 的开发者不会收到这些内容。服务商如何处理数据以其隐私政策为准；服务器管理员可以在服务器网页的设置里更换或移除服务商。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw’s developers never receive this content. The provider’s privacy policy governs how it handles data; your server administrator can change or remove providers in the settings on the server’s web page."
+            "value": "MCPlay’s developers never receive this content. The provider’s privacy policy governs how it handles data; your server administrator can change or remove providers in the settings on the server’s web page."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Entwickler von MovieClaw erhalten diese Inhalte nie. Für den Umgang mit den Daten gilt die Datenschutzerklärung des Anbieters. Dein Serveradministrator kann Anbieter in den Einstellungen auf der Webseite des Servers wechseln oder entfernen."
+            "value": "Die Entwickler von MCPlay erhalten diese Inhalte nie. Für den Umgang mit den Daten gilt die Datenschutzerklärung des Anbieters. Dein Serveradministrator kann Anbieter in den Einstellungen auf der Webseite des Servers wechseln oder entfernen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los desarrolladores de MovieClaw nunca reciben este contenido. El tratamiento de los datos se rige por la política de privacidad del proveedor; el administrador del servidor puede cambiar o quitar proveedores en los ajustes de la página web del servidor."
+            "value": "Los desarrolladores de MCPlay nunca reciben este contenido. El tratamiento de los datos se rige por la política de privacidad del proveedor; el administrador del servidor puede cambiar o quitar proveedores en los ajustes de la página web del servidor."
           }
         }
       }
@@ -124233,31 +124268,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "扫码登录要用相机读取电视或终端上的二维码。请在系统设置里允许 MovieClaw 使用相机，或者改为手动输入配对码。"
+            "value": "扫码登录要用相机读取电视或终端上的二维码。请在系统设置里允许 MCPlay 使用相机，或者改为手动输入配对码。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "扫码登录要用相机读取电视或终端上的二维码。请在系统设置里允许 MovieClaw 使用相机，或者改为手动输入配对码。"
+            "value": "扫码登录要用相机读取电视或终端上的二维码。请在系统设置里允许 MCPlay 使用相机，或者改为手动输入配对码。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scanning to sign in uses the camera to read the QR code on a TV or terminal. Allow MovieClaw to use the camera in Settings, or enter the pairing code manually."
+            "value": "Scanning to sign in uses the camera to read the QR code on a TV or terminal. Allow MCPlay to use the camera in Settings, or enter the pairing code manually."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Das Scannen zum Einloggen verwendet die Kamera, um den QR-Code auf einem TV oder Terminal zu lesen. Erlaube MovieClaw in den Einstellungen die Kamerazuwendung, oder gib den Paarungscode manuell ein."
+            "value": "Das Scannen zum Einloggen verwendet die Kamera, um den QR-Code auf einem TV oder Terminal zu lesen. Erlaube MCPlay in den Einstellungen die Kamerazuwendung, oder gib den Paarungscode manuell ein."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para iniciar sesión escaneando, se usa la cámara para leer el código QR en un televisor o terminal. Permite que MovieClaw use la cámara en Ajustes o introduce el código de vinculación manualmente."
+            "value": "Para iniciar sesión escaneando, se usa la cámara para leer el código QR en un televisor o terminal. Permite que MCPlay use la cámara en Ajustes o introduce el código de vinculación manualmente."
           }
         }
       }
@@ -125151,7 +125186,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dies ist das aktuelle Konto. Durch die Abmeldung wird es von diesem Gerät entfernt und MovieClaw wechselt zu einem anderen Konto. Um dich wieder anzumelden, brauchst du das Passwort."
+            "value": "Dies ist das aktuelle Konto. Durch die Abmeldung wird es von diesem Gerät entfernt und MCPlay wechselt zu einem anderen Konto. Um dich wieder anzumelden, brauchst du das Passwort."
           }
         },
         "es": {
