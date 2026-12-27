@@ -174,8 +174,8 @@ class PosterRowItem {
  * 只建可视区附近的行。
  *
  * rows 每次 reload 整体重赋值（syncFromStore 里 HomeRows.build 返回全新数组，不是就地改字段），
- * 这里跟着整体换 + onDataReloaded；不做「内容没变就跳过」的指纹——中间某行条目更新了
- * 只看首尾 id 会漏掉（同 LibraryDetailPage.WallRowSource 的口径）。
+ * 这里跟着整体换 + onDataReloaded；行组件是否重建由外层 LazyForEach 的键值决定，
+ * 键里拼了 rowContentSignature（见 LibraryHomeView.rowContentSignature），条目一变键就变。
  */
 class HomeRowSource implements IDataSource {
   private rows: HomeRow[] = [];
@@ -932,6 +932,35 @@ export struct LibraryHomeView {
     return items.map((item: LibraryItemView): PosterRowItem => PosterRowItem.fromItem(item, fallback, origin));
   }
 
+  /**
+   * 行内容签名，拼进外层 LazyForEach 的键值：键值只写 row.id 时，同键行组件被框架按 key
+   * 复用、itemGenerator 不重跑，行内容停在首次构建（冷启动先上屏缓存的空行，网络数据到了
+   * 也不刷新——「最近添加」行只剩标题就是这么来的）。内容一变键跟着变、该行重建拿新数据；
+   * 没变的行键值不变，已建组件与横向滚动位置原样保留。
+   */
+  private rowContentSignature(row: HomeRow): string {
+    if (row.kind instanceof UpNextKind) {
+      return this.upNext.map((item: UpNextItemView): string =>
+        `${item.media_item_id}:${item.season_number}:${item.episode_number}`).join(',');
+    }
+    if (row.kind instanceof FavoritesKind) {
+      return `${this.favoritesTotal}#${this.favoritesItems.map((item: PosterRowItem): string =>
+        `${item.id}`).join(',')}`;
+    }
+    if (row.kind instanceof LibrariesKind) {
+      return this.visibleLibraries.map((library: LibraryView): string =>
+        `${library.id}:${library.name}:${library.scanning ? 1 : 0}:${library.organizing ? 1 : 0}` +
+        `:${this.libraryHasPosters(library) ? 1 : 0}`).join(',');
+    }
+    if (row.kind instanceof GenresKind) {
+      return this.genreTiles((row.kind as GenresKind).kind).map((genre: LibraryKindGenreView): string =>
+        `${genre.value}:${genre.count}`).join(',');
+    }
+    const items: LibraryItemView[] = this.rowItems[LibraryHomeStore.fetchKey(row)] ?? [];
+    return items.map((item: LibraryItemView): string =>
+      `${item.media_item_id}:${item.title}`).join(',');
+  }
+
   /** 库卡片封面与默认「最近添加」行共用一份条目：有素材才请求服务端拼贴 */
   private libraryHasPosters(library: LibraryView): boolean {
     const items: LibraryItemView[] = this.rowItems[LibraryHomeStore.coverKey(library.id)] ?? [];
@@ -1475,7 +1504,7 @@ export struct LibraryHomeView {
           ListItem() {
             this.RowView(row)
           }
-        }, (row: HomeRow) => row.id)
+        }, (row: HomeRow) => `${row.id}#${row.title()}#${this.rowContentSignature(row)}`)
       }
     }
   }
