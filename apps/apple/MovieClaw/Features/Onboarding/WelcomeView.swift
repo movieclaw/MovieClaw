@@ -312,7 +312,7 @@ private struct WelcomeMasthead: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("\(Text("Movie"))\(Text("Claw").italic())")
+            Text("\(Text("MC"))\(Text("Play").italic())")
                 .font(.system(size: 46, weight: .light, design: .serif))
                 .tracking(revealed ? 1 : 12)
                 .foregroundStyle(Theme.accentStrong)

@@ -177,7 +177,7 @@ private struct ShareCardShell<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("MOVIECLAW")
+                Text("MCPLAY")
                     .font(.footnote.weight(.semibold))
                     .tracking(3)
                     .foregroundStyle(.white.opacity(0.7))
