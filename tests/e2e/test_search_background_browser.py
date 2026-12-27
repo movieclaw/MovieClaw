@@ -208,6 +208,43 @@ def test_search_survives_leaving_and_refreshing_the_page(bg_stack) -> None:
         expect(_hit(page, "沙丘", "slow")).to_be_visible()
         assert calls() == {"fast": 3, "slow": 3, "flaky": 4}
 
+        # ---- 场景三：慢站等待期间断流 + 首次续传闪断，前端自动带 Last-Event-ID 续传不报错 ----
+        lab_post("/slow/hold")
+        lab_post(f"/stream/drop-until-resumed?keyword={quote('星际穿越')}")
+        aborted_reconnects = 0
+
+        def fail_first_reconnect(route):
+            nonlocal aborted_reconnects
+            if route.request.headers.get("last-event-id") and aborted_reconnects == 0:
+                aborted_reconnects += 1
+                route.abort("failed")
+                return
+            route.continue_()
+
+        page.route("**/api/v1/search/torrents/stream*", fail_first_reconnect)
+        page.goto(f"{base}/search?q={quote('星际穿越')}")
+        expect(_hit(page, "星际穿越", "fast")).to_be_visible()
+        # 等到前端经历一次网络闪断后再次带 Last-Event-ID 续传成功连回后端
+        deadline = time.monotonic() + 15
+        resumed = []
+        while time.monotonic() < deadline:
+            reqs = context.request.get(f"{lab}/stream-requests").json()
+            resumed = [
+                r for r in reqs if r["keyword"] == "星际穿越" and r["last_event_id"] is not None
+            ]
+            if resumed and aborted_reconnects == 1:
+                break
+            time.sleep(0.2)
+        assert aborted_reconnects == 1, "未触发模拟网络闪断"
+        assert resumed, "流中途断开后，前端未发起带 Last-Event-ID 的自动续传"
+        expect(page.get_by_text("搜索出错")).to_have_count(0)
+        lab_post("/slow/release")
+        expect(_hit(page, "星际穿越", "slow")).to_be_visible()
+        expect(_hit(page, "星际穿越", "fast")).to_have_count(1)
+        assert calls() == {"fast": 4, "slow": 4, "flaky": 5}, "断线续传不该重打 PT 站"
+        page.unroute("**/api/v1/search/torrents/stream*", fail_first_reconnect)
+        page.screenshot(path=str(shots / "3-after-stream-reconnect.png"))
+
         assert errors == [], f"页面报错：{errors}"
         context.close()
         browser.close()

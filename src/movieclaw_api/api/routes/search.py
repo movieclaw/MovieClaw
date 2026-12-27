@@ -278,6 +278,9 @@ async def _run_search(
         await _save_snapshot(history_id, collected, done.sites, done.total, done.elapsed_ms)
 
 
+_STREAM_HEARTBEAT_SECONDS = 15.0
+
+
 @router.get(
     "/torrents/stream",
     summary="跨站点流式搜索（SSE）：站点开始/返回结果/失败逐事件实时推送",
@@ -362,8 +365,11 @@ async def search_torrents_stream(
         record_history=record,
     )
     registry = get_search_run_registry()
-    # find 与 start 之间不能有 await：并发的同一个搜索才不会各起一轮
-    run = registry.find(key, fresh=fresh)
+    # find 与 start 之间不能有 await：并发的同一个搜索才不会各起一轮；
+    # 带 Last-Event-ID 续传时始终优先接回原运行（即使原运行刚跑完且本次带了 fresh=true，
+    # 也不应丢弃重打站）
+    resume_id = int(last_event_id) if last_event_id and last_event_id.isdigit() else 0
+    run = registry.find(key, fresh=fresh and resume_id == 0)
     cursor = 0
     if run is None:
         run = registry.start(
@@ -382,14 +388,16 @@ async def search_torrents_stream(
                 record=record,
             ),
         )
-    elif last_event_id and last_event_id.isdigit() and int(last_event_id) <= len(run.events):
+    elif resume_id > 0 and resume_id <= len(run.events):
         # 断线续传：只补发客户端还没收到的。新起的运行事件从头编号，不按旧游标跳过
-        cursor = int(last_event_id)
+        cursor = resume_id
 
     async def event_source():
         position = cursor
         while True:
-            batch, terminal = await registry.read(run, position, timeout_seconds=15)
+            batch, terminal = await registry.read(
+                run, position, timeout_seconds=_STREAM_HEARTBEAT_SECONDS
+            )
             for event, data in batch:
                 position += 1
                 if event in {"start", "site_error", "done"}:
@@ -397,6 +405,8 @@ async def search_torrents_stream(
                 yield f"id: {position}\nevent: {event}\ndata: {data}\n\n"
             if terminal:
                 return
+            if not batch:
+                yield ": heartbeat\n\n"
 
     return StreamingResponse(
         event_source(),

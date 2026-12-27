@@ -460,14 +460,41 @@ export type SearchStreamEvent =
   | { type: "site_error"; data: SiteStreamError }
   | { type: "done"; data: SearchStreamDone };
 
+const MAX_STREAM_RETRIES = 5;
+const INITIAL_RETRY_DELAY_MS = 500;
+const MAX_RETRY_DELAY_MS = 5000;
+
+/** 可被 AbortSignal 打断的重连等待，避免页面卸载后残留定时器。 */
+function waitBeforeRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted) || (error instanceof Error && error.name === "AbortError");
+}
+
 /**
  * 流式跨站搜索：快的站点先出结果，逐事件回调 `onEvent`，全部结束后 resolve。
  *
- * 用 fetch + ReadableStream 手动解析 SSE 而非 EventSource：后者断线会自动重连、
- * 把同一次搜索重放一遍；搜索是一次性动作，失败应该由用户显式重试。
+ * 用 fetch + ReadableStream 手动解析 SSE 而非 EventSource：HTTP 错误可以立刻
+ * 识别并上报；而在慢站等待期间若连接意外中断（如 iOS Safari 切后台/弱网抛
+ * `Load failed`），会携带 `Last-Event-ID` 指数退避续传，只补收缺失事件——服务端
+ * 搜索在后台照常跑完并缓存 10 分钟，不会重打 PT 站。
  *
- * 搜索在服务端后台跑：中止（离开页面）只是不再看，搜索照常跑完、写快照；
- * 同样的参数再请求一次即接上它，从头回放全部事件（params.fresh 除外）。
  * 取消上一次搜索走 `init.signal`（AbortController），中止会以 AbortError reject。
  */
 export async function streamSearchTorrents(
@@ -475,52 +502,110 @@ export async function streamSearchTorrents(
   onEvent: (event: SearchStreamEvent) => void,
   init?: RequestInit,
 ): Promise<void> {
-  const response = await fetch(resolveRequestUrl(`/search/torrents/stream?${searchParamsOf(params)}`), {
-    ...init,
-    headers: withUiLocale({ Accept: "text/event-stream" }),
-  });
+  const signal = init?.signal ?? undefined;
+  let lastEventId = 0;
+  let attempts = 0;
+  let retryDelay = INITIAL_RETRY_DELAY_MS;
 
-  if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
-    let details: unknown = null;
-    try {
-      details = await response.json();
-      if (details && typeof details === "object" && "message" in details) {
-        message = String((details as { message: unknown }).message);
-      }
-    } catch {
-      // 非 JSON 错误体（如网关页），保留默认 message
-    }
-    redirectToLoginOn401(response.status);
-    throw new HttpError(message, response.status, details);
-  }
-  if (!response.body) {
-    throw new HttpError(appTranslator()("common.streamUnsupported"), response.status, null);
-  }
-
-  // SSE 帧以空行分隔；块内 `event:` 行给事件名、`data:` 行给 JSON 载荷
-  const dispatch = (block: string) => {
-    let event = "";
-    let data = "";
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event: ")) event = line.slice(7).trim();
-      else if (line.startsWith("data: ")) data += line.slice(6);
-    }
-    if (!event || !data) return; // 注释行 / 心跳等非事件块，忽略
-    onEvent({ type: event, data: JSON.parse(data) } as SearchStreamEvent);
-  };
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let sep: number;
-    while ((sep = buffer.indexOf("\n\n")) !== -1) {
-      dispatch(buffer.slice(0, sep));
-      buffer = buffer.slice(sep + 2);
+    // 已收到过事件再续传时去掉 fresh，确保即使原运行刚在后台跑完也能直接续接、不重打站
+    const reqParams = lastEventId > 0 && params.fresh ? { ...params, fresh: false } : params;
+    const headers = withUiLocale({ Accept: "text/event-stream" });
+    if (lastEventId > 0) headers.set("Last-Event-ID", String(lastEventId));
+
+    let response: Response;
+    try {
+      response = await fetch(resolveRequestUrl(`/search/torrents/stream?${searchParamsOf(reqParams)}`), {
+        ...init,
+        headers,
+      });
+    } catch (error) {
+      if (isAbortError(error, signal)) throw error;
+      attempts += 1;
+      if (attempts > MAX_STREAM_RETRIES) throw error;
+      await waitBeforeRetry(retryDelay, signal);
+      retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY_MS);
+      continue;
     }
+
+    if (!response.ok) {
+      let message = `Request failed with status ${response.status}`;
+      let details: unknown = null;
+      try {
+        details = await response.json();
+        if (details && typeof details === "object" && "message" in details) {
+          message = String((details as { message: unknown }).message);
+        }
+      } catch {
+        // 非 JSON 错误体（如网关页），保留默认 message
+      }
+      redirectToLoginOn401(response.status);
+      throw new HttpError(message, response.status, details);
+    }
+    if (!response.body) {
+      throw new HttpError(appTranslator()("common.streamUnsupported"), response.status, null);
+    }
+
+    let terminal = false;
+    let progressed = false;
+
+    // SSE 帧以空行分隔；块内 `id:` 给序号、`event:` 给事件名、`data:` 给 JSON 载荷
+    const dispatch = (block: string) => {
+      let id = 0;
+      let event = "";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("id: ")) id = Number(line.slice(4).trim());
+        else if (line.startsWith("event: ")) event = line.slice(7).trim();
+        else if (line.startsWith("data: ")) data += line.slice(6);
+      }
+      if (!event || !data) return; // 注释行 / 心跳等非事件块，忽略
+      if (id > 0 && id <= lastEventId) return;
+      if (id > 0) lastEventId = id;
+      progressed = true;
+      onEvent({ type: event, data: JSON.parse(data) } as SearchStreamEvent);
+      if (event === "done") terminal = true;
+    };
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let streamError: unknown = null;
+    try {
+      while (!terminal) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        let sep: number;
+        while ((sep = buffer.indexOf("\n\n")) !== -1) {
+          dispatch(buffer.slice(0, sep));
+          buffer = buffer.slice(sep + 2);
+          if (terminal) break;
+        }
+      }
+      if (!terminal) {
+        buffer += decoder.decode().replace(/\r\n/g, "\n");
+        if (buffer.trim()) dispatch(buffer);
+      }
+    } catch (error) {
+      streamError = error;
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (terminal) return;
+    if (isAbortError(streamError, signal)) throw streamError;
+
+    // 本轮推进过事件说明连接曾正常工作，重置退避计数再续传
+    if (progressed) {
+      attempts = 0;
+      retryDelay = INITIAL_RETRY_DELAY_MS;
+    }
+    attempts += 1;
+    if (attempts > MAX_STREAM_RETRIES) {
+      throw streamError ?? new Error(appTranslator()("search.results.failed"));
+    }
+    await waitBeforeRetry(retryDelay, signal);
+    retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY_MS);
   }
 }

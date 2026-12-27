@@ -72,13 +72,16 @@ def _wire(monkeypatch, sites: dict[str, _FakeSite]) -> None:
 
 
 def _parse_sse(body: str) -> list[tuple[str, dict]]:
-    """把 SSE 响应体解析成 (event, data) 列表，顺序即推送顺序。"""
+    """把 SSE 响应体解析成 (event, data) 列表，顺序即推送顺序（忽略注释心跳）。"""
     events: list[tuple[str, dict]] = []
     for block in body.split("\n\n"):
         if not block.strip():
             continue
+        lines = block.splitlines()
+        if all(line.startswith(":") for line in lines):
+            continue
         event, data = None, None
-        for line in block.splitlines():
+        for line in lines:
             if line.startswith("event: "):
                 event = line[len("event: "):]
             elif line.startswith("data: "):
@@ -455,3 +458,48 @@ def test_stream_resumes_after_last_event_id(client: TestClient, monkeypatch) -> 
 
     assert _parse_ids(resumed) == _parse_ids(full)[3:]
     assert _parse_sse(resumed) == _parse_sse(full)[3:]
+
+
+def test_stream_emits_heartbeat_while_waiting_for_slow_site(
+    client: TestClient, monkeypatch
+) -> None:
+    """慢站空等超过心跳周期时持续下发 SSE 注释心跳，避免移动网络或反代掐断长连接。"""
+    import movieclaw_api.api.routes.search as search_route
+
+    monkeypatch.setattr(search_route, "_STREAM_HEARTBEAT_SECONDS", 0.05)
+    _wire(
+        monkeypatch,
+        {
+            "fast": _FakeSite(items=[_item("f1", "沙丘")]),
+            "slow": _FakeSite(items=[_item("s1", "沙丘")], delay=0.18),
+        },
+    )
+
+    body = client.get("/api/v1/search/torrents/stream", params={"keyword": "沙丘"}).text
+    assert ": heartbeat\n\n" in body
+    events = _parse_sse(body)
+    assert events[0][0] == "start"
+    assert [e for e, _ in events].count("site_result") == 2
+    assert events[-1][0] == "done"
+
+
+def test_stream_fresh_with_last_event_id_resumes_instead_of_restarting(
+    client: TestClient, monkeypatch
+) -> None:
+    """带 fresh=true 的搜索中途断线、后台恰好跑完后带 Last-Event-ID 重连：
+    应直接续接刚跑完的这次结果，而不是被 fresh 丢弃重新打站。"""
+    site = _CountingSite(items=[_item("m1", "沙丘")])
+    _wire(monkeypatch, {"mteam": site})
+
+    full = client.get(
+        "/api/v1/search/torrents/stream", params={"keyword": "沙丘", "fresh": "true"}
+    ).text
+    resumed = client.get(
+        "/api/v1/search/torrents/stream",
+        params={"keyword": "沙丘", "fresh": "true"},
+        headers={"Last-Event-ID": "2"},
+    ).text
+
+    assert site.calls == 1
+    assert _parse_ids(resumed) == _parse_ids(full)[2:]
+    assert _parse_sse(resumed) == _parse_sse(full)[2:]
