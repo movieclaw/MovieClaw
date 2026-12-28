@@ -1,5 +1,5 @@
 import { audio, AVVolumePanel } from '@kit.AudioKit';
-import { AVCastPicker, AVCastPickerStyle } from '@kit.AVSessionKit';
+import { AVCastPicker, AVCastPickerState, AVCastPickerStyle } from '@kit.AVSessionKit';
 
 import { Theme } from '../theme/AppTheme';
 
@@ -745,7 +745,13 @@ export struct PlayerPage {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (!this.host.isClip()) {
           Stack({ alignContent: Alignment.Center }) {
-            AVCastPicker({ normalColor: '#ffffff', pickerStyle: AVCastPickerStyle.STYLE_PANEL })
+            AVCastPicker({
+              normalColor: '#ffffff',
+              pickerStyle: AVCastPickerStyle.STYLE_PANEL,
+              onStateChange: (state: AVCastPickerState): void => {
+                this.host.setCastPickerOpen(state === AVCastPickerState.STATE_APPEARING);
+              }
+            })
               .width(24)
               .height(24)
           }
@@ -969,6 +975,23 @@ export struct PlayerPage {
         }
         .height(40)
         .padding({ left: 18, right: 16 })
+        .backgroundColor('rgba(20,20,22,0.72)')
+        .borderRadius(20)
+      } else if (this.host.casting) {
+        Row({ space: 8 }) {
+          Circle()
+            .width(6)
+            .height(6)
+            .fill('#4ade80')
+          Text(this.host.castDeviceName.length > 0 ? `正在投屏 · ${this.host.castDeviceName}` : '正在投屏')
+            .fontSize(14)
+            .fontColor('#ffffff')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 220 })
+        }
+        .height(40)
+        .padding({ left: 18, right: 18 })
         .backgroundColor('rgba(20,20,22,0.72)')
         .borderRadius(20)
       }
