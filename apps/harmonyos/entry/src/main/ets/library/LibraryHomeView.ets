@@ -859,6 +859,7 @@ export struct LibraryHomeView {
       .then((view: UpNextView): void => {
         LibraryHomeStore.shared.upNext = view.items;
         this.upNext = view.items;
+        this.rowSource.setRows(this.rows);
       })
       .catch((): void => {
       });
@@ -941,24 +942,50 @@ export struct LibraryHomeView {
   private rowContentSignature(row: HomeRow): string {
     if (row.kind instanceof UpNextKind) {
       return this.upNext.map((item: UpNextItemView): string =>
-        `${item.media_item_id}:${item.season_number}:${item.episode_number}`).join(',');
+        this.upNextItemSignature(item)).join('\u0002');
     }
     if (row.kind instanceof FavoritesKind) {
       return `${this.favoritesTotal}#${this.favoritesItems.map((item: PosterRowItem): string =>
-        `${item.id}`).join(',')}`;
+        item.renderKey()).join('\u0002')}`;
     }
     if (row.kind instanceof LibrariesKind) {
-      return this.visibleLibraries.map((library: LibraryView): string =>
-        `${library.id}:${library.name}:${library.scanning ? 1 : 0}:${library.organizing ? 1 : 0}` +
-        `:${this.libraryHasPosters(library) ? 1 : 0}`).join(',');
+      return `${this.collections.length}#${this.visibleLibraries.map((library: LibraryView): string =>
+        this.libraryCardSignature(library)).join('\u0002')}`;
     }
     if (row.kind instanceof GenresKind) {
       return this.genreTiles((row.kind as GenresKind).kind).map((genre: LibraryKindGenreView): string =>
-        `${genre.value}:${genre.count}`).join(',');
+        `${genre.value}|${genre.label}|${genre.count}|${this.genreCoverUrl(genre)}`).join('\u0002');
     }
-    const items: LibraryItemView[] = this.rowItems[LibraryHomeStore.fetchKey(row)] ?? [];
-    return items.map((item: LibraryItemView): string =>
-      `${item.media_item_id}:${item.title}`).join(',');
+    return this.rowPosterItems(row).map((item: PosterRowItem): string =>
+      item.renderKey()).join('\u0002');
+  }
+
+  /** 「接下来继续」单条卡片内容签名，覆盖 HeroBanner 实际渲染的全部字段与进度。 */
+  private upNextItemSignature(item: UpNextItemView): string {
+    const rawArt: string | null | undefined = item.kind === 'tv'
+      ? (item.episode_still_original_url ?? item.episode_still_url ?? item.backdrop_url)
+      : item.backdrop_url;
+    const art: string = ImageUrls.resolve(AppModel.origin(), rawArt, ImageVariant.reelStill) ?? '';
+    const genres: string[] = item.genres ?? [];
+    return `${item.media_item_id}|${item.library_id}|${item.kind}|${item.season_number}|${item.episode_number}` +
+      `|${item.position_ms}|${item.progress_percent ?? -1}|${item.unwatched_ahead_count}` +
+      `|${item.title}|${item.year ?? ''}|${item.overview ?? ''}|${genres.slice(0, 3).join('\u0001')}|${art}`;
+  }
+
+  /** 「我的媒体库」单张库卡片内容签名，覆盖名称/图标/封面开关/扫描整理刷新进度与待入库提示。 */
+  private libraryCardSignature(library: LibraryView): string {
+    const busy: boolean = this.libraryBusy(library);
+    const refreshing: boolean = library.metadata_refresh !== null
+      && library.metadata_refresh !== undefined
+      && library.metadata_refresh.refreshing;
+    const processed: number | null = this.busyProcessed(library);
+    const total: number | null = this.busyTotal(library);
+    const label: string = busy ? this.busyLabel(library) : '';
+    const active: string = this.refreshingActiveLine(library) ?? '';
+    return `${library.id}|${library.kind}|${library.name}|${library.is_default ? 1 : 0}` +
+      `|${library.custom_cover ? 1 : 0}|${this.libraryHasPosters(library) ? 1 : 0}` +
+      `|${library.scanning ? 1 : 0}|${library.organizing ? 1 : 0}|${refreshing ? 1 : 0}` +
+      `|${processed ?? ''}|${total ?? ''}|${label}|${active}|${this.libraryImporting(library)}`;
   }
 
   /** 库卡片封面与默认「最近添加」行共用一份条目：有素材才请求服务端拼贴 */

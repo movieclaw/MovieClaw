@@ -1,7 +1,7 @@
 // Host regressions execute the production ArkTS with mocked platform boundaries.
 // Use the TypeScript compiler shipped with DevEco; no project dependencies change.
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 const { test, describe } = require('node:test');
 
@@ -100,6 +100,9 @@ function runtime(overrides = {}, timers = globalThis) {
   function load(file) {
     file = path.resolve(root, file);
     if (file.replace(/\\/g, '/').endsWith('/offline/OfflineDisk.ets')) { return { OfflineDisk: { fileSize: () => 100 } }; }
+    if (file.replace(/\\/g, '/').endsWith('/common/DevConfig.ets') && !existsSync(file)) {
+      return { DevConfig: { isDev: false, lanServer: '', lanUsername: '', lanPassword: '', wanServer: '', wanUsername: '', wanPassword: '', forceTvMode: false } };
+    }
     if (cache.has(file)) { return cache.get(file).exports; }
     const module = { exports: {} };
     cache.set(file, module);
