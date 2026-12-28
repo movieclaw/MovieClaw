@@ -1756,3 +1756,164 @@ test('exiting while the wide-gamut write is still in flight still restores the d
   assert.deepEqual(writes, [colorSpaces.WIDE_GAMUT, colorSpaces.DEFAULT]);
   assert.equal(host.isHdrActive, false);
 });
+
+function volumeHost({ maxVolume = 15, initialVolume = 7, ready = true } = {}) {
+  const timers = clock();
+  const listeners = [];
+  let volume = initialVolume;
+  const audioKit = {
+    StreamUsage: { STREAM_USAGE_MUSIC: 1, STREAM_USAGE_MOVIE: 10 },
+    AudioVolumeType: { MEDIA: 1 },
+    DEFAULT_VOLUME_GROUP_ID: 0,
+    getAudioManager: () => ({
+      getVolumeManager: () => ({
+        getVolumeGroupManagerSync: () => {
+          if (!ready) { throw new Error('volume group unavailable'); }
+          return {
+            getMaxVolumeSync: () => maxVolume,
+            getVolumeSync: () => volume,
+          };
+        },
+        on: (type, usage, handler) => {
+          if (type === 'streamVolumeChange') { listeners.push({ usage, handler }); }
+        },
+        off: (type, handler) => {
+          if (type !== 'streamVolumeChange') { return; }
+          for (let i = listeners.length - 1; i >= 0; i--) {
+            if (handler === undefined || listeners[i].handler === handler) { listeners.splice(i, 1); }
+          }
+        },
+      }),
+    }),
+  };
+  const load = runtime({ '@kit.AudioKit': { audio: audioKit } }, timers);
+  const { PhonePlaybackHost } = load('entry/src/main/ets/playback/PhonePlaybackHost.ets');
+  const host = new PhonePlaybackHost();
+  host.layerHeight = 1000;
+  host.aboutToAppear();
+  const emitVolume = (event) => {
+    const targetUsage = event.streamUsage ?? audioKit.StreamUsage.STREAM_USAGE_MUSIC;
+    volume = event.volume;
+    for (const sub of [...listeners]) {
+      if (sub.usage === targetUsage) { sub.handler({ streamUsage: targetUsage, ...event }); }
+    }
+  };
+  return { host, timers, listeners, audioKit, emitVolume };
+}
+
+test('hardware volume keys show and refresh the capsule across MUSIC and MOVIE streams, then auto-hide after 0.9s', async () => {
+  const { host, timers, listeners, audioKit, emitVolume } = volumeHost({ maxVolume: 15, initialVolume: 5 });
+  assert.deepEqual(listeners.map((l) => l.usage), [audioKit.StreamUsage.STREAM_USAGE_MUSIC, audioKit.StreamUsage.STREAM_USAGE_MOVIE]);
+
+  emitVolume({ streamUsage: audioKit.StreamUsage.STREAM_USAGE_MUSIC, volume: 9, updateUi: false });
+  assert.equal(host.volumeLevel, 9);
+  assert.equal(host.adjustSide, 'volume');
+  assert.equal(host.adjustValue, 9 / 15);
+
+  // 500ms 后由 mpv MOVIE 流再按一次：刷新数值并重算 0.9s 倒计时
+  await timers.advance(500);
+  emitVolume({ streamUsage: audioKit.StreamUsage.STREAM_USAGE_MOVIE, volume: 12, updateUi: false });
+  assert.equal(host.volumeLevel, 12);
+  assert.equal(host.adjustValue, 12 / 15);
+
+  await timers.advance(899);
+  assert.equal(host.adjustSide, 'volume');
+  await timers.advance(1);
+  assert.equal(host.adjustSide, '');
+
+  // updateUi=true 时只同步数值不弹自绘胶囊
+  emitVolume({ streamUsage: audioKit.StreamUsage.STREAM_USAGE_MUSIC, volume: 6, updateUi: true });
+  assert.equal(host.volumeLevel, 6);
+  assert.equal(host.adjustSide, '');
+  host.aboutToDisappear();
+});
+
+test('in-flight streamVolumeChange callbacks during vertical volume swipe do not overwrite volumeLevel or adjustValue', async () => {
+  const { host, timers, emitVolume } = volumeHost({ maxVolume: 15, initialVolume: 5 });
+  host.adjustBegan('volume');
+  // 连续上滑：fullSweepRatio = 0.6，layerHeight = 1000 => sweep = 600；dy = -170 => value = 5/15 + 170/600 ≈ 0.6167 -> round(9.25) = 9
+  host.adjustChanged(-170);
+  const expectedValue = host.adjustValue;
+  assert.equal(host.volumeLevel, 9);
+
+  // 手指未松开时到达滞后的系统回执（例如旧档位 7）
+  emitVolume({ volume: 7, updateUi: false });
+  assert.equal(host.volumeLevel, 9);
+  assert.equal(host.adjustValue, expectedValue);
+  assert.equal(host.adjustSide, 'volume');
+
+  // 滑动中不应因回执提前触发 0.9s 自动收起
+  await timers.advance(1200);
+  assert.equal(host.adjustSide, 'volume');
+
+  host.adjustEnded();
+  await timers.advance(900);
+  assert.equal(host.adjustSide, '');
+  host.aboutToDisappear();
+});
+
+test('late self-echo after releasing vertical swipe does not jump adjustValue, overwrite volumeLevel, or reset 0.9s timer', async () => {
+  const { host, timers, emitVolume } = volumeHost({ maxVolume: 15, initialVolume: 5 });
+  host.adjustBegan('volume');
+  host.adjustChanged(-170);
+  const smoothValue = host.adjustValue;
+  assert.equal(host.volumeLevel, 9);
+  host.adjustEnded();
+
+  // 松手 100ms 后由 AVVolumePanel 引发的异步回执到达：不得把 smoothValue 覆盖成 9/15 或把 volumeLevel 改写为 8
+  await timers.advance(100);
+  emitVolume({ volume: 8, updateUi: false });
+  assert.equal(host.volumeLevel, 9);
+  assert.equal(host.adjustValue, smoothValue);
+  assert.equal(host.adjustSide, 'volume');
+
+  // 0.9s 倒计时不被迟到回执重置：距 adjustEnded 满 900ms 即收起
+  await timers.advance(799);
+  assert.equal(host.adjustSide, 'volume');
+  await timers.advance(1);
+  assert.equal(host.adjustSide, '');
+
+  // 落定窗口（300ms）之后按下真实硬件音量键：正常弹出胶囊并更新数值
+  emitVolume({ volume: 11, updateUi: false });
+  assert.equal(host.volumeLevel, 11);
+  assert.equal(host.adjustSide, 'volume');
+  assert.equal(host.adjustValue, 11 / 15);
+  host.aboutToDisappear();
+});
+
+test('volume key events are ignored in pipActive, detached, disposed, and unbound after aboutToDisappear', () => {
+  const pipCase = volumeHost({ maxVolume: 15, initialVolume: 5 });
+  pipCase.host.pipActive = true;
+  pipCase.emitVolume({ volume: 12, updateUi: false });
+  assert.equal(pipCase.host.volumeLevel, 5);
+  assert.equal(pipCase.host.adjustSide, '');
+  // 带 pipActive 离开页面也要解绑监听
+  pipCase.host.aboutToDisappear();
+  assert.equal(pipCase.listeners.length, 0);
+
+  const detachedCase = volumeHost({ maxVolume: 15, initialVolume: 5 });
+  detachedCase.host.detached = true;
+  detachedCase.emitVolume({ volume: 12, updateUi: false });
+  assert.equal(detachedCase.host.volumeLevel, 5);
+  assert.equal(detachedCase.host.adjustSide, '');
+
+  const disposedCase = volumeHost({ maxVolume: 15, initialVolume: 5 });
+  disposedCase.host.disposed = true;
+  disposedCase.emitVolume({ volume: 12, updateUi: false });
+  assert.equal(disposedCase.host.volumeLevel, 5);
+  assert.equal(disposedCase.host.adjustSide, '');
+
+  // 亮度手势激活期间只同步 volumeLevel，不抢胶囊；若 initSystemVolume 失败也不按 15 截断
+  const unreadyCase = volumeHost({ ready: false });
+  unreadyCase.host.adjustBegan('brightness');
+  unreadyCase.emitVolume({ volume: 20, updateUi: false });
+  assert.equal(unreadyCase.host.volumeLevel, 20);
+  assert.equal(unreadyCase.host.adjustSide, 'brightness');
+  unreadyCase.host.adjustEnded();
+  unreadyCase.host.adjustSide = '';
+  unreadyCase.emitVolume({ volume: 18, updateUi: false });
+  assert.equal(unreadyCase.host.volumeLevel, 18);
+  assert.equal(unreadyCase.host.adjustValue, 18 / 20);
+  unreadyCase.host.aboutToDisappear();
+  assert.equal(unreadyCase.listeners.length, 0);
+});

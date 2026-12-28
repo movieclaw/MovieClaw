@@ -392,6 +392,9 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   adjustHideTimer: number = -1;
   /** 竖滑手势正在调音量：系统音量回执这时候不抢胶囊 */
   private volumeAdjusting: boolean = false;
+  /** 竖滑松手后自身触发的系统音量回执屏蔽截止时间（ms） */
+  private volumeAdjustSettleUntil: number = 0;
+  private volumeSettleTimer: number = -1;
   /** 系统媒体音量变化监听（硬件音量键）：系统音量条被 AVVolumePanel 屏外挂载隐藏，靠它弹同一颗胶囊 */
   private volumeKeyHandler: ((event: audio.StreamVolumeEvent) => void) | null = null;
   /** 横滑定位的落点（-1 = 没在拖）；松手才跳 */
@@ -511,6 +514,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       this.foldListener = null;
     }
     this.unbindVolumeKeys();
+    this.disarmVolumeSettle();
     if (this.pipActive) { this.chrome.pop('player'); this.restoreBrightness(); this.restoreOrientation(); return; }
     if (this.disposed) { return; }
     PlaybackTestProbe.record('dispose');
@@ -2813,11 +2817,30 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     }
   }
 
+  private disarmVolumeSettle(): void {
+    this.volumeAdjustSettleUntil = 0;
+    if (this.volumeSettleTimer >= 0) {
+      clearTimeout(this.volumeSettleTimer);
+      this.volumeSettleTimer = -1;
+    }
+  }
+
   private onStreamVolumeChanged(event: audio.StreamVolumeEvent): void {
-    const max: number = Math.max(1, this.maxVolumeLevel);
-    this.volumeLevel = Math.max(0, Math.min(max, event.volume));
-    // updateUi=true 时系统自己弹音量条，不叠自己的胶囊；竖滑调音量中也不抢胶囊
-    if (event.updateUi || this.volumeAdjusting || this.adjustSide === 'brightness') { return; }
+    if (this.pipActive || this.detached || this.disposed) { return; }
+    // 竖滑调音量中不回写 volumeLevel，也不改写胶囊或重启定时器
+    if (this.volumeAdjusting) { return; }
+    // 松手后短暂窗口内由本次手势引发的异步回执不覆盖连续 adjustValue / volumeLevel，也不重置 0.9s 倒计时
+    if (!event.updateUi && this.adjustSide === 'volume' && Date.now() < this.volumeAdjustSettleUntil) { return; }
+    const rawVolume: number = Math.max(0, event.volume);
+    const max: number = this.systemVolumeReady
+      ? Math.max(1, this.maxVolumeLevel)
+      : Math.max(1, this.maxVolumeLevel, rawVolume);
+    if (!this.systemVolumeReady && rawVolume > this.maxVolumeLevel) {
+      this.maxVolumeLevel = rawVolume;
+    }
+    this.volumeLevel = this.systemVolumeReady ? Math.min(max, rawVolume) : rawVolume;
+    // updateUi=true 时系统自己弹音量条，不叠自己的胶囊；亮度调节中也不抢胶囊
+    if (event.updateUi || this.adjustSide === 'brightness') { return; }
     this.adjustSide = 'volume';
     this.adjustValue = this.volumeLevel / max;
     this.adjustEnded();
@@ -2825,6 +2848,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
 
   adjustBegan(side: string): void {
     this.disarmAdjustHide();
+    this.disarmVolumeSettle();
     this.volumeAdjusting = side === 'volume';
     this.adjustSide = side;
     if (side === 'brightness') {
@@ -2853,7 +2877,16 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   }
 
   adjustEnded(): void {
+    const fromVolumeGesture: boolean = this.volumeAdjusting;
     this.volumeAdjusting = false;
+    if (fromVolumeGesture) {
+      this.disarmVolumeSettle();
+      this.volumeAdjustSettleUntil = Date.now() + 300;
+      this.volumeSettleTimer = setTimeout((): void => {
+        this.volumeSettleTimer = -1;
+        this.volumeAdjustSettleUntil = 0;
+      }, 300);
+    }
     // 松手 0.9 秒后收起胶囊；期间再有动作就重新计时
     this.disarmAdjustHide();
     this.adjustHideTimer = setTimeout((): void => {
