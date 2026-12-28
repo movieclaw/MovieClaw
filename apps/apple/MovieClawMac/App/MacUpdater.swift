@@ -58,7 +58,7 @@ final class MacUpdater {
 
     // MARK: 给界面用
 
-    /// 菜单栏「MovieClaw」里那一项的文字
+    /// 菜单栏「MCPlay」里那一项的文字
     var menuTitle: String {
         if case let .ready(version) = phase { return String(localized: .settingsMacUpdateMenuRestart(version)) }
         return String(localized: .settingsMacUpdateMenuCheck)

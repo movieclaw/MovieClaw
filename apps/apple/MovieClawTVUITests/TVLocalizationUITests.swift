@@ -103,7 +103,7 @@ final class TVLocalizationUITests: XCTestCase {
         TVRemote.select(settings.cells["Apps"], by: .down)
         print("TV_I18N_SETTINGS_APPS\n\(settings.debugDescription)\nTV_I18N_SETTINGS_APPS_END")
         snapshot("tv-system-settings-apps")
-        let movieclaw = settings.cells["MovieClaw"]
+        let movieclaw = settings.cells["MCPlay"]
         if movieclaw.exists {
             TVRemote.select(movieclaw, trying: [.down, .up])
             print("TV_I18N_SETTINGS_APP\n\(settings.debugDescription)\nTV_I18N_SETTINGS_APP_END")

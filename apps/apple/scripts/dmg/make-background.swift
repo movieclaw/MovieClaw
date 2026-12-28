@@ -53,8 +53,8 @@ func render(scale: CGFloat) -> Data {
     }
     // 安装盘只有一张背景图、看不出系统语言：中英各一行
     // i18n-ignore: bilingual installer image content
-    let chinese = line("把 MovieClaw 拖到 Applications（应用程序）文件夹完成安装", size: 14, weight: .medium)
-    let english = line("Drag MovieClaw to the Applications folder to install", size: 13, weight: .regular)
+    let chinese = line("把 MCPlay 拖到 Applications（应用程序）文件夹完成安装", size: 14, weight: .medium)
+    let english = line("Drag MCPlay to the Applications folder to install", size: 13, weight: .regular)
     // NSAttributedString 按翻转前的坐标画字，单独切回去
     ctx.saveGState()
     ctx.translateBy(x: 0, y: size.height)

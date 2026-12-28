@@ -10,7 +10,7 @@ struct TVAboutView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 48) {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("MovieClaw")
+                    Text("MCPlay")
                         .font(.title.weight(.bold))
                     Text(String(localized: .settingsAboutVersion(Self.versionText)))
                         .font(.callout)

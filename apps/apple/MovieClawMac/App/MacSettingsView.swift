@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 设置窗口（菜单「MovieClaw › 设置…」⌘,）：目前只有「通用」（语言、软件更新），以后别的设置往这里放。
+/// 设置窗口（菜单「MCPlay › 设置…」⌘,）：目前只有「通用」（语言、软件更新），以后别的设置往这里放。
 /// 开关存在 Sparkle 自己的偏好设置里（MacUpdater 镜像），商店版、开发版只写一句由谁负责更新。
 struct MacSettingsView: View {
     var body: some View {
@@ -33,7 +33,7 @@ private struct MacGeneralSettings: View {
                     LabeledContent {
                         Button(updater.primaryTitle) { updater.primaryAction() }
                     } label: {
-                        Text("MovieClaw \(MacAboutView.versionText)")
+                        Text("MCPlay \(MacAboutView.versionText)")
                         Text(updater.statusText)
                     }
                     .accessibilityIdentifier("mac-settings-update")

@@ -78,7 +78,7 @@ struct TVWelcomeView: View {
     private var intro: some View {
         VStack(spacing: 60) {
             Spacer()
-            Text("MovieClaw")
+            Text("MCPlay")
                 .font(.welcomeSerif(size: 110))
                 .tracking(6)
             if !scenes.isEmpty {

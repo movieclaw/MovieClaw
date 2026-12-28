@@ -450,31 +450,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在系统设置的「通用 → 语言与地区 → 应用程序」中选择 MovieClaw 的语言，重新打开后生效。"
+            "value": "在系统设置的「通用 → 语言与地区 → 应用程序」中选择 MCPlay 的语言，重新打开后生效。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在系统设置的「通用 → 语言与地区 → 应用程序」中选择 MovieClaw 的语言，重新打开后生效。"
+            "value": "在系统设置的「通用 → 语言与地区 → 应用程序」中选择 MCPlay 的语言，重新打开后生效。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a language for MovieClaw under General > Language & Region > Applications in System Settings, then reopen MovieClaw."
+            "value": "Choose a language for MCPlay under General > Language & Region > Applications in System Settings, then reopen MCPlay."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wähle eine Sprache für Movie und MovieClaw unter Allgemein > Sprache & Region > Anwendungen in den Systemeinstellungen, dann öffne MovieClaw erneut."
+            "value": "Wähle eine Sprache für MCPlay unter Allgemein > Sprache & Region > Anwendungen in den Systemeinstellungen, dann öffne MCPlay erneut."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Elige un idioma para MovieClaw en Ajustes del Sistema > General > Idioma y región > Aplicaciones y vuelve a abrir MovieClaw."
+            "value": "Elige un idioma para MCPlay en Ajustes del Sistema > General > Idioma y región > Aplicaciones y vuelve a abrir MCPlay."
           }
         }
       },
@@ -1426,31 +1426,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@没有联网：请检查 Wi-Fi 或有线网络；连的是局域网地址时，还要在「系统设置 → 隐私与安全性 → 本地网络」里允许 MovieClaw"
+            "value": "%@没有联网：请检查 Wi-Fi 或有线网络；连的是局域网地址时，还要在「系统设置 → 隐私与安全性 → 本地网络」里允许 MCPlay"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@没有联网：请检查 Wi-Fi 或有线网络；连的是局域网地址时，还要在「系统设置 → 隐私与安全性 → 本地网络」里允许 MovieClaw"
+            "value": "%@没有联网：请检查 Wi-Fi 或有线网络；连的是局域网地址时，还要在「系统设置 → 隐私与安全性 → 本地网络」里允许 MCPlay"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your %@ is offline. Check Wi-Fi or Ethernet. For local addresses, also allow MovieClaw under System Settings > Privacy & Security > Local Network."
+            "value": "Your %@ is offline. Check Wi-Fi or Ethernet. For local addresses, also allow MCPlay under System Settings > Privacy & Security > Local Network."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ist offline. Prüfe WLAN oder Ethernet. Erlaube MovieClaw für lokale Adressen außerdem den Zugriff unter „Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk“."
+            "value": "%@ ist offline. Prüfe WLAN oder Ethernet. Erlaube MCPlay für lokale Adressen außerdem den Zugriff unter „Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tu %@ no tiene conexión. Comprueba la red Wi-Fi o Ethernet. Para direcciones locales, permite también el acceso a MovieClaw en Ajustes del Sistema > Privacidad y seguridad > Red local."
+            "value": "Tu %@ no tiene conexión. Comprueba la red Wi-Fi o Ethernet. Para direcciones locales, permite también el acceso a MCPlay en Ajustes del Sistema > Privacidad y seguridad > Red local."
           }
         }
       }
@@ -2974,13 +2974,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用手机相机，或 iPhone 上 MovieClaw「我的」页右上角的扫码，扫右边的二维码后批准。不方便扫码的话，在任何已登录的电脑或手机浏览器里打开下面的地址，输入配对码。谁批准，这台 Apple TV 就登录成谁。"
+            "value": "用手机相机，或 iPhone 上 MCPlay「我的」页右上角的扫码，扫右边的二维码后批准。不方便扫码的话，在任何已登录的电脑或手机浏览器里打开下面的地址，输入配对码。谁批准，这台 Apple TV 就登录成谁。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "用手机相机，或 iPhone 上 MovieClaw「我的」页右上角的扫码，扫右边的二维码后批准。不方便扫码的话，在任何已登录的电脑或手机浏览器里打开下面的地址，输入配对码。谁批准，这台 Apple TV 就登录成谁。"
+            "value": "用手机相机，或 iPhone 上 MCPlay「我的」页右上角的扫码，扫右边的二维码后批准。不方便扫码的话，在任何已登录的电脑或手机浏览器里打开下面的地址，输入配对码。谁批准，这台 Apple TV 就登录成谁。"
           }
         },
         "en": {
@@ -4594,13 +4594,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用手机相机或 iPhone 上 MovieClaw 的扫码扫一下，在手机上批准；也可以在 iPhone「设置 → 设备」或已登录的浏览器里输入配对码。谁批准，这台 Mac 就登录成谁。"
+            "value": "用手机相机或 iPhone 上 MCPlay 的扫码扫一下，在手机上批准；也可以在 iPhone「设置 → 设备」或已登录的浏览器里输入配对码。谁批准，这台 Mac 就登录成谁。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "用手机相机或 iPhone 上 MovieClaw 的扫码扫一下，在手机上批准；也可以在 iPhone「设置 → 设备」或已登录的浏览器里输入配对码。谁批准，这台 Mac 就登录成谁。"
+            "value": "用手机相机或 iPhone 上 MCPlay 的扫码扫一下，在手机上批准；也可以在 iPhone「设置 → 设备」或已登录的浏览器里输入配对码。谁批准，这台 Mac 就登录成谁。"
           }
         },
         "en": {
@@ -5566,31 +5566,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。"
+            "value": "MCPlay 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。"
+            "value": "MCPlay 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw is a client for a self-hosted service. Your media, accounts and watch history stay on your own server. The app does not upload data to the developer or any third party."
+            "value": "MCPlay is a client for a self-hosted service. Your media, accounts and watch history stay on your own server. The app does not upload data to the developer or any third party."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw verbindet sich mit deinem selbst gehosteten Dienst. Medien, Konten und Wiedergabeverlauf bleiben auf deinem eigenen Server. Die App überträgt keine Daten an den Entwickler oder an Dritte."
+            "value": "MCPlay verbindet sich mit deinem selbst gehosteten Dienst. Medien, Konten und Wiedergabeverlauf bleiben auf deinem eigenen Server. Die App überträgt keine Daten an den Entwickler oder an Dritte."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw es un cliente para un servicio autoalojado. Tus medios, cuentas e historial de visualización permanecen en tu propio servidor. La app no sube datos al desarrollador ni a terceros."
+            "value": "MCPlay es un cliente para un servicio autoalojado. Tus medios, cuentas e historial de visualización permanecen en tu propio servidor. La app no sube datos al desarrollador ni a terceros."
           }
         }
       }
@@ -8697,31 +8697,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关于 MovieClaw"
+            "value": "关于 MCPlay"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "关于 MovieClaw"
+            "value": "关于 MCPlay"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "About MovieClaw"
+            "value": "About MCPlay"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Über MovieClaw"
+            "value": "Über MCPlay"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Acerca de MovieClaw"
+            "value": "Acerca de MCPlay"
           }
         }
       }
@@ -8769,31 +8769,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。项目主页：github.com/movieclaw/movieclaw"
+            "value": "MCPlay 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。项目主页：github.com/movieclaw/movieclaw"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。项目主页：github.com/movieclaw/movieclaw"
+            "value": "MCPlay 是自托管服务的客户端：你的媒体、账号与观看记录都在你自己部署的服务器上，App 不向开发者或任何第三方上传数据。项目主页：github.com/movieclaw/movieclaw"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw is a client for your self-hosted server. Your media, accounts and watch history stay on the server you deploy. The app does not upload data to the developer or any third party. Project: github.com/movieclaw/movieclaw"
+            "value": "MCPlay is a client for your self-hosted server. Your media, accounts and watch history stay on the server you deploy. The app does not upload data to the developer or any third party. Project: github.com/movieclaw/movieclaw"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw ist ein Client für deinen selbst gehosteten Server. Medien, Konten und Wiedergabeverlauf bleiben auf deinem Server. Die App überträgt keine Daten an den Entwickler oder an Dritte. Projekt: github.com/movieclaw/movieclaw"
+            "value": "MCPlay ist ein Client für deinen selbst gehosteten Server. Medien, Konten und Wiedergabeverlauf bleiben auf deinem Server. Die App überträgt keine Daten an den Entwickler oder an Dritte. Projekt: github.com/movieclaw/movieclaw"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw es un cliente para tu servidor autoalojado. Tus medios, cuentas e historial de visualización permanecen en el servidor que tú despliegas. La aplicación no sube datos al desarrollador ni a terceros. Proyecto: github.com/movieclaw/movieclaw"
+            "value": "MCPlay es un cliente para tu servidor autoalojado. Tus medios, cuentas e historial de visualización permanecen en el servidor que tú despliegas. La aplicación no sube datos al desarrollador ni a terceros. Proyecto: github.com/movieclaw/movieclaw"
           }
         }
       }
@@ -126500,31 +126500,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "把 MovieClaw 装到「应用程序」"
+            "value": "把 MCPlay 装到「应用程序」"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "把 MovieClaw 装到「应用程序」"
+            "value": "把 MCPlay 装到「应用程序」"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Move MovieClaw to Applications"
+            "value": "Move MCPlay to Applications"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw in „Programme“ verschieben"
+            "value": "MCPlay in „Programme“ verschieben"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mover MovieClaw a Aplicaciones"
+            "value": "Mover MCPlay a Aplicaciones"
           }
         }
       }
@@ -126572,31 +126572,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你现在是直接在安装盘里打开的。请退出后回到安装盘窗口，把 MovieClaw 拖到右边的「应用程序」文件夹，再从「应用程序」或启动台打开。装进去之后才能正常使用，以后也能自动更新。"
+            "value": "你现在是直接在安装盘里打开的。请退出后回到安装盘窗口，把 MCPlay 拖到右边的「应用程序」文件夹，再从「应用程序」或启动台打开。装进去之后才能正常使用，以后也能自动更新。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "你现在是直接在安装盘里打开的。请退出后回到安装盘窗口，把 MovieClaw 拖到右边的「应用程序」文件夹，再从「应用程序」或启动台打开。装进去之后才能正常使用，以后也能自动更新。"
+            "value": "你现在是直接在安装盘里打开的。请退出后回到安装盘窗口，把 MCPlay 拖到右边的「应用程序」文件夹，再从「应用程序」或启动台打开。装进去之后才能正常使用，以后也能自动更新。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You opened MovieClaw directly from the disk image. Quit, return to the disk image window, drag MovieClaw to the Applications folder on the right, then open it from Applications or Launchpad. MovieClaw works properly and updates automatically only after it’s installed."
+            "value": "You opened MCPlay directly from the disk image. Quit, return to the disk image window, drag MCPlay to the Applications folder on the right, then open it from Applications or Launchpad. MCPlay works properly and updates automatically only after it’s installed."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Du hast MovieClaw direkt aus dem Disk-Image geöffnet. Beende MovieClaw und kehre zum Fenster des Disk-Images zurück. Ziehe MovieClaw rechts in den Ordner „Programme“ und öffne es dann aus „Programme“ oder Launchpad. Erst nach der Installation funktioniert MovieClaw richtig und aktualisiert sich automatisch."
+            "value": "Du hast MCPlay direkt aus dem Disk-Image geöffnet. Beende MCPlay und kehre zum Fenster des Disk-Images zurück. Ziehe MCPlay rechts in den Ordner „Programme“ und öffne es dann aus „Programme“ oder Launchpad. Erst nach der Installation funktioniert MCPlay richtig und aktualisiert sich automatisch."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Has abierto MovieClaw directamente desde la imagen de disco. Sal de la app, vuelve a la ventana de la imagen de disco, arrastra MovieClaw a la carpeta Aplicaciones de la derecha y ábrela desde Aplicaciones o Launchpad. MovieClaw solo funciona correctamente y se actualiza automáticamente una vez instalada."
+            "value": "Has abierto MCPlay directamente desde la imagen de disco. Sal de la app, vuelve a la ventana de la imagen de disco, arrastra MCPlay a la carpeta Aplicaciones de la derecha y ábrela desde Aplicaciones o Launchpad. MCPlay solo funciona correctamente y se actualiza automáticamente una vez instalada."
           }
         }
       }
@@ -126620,19 +126620,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You opened MovieClaw from outside Applications (for example, Downloads). Quit, drag it into the Applications folder in Finder, then open it from there. MovieClaw works properly and updates automatically only after it’s installed. It’s currently in:"
+            "value": "You opened MCPlay from outside Applications (for example, Downloads). Quit, drag it into the Applications folder in Finder, then open it from there. MCPlay works properly and updates automatically only after it’s installed. It’s currently in:"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Du hast MovieClaw außerhalb des Ordners „Programme“ geöffnet, etwa aus „Downloads“. Beende MovieClaw, ziehe es im Finder in den Ordner „Programme“ und öffne es von dort. Erst nach der Installation funktioniert MovieClaw richtig und aktualisiert sich automatisch. Der aktuelle Speicherort ist:"
+            "value": "Du hast MCPlay außerhalb des Ordners „Programme“ geöffnet, etwa aus „Downloads“. Beende MCPlay, ziehe es im Finder in den Ordner „Programme“ und öffne es von dort. Erst nach der Installation funktioniert MCPlay richtig und aktualisiert sich automatisch. Der aktuelle Speicherort ist:"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Has abierto MovieClaw desde fuera de Aplicaciones (por ejemplo, desde Descargas). Sal de la app, arrástrala a la carpeta Aplicaciones en el Finder y ábrela desde allí. MovieClaw solo funciona correctamente y se actualiza automáticamente una vez instalada. Actualmente está en:"
+            "value": "Has abierto MCPlay desde fuera de Aplicaciones (por ejemplo, desde Descargas). Sal de la app, arrástrala a la carpeta Aplicaciones en el Finder y ábrela desde allí. MCPlay solo funciona correctamente y se actualiza automáticamente una vez instalada. Actualmente está en:"
           }
         }
       }
@@ -126944,19 +126944,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic updates require MovieClaw to be in the Applications folder."
+            "value": "Automatic updates require MCPlay to be in the Applications folder."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatische Updates erfordern, dass MovieClaw im Applications-Ordner liegt."
+            "value": "Automatische Updates erfordern, dass MCPlay im Applications-Ordner liegt."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Las actualizaciones automáticas requieren que MovieClaw esté en la carpeta Aplicaciones."
+            "value": "Las actualizaciones automáticas requieren que MCPlay esté en la carpeta Aplicaciones."
           }
         }
       }
@@ -127328,31 +127328,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已更新到 MovieClaw %@"
+            "value": "已更新到 MCPlay %@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "已更新到 MovieClaw %@"
+            "value": "已更新到 MCPlay %@"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updated to MovieClaw %@"
+            "value": "Updated to MCPlay %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auf MovieClaw %@ aktualisiert"
+            "value": "Auf MCPlay %@ aktualisiert"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Actualizado a MovieClaw %@"
+            "value": "Actualizado a MCPlay %@"
           }
         }
       }

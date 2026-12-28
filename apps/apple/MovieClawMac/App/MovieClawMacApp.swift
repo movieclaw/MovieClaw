@@ -21,7 +21,7 @@ struct MovieClawMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("MovieClaw", id: "main") {
+        WindowGroup("MCPlay", id: "main") {
             // GitHub 下载的版本没装进「应用程序」时，先引导安装（MacInstallGate.swift），不进主界面
             if let problem = MacInstallLocation.problem {
                 MacInstallGateView(problem: problem)
