@@ -1,6 +1,80 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "CFBundleDisplayName": {
+      "extractionState": "manual",
+      "generatesSymbol": false,
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        }
+      },
+      "comment": "App name in Finder, Dock and system settings. Finder only uses it when CFBundleDisplayName in Info.plist matches the .app file name (MovieClaw)."
+    },
+    "CFBundleName": {
+      "extractionState": "manual",
+      "generatesSymbol": false,
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPlay"
+          }
+        }
+      },
+      "comment": "App name in the menu bar."
+    },
     "NSLocalNetworkUsageDescription": {
       "extractionState": "manual",
       "generatesSymbol": false,
@@ -8,31 +82,31 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 需要访问局域网，用于自动发现并连接你自己部署的 MovieClaw 服务器。"
+            "value": "MCPlay 需要访问局域网，用于自动发现并连接你自己部署的 MovieClaw 服务器。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw 需要访问局域网，用于自动发现并连接你自己部署的 MovieClaw 服务器。"
+            "value": "MCPlay 需要访问局域网，用于自动发现并连接你自己部署的 MovieClaw 服务器。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw uses your local network to discover and connect to your self-hosted MovieClaw server."
+            "value": "MCPlay uses your local network to discover and connect to your self-hosted MovieClaw server."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw verwendet dein lokales Netzwerk, um deinen selbst gehosteten MovieClaw-Server zu finden und sich damit zu verbinden."
+            "value": "MCPlay verwendet dein lokales Netzwerk, um deinen selbst gehosteten MovieClaw-Server zu finden und sich damit zu verbinden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "MovieClaw usa tu red local para descubrir tu servidor MovieClaw autoalojado y conectarse a él."
+            "value": "MCPlay usa tu red local para descubrir tu servidor MovieClaw autoalojado y conectarse a él."
           }
         }
       },

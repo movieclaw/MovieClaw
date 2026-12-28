@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Mac 版欢迎页：本机没有登录中的账号时，主窗口整个是这一页（`MacRootView` 按 `AppModel.phase` 切过来）。
 ///
-/// 观感与 iPhone、Apple TV 版同一套：写实克制的深空（`CosmosBackdrop`）+ 片名「MovieClaw / 智能影音服务器」，
+/// 观感与 iPhone、Apple TV 版同一套：写实克制的深空（`CosmosBackdrop`）+ 片名「MCPlay / 智能影音服务器」，
 /// 正中一张液态玻璃卡片，窗口够高时底部像电影字幕一样轮播一句台词。卡片按步骤换内容（`MacWelcomeStep`）：
 ///
 /// | 状态（`AppModel.phase`） | 起始卡片 |
@@ -158,11 +158,11 @@ struct MacWelcomeStage<Card: View>: View {
     }
 }
 
-/// 片名：衬线体「Movie*Claw*」+ 一道细线 + 宋体「智能影音服务器」（同 iPhone 版片名，Mac 上用小一号的常驻版）
+/// 片名：衬线体「MC*Play*」+ 一道细线 + 宋体「智能影音服务器」（同 iPhone 版片名，Mac 上用小一号的常驻版）
 struct MacWelcomeMasthead: View {
     var body: some View {
         VStack(spacing: 10) {
-            Text("\(Text("Movie"))\(Text("Claw").italic())")
+            Text("\(Text("MC"))\(Text("Play").italic())")
                 .font(.system(size: 40, weight: .light, design: .serif))
                 .tracking(1)
                 .foregroundStyle(Theme.accentStrong)

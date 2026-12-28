@@ -41,7 +41,7 @@
       "sourceHash": "f79a67b42db11794100be641f3443579bb0a9122d946c2ba50023a6d967e9428"
     },
     "settings.appearance.macHint": {
-      "sourceHash": "b57b7521f390c4e58c6c0318b8ae6cb52971085230f96dd47f67c0f631818d76"
+      "sourceHash": "dbd66c42e7ca6d043a91d5fec9d3df6ae6748718ebb98191506ea803d1c607f2"
     },
     "units.duration.hoursMinutes": {
       "sourceHash": "c5e1bfb05719b80e5a52c619abbe6dee843f79fd362da5477a8f52bea17983ea",
@@ -145,7 +145,7 @@
       "sourceHash": "17c84058d38729c97c4109439eae81d3617bc9d1828eeee6f63b687b839780ab"
     },
     "errors.network.offline": {
-      "sourceHash": "6e524c15b2ab2c529d750eefcedf337cf1f5bf8d1640f04ca5bf75d235765ddf",
+      "sourceHash": "4dd2e76ceca646ad8de7840c8f30279f01885a273a15720c5b1e25018c43c195",
       "parameters": [
         "device"
       ]
@@ -337,7 +337,7 @@
       "sourceHash": "d2241ecbe5584a382954095a6dd3fe69293f3b67e89b2e8b2fbc141561276afd"
     },
     "auth.pairing.tvHint": {
-      "sourceHash": "a651e7b9a9a071aa8be428454860d9cad3e9966ed45e0b16566ae7a69a44a3fe"
+      "sourceHash": "472b7999be1114ad1b2fdce7f84412a56cc7248d8c27d1dfaf30edd279006794"
     },
     "auth.pairing.newCode": {
       "sourceHash": "897e41a67e9e69ee4e5e0e0cd82be31e524e2006c3d201f1ee938ac729e6f06d"
@@ -472,7 +472,7 @@
       "sourceHash": "e9f6ba039bda48472e1f22f8e842434f044a9cb9ef412f0d6cf63ef7129c47a4"
     },
     "auth.pairing.macHint": {
-      "sourceHash": "d57858d19fda6b2d7c8f8b43255f0631047ed94ea9e8a363ab3b035307467095"
+      "sourceHash": "0f95275bb59c6cfe8accff79d620f40824e3f4553a631624466a4300148875e8"
     },
     "auth.login.credentialsHint": {
       "sourceHash": "ae8569fa6455ab2e31320035b0cfb82ef4aa6a39cb66f51b0b94b65d4b118917"
@@ -553,7 +553,7 @@
       "sourceHash": "9f598aeebc8aa2816be0836f4f48a5f80b23a51c2ae1a74fcfc16e6e2a124afb"
     },
     "settings.about.privacySummary": {
-      "sourceHash": "5cf67730a917d21ffcd53421d923e2814da34565dfcc7f74d2bed776759b5cf3"
+      "sourceHash": "f016c95410d0aba220e55c3041d0dd3f1aaff2465ffa60881bbd6bb888e799e5"
     },
     "settings.about.iosPrivacySummary": {
       "sourceHash": "f016c95410d0aba220e55c3041d0dd3f1aaff2465ffa60881bbd6bb888e799e5"
@@ -865,7 +865,7 @@
       "sourceHash": "52d25a9e30ba94f1fd31be6b2c885f95566ace7516e4351333d96a9fa3d5689e"
     },
     "settings.about.windowTitle": {
-      "sourceHash": "5cbbe37cf8933ede3e04eb78cada2d62528e125b11db45b062a26d98defa07fe"
+      "sourceHash": "f3ae1e2cb761bc36d17c0b01ee51efe406440c531b2cb6bb026cfe0b5065f920"
     },
     "settings.about.buildVersion": {
       "sourceHash": "a93959798fe4ec08d5da9b98015102cdbb8ad9a54106498361c1794885d08a25",
@@ -875,7 +875,7 @@
       ]
     },
     "settings.about.tvPrivacySummary": {
-      "sourceHash": "ca675c45e32cb3ebac720805b93df61daa1f2d786b9bf141571ed1b98acba976"
+      "sourceHash": "afb5c0982932c27bfbb36d97779fbbd6595ee07de8ebea63e5d3a2d2a280d0af"
     },
     "settings.about.components": {
       "sourceHash": "c6ecaca362ae1c80e0c7c09e132fea18987afbf6497e7d0f65bfbd3628f59f4c"
@@ -12680,13 +12680,13 @@
       "sourceHash": "7fb620e89a88fd6c3d772419a2fdf7f1a437a3e498fb32f04c0ca9f36d55e38a"
     },
     "settings.macInstall.title": {
-      "sourceHash": "c4cf0c4d83af1f5c9583bc57c88eeba99746525a7295a61789974982d21f5a8c"
+      "sourceHash": "baca72469007141606f168d73e9a8df0f745a5ef6a6b46a26692ea296f21d6bb"
     },
     "settings.macInstall.quit": {
       "sourceHash": "c19d6938ae33f569ee0dc80cbbb61af3b318dd7af82fb6ae253e041506663f9e"
     },
     "settings.macInstall.fromDiskImage": {
-      "sourceHash": "ac3d9610a5cf0b5bd01fa53e6fe2432064cfd4aceec49cde20103c0975f602ef"
+      "sourceHash": "49261e1dd2ac2ccb8d58b41811be6b82f3418739e86e43322aa1b763faa6213c"
     },
     "settings.macInstall.elsewhere": {
       "sourceHash": "2762591967d1fccc859a23ca6f0b6cd9c47ef22d69054ad0b089fa81fbea0f83"
@@ -12761,7 +12761,7 @@
       ]
     },
     "settings.macUpdate.updatedNotice": {
-      "sourceHash": "b34d061b1b738135554b3e9d87be65d2153e877ed191886b40a5608e37b6cd7b",
+      "sourceHash": "b5052696bbde9c822a3ea98e50a942f62ad69d71e5a8cc80365941d132e19bc0",
       "parameters": [
         "version"
       ]
@@ -13084,13 +13084,19 @@
     }
   },
   "MovieClawMac/InfoPlist.xcstrings": {
+    "CFBundleDisplayName": {
+      "sourceHash": "981e5832119f146694e916e0ce790ee73a15192183e2b065891dc77616d3fb1d"
+    },
+    "CFBundleName": {
+      "sourceHash": "981e5832119f146694e916e0ce790ee73a15192183e2b065891dc77616d3fb1d"
+    },
     "NSLocalNetworkUsageDescription": {
-      "sourceHash": "56099b9a3e4f61bb939af0fcbd2c2279142a789cb2a87d0492354dd7770bb180"
+      "sourceHash": "2cff9dd7693e80632c518fd4e5cd730be451a61fc87b940e3d1f40c07b7a5b08"
     }
   },
   "MovieClawTV/InfoPlist.xcstrings": {
     "NSLocalNetworkUsageDescription": {
-      "sourceHash": "56099b9a3e4f61bb939af0fcbd2c2279142a789cb2a87d0492354dd7770bb180"
+      "sourceHash": "2cff9dd7693e80632c518fd4e5cd730be451a61fc87b940e3d1f40c07b7a5b08"
     }
   },
   "MovieClawNotificationService/InfoPlist.xcstrings": {

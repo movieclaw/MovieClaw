@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 关于（菜单「关于 MovieClaw」、账号浮层里打开的独立窗口）：App 图标、名称、版本、副标题，开源组件与许可全文，数据来源声明。
+/// 关于（菜单「关于 MCPlay」、账号浮层里打开的独立窗口）：App 图标、名称、版本、副标题，开源组件与许可全文，数据来源声明。
 ///
 /// 与 iPhone、Apple TV 版同样承担分发义务（LGPL：组件、许可全文、修改后的源码地址；TMDB 使用条款的署名），
 /// 组件清单与许可全文三端共用一份（`OpenSourceComponent`、Shared/Resources/Licenses），这里只是 Mac 的排版：
@@ -52,7 +52,7 @@ struct MacAboutView: View {
                 .resizable()
                 .frame(width: 96, height: 96)
                 .accessibilityHidden(true)
-            Text("MovieClaw")
+            Text("MCPlay")
                 .font(.system(size: 22, weight: .bold))
                 .padding(.top, 4)
             Text(String(localized: .authBrandTagline))

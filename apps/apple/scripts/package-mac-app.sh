@@ -207,7 +207,7 @@ fi
 tiffutil -cathidpicheck scripts/dmg/background.png scripts/dmg/background@2x.png -out "$notary_dir/background.tiff" >/dev/null
 dmgbuild -s scripts/dmg/settings.py \
   -D app="$app" -D background="$notary_dir/background.tiff" -D icon="$app/Contents/Resources/AppIcon.icns" \
-  "MovieClaw $version" "$out/$dmg_name" >"$out/dmg.log" 2>&1 || { cat "$out/dmg.log" >&2; echo "错误：生成 DMG 失败" >&2; exit 1; }
+  "MCPlay $version" "$out/$dmg_name" >"$out/dmg.log" 2>&1 || { cat "$out/dmg.log" >&2; echo "错误：生成 DMG 失败" >&2; exit 1; }
 if [ "$identity" != "-" ]; then
   # DMG 只签名不加 Hardened Runtime（那是给可执行文件的）
   dmg_sign=(--force --timestamp --sign "$identity")

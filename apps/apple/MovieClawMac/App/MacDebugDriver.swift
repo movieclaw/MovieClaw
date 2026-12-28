@@ -75,7 +75,7 @@ final class MacDebugDriver {
 
     private var window: NSWindow? {
         NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }
-            ?? NSApp.windows.first { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) && $0.title != "关于 MovieClaw" } // i18n-ignore: developer diagnostics
+            ?? NSApp.windows.first { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) && $0.title != "关于 MCPlay" } // i18n-ignore: developer diagnostics
     }
 
     private func run(_ command: String) async {

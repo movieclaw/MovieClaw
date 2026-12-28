@@ -83,6 +83,8 @@ targetTemplates:
     info:
       properties:
         CFBundleDevelopmentRegion: en
+        # 用户看到的名字是 MCPlay，写在 MovieClawMac/InfoPlist.xcstrings 里（CFBundleDisplayName / CFBundleName）。
+        # 这里必须与 .app 文件名一致：访达只有在两者相同时才采用本地化的名字，改了反而显示文件名 MovieClaw
         CFBundleDisplayName: MovieClaw
         CFBundleLocalizations:
           - zh-Hans
@@ -98,7 +100,7 @@ targetTemplates:
         # 自托管服务器多是局域网 http 直连，理由同 iPhone 版
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: MovieClaw 需要访问局域网，用于自动发现并连接你自己部署的 MovieClaw 服务器。
+        NSLocalNetworkUsageDescription: MCPlay 需要访问局域网，用于自动发现并连接你自己部署的 MovieClaw 服务器。
     settings:
       base:
         # 沙盒 + 网络：自托管服务器的接口、图片与片源都是 App 主动连出去；局域网自动发现要向网段逐个发 UDP 询问、
@@ -378,7 +380,7 @@ targets:
       path: MovieClawTV/Info.plist
       properties:
         CFBundleDevelopmentRegion: en
-        CFBundleDisplayName: MovieClaw
+        CFBundleDisplayName: MCPlay
         CFBundleLocalizations:
           - zh-Hans
           - zh-Hant
@@ -396,7 +398,7 @@ targets:
         # 自托管服务器多是局域网 http 直连，理由同 iPhone 版
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: MovieClaw 需要访问局域网，用于自动发现并连接你自己部署的 MovieClaw 服务器。
+        NSLocalNetworkUsageDescription: MCPlay 需要访问局域网，用于自动发现并连接你自己部署的 MovieClaw 服务器。
         # Top Shelf 与 App 共用的 App Group（TopShelfStore 读它），跟着 Bundle ID 前缀走
         MCAppGroup: group.$(MC_BUNDLE_ID_PREFIX).app
         # App 内部链接：Top Shelf 的「播放」「确认」打开 movieclaw://play/… 与 movieclaw://item/…
@@ -435,7 +437,7 @@ targets:
       path: MovieClawTVTopShelf/Info.plist
       properties:
         CFBundleDevelopmentRegion: en
-        CFBundleDisplayName: MovieClaw
+        CFBundleDisplayName: MCPlay
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         MCAppGroup: group.$(MC_BUNDLE_ID_PREFIX).app
