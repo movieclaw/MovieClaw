@@ -16,6 +16,7 @@
   <a href="#schnellstart">Schnellstart</a> ·
   <a href="https://demo.movieclaw.io">Live-Demo</a> ·
   <a href="https://movieclaw.io/en/download">Download</a> ·
+  <a href="#mcplay-ios-beta">MCPlay für iOS · Public Beta</a> ·
   <a href="#ein-wort-genügt-den-rest-erledigt-movieclaw">KI-Agent</a> ·
   <a href="#grenzen">Grenzen</a> ·
   <a href="#von-überall-steuern">CLI</a> ·
@@ -32,6 +33,19 @@
   <img alt="Letzter Commit" src="https://img.shields.io/github/last-commit/movieclaw/movieclaw">
   <a href="LICENSE"><img alt="Lizenz" src="https://img.shields.io/github/license/movieclaw/movieclaw"></a>
   <a href="https://t.me/movieclawio"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-%40movieclawio-26A5E4?logo=telegram&logoColor=white"></a>
+</p>
+
+<a id="mcplay-ios-beta"></a>
+
+<p align="center">
+  <a href="https://testflight.apple.com/join/8rmdTjb5"><img alt="MCPlay für iOS · Public Beta · Jetzt im TestFlight" src="https://img.shields.io/badge/MCPlay_iOS_Public_Beta-Jetzt_im_TestFlight-black?style=for-the-badge&logo=apple&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <b>MCPlay für iPhone und iPad ist jetzt in der Public Beta</b> – die Teilnahme ist kostenlos.<br>
+  Öffne den <a href="https://testflight.apple.com/join/8rmdTjb5">öffentlichen TestFlight-Link</a> auf deinem iPhone oder iPad, tippe auf „Annehmen“ und installiere die App – ein Einladungscode ist nicht nötig.<br>
+  Danach gibst du die Adresse deines MovieClaw-Servers ein und legst los.<br>
+  <sub>Installation über TestFlight. Erfordert iOS 26 / iPadOS 26 oder neuer. Die Veröffentlichung im App Store folgt in Kürze.</sub>
 </p>
 
 <p align="center">
@@ -89,10 +103,8 @@ und Mac teilen sich eine eigene Wiedergabe-Engine: FFmpeg entpackt, Apple spielt
 
 **Apps herunterladen**: Die Apps für iPhone, Android, Apple TV, Android TV und Mac findest du alle auf der
 [Download-Seite](https://movieclaw.io/en/download), jeweils mit Version, Systemvoraussetzungen und
-Installationsanleitung. Die iPhone-App ist auf dem Weg in den App Store. Bis dahin kannst du
-`MovieClaw-iOS-unsigned.ipa` aus den [Releases](https://github.com/movieclaw/movieclaw/releases) laden
-und per AltStore, SideStore oder Sideloadly mit deiner eigenen Apple-ID sideloaden (iOS 26 oder
-neuer; per Sideload installierte Builds erhalten keine Push-Benachrichtigungen). Tracker und Download-Clients
+Installationsanleitung. **MCPlay für iPhone und iPad gibt es ab sofort als Public Beta**: Öffne auf deinem iPhone oder iPad den
+[öffentlichen TestFlight-Link](https://testflight.apple.com/join/8rmdTjb5), nimm die Einladung in TestFlight an und installiere die App. Kostenlos, ohne Einladungscode, und du brauchst iOS 26 / iPadOS 26 oder neuer. Die App-Store-Version ist in Vorbereitung; diese Seite wird aktualisiert, sobald sie erscheint. Lieber ohne TestFlight? Lade `MovieClaw-iOS-unsigned.ipa` aus den [Releases](https://github.com/movieclaw/movieclaw/releases) und sideloade die App per AltStore, SideStore oder Sideloadly mit deiner eigenen Apple-ID (per Sideload installierte Builds erhalten keine Push-Benachrichtigungen). Tracker und Download-Clients
 werden in der Web-App konfiguriert.
 
 Du möchtest per E-Mail erfahren, wenn eine neue App erscheint oder eine neue Version veröffentlicht wird?

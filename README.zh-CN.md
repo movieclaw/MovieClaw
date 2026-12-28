@@ -16,6 +16,7 @@
   <a href="#5-分钟跑起来">快速开始</a> ·
   <a href="https://demo.movieclaw.io">在线体验</a> ·
   <a href="https://movieclaw.io/zh/download">下载</a> ·
+  <a href="#mcplay-ios-beta">MCPlay iOS 公测</a> ·
   <a href="#说一句它全都搞定">AI 助手</a> ·
   <a href="#boundaries">边界</a> ·
   <a href="#在别的机器上操控它">命令行</a> ·
@@ -32,6 +33,19 @@
   <img alt="Last Commit" src="https://img.shields.io/github/last-commit/movieclaw/movieclaw">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/movieclaw/movieclaw"></a>
   <a href="https://t.me/movieclawio"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-%40movieclawio-26A5E4?logo=telegram&logoColor=white"></a>
+</p>
+
+<a id="mcplay-ios-beta"></a>
+
+<p align="center">
+  <a href="https://testflight.apple.com/join/8rmdTjb5"><img alt="MCPlay iOS 公开测试：加入 TestFlight" src="https://img.shields.io/badge/MCPlay_iOS_%E5%85%AC%E5%BC%80%E6%B5%8B%E8%AF%95-%E5%8A%A0%E5%85%A5_TestFlight-black?style=for-the-badge&logo=apple&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <b>iPhone 和 iPad 上的 MCPlay 公开测试版现已开放</b>，免费参与。<br>
+  在 iPhone 或 iPad 上打开 <a href="https://testflight.apple.com/join/8rmdTjb5">TestFlight 公开链接</a>，点「接受」就能安装，不需要邀请码；<br>
+  装好后填上你的 MovieClaw 服务器地址，马上开看。<br>
+  <sub>通过 TestFlight 安装，需要 iOS 26 / iPadOS 26 及以上。App Store 正式版上架后，这里会同步更新。</sub>
 </p>
 
 <p align="center">
@@ -76,7 +90,7 @@
 - 进度在网页、App 和 Infuse 之间同步，在哪看都接得上。
 - 「片段」：在片库里竖着滑，从自己的电影和剧集里刷精彩片段。
 
-**怎么装 App**：iPhone、Android、Apple TV、Android TV 和 Mac 的 App 都汇总在[官网下载页](https://movieclaw.io/zh/download)，各平台的版本、系统要求和安装方法都在那里。iPhone 版正在上架 App Store，现在可以从 [Releases](https://github.com/movieclaw/movieclaw/releases) 下载 `MovieClaw-iOS-unsigned.ipa`，用 AltStore、SideStore 或 Sideloadly 以自己的 Apple ID 安装，需要 iOS 26 及以上（侧载版收不到推送通知）。资源站点和下载器在网页端配置。
+**怎么装 App**：iPhone、Android、Apple TV、Android TV 和 Mac 的 App 都汇总在[官网下载页](https://movieclaw.io/zh/download)，各平台的版本、系统要求和安装方法都在那里。**MCPlay（iPhone 和 iPad）现在就能用**：它是公开测试版，在 iPhone 或 iPad 上打开 [TestFlight 公开链接](https://testflight.apple.com/join/8rmdTjb5)，在 TestFlight 里接受邀请并安装即可。免费，需要 iOS 26 / iPadOS 26 及以上，不需要邀请码。App Store 正式版还在准备中，上架后会同步更新。不想用 TestFlight 的话，也可以从 [Releases](https://github.com/movieclaw/movieclaw/releases) 下载 `MovieClaw-iOS-unsigned.ipa`，用 AltStore、SideStore 或 Sideloadly 以自己的 Apple ID 侧载（侧载版收不到推送通知）。资源站点和下载器在网页端配置。
 
 想在新 App 上架、发布新版本时收到邮件？在官网[订阅动态](https://movieclaw.io/zh/download#updates)，登录后选好收信邮箱就行，随时可以退订。
 
