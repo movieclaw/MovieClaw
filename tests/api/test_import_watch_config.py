@@ -5,15 +5,13 @@
 （典型如跨盘的 strm 归档库）路由永远不会选中，不该有资格否决规则创建
 （issue #79 的误伤正源于此）。
 
-现有测试的目录全在 tmp 下、``st_dev`` 恒等，这条校验天然测不到跨盘分支
-——这里把 ``os`` 在被测模块的命名空间内替换为按路径前缀返回伪造
-``st_dev`` 的桩，目录布局直接复用 issue 的真实场景（/video 与 /strm
-两块盘）。
+同盘判定走真实 link 探针 ``probe_hardlink``（不比 st_dev——极空间 kufs
+等自研 FUSE 上 st_dev 不一致但 link 能成）。现有测试的目录全在 tmp 下、
+探针恒为同盘，跨盘分支天然测不到——这里把探针在被测模块的命名空间内
+替换为按路径前缀返回三态结论的桩，目录布局直接复用 issue 的真实场景
+（/video 与 /strm 两块盘）。
 """
 from __future__ import annotations
-
-import os
-from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -38,28 +36,36 @@ async def db(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
-class _FakeOs:
-    """按路径前缀返回伪造 st_dev 的 os 桩；其余属性透传真实 os 模块。"""
+def _fake_probe(verdicts: dict[str, bool | None]):
+    """按**目标路径**前缀返回三态结论的探针桩；源目录视为始终可用。
 
-    def __init__(self, devices: dict[str, int]) -> None:
-        self._devices = devices
+    源目录不可用（探针恒返回 None）的场景由 ``disk_unavailable`` 夹具单独
+    覆盖，这里只模拟"源 OK、落点各在不同盘"的布局。
+    """
 
-    def stat(self, path):  # noqa: ANN001 -- 与 os.stat 签名对齐即可
-        p = str(path).rstrip("/")
-        for prefix, dev in self._devices.items():
+    def probe(source_dir, target_dir):  # noqa: ANN001 -- 与 probe_hardlink 签名对齐即可
+        p = str(target_dir).rstrip("/")
+        for prefix, verdict in verdicts.items():
             root = prefix.rstrip("/")
             if p == root or p.startswith(root + "/"):
-                return SimpleNamespace(st_dev=dev)
-        raise FileNotFoundError(path)
+                return verdict
+        raise AssertionError(f"探针桩未覆盖目标路径：{p}")
 
-    def __getattr__(self, name: str):
-        return getattr(os, name)
+    return probe
 
 
 @pytest.fixture
 def two_disks(monkeypatch):
     """issue #79 的存储布局：/video 与 /strm 是两块不同的盘。"""
-    monkeypatch.setattr(import_watch_config, "os", _FakeOs({"/video": 1, "/strm": 2}))
+    monkeypatch.setattr(
+        import_watch_config, "probe_hardlink", _fake_probe({"/video": True, "/strm": False})
+    )
+
+
+@pytest.fixture
+def disk_unavailable(monkeypatch):
+    """目录未就绪（挂载中/不可写）：探针对任何落点都给不出结论。"""
+    monkeypatch.setattr(import_watch_config, "probe_hardlink", lambda *_: None)
 
 
 async def _make_library(db, *, name: str, root: str, kind="movie", match_rules=None):
@@ -121,3 +127,72 @@ async def test_copy_strategy_skips_disk_check(db, two_disks):
             source_path="/video/MP", strategy="copy", library_id=None, kind="movie"
         )
         assert rule.id is not None
+
+
+async def test_custom_target_same_disk_allowed(db, monkeypatch):
+    """自定义目录规则：探针判同盘（True）→ 硬链规则可创建。"""
+    monkeypatch.setattr(import_watch_config, "probe_hardlink", _fake_probe({"/video": True}))
+    await _make_library(db, name="MR电影", root="/video/MR/电影")
+    async with db.session() as session:
+        rule = await ImportWatchConfigService(session).create(
+            source_path="/video/MP",
+            strategy="hardlink",
+            library_id=None,
+            kind="movie",
+            target_path="/video/整理",
+        )
+        assert rule.target_path == "/video/整理"
+
+
+async def test_custom_target_cross_disk_rejected(db, two_disks):
+    """自定义目录规则：探针判跨盘（False / EXDEV）→ 报 targetFilesystemMismatch。"""
+    await _make_library(db, name="MR电影", root="/video/MR/电影")
+    async with db.session() as session:
+        with pytest.raises(BadRequestException) as exc:
+            await ImportWatchConfigService(session).create(
+                source_path="/video/MP",
+                strategy="hardlink",
+                library_id=None,
+                kind="movie",
+                target_path="/strm/整理",
+            )
+    assert "/video/MP" in str(exc.value) and "/strm/整理" in str(exc.value)
+
+
+async def test_cross_disk_library_rejected_via_library_rule(db, two_disks):
+    """指定库规则：目标库跨盘 → 报 libraryFilesystemMismatch 并点名库名。"""
+    lib = await _make_library(db, name="strm库", root="/strm/video/电影")
+    async with db.session() as session:
+        with pytest.raises(BadRequestException) as exc:
+            await ImportWatchConfigService(session).create(
+                source_path="/video/MP", strategy="hardlink", library_id=lib.id
+            )
+    assert "strm库" in str(exc.value)
+
+
+async def test_disk_unavailable_skips_check(db, disk_unavailable):
+    """目录未就绪（探针 None）：跳过同盘检测、不拒绝规则，留搬运失败兜底。
+
+    布局故意做成"若能判断就是跨盘"——确保放行是因为**无法判断**而非误判同盘。
+    """
+    await _make_library(db, name="MR电影", root="/video/MR/电影")
+    await _make_library(db, name="strm库", root="/strm/video/电影", match_rules=_US_RULE)
+    async with db.session() as session:
+        rule = await ImportWatchConfigService(session).create(
+            source_path="/video/MP",
+            strategy="hardlink",
+            library_id=None,
+            kind="movie",
+        )
+        assert rule.id is not None
+
+    # 自定义目录落点不可用：同样跳过
+    async with db.session() as session:
+        rule = await ImportWatchConfigService(session).create(
+            source_path="/video/MP2",
+            strategy="hardlink",
+            library_id=None,
+            kind="tv",
+            target_path="/strm/剧集",
+        )
+        assert rule.target_path == "/strm/剧集"

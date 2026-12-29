@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 from pathlib import Path
@@ -106,6 +107,53 @@ def test_probe_is_conservative_when_target_unusable(tmp_path) -> None:
     a = tmp_path / "a"
     a.mkdir()
     assert pf.probe_same_mount(a, tmp_path / "不存在") is False
+
+
+# ---------------------------------------------------------------------------
+# 硬链探针（监听导入规则 / 订阅链路体检共用）
+# ---------------------------------------------------------------------------
+
+
+def test_hardlink_probe_reports_same_disk_within_one_filesystem(tmp_path) -> None:
+    """同一文件系统内 link 能成 → True，且两边都不留探针文件。"""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    assert pf.probe_hardlink(a, b) is True
+    assert list(a.iterdir()) == []
+    assert list(b.iterdir()) == []
+
+
+def test_hardlink_probe_reports_cross_disk_on_exdev(tmp_path, monkeypatch) -> None:
+    """link 抛 EXDEV → False（跨盘），源临时文件清理、目标侧无残留。"""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+
+    def link(src, dst):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(pf.os, "link", link)
+    assert pf.probe_hardlink(a, b) is False
+    assert list(a.iterdir()) == []
+    assert list(b.iterdir()) == []
+
+
+def test_hardlink_probe_is_undecided_when_dirs_unusable(tmp_path) -> None:
+    """目录不可用 → None（无法判断），**不是**跨盘。
+
+    源目录建不出临时文件、或 link 抛 EXDEV 之外的错（目标不存在 → ENOENT）
+    都走这一态：调用方据此降级为"跳过检测 / warn"，而不是误报跨盘。
+    """
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    # 源目录不可用（不存在）
+    assert pf.probe_hardlink(tmp_path / "missing", b) is None
+    assert list(b.iterdir()) == []
+    # 目标目录不存在：link 抛 ENOENT（非 EXDEV）→ None，源临时文件清理
+    assert pf.probe_hardlink(a, tmp_path / "missing") is None
+    assert list(a.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------

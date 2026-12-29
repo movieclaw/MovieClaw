@@ -21,7 +21,8 @@ docs/design/strm-workflow.md）：
   时做反向校验，见 LibraryConfigService）；自定义目录同理，且不得与
   任何监听源目录重叠——整理输出落回监听区会被再次消费成环；
 - 源目录全局唯一（数据库唯一索引兜底，这里给可读中文报错）；
-- 策略选硬链接时做**同盘检测**（源目录与落点的 st_dev 比对）——
+- 策略选硬链接时做**同盘检测**（源目录与落点之间做一次真实 link 探针，
+  不比 st_dev——极空间 kufs 等自研 FUSE 上 st_dev 不一致但 link 能成）——
   把"跨文件系统无法硬链"从第一次搬运失败前置到保存配置时；auto 规则
   对该 kind **全部可能目标库**（声明收藏范围的库 + 默认库）逐一检测，
   列出不同盘的库名；自定义目录对 ``target_path`` 检测；任一目录尚不
@@ -32,13 +33,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from movieclaw_api.exceptions import BadRequestException, NotFoundException
 from movieclaw_api.i18n.stored import reference
+from movieclaw_api.services.library.preflight import probe_hardlink
 from movieclaw_api.services.library.profile import KIND_LABELS, kind_reference
 from movieclaw_db.models import ImportWatch, Library
 from movieclaw_db.models.base import utcnow
@@ -327,27 +329,19 @@ class ImportWatchConfigService:
         # 自定义目录规则对 target 检测
         if strategy == "hardlink":
             offenders: list[Library] = []
-            try:
-                source_dev = os.stat(source).st_dev
-            except OSError:
-                source_dev = None  # 目录未就绪（挂载中）：跳过检测，搬运失败的中文引导兜底
-            if source_dev is not None:
-                for lib in hardlink_targets:
-                    try:
-                        root_dev = os.stat(lib.primary_root).st_dev  # type: ignore[arg-type]
-                    except OSError:
-                        continue
-                    if root_dev != source_dev:
-                        offenders.append(lib)
-                if target is not None:
-                    try:
-                        if os.stat(target).st_dev != source_dev:
-                            raise BadRequestException(
-                                message_key="errors.importWatch.targetFilesystemMismatch",
-                                params={"source": source, "target": target},
-                            )
-                    except OSError:
-                        pass  # 目录未就绪：同上跳过
+            # 用真实 link 探针判同盘，不比 st_dev：极空间 NAS 的自研 FUSE
+            # （kufs）上各目录 st_dev 不一致、但 link() 能成功，比 st_dev 会把
+            # 能硬链的部署误拒。探针返回 None 表示目录不可用（挂载中/不可写）
+            # 而非跨盘——与原 st_dev 取不到时的口径一致：跳过检测，搬运失败
+            # 的中文引导兜底
+            for lib in hardlink_targets:
+                if probe_hardlink(Path(source), Path(lib.primary_root)) is False:  # type: ignore[arg-type]
+                    offenders.append(lib)
+            if target is not None and probe_hardlink(Path(source), Path(target)) is False:
+                raise BadRequestException(
+                    message_key="errors.importWatch.targetFilesystemMismatch",
+                    params={"source": source, "target": target},
+                )
             if offenders and library_id is not None:
                 names = "」「".join(lib.name for lib in offenders)
                 raise BadRequestException(
