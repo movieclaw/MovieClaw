@@ -19,12 +19,14 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import update
+from sqlalchemy import func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from movieclaw_api.i18n.stored import reference, reference_fields
 from movieclaw_api.services.download_health import (
+    landing_groups_for_children,
+    reconcile_landing_groups,
     record_stalled,
     resolve_landing_group,
     upsert_landing_group,
@@ -1176,6 +1178,45 @@ async def _verify_completed_download(
         await _verify_content(session, repo, item, rows, info_hash, status)
 
 
+async def _has_verified_released_copy(session: AsyncSession, info_hash: str) -> bool:
+    """该种子是否已有经网盘核验且由系统主动腾空本地的在位库文件（issue #1447）。"""
+    from movieclaw_db.models import DownloadFileSource, FileState, LibraryFile
+    from movieclaw_db.models.library_file_replica import REPLICA_VERIFIED, LibraryFileReplica
+
+    normalized = info_hash.lower()
+    if not normalized:
+        return False
+    file_ids = list(
+        (
+            await session.execute(
+                select(DownloadFileSource.library_file_id).where(
+                    func.lower(DownloadFileSource.info_hash) == normalized
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    conditions = [func.lower(LibraryFile.info_hash) == normalized]
+    if file_ids:
+        conditions.append(LibraryFile.id.in_(file_ids))  # type: ignore[union-attr]
+    row = (
+        await session.execute(
+            select(LibraryFile.id)
+            .join(LibraryFileReplica, LibraryFileReplica.library_file_id == LibraryFile.id)
+            .where(
+                or_(*conditions),
+                LibraryFile.state == FileState.IN_PLACE,
+                LibraryFile.local_bytes.is_(False),  # type: ignore[attr-defined]
+                LibraryFile.local_released_at.is_not(None),  # type: ignore[union-attr]
+                LibraryFileReplica.state == REPLICA_VERIFIED,
+            )
+            .limit(1)
+        )
+    ).first()
+    return row is not None
+
+
 async def _verify_landing(
     session: AsyncSession,
     repo: SubscriptionRepository,
@@ -1222,6 +1263,16 @@ async def _verify_landing(
             dedupe_key=f"subscription.landing:{rows[0].subscription_id}:{info_hash}",
         )
         return True
+
+    # 网盘核验后由系统主动腾空本地并清掉空目录的文件不属于挂载/路径映射故障，
+    # 不升格为目录级红灯、不触发自动换源刹车（issue #1447）
+    if await _has_verified_released_copy(session, info_hash):
+        logger.info(
+            "落点本地文件已由网盘库核验并主动腾空，跳过挂载故障与目录级告警：hash=%s 目录=%s",
+            info_hash,
+            local_dir,
+        )
+        return False
 
     # 不给"可能是映射缺失、或卷未挂载、或文件被移动"的选择题——系统自己
     # 能判定是哪一种，就把确切结论和该做的事直接说出来
@@ -1717,10 +1768,10 @@ async def _requeue(
             )
         )
     await session.commit()
-    await resolve_notices(
-        session,
-        dedupe_key=f"subscription.landing:{rows[0].subscription_id}:{info_hash}",
-    )
+    landing_key = f"subscription.landing:{rows[0].subscription_id}:{info_hash}"
+    affected_groups = await landing_groups_for_children(session, dedupe_key=landing_key)
+    if await resolve_notices(session, dedupe_key=landing_key) and affected_groups:
+        await reconcile_landing_groups(session, group_keys=affected_groups)
     await repo.add_activity(
         SubscriptionActivity(
             subscription_id=rows[0].subscription_id,

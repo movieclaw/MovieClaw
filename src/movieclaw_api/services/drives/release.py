@@ -129,6 +129,7 @@ def _stat(path: Path) -> os.stat_result | None:
 async def try_release(file_id: int) -> str | None:
     """腾空一个文件的本地副本。腾空了返回 None，没动返回原因。"""
     from movieclaw_api.services.drives import gateway, sources
+    from movieclaw_api.services.library import acquisition
     from movieclaw_api.services.library.organize import _prune_emptied_dirs
 
     async with get_database().session() as session:
@@ -156,6 +157,11 @@ async def try_release(file_id: int) -> str | None:
         if fingerprint is None:
             # i18n-ignore: release gate reason for logs only
             return "没有本地指纹"
+        # 在途订阅硬守卫（不受 24h GATE_TIMEOUT 豁免，issue #1447）：
+        # 关联的订阅单元尚未确认入库前不删本地文件与目录，避免破坏下载器落点
+        if await acquisition.current().has_in_flight_subscription(session, file_id):
+            # i18n-ignore: release gate reason for logs only
+            return "关联订阅尚未确认入库"
         timed_out = (
             replica.verified_at is not None and utcnow() - replica.verified_at > GATE_TIMEOUT
         )

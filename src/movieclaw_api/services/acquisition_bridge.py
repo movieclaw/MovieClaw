@@ -16,6 +16,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -29,6 +30,7 @@ from movieclaw_api.services.library.acquisition import (
 )
 from movieclaw_db.models import (
     DownloadAttemptStatus,
+    DownloadFileSource,
     DownloadHint,
     LibraryFile,
     ManualDownloadIntent,
@@ -309,6 +311,48 @@ class Acquisition:
             site_id=None,
             torrent_id=None,
         )
+
+    async def has_in_flight_subscription(self, session: AsyncSession, file_id: int) -> bool:
+        """文件来源种子是否仍挂着未确认入库的在途订阅单元（GRABBED/DOWNLOADED）。
+
+        只拦截确实关联了在途订阅的文件，不阻塞无订阅归属的普通或临时文件（issue #1447）。
+        """
+        source_hashes = (
+            await session.execute(
+                select(DownloadFileSource.info_hash).where(
+                    DownloadFileSource.library_file_id == file_id,
+                    DownloadFileSource.info_hash.is_not(None),  # type: ignore[union-attr]
+                )
+            )
+        ).scalars().all()
+        hashes = {str(h).lower() for h in source_hashes if h}
+        if not hashes:
+            legacy_hash = (
+                await session.execute(
+                    select(LibraryFile.info_hash).where(
+                        LibraryFile.id == file_id,
+                        LibraryFile.info_hash.is_not(None),  # type: ignore[union-attr]
+                    )
+                )
+            ).scalar_one_or_none()
+            if legacy_hash:
+                hashes.add(str(legacy_hash).lower())
+        if not hashes:
+            return False
+        in_flight = (
+            await session.execute(
+                select(WantedItem.id)
+                .where(
+                    func.lower(WantedItem.info_hash).in_(sorted(hashes)),  # type: ignore[union-attr]
+                    WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
+                    WantedItem.status.in_(  # type: ignore[attr-defined]
+                        (WantedStatus.GRABBED, WantedStatus.DOWNLOADED)
+                    ),
+                )
+                .limit(1)
+            )
+        ).first()
+        return in_flight is not None
 
     # ---- 入库桥块 A、B：经模块属性调用（而非 from-import 绑定名），测试可打桩
     async def download_tasks(self) -> list | None:
