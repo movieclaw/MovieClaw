@@ -4366,17 +4366,45 @@ async def _identify_with_fallback(
     if spec is not None:
         duration_seconds = spec.duration_seconds
     if profile.scraped:
-        identified = await _identify(
-            media_service,
-            kind,
-            root,
-            file,
-            cache,
-            episodes_cache,
-            duration_seconds=duration_seconds,
-            hint=hint,
-            is_disc=is_disc,
+        identified: _Identified | None = None
+        info_hash = (
+            torrent[0]
+            if isinstance(torrent, tuple)
+            and torrent
+            and isinstance(torrent[0], str)
+            and torrent[0]
+            else None
         )
+        session = getattr(media_service, "_session", None)
+        if info_hash and session is not None:
+            # 原地下载复用订阅/手动下载投递时锚定的身份（与 ingest.py 同口径），
+            # 避免 TMDB 短暂不可达时退化为临时建档（issue #1447）
+            hinted = await acquisition.current().identity_hint(session, [info_hash])
+            if (
+                hinted is not None
+                and hinted.item is not None
+                and MediaKind(hinted.item.kind) is kind
+            ):
+                identified = _Identified(
+                    hinted.item,
+                    source=(
+                        IdentitySource.MANUAL
+                        if hinted.source == "manual"
+                        else IdentitySource.SUBSCRIPTION_GUESS
+                    ),
+                )
+        if identified is None:
+            identified = await _identify(
+                media_service,
+                kind,
+                root,
+                file,
+                cache,
+                episodes_cache,
+                duration_seconds=duration_seconds,
+                hint=hint,
+                is_disc=is_disc,
+            )
         if identified.item is not None and kind is MediaKind.TV and not is_disc:
             identified = await _with_unit(media_service, file, identified, torrent=torrent)
         if identified.item is not None or identified.code == UnidentifiedCode.KIND_MISMATCH:

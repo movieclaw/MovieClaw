@@ -266,6 +266,10 @@ class AcquisitionBridge(Protocol):
         """扫描入账的文件落在 ``download_roots`` 的某个内容根下：获取领域记下它的来源。"""
         ...
 
+    async def has_in_flight_subscription(self, session: AsyncSession, file_id: int) -> bool:
+        """文件来源任务是否仍关联在途订阅单元（GRABBED/DOWNLOADED），腾空本地前守卫用。"""
+        ...
+
     # ---- 入库：条目要不要处理（入库桥块 A、B）
     async def download_tasks(self) -> list | None:
         """外部下载任务概览（每项有 ``name``、``content_name``、``completed``、``info_hash``）。
@@ -395,6 +399,9 @@ class NullBridge:
 
     async def file_recorded(self, session: AsyncSession, file_id: int, token: object) -> None:
         return None
+
+    async def has_in_flight_subscription(self, session: AsyncSession, file_id: int) -> bool:
+        return False
 
     async def download_tasks(self) -> list | None:
         return []

@@ -19,12 +19,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from movieclaw_api.i18n.stored import reference, reference_fields, source_render
+from movieclaw_api.i18n import use_locale
+from movieclaw_api.i18n.stored import reference, reference_fields, source_render, stored_message
 from movieclaw_api.services.downloader_paths import PathProbe
 from movieclaw_api.services.system_notice import resolve_notices, upsert_notice
 from movieclaw_db.models import ActivityType, SubscriptionActivity, utcnow
@@ -199,6 +201,107 @@ async def adopt_landing_groups(session: AsyncSession, downloader_id: int) -> int
 async def resolve_landing_group(session: AsyncSession, downloader_id: int, local_dir: str) -> None:
     """目录重新可见 → 目录级红灯熄灭。子告警各自在下一轮核验时熄灭。"""
     await resolve_notices(session, dedupe_key=landing_group_key(downloader_id, local_dir))
+
+
+async def landing_groups_for_children(
+    session: AsyncSession,
+    *,
+    dedupe_key: str | None = None,
+    prefix: str | None = None,
+) -> set[str]:
+    """在消退单种子落点告警前，收集受影响的目录级告警 key（用于随后联动收口）。"""
+    # i18n-ignore: developer-facing assertion
+    assert (dedupe_key is None) != (prefix is None), "精确 key 与前缀二选一"
+    query = select(SystemNotice).where(
+        SystemNotice.status != NoticeStatus.RESOLVED.value,  # type: ignore[arg-type]
+    )
+    if dedupe_key is not None:
+        query = query.where(SystemNotice.dedupe_key == dedupe_key)
+    else:
+        assert prefix is not None
+        query = query.where(SystemNotice.dedupe_key.startswith(prefix))  # type: ignore[attr-defined]
+    rows = (await session.execute(query)).scalars().all()
+    keys: set[str] = set()
+    for row in rows:
+        grouped = row.payload.get("grouped_under")
+        if isinstance(grouped, str) and grouped.startswith(LANDING_GROUP_PREFIX):
+            keys.add(grouped)
+        downloader_id = row.payload.get("downloader_id")
+        local_dir = row.payload.get("local_dir")
+        if downloader_id is not None and local_dir:
+            keys.add(landing_group_key(int(downloader_id), str(local_dir)))
+    return keys
+
+
+async def reconcile_landing_groups(
+    session: AsyncSession,
+    *,
+    group_keys: Collection[str] | None = None,
+) -> int:
+    """单种子告警消退后联动复核目录级落点红灯（issue #1447）。
+
+    - 该目录下已无活跃单种子告警 → 自动消退目录级红灯（换源刹车随之松开）；
+    - 仍有活跃单种子告警 → 保留目录级红灯不误消，并同步刷新任务数/体积/订阅数统计。
+    返回消退的目录级告警数。
+    """
+    query = select(SystemNotice).where(
+        SystemNotice.dedupe_key.startswith(LANDING_GROUP_PREFIX),  # type: ignore[attr-defined]
+        SystemNotice.status != NoticeStatus.RESOLVED.value,  # type: ignore[arg-type]
+    )
+    if group_keys is not None:
+        keys = sorted({k for k in group_keys if k.startswith(LANDING_GROUP_PREFIX)})
+        if not keys:
+            return 0
+        query = query.where(SystemNotice.dedupe_key.in_(keys))  # type: ignore[attr-defined]
+    groups = list((await session.execute(query)).scalars().all())
+    if not groups:
+        return 0
+
+    to_resolve: list[str] = []
+    updated = False
+    now = utcnow()
+    for group in groups:
+        downloader_id = group.payload.get("downloader_id")
+        local_dir = group.payload.get("local_dir")
+        if downloader_id is None or not local_dir:
+            continue
+        children = await _active_children(session, int(downloader_id), str(local_dir))
+        if not children:
+            to_resolve.append(group.dedupe_key)
+            continue
+        wasted = sum(int(c.payload.get("size_bytes") or 0) for c in children)
+        subscriptions = sorted({c.payload.get("subscription_id") for c in children} - {None})
+        count = len(children)
+        if (
+            group.payload.get("count") != count
+            or group.payload.get("wasted_bytes") != wasted
+            or group.payload.get("subscription_ids") != subscriptions
+        ):
+            params = {
+                **group.message_params,
+                "count": count,
+                "size": wasted / 2**30,
+                "subscriptions": len(subscriptions),
+            }
+            group.message_params = params
+            if group.message_key:
+                with use_locale("zh-Hans"):
+                    group.message = stored_message(group.message, group.message_key, params)
+            group.payload = {
+                **group.payload,
+                "count": count,
+                "wasted_bytes": wasted,
+                "subscription_ids": subscriptions,
+            }
+            group.updated_at = now
+            session.add(group)
+            updated = True
+    if updated:
+        await session.commit()
+    resolved = 0
+    for key in to_resolve:
+        resolved += await resolve_notices(session, dedupe_key=key)
+    return resolved
 
 
 async def landing_brake(
