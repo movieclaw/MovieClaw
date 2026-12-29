@@ -68,6 +68,11 @@ class MediaLibraryService:
         # 档案很大，且"元数据保鲜"是刷新任务的职责，不该有第二份陈旧副本
         self.profile_cache: dict[tuple[MediaKind, int], MediaProfile] = {}
 
+    @property
+    def session(self) -> AsyncSession:
+        """当前编排绑定的数据库会话（只读暴露，供识别辅助链路复用）。"""
+        return self._session
+
     async def ensure_media_item(
         self,
         kind: MediaKind,

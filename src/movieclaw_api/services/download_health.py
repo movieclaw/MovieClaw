@@ -304,6 +304,26 @@ async def reconcile_landing_groups(
     return resolved
 
 
+async def resolve_landing_children(
+    session: AsyncSession,
+    *,
+    dedupe_key: str | None = None,
+    prefix: str | None = None,
+) -> int:
+    """消退单种子落点告警并联动复核受影响的目录级落点红灯（含自动换源刹车）。
+
+    统一收口入库关单、工单退回、减季取消与删除/退订场景，避免目录级红灯在全部
+    子告警消退后残留（issue #1447）。返回消退的单种子告警条数。
+    """
+    affected_groups = await landing_groups_for_children(
+        session, dedupe_key=dedupe_key, prefix=prefix
+    )
+    resolved = await resolve_notices(session, dedupe_key=dedupe_key, prefix=prefix)
+    if resolved and affected_groups:
+        await reconcile_landing_groups(session, group_keys=affected_groups)
+    return resolved
+
+
 async def landing_brake(
     session: AsyncSession, downloader_id: int | None, save_path: str | None
 ) -> SystemNotice | None:

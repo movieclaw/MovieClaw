@@ -128,16 +128,12 @@ async def close_fulfilled_wanted(session: AsyncSession, media_item_id: int) -> i
         )
         await recompute_subscription_status(session, subscription, item)
         # 内容已进库，该订阅在途种子的落点告警（若有）自动熄灭，并联动复核父级目录告警
-        from movieclaw_api.services.download_health import (
-            landing_groups_for_children,
-            reconcile_landing_groups,
-        )
+        from movieclaw_api.services.download_health import resolve_landing_children
         from movieclaw_api.services.system_notice import resolve_notices
 
-        landing_prefix = f"subscription.landing:{subscription_id}:"
-        affected_groups = await landing_groups_for_children(session, prefix=landing_prefix)
-        if await resolve_notices(session, prefix=landing_prefix) and affected_groups:
-            await reconcile_landing_groups(session, group_keys=affected_groups)
+        await resolve_landing_children(
+            session, prefix=f"subscription.landing:{subscription_id}:"
+        )
         # 同理熄灭"这个候选是不是你要的片"的待确认告警：内容已经进库，
         # 那个问题连同它的候选一起失去意义了（§9）
         await resolve_notices(session, prefix=f"subscription.ambiguous:{subscription_id}:")

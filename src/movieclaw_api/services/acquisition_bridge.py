@@ -32,6 +32,7 @@ from movieclaw_db.models import (
     DownloadAttemptStatus,
     DownloadFileSource,
     DownloadHint,
+    FileSource,
     LibraryFile,
     ManualDownloadIntent,
     RuleSet,
@@ -312,47 +313,111 @@ class Acquisition:
             torrent_id=None,
         )
 
-    async def has_in_flight_subscription(self, session: AsyncSession, file_id: int) -> bool:
-        """文件来源种子是否仍挂着未确认入库的在途订阅单元（GRABBED/DOWNLOADED）。
+    async def in_flight_subscription_file_ids(
+        self, session: AsyncSession, file_ids: Collection[int]
+    ) -> set[int]:
+        """批量找出被在途订阅（GRABBED/DOWNLOADED 且 in_scope=True）阻塞、暂不宜腾空的文件。
 
-        只拦截确实关联了在途订阅的文件，不阻塞无订阅归属的普通或临时文件（issue #1447）。
+        - 无订阅归属的普通/临时文件不阻塞；
+        - 非原地监听导入（``FileSource.IMPORTED``）、身份已确认（``unidentified_code is None``）
+          且自身单元已不在途的库副本，腾空它不会破坏下载器落点，不被同种子其余未入库集阻塞；
+        - 原地下载（``FileSource.SCANNED``）文件直接位于下载器目录内，只要来源 hash 仍有在途
+          订阅单元就阻塞腾空，避免提前清空落点（issue #1447）。
         """
-        source_hashes = (
+        ids = sorted({int(fid) for fid in file_ids})
+        if not ids:
+            return set()
+        file_rows = (
             await session.execute(
-                select(DownloadFileSource.info_hash).where(
-                    DownloadFileSource.library_file_id == file_id,
+                select(
+                    LibraryFile.id,
+                    LibraryFile.source,
+                    LibraryFile.media_item_id,
+                    LibraryFile.season_number,
+                    LibraryFile.episode_number,
+                    LibraryFile.unidentified_code,
+                    LibraryFile.info_hash,
+                ).where(LibraryFile.id.in_(ids))  # type: ignore[union-attr]
+            )
+        ).all()
+        if not file_rows:
+            return set()
+
+        hashes_by_file: dict[int, set[str]] = {}
+        source_rows = (
+            await session.execute(
+                select(
+                    DownloadFileSource.library_file_id,
+                    DownloadFileSource.info_hash,
+                ).where(
+                    DownloadFileSource.library_file_id.in_(ids),  # type: ignore[attr-defined]
                     DownloadFileSource.info_hash.is_not(None),  # type: ignore[union-attr]
                 )
             )
-        ).scalars().all()
-        hashes = {str(h).lower() for h in source_hashes if h}
-        if not hashes:
-            legacy_hash = (
-                await session.execute(
-                    select(LibraryFile.info_hash).where(
-                        LibraryFile.id == file_id,
-                        LibraryFile.info_hash.is_not(None),  # type: ignore[union-attr]
-                    )
-                )
-            ).scalar_one_or_none()
-            if legacy_hash:
-                hashes.add(str(legacy_hash).lower())
-        if not hashes:
-            return False
-        in_flight = (
+        ).all()
+        for file_id, raw_hash in source_rows:
+            if raw_hash:
+                hashes_by_file.setdefault(int(file_id), set()).add(str(raw_hash).lower())
+        for file_id, _src, _item, _s, _e, _unid, legacy_hash in file_rows:
+            fid = int(file_id)
+            if not hashes_by_file.get(fid) and legacy_hash:
+                hashes_by_file.setdefault(fid, set()).add(str(legacy_hash).lower())
+
+        all_hashes = sorted({h for hs in hashes_by_file.values() for h in hs})
+        if not all_hashes:
+            return set()
+
+        wanted_rows = (
             await session.execute(
-                select(WantedItem.id)
-                .where(
-                    func.lower(WantedItem.info_hash).in_(sorted(hashes)),  # type: ignore[union-attr]
+                select(
+                    func.lower(WantedItem.info_hash),
+                    WantedItem.media_item_id,
+                    WantedItem.season_number,
+                    WantedItem.episode_number,
+                ).where(
+                    func.lower(WantedItem.info_hash).in_(all_hashes),  # type: ignore[union-attr]
                     WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
                     WantedItem.status.in_(  # type: ignore[attr-defined]
                         (WantedStatus.GRABBED, WantedStatus.DOWNLOADED)
                     ),
                 )
-                .limit(1)
             )
-        ).first()
-        return in_flight is not None
+        ).all()
+        if not wanted_rows:
+            return set()
+
+        in_flight_by_hash: dict[str, set[tuple[int | None, int, int]]] = {}
+        for norm_hash, item_id, season_number, episode_number in wanted_rows:
+            if norm_hash:
+                in_flight_by_hash.setdefault(str(norm_hash), set()).add(
+                    (item_id, int(season_number), int(episode_number))
+                )
+
+        blocked: set[int] = set()
+        for file_id, source, item_id, season_number, episode_number, unidentified_code, _lh in (
+            file_rows
+        ):
+            fid = int(file_id)
+            file_hashes = hashes_by_file.get(fid)
+            if not file_hashes:
+                continue
+            in_flight_units: set[tuple[int | None, int, int]] = set()
+            for h in file_hashes:
+                in_flight_units.update(in_flight_by_hash.get(h, ()))
+            if not in_flight_units:
+                continue
+            if (
+                source == FileSource.IMPORTED
+                and unidentified_code is None
+                and (item_id, int(season_number), int(episode_number)) not in in_flight_units
+            ):
+                continue
+            blocked.add(fid)
+        return blocked
+
+    async def has_in_flight_subscription(self, session: AsyncSession, file_id: int) -> bool:
+        """文件来源种子是否仍挂着未确认入库的在途订阅单元（GRABBED/DOWNLOADED）。"""
+        return bool(await self.in_flight_subscription_file_ids(session, [file_id]))
 
     # ---- 入库桥块 A、B：经模块属性调用（而非 from-import 绑定名），测试可打桩
     async def download_tasks(self) -> list | None:

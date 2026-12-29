@@ -25,9 +25,8 @@ from sqlmodel import select
 
 from movieclaw_api.i18n.stored import reference, reference_fields
 from movieclaw_api.services.download_health import (
-    landing_groups_for_children,
-    reconcile_landing_groups,
     record_stalled,
+    resolve_landing_children,
     resolve_landing_group,
     upsert_landing_group,
 )
@@ -1178,14 +1177,29 @@ async def _verify_completed_download(
         await _verify_content(session, repo, item, rows, info_hash, status)
 
 
-async def _has_verified_released_copy(session: AsyncSession, info_hash: str) -> bool:
-    """该种子是否已有经网盘核验且由系统主动腾空本地的在位库文件（issue #1447）。"""
+async def _has_verified_released_copy(
+    session: AsyncSession,
+    info_hash: str,
+    landing_root: Path,
+    rows: list[WantedItem],
+) -> bool:
+    """该种子在本次原地落点下是否已有经网盘核验且在本轮投递之后主动腾空本地的库文件
+    （issue #1447）。
+
+    同时校验路径归属与腾空时间：
+    - 非原地监听导入（库文件不在 ``landing_root`` 之下）绝不豁免下载器落点故障；
+    - 同 hash 选择性重投（#1433）时，旧集早于本轮工单 ``grabbed_at`` 的腾空记录绝不豁免新集。
+    """
     from movieclaw_db.models import DownloadFileSource, FileState, LibraryFile
     from movieclaw_db.models.library_file_replica import REPLICA_VERIFIED, LibraryFileReplica
 
     normalized = info_hash.lower()
-    if not normalized:
+    if not normalized or not rows:
         return False
+    min_released_at = max(w.grabbed_at or w.updated_at for w in rows)
+    norm_root = os.path.normpath(str(landing_root))
+    root_prefix = "/" if norm_root == "/" else norm_root + "/"
+
     file_ids = list(
         (
             await session.execute(
@@ -1200,21 +1214,25 @@ async def _has_verified_released_copy(session: AsyncSession, info_hash: str) -> 
     conditions = [func.lower(LibraryFile.info_hash) == normalized]
     if file_ids:
         conditions.append(LibraryFile.id.in_(file_ids))  # type: ignore[union-attr]
-    row = (
+    candidates = (
         await session.execute(
-            select(LibraryFile.id)
+            select(LibraryFile.file_path, LibraryFile.local_released_at)
             .join(LibraryFileReplica, LibraryFileReplica.library_file_id == LibraryFile.id)
             .where(
                 or_(*conditions),
                 LibraryFile.state == FileState.IN_PLACE,
                 LibraryFile.local_bytes.is_(False),  # type: ignore[attr-defined]
                 LibraryFile.local_released_at.is_not(None),  # type: ignore[union-attr]
+                LibraryFile.local_released_at >= min_released_at,  # type: ignore[operator]
                 LibraryFileReplica.state == REPLICA_VERIFIED,
             )
-            .limit(1)
         )
-    ).first()
-    return row is not None
+    ).all()
+    for file_path, _released_at in candidates:
+        norm_fp = os.path.normpath(str(file_path))
+        if norm_fp == norm_root or norm_fp.startswith(root_prefix):
+            return True
+    return False
 
 
 async def _verify_landing(
@@ -1250,7 +1268,8 @@ async def _verify_landing(
     # 目录级分组以下载器 id 为键；落库的 DownloaderClient 必有 id，
     # 测试替身可能没有——没有就只做单种子告警，不做分组
     downloader_id = getattr(downloader, "id", None)
-    if (Path(local_dir) / root).exists():
+    landing_root = Path(local_dir) / root
+    if landing_root.exists():
         if downloader_id is not None:
             await resolve_landing_group(session, downloader_id, local_dir)
         if await _report_ignored_landing(session, repo, rows, info_hash, local_dir, status):
@@ -1266,7 +1285,7 @@ async def _verify_landing(
 
     # 网盘核验后由系统主动腾空本地并清掉空目录的文件不属于挂载/路径映射故障，
     # 不升格为目录级红灯、不触发自动换源刹车（issue #1447）
-    if await _has_verified_released_copy(session, info_hash):
+    if await _has_verified_released_copy(session, info_hash, landing_root, rows):
         logger.info(
             "落点本地文件已由网盘库核验并主动腾空，跳过挂载故障与目录级告警：hash=%s 目录=%s",
             info_hash,
@@ -1768,10 +1787,10 @@ async def _requeue(
             )
         )
     await session.commit()
-    landing_key = f"subscription.landing:{rows[0].subscription_id}:{info_hash}"
-    affected_groups = await landing_groups_for_children(session, dedupe_key=landing_key)
-    if await resolve_notices(session, dedupe_key=landing_key) and affected_groups:
-        await reconcile_landing_groups(session, group_keys=affected_groups)
+    await resolve_landing_children(
+        session,
+        dedupe_key=f"subscription.landing:{rows[0].subscription_id}:{info_hash}",
+    )
     await repo.add_activity(
         SubscriptionActivity(
             subscription_id=rows[0].subscription_id,

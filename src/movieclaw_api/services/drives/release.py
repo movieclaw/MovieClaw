@@ -241,30 +241,56 @@ async def _publish(library_id: int, file_id: int, size: int, hardlinked: bool) -
 
 
 async def candidates(limit: int = SWEEP_BATCH) -> list[int]:
-    """可能该腾空的文件：主根在网盘、没开保留本地的库里，本地还在、副本已核验的。"""
+    """可能该腾空的文件：主根在网盘、没开保留本地的库里，本地还在、副本已核验的。
+
+    按批过滤仍被在途订阅阻塞的文件（issue #1447），避免少量长期未关单的文件占满
+    ``SWEEP_BATCH`` 配额导致后续可腾空文件饥饿。
+    """
+    from movieclaw_api.services.library import acquisition
+
+    if limit <= 0:
+        return []
+    eligible: list[int] = []
+    offset = 0
+    chunk_size = max(limit, SWEEP_BATCH)
     async with get_database().session() as session:
         folders = await LibraryCloudRepository(session).primary_folders()
         library_ids = [f.library_id for f in folders]
         if not library_ids:
             return []
-        rows = (
-            await session.execute(
-                select(LibraryFile.id)
-                .join(LibraryFileReplica, LibraryFileReplica.library_file_id == LibraryFile.id)
-                .join(Library, Library.id == LibraryFile.library_id)
-                .where(
-                    LibraryFile.library_id.in_(library_ids),  # type: ignore[attr-defined]
-                    LibraryFile.local_bytes.is_(True),  # type: ignore[attr-defined]
-                    LibraryFile.state == FileState.IN_PLACE,
-                    ~LibraryFile.strm_path(),
-                    LibraryFileReplica.state == REPLICA_VERIFIED,
-                    Library.keep_local.is_(False),  # type: ignore[attr-defined]
-                )
-                .order_by(LibraryFileReplica.verified_at)
-                .limit(limit)
+        base_query = (
+            select(LibraryFile.id)
+            .join(LibraryFileReplica, LibraryFileReplica.library_file_id == LibraryFile.id)
+            .join(Library, Library.id == LibraryFile.library_id)
+            .where(
+                LibraryFile.library_id.in_(library_ids),  # type: ignore[attr-defined]
+                LibraryFile.local_bytes.is_(True),  # type: ignore[attr-defined]
+                LibraryFile.state == FileState.IN_PLACE,
+                ~LibraryFile.strm_path(),
+                LibraryFileReplica.state == REPLICA_VERIFIED,
+                Library.keep_local.is_(False),  # type: ignore[attr-defined]
             )
-        ).all()
-    return [row[0] for row in rows]
+            .order_by(LibraryFileReplica.verified_at, LibraryFile.id)
+        )
+        bridge = acquisition.current()
+        while len(eligible) < limit:
+            batch = list(
+                (await session.execute(base_query.offset(offset).limit(chunk_size)))
+                .scalars()
+                .all()
+            )
+            if not batch:
+                break
+            offset += len(batch)
+            blocked = await bridge.in_flight_subscription_file_ids(session, batch)
+            for file_id in batch:
+                if file_id not in blocked:
+                    eligible.append(file_id)
+                    if len(eligible) >= limit:
+                        break
+            if len(batch) < chunk_size:
+                break
+    return eligible
 
 
 @register_task(

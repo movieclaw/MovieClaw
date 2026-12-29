@@ -32,6 +32,7 @@ from movieclaw_api.exceptions import (
 )
 from movieclaw_api.i18n import t
 from movieclaw_api.i18n.stored import reference, render_value, source_render, stored_fields
+from movieclaw_api.services.download_health import resolve_landing_children
 from movieclaw_api.services.library.profile import kind_reference
 from movieclaw_api.services.media_library import MediaLibraryService
 from movieclaw_api.services.rule_sets import RuleSetService, rule_set_name_reference
@@ -66,7 +67,6 @@ from movieclaw_api.services.subscription.matching import (
 from movieclaw_api.services.subscription.release_forecast import (
     next_forecast_probe_times_by_wanted,
 )
-from movieclaw_api.services.system_notice import resolve_notices
 from movieclaw_db.models import (
     ActivityType,
     DownloadAttemptStatus,
@@ -861,7 +861,7 @@ class SubscriptionService:
         await self._session.commit()
         await self._session.refresh(subscription)
         for info_hash in cancelled_hashes:
-            await resolve_notices(
+            await resolve_landing_children(
                 self._session,
                 dedupe_key=f"subscription.landing:{subscription_id}:{info_hash}",
             )
@@ -1291,6 +1291,9 @@ class SubscriptionService:
             return t("subscription.outcome.handedOver")
         await self._record(SUBSCRIPTION_DELETED, subscription, reason="unsubscribed")
         await self._repo.delete(subscription)
+        await resolve_landing_children(
+            self._session, prefix=f"subscription.landing:{subscription_id}:"
+        )
         logger.info("成员 #%d 退出并删除无人关注的订阅 #%d", member_id, subscription_id)
         return t("subscription.outcome.unsubscribed")
 
@@ -1473,6 +1476,9 @@ class SubscriptionService:
             cleanup_job_id=cleanup_job_id,
         )
         await self._repo.delete(subscription)
+        await resolve_landing_children(
+            self._session, prefix=f"subscription.landing:{subscription_id}:"
+        )
         logger.info(
             "管理员已永久删除订阅 #%d%s",
             subscription_id,

@@ -4375,11 +4375,10 @@ async def _identify_with_fallback(
             and torrent[0]
             else None
         )
-        session = getattr(media_service, "_session", None)
-        if info_hash and session is not None:
+        if info_hash:
             # 原地下载复用订阅/手动下载投递时锚定的身份（与 ingest.py 同口径），
             # 避免 TMDB 短暂不可达时退化为临时建档（issue #1447）
-            hinted = await acquisition.current().identity_hint(session, [info_hash])
+            hinted = await acquisition.current().identity_hint(media_service.session, [info_hash])
             if (
                 hinted is not None
                 and hinted.item is not None

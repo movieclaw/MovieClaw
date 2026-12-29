@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -29,6 +29,8 @@ from movieclaw_api.services.download_health import landing_brake, landing_group_
 from movieclaw_api.services.drives import gateway, release, sources
 from movieclaw_api.services.library import claim as claim_mod
 from movieclaw_api.services.library.scan import scan_library
+from movieclaw_api.services.media_library import MediaLibraryService
+from movieclaw_api.services.subscription.core import SubscriptionService
 from movieclaw_db.engine import dispose_db, get_database, init_db
 from movieclaw_db.migrations import run_migrations
 from movieclaw_db.models import (
@@ -42,7 +44,9 @@ from movieclaw_db.models import (
     LibraryFile,
     LibraryFileFingerprint,
     LibraryFileReplica,
+    MediaEpisode,
     MediaItem,
+    MediaSeason,
     RuleSet,
     Subscription,
     SubscriptionActivity,
@@ -887,3 +891,678 @@ async def test_requeue_reconciles_parent_landing_group_and_releases_brake(db, tm
         assert await landing_brake(session, dl_id, str(empty_dir)) is None
 
     assert await _active_notices(db) == []
+
+
+# ---------------------------------------------------------------------------
+# P1-1 回归：同 hash 选择性重投旧腾空副本 & 非原地路径均不得豁免挂载故障
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_verify_landing_rejects_stale_redelivery_and_non_inplace_released_copy(
+    db, tmp_path
+) -> None:
+    empty_dir = tmp_path / "mount_broken"
+    empty_dir.mkdir()
+    other_lib_dir = tmp_path / "separate_cloud_lib"
+    other_lib_dir.mkdir()
+
+    now = utcnow()
+    # 1) 同 hash 选择性重投（#1433）：旧集在 3 小时前腾空，新集 1 小时前重投（grabbed_at 更晚）
+    stale_hash = "2" * 40
+    lib1_id, item1_id, _sub1_id, wanted1_id = await _seed_movie_subscription(
+        db,
+        tmdb_id=3567605,
+        title="同Hash重投测试",
+        info_hash=stale_hash,
+        root_path=str(empty_dir),
+        download_name="Pack.2026",
+        grabbed_at=now - timedelta(hours=1),
+    )
+
+    # 2) 非原地监听导入：库文件位于单独云盘库路径，不在下载器落点路径之下
+    non_inplace_hash = "3" * 40
+    lib2_id, item2_id, _sub2_id, wanted2_id = await _seed_movie_subscription(
+        db,
+        tmdb_id=3567606,
+        title="非原地路径测试",
+        info_hash=non_inplace_hash,
+        root_path=str(other_lib_dir),
+        download_name="Watch.Import.2026",
+        grabbed_at=now - timedelta(hours=2),
+    )
+
+    async with db.session() as session:
+        dl = DownloaderClient(
+            name="qB-p1-1",
+            client_type=ClientType.QBITTORRENT,
+            url="http://qb:8080",
+            path_mappings=[{"remote": "/downloads/tv", "local": str(empty_dir)}],
+        )
+        account = DriveAccount(
+            backend="fake-115",
+            name="115-p1-1",
+            remote_user_id="u-p1-1",
+            login_method="cookie",
+            status="ok",
+            credentials="{}",
+        )
+        session.add_all([dl, account])
+        await session.flush()
+        assert dl.id is not None and account.id is not None
+        dl_id = dl.id
+
+        # 场景 1：路径在原地落点内，但 local_released_at 早于新工单 grabbed_at
+        lf_stale = LibraryFile(
+            library_id=lib1_id,
+            media_item_id=item1_id,
+            season_number=0,
+            episode_number=0,
+            file_path=str(empty_dir / "Pack.2026" / "E01.mkv"),
+            size_bytes=2 * 2**30,
+            source=FileSource.SCANNED,
+            state=FileState.IN_PLACE,
+            local_bytes=False,
+            local_released_at=now - timedelta(hours=3),
+        )
+        # 场景 2：local_released_at 晚于 grabbed_at，但路径不在下载器落点之下（非原地）
+        lf_other = LibraryFile(
+            library_id=lib2_id,
+            media_item_id=item2_id,
+            season_number=0,
+            episode_number=0,
+            file_path=str(other_lib_dir / "Watch Import (2026)" / "Watch Import.mkv"),
+            size_bytes=3 * 2**30,
+            source=FileSource.IMPORTED,
+            state=FileState.IN_PLACE,
+            local_bytes=False,
+            local_released_at=now - timedelta(minutes=30),
+        )
+        session.add_all([lf_stale, lf_other])
+        await session.flush()
+        assert lf_stale.id is not None and lf_other.id is not None
+
+        session.add_all(
+            [
+                DownloadFileSource(
+                    library_file_id=lf_stale.id,
+                    info_hash=stale_hash,
+                    downloader_id=dl_id,
+                ),
+                DownloadFileSource(
+                    library_file_id=lf_other.id,
+                    info_hash=non_inplace_hash,
+                    downloader_id=dl_id,
+                ),
+                LibraryFileReplica(
+                    library_file_id=lf_stale.id,
+                    account_id=account.id,
+                    remote_id="remote-stale-1",
+                    origin=REPLICA_ORIGIN_UPLOADED,
+                    state=REPLICA_VERIFIED,
+                    size_bytes=2 * 2**30,
+                    verified_at=now - timedelta(hours=4),
+                ),
+                LibraryFileReplica(
+                    library_file_id=lf_other.id,
+                    account_id=account.id,
+                    remote_id="remote-other-2",
+                    origin=REPLICA_ORIGIN_UPLOADED,
+                    state=REPLICA_VERIFIED,
+                    size_bytes=3 * 2**30,
+                    verified_at=now - timedelta(hours=1),
+                ),
+            ]
+        )
+        await session.commit()
+
+    # 场景 1 必须照常报挂载故障并刹车（旧集腾空不得豁免新集）
+    async with db.session() as session:
+        dl = await session.get(DownloaderClient, dl_id)
+        w1 = await session.get(WantedItem, wanted1_id)
+        assert dl is not None and w1 is not None
+        await progress_mod._verify_landing(
+            session,
+            SubscriptionRepository(session),
+            [w1],
+            stale_hash,
+            dl,
+            _completed_torrent("Pack.2026", "/downloads/tv", "Pack.2026/E02.mkv", 2 * 2**30),
+        )
+        brake = await landing_brake(session, dl_id, str(empty_dir))
+        assert brake is not None
+        assert brake.payload["count"] == 1
+
+    # 场景 2 同样不得豁免（非原地库文件腾空与下载目录挂载故障无关）
+    async with db.session() as session:
+        dl = await session.get(DownloaderClient, dl_id)
+        w2 = await session.get(WantedItem, wanted2_id)
+        assert dl is not None and w2 is not None
+        await progress_mod._verify_landing(
+            session,
+            SubscriptionRepository(session),
+            [w2],
+            non_inplace_hash,
+            dl,
+            _completed_torrent(
+                "Watch.Import.2026",
+                "/downloads/tv",
+                "Watch.Import.2026/movie.mkv",
+                3 * 2**30,
+            ),
+        )
+        brake = await landing_brake(session, dl_id, str(empty_dir))
+        assert brake is not None
+        assert brake.payload["count"] == 2
+
+
+# ---------------------------------------------------------------------------
+# P1-2 回归：candidates 排除在途阻塞避免队头饥饿 + 非原地已关单不阻塞 + in_scope=False 不阻塞
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_candidates_prevents_hol_blocking_and_narrows_guard(
+    db, monkeypatch, tmp_path
+) -> None:
+    root = tmp_path / "cloud_hol"
+    root.mkdir()
+    now = utcnow()
+    pack_hash = "4" * 40
+    out_of_scope_hash = "5" * 40
+
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="剧集云盘库",
+            kind="tv",
+            root_paths=[str(root)],
+        )
+        library.detect_media_segments = False
+        session.add(library)
+        item = MediaItem(
+            kind="tv",
+            tmdb_id=4567605,
+            title="长篇大剧",
+            original_title="Long Show",
+            library_id=library.id,
+        )
+        rule_set = RuleSet(name="规则-hol", spec={})
+        dl = DownloaderClient(
+            name="qB-hol",
+            client_type=ClientType.QBITTORRENT,
+            url="http://qb:8080",
+            path_mappings=[{"remote": "/downloads/tv", "local": str(root)}],
+        )
+        account = DriveAccount(
+            backend="fake-115",
+            name="115-hol",
+            remote_user_id="u-hol",
+            login_method="cookie",
+            status="ok",
+            credentials="{}",
+        )
+        session.add_all([item, rule_set, dl, account])
+        await session.flush()
+        assert library.id is not None and item.id is not None
+        assert rule_set.id is not None and dl.id is not None and account.id is not None
+
+        session.add(
+            LibraryCloudFolder(
+                library_id=library.id,
+                account_id=account.id,
+                remote_dir_id="dir-hol",
+                display_path="/TV",
+                local_dir=str(root / ".movieclaw-cloud"),
+                is_primary=True,
+            )
+        )
+        sub = Subscription(
+            media_item_id=item.id,
+            kind="tv",
+            rule_set_id=rule_set.id,
+            library_id=library.id,
+        )
+        session.add(sub)
+        await session.flush()
+        assert sub.id is not None
+
+        # 同种子季包：S01E01 已入库关单，S01E02 仍在途 GRABBED；
+        # 另有一条出域（in_scope=False）的 GRABBED
+        session.add_all(
+            [
+                WantedItem(
+                    subscription_id=sub.id,
+                    media_item_id=item.id,
+                    season_number=1,
+                    episode_number=1,
+                    status=WantedStatus.IMPORTED,
+                    info_hash=pack_hash,
+                    in_scope=True,
+                ),
+                WantedItem(
+                    subscription_id=sub.id,
+                    media_item_id=item.id,
+                    season_number=1,
+                    episode_number=2,
+                    status=WantedStatus.GRABBED,
+                    info_hash=pack_hash,
+                    in_scope=True,
+                ),
+                WantedItem(
+                    subscription_id=sub.id,
+                    media_item_id=item.id,
+                    season_number=2,
+                    episode_number=1,
+                    status=WantedStatus.GRABBED,
+                    info_hash=out_of_scope_hash,
+                    in_scope=False,
+                ),
+            ]
+        )
+
+        # 5 个最老的原地下载（SCANNED）文件：均挂 pack_hash（有 S01E02 在途），
+        # 理应被阻塞且不得占 SWEEP_BATCH
+        blocked_ids: list[int] = []
+        for idx in range(5):
+            f = root / f"blocked_{idx}.mkv"
+            f.write_bytes(b"blocked")
+            st = f.stat()
+            lf = LibraryFile(
+                library_id=library.id,
+                media_item_id=item.id,
+                season_number=1,
+                episode_number=10 + idx,
+                file_path=str(f),
+                size_bytes=st.st_size,
+                file_mtime_ns=st.st_mtime_ns,
+                probe_version=2,
+                audio_streams=[],
+                source=FileSource.SCANNED,
+                state=FileState.IN_PLACE,
+                local_bytes=True,
+            )
+            session.add(lf)
+            await session.flush()
+            assert lf.id is not None
+            blocked_ids.append(lf.id)
+            session.add_all(
+                [
+                    DownloadFileSource(
+                        library_file_id=lf.id, info_hash=pack_hash, downloader_id=dl.id
+                    ),
+                    LibraryFileFingerprint(
+                        library_file_id=lf.id,
+                        size_bytes=st.st_size,
+                        file_mtime_ns=st.st_mtime_ns,
+                        sha1="a" * 40,
+                    ),
+                    LibraryFileReplica(
+                        library_file_id=lf.id,
+                        account_id=account.id,
+                        remote_id=f"remote-blocked-{idx}",
+                        origin=REPLICA_ORIGIN_UPLOADED,
+                        state=REPLICA_VERIFIED,
+                        size_bytes=st.st_size,
+                        verified_at=now - timedelta(hours=100 - idx),
+                    ),
+                ]
+            )
+
+        # 较新的 2 个应放行文件：
+        # (a) 非原地监听导入（IMPORTED）的 S01E01，自身单元已关单，不被同包 S01E02 阻塞
+        imported_file = root / "Show - S01E01.mkv"
+        imported_file.write_bytes(b"imported-ep1")
+        st_imp = imported_file.stat()
+        lf_imported = LibraryFile(
+            library_id=library.id,
+            media_item_id=item.id,
+            season_number=1,
+            episode_number=1,
+            file_path=str(imported_file),
+            size_bytes=st_imp.st_size,
+            file_mtime_ns=st_imp.st_mtime_ns,
+            probe_version=2,
+            audio_streams=[],
+            source=FileSource.IMPORTED,
+            state=FileState.IN_PLACE,
+            local_bytes=True,
+        )
+        # (b) 原地下载但工单已出域（in_scope=False）的文件，不应阻塞腾空
+        oos_file = root / "Show - S02E01.mkv"
+        oos_file.write_bytes(b"out-of-scope")
+        st_oos = oos_file.stat()
+        lf_oos = LibraryFile(
+            library_id=library.id,
+            media_item_id=item.id,
+            season_number=2,
+            episode_number=1,
+            file_path=str(oos_file),
+            size_bytes=st_oos.st_size,
+            file_mtime_ns=st_oos.st_mtime_ns,
+            probe_version=2,
+            audio_streams=[],
+            source=FileSource.SCANNED,
+            state=FileState.IN_PLACE,
+            local_bytes=True,
+        )
+        session.add_all([lf_imported, lf_oos])
+        await session.flush()
+        assert lf_imported.id is not None and lf_oos.id is not None
+        imported_id, oos_id = lf_imported.id, lf_oos.id
+
+        session.add_all(
+            [
+                DownloadFileSource(
+                    library_file_id=imported_id, info_hash=pack_hash, downloader_id=dl.id
+                ),
+                LibraryFileFingerprint(
+                    library_file_id=imported_id,
+                    size_bytes=st_imp.st_size,
+                    file_mtime_ns=st_imp.st_mtime_ns,
+                    sha1="b" * 40,
+                ),
+                LibraryFileReplica(
+                    library_file_id=imported_id,
+                    account_id=account.id,
+                    remote_id="remote-imported-1",
+                    origin=REPLICA_ORIGIN_UPLOADED,
+                    state=REPLICA_VERIFIED,
+                    size_bytes=st_imp.st_size,
+                    verified_at=now - timedelta(hours=2),
+                ),
+                DownloadFileSource(
+                    library_file_id=oos_id, info_hash=out_of_scope_hash, downloader_id=dl.id
+                ),
+                LibraryFileFingerprint(
+                    library_file_id=oos_id,
+                    size_bytes=st_oos.st_size,
+                    file_mtime_ns=st_oos.st_mtime_ns,
+                    sha1="c" * 40,
+                ),
+                LibraryFileReplica(
+                    library_file_id=oos_id,
+                    account_id=account.id,
+                    remote_id="remote-oos-1",
+                    origin=REPLICA_ORIGIN_UPLOADED,
+                    state=REPLICA_VERIFIED,
+                    size_bytes=st_oos.st_size,
+                    verified_at=now - timedelta(hours=1),
+                ),
+            ]
+        )
+        await session.commit()
+
+    # 将 SWEEP_BATCH 压小为 2（小于 5 个阻塞文件），验证分页跳过全部阻塞项不发生队头饥饿
+    monkeypatch.setattr(release, "SWEEP_BATCH", 2)
+    picked = await release.candidates(limit=2)
+    assert picked == [imported_id, oos_id]
+    assert not set(picked).intersection(blocked_ids)
+
+    sizes = {
+        "remote-imported-1": imported_file.stat().st_size,
+        "remote-oos-1": oos_file.stat().st_size,
+    }
+
+    async def _fake_stat(_account_id, method, **kwargs):  # noqa: ANN001
+        assert method == "stat"
+        rid = kwargs["remote_id"]
+        return SimpleNamespace(remote_id=rid, size=sizes[rid])
+
+    async def _noop_refresh(_file_id: int) -> None:
+        return None
+
+    async def _noop_publish(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(gateway, "call", _fake_stat)
+    monkeypatch.setattr(sources, "refresh_file", _noop_refresh)
+    monkeypatch.setattr(release, "_publish", _noop_publish)
+
+    assert await release.try_release(blocked_ids[0]) == "关联订阅尚未确认入库"
+    assert await release.try_release(imported_id) is None
+    assert not imported_file.exists()
+    assert await release.try_release(oos_id) is None
+    assert not oos_file.exists()
+
+
+# ---------------------------------------------------------------------------
+# P2-1 回归：减季调整与永久删除订阅消退最后一条子告警后同步消退父级目录告警
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_season_reduction_and_delete_reconcile_parent_landing_group(db, tmp_path) -> None:
+    empty_dir = tmp_path / "season_reduce"
+    empty_dir.mkdir()
+    now = utcnow()
+    s2_hash = "6" * 40
+    del_hash = "7" * 40
+
+    async with db.session() as session:
+        library = await LibraryRepository(session).create(
+            name="剧集库-减季",
+            kind="tv",
+            root_paths=[str(empty_dir)],
+        )
+        rule_set = RuleSet(name="规则-减季", spec={})
+        dl = DownloaderClient(
+            name="qB-season",
+            client_type=ClientType.QBITTORRENT,
+            url="http://qb:8080",
+            path_mappings=[{"remote": "/downloads/tv", "local": str(empty_dir)}],
+        )
+        item = MediaItem(
+            kind="tv",
+            tmdb_id=5567605,
+            title="减季测试剧",
+            original_title="Season Show",
+            library_id=library.id,
+        )
+        session.add_all([rule_set, dl, item])
+        await session.flush()
+        assert library.id is not None and rule_set.id is not None
+        assert dl.id is not None and item.id is not None
+        dl_id = dl.id
+
+        session.add_all(
+            [
+                MediaSeason(media_item_id=item.id, season_number=1, episode_count=1),
+                MediaSeason(media_item_id=item.id, season_number=2, episode_count=1),
+                MediaEpisode(
+                    media_item_id=item.id,
+                    season_number=1,
+                    episode_number=1,
+                    air_date=date(2025, 1, 1),
+                ),
+                MediaEpisode(
+                    media_item_id=item.id,
+                    season_number=2,
+                    episode_number=1,
+                    air_date=date(2025, 6, 1),
+                ),
+            ]
+        )
+        sub = Subscription(
+            media_item_id=item.id,
+            kind="tv",
+            rule_set_id=rule_set.id,
+            library_id=library.id,
+            selected_seasons=[1, 2],
+            follow_future=False,
+        )
+        session.add(sub)
+        await session.flush()
+        assert sub.id is not None
+        sub_id = sub.id
+
+        w_s1 = WantedItem(
+            subscription_id=sub_id,
+            media_item_id=item.id,
+            season_number=1,
+            episode_number=1,
+            status=WantedStatus.IMPORTED,
+            in_scope=True,
+        )
+        w_s2 = WantedItem(
+            subscription_id=sub_id,
+            media_item_id=item.id,
+            season_number=2,
+            episode_number=1,
+            status=WantedStatus.GRABBED,
+            info_hash=s2_hash,
+            in_scope=True,
+            grabbed_at=now - timedelta(hours=2),
+            updated_at=now - timedelta(hours=2),
+        )
+        attempt_s2 = SubscriptionDownloadAttempt(
+            subscription_id=sub_id,
+            info_hash=s2_hash,
+            torrent_title="Season.Show.S02E01",
+            save_path=str(empty_dir),
+            download_name="Season.Show.S02E01",
+            units=[[2, 1]],
+            status=DownloadAttemptStatus.COMPLETED,
+            last_progress_at=now - timedelta(hours=2),
+            completed_at=now - timedelta(hours=2),
+        )
+        session.add_all([w_s1, w_s2, attempt_s2])
+        await session.commit()
+        await session.refresh(w_s2)
+
+        # 触发 S02E01 的落点缺失 → 产生单种子 + 目录级告警并激活刹车
+        await progress_mod._verify_landing(
+            session,
+            SubscriptionRepository(session),
+            [w_s2],
+            s2_hash,
+            dl,
+            _completed_torrent("Season.Show.S02E01", "/downloads/tv", "Season.Show.S02E01/e1.mkv"),
+        )
+        assert await landing_brake(session, dl_id, str(empty_dir)) is not None
+
+    # 1) 减季为只追第 1 季：S02 出域、子告警消退，父级目录告警与刹车随之消退
+    async with db.session() as session:
+        service = SubscriptionService(session, MediaLibraryService(session, SimpleNamespace()))
+        await service.update(sub_id, selected_seasons=[1], follow_future=False)
+        assert await landing_brake(session, dl_id, str(empty_dir)) is None
+    assert await _active_notices(db) == []
+
+    # 2) 永久删除订阅：同样消退单种子与父级目录告警
+    _lib_d, _item_d, sub_del_id, wanted_del_id = await _seed_movie_subscription(
+        db,
+        tmdb_id=5567606,
+        title="删订阅测试",
+        info_hash=del_hash,
+        root_path=str(empty_dir),
+        download_name="Del.Movie.2026",
+    )
+    async with db.session() as session:
+        dl = await session.get(DownloaderClient, dl_id)
+        w_del = await session.get(WantedItem, wanted_del_id)
+        assert dl is not None and w_del is not None
+        await progress_mod._verify_landing(
+            session,
+            SubscriptionRepository(session),
+            [w_del],
+            del_hash,
+            dl,
+            _completed_torrent("Del.Movie.2026", "/downloads/tv", "Del.Movie.2026/m.mkv"),
+        )
+        assert await landing_brake(session, dl_id, str(empty_dir)) is not None
+
+    async with db.session() as session:
+        service = SubscriptionService(session, MediaLibraryService(session, SimpleNamespace()))
+        await service.delete_permanently(sub_del_id)
+        assert await landing_brake(session, dl_id, str(empty_dir)) is None
+    assert await _active_notices(db) == []
+
+
+# ---------------------------------------------------------------------------
+# P2-3 / 跨库类型边界：跨类型 identity_hint 不得误认领到不同类型媒体库
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_inplace_scan_ignores_cross_kind_identity_hint(db, monkeypatch, tmp_path) -> None:
+    root = tmp_path / "wrong_kind_movies"
+    entry_dir = root / "Misplaced.Show.2026"
+    entry_dir.mkdir(parents=True)
+    video = entry_dir / "Misplaced.Show.2026.mkv"
+    video.write_bytes(b"\x00" * 2048)
+
+    cross_hash = "8" * 40
+    async with db.session() as session:
+        movie_lib = await LibraryRepository(session).create(
+            name="电影库-跨类型",
+            kind="movie",
+            root_paths=[str(root)],
+        )
+        tv_item = MediaItem(
+            kind="tv",
+            tmdb_id=6567605,
+            title="误投剧集",
+            original_title="Misplaced Show",
+        )
+        rule_set = RuleSet(name="规则-跨类型", spec={})
+        session.add_all([tv_item, rule_set])
+        await session.flush()
+        assert movie_lib.id is not None and tv_item.id is not None and rule_set.id is not None
+        movie_lib_id, tv_item_id = movie_lib.id, tv_item.id
+
+        sub = Subscription(
+            media_item_id=tv_item_id,
+            kind="tv",
+            rule_set_id=rule_set.id,
+        )
+        session.add(sub)
+        await session.flush()
+        assert sub.id is not None
+
+        session.add_all(
+            [
+                WantedItem(
+                    subscription_id=sub.id,
+                    media_item_id=tv_item_id,
+                    season_number=1,
+                    episode_number=1,
+                    status=WantedStatus.GRABBED,
+                    info_hash=cross_hash,
+                ),
+                SubscriptionDownloadAttempt(
+                    subscription_id=sub.id,
+                    info_hash=cross_hash,
+                    torrent_title=entry_dir.name,
+                    save_path=str(root),
+                    download_name=entry_dir.name,
+                    units=[[1, 1]],
+                    status=DownloadAttemptStatus.COMPLETED,
+                    last_progress_at=utcnow(),
+                ),
+            ]
+        )
+        await session.commit()
+
+    class _DownTmdb:
+        async def search_movies(self, *_args, **_kwargs):
+            raise RuntimeError("TMDB unreachable")
+
+        async def get_movie(self, *_args, **_kwargs):
+            raise RuntimeError("TMDB unreachable")
+
+    async def _no_probe(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(scan_mod, "get_tmdb_client", lambda: _DownTmdb())
+    monkeypatch.setattr(scan_mod, "NEW_FILE_QUIET_SECONDS", 0.0)
+    monkeypatch.setattr(scan_mod, "_probe_quietly", _no_probe)
+
+    summary = await scan_library(movie_lib_id)
+    assert summary.identified == 0
+    assert summary.unidentified == 1
+
+    async with db.session() as session:
+        lf = (
+            await session.execute(select(LibraryFile).where(LibraryFile.file_path == str(video)))
+        ).scalar_one()
+        assert lf.media_item_id != tv_item_id
+        assert lf.unidentified_code == UnidentifiedCode.TMDB_UNREACHABLE
