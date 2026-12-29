@@ -8,8 +8,8 @@
 
 口径同源原则：判定全部复用真实投递/搬运用的同一批原语（library_routing.
 resolve_save_path 的三级兜底、torrent_submit.mapping_covers 的映射覆盖、
-同盘检测的 st_dev 比对），不另写一套"体检版"逻辑——否则迟早出现
-"体检说好、投递却挂"。
+同盘检测的真实 link 探针 ``probe_hardlink``），不另写一套"体检版"逻辑——
+否则迟早出现"体检说好、投递却挂"。
 
 三档结论：
 - ok：这一段没有问题；
@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import os
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from movieclaw_api.i18n import current_locale, t
+from movieclaw_api.services.library.preflight import probe_hardlink
 from movieclaw_db.models import ImportWatch, Library
 from movieclaw_db.models.downloader_client import DownloaderClient
 from movieclaw_db.models.site_credential import ConfigStatus
@@ -178,9 +180,12 @@ def _check_transfer(
         else t("subscription.health.rootAnchor")
     )
     if rule.strategy == "hardlink" and anchor:
-        try:
-            same = os.stat(rule.source_path).st_dev == os.stat(anchor).st_dev
-        except OSError:
+        # 用真实 link 探针判同盘，不比 st_dev：极空间 NAS 的自研 FUSE（kufs）
+        # 上各目录 st_dev 不一致、但 link() 能成功，比 st_dev 会把能硬链的
+        # 链路误报为跨盘。三态：True 同盘 / False 跨盘（EXDEV）/ None 目录
+        # 不可用（未挂载、不可写）——与原 st_dev 取不到时一样降级为 warn
+        same = probe_hardlink(Path(rule.source_path), Path(anchor))
+        if same is None:
             checks.append(
                 HealthCheck(
                     key="transfer_disk",
@@ -194,31 +199,30 @@ def _check_transfer(
                     fix_section="import-watch",
                 )
             )
+        elif same:
+            checks.append(
+                HealthCheck(
+                    key="transfer_disk",
+                    label=t("subscription.health.hardlinkDisk"),
+                    status="ok",
+                    detail=t("subscription.health.sameDisk", anchor=anchor_label),
+                )
+            )
         else:
-            if same:
-                checks.append(
-                    HealthCheck(
-                        key="transfer_disk",
-                        label=t("subscription.health.hardlinkDisk"),
-                        status="ok",
-                        detail=t("subscription.health.sameDisk", anchor=anchor_label),
-                    )
+            target_text = (
+                t("subscription.health.targetPath", target=rule.target_path)
+                if rule.target_path
+                else t("subscription.health.libraryRoot", library=library.name)
+            )
+            checks.append(
+                HealthCheck(
+                    key="transfer_disk",
+                    label=t("subscription.health.hardlinkDisk"),
+                    status="error",
+                    detail=t("subscription.health.differentDisk", target=target_text),
+                    fix_section="import-watch",
                 )
-            else:
-                target_text = (
-                    t("subscription.health.targetPath", target=rule.target_path)
-                    if rule.target_path
-                    else t("subscription.health.libraryRoot", library=library.name)
-                )
-                checks.append(
-                    HealthCheck(
-                        key="transfer_disk",
-                        label=t("subscription.health.hardlinkDisk"),
-                        status="error",
-                        detail=t("subscription.health.differentDisk", target=target_text),
-                        fix_section="import-watch",
-                    )
-                )
+            )
     if rule.source_path in watched:
         checks.append(
             HealthCheck(

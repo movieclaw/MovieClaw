@@ -171,6 +171,48 @@ def probe_same_mount(source_dir: Path, target_dir: Path) -> bool:
     return True
 
 
+def probe_hardlink(source_dir: Path, target_dir: Path) -> bool | None:
+    """两个目录之间能否建硬链接——用**真实 link 探针**判，不看 st_dev。
+
+    为什么不能比 st_dev（极空间 NAS 的真实误判）：极空间的自研 FUSE 文件
+    系统（挂载类型 kufs）上，**各目录的 st_dev 值并不一致**，而 link(2) 却
+    能跨越这些"看起来不同"的边界成功（nlink==2、同 inode）。只比 st_dev 会
+    把能硬链的部署误判为跨盘，硬链接规则被错误拒绝——方向恰好与
+    ``probe_same_mount`` 文档里 bind mount 的例子相反，但根因一样：st_dev
+    只是**元数据**，真正算数的是系统调用的 errno。
+
+    三态结论（与 ``probe_same_mount`` 的"保守判跨盘"不同，这里调用方要把
+    "目录不可用"和"跨盘"分开讲给用户）：
+
+    - ``True``：link 成功 → 同盘；
+    - ``False``：link 抛 ``EXDEV`` → 跨盘；
+    - ``None``：源目录建不出临时文件、或 link 抛了 ``EXDEV`` 之外的错
+      （目录未挂载、不可写、目标不存在等）→ 无法判断，**不是**跨盘。
+
+    探针自己收尾：无论哪条路径退出，两边都不留临时文件。
+    """
+    token = uuid.uuid4().hex[:12]
+    probe = source_dir / f".movieclaw-hl-probe-{token}"
+    landed = target_dir / f".movieclaw-hl-probe-{token}"
+    try:
+        probe.touch()
+    except OSError:
+        logger.debug("硬链探针无法在源目录建临时文件，无法判断：%s", source_dir)
+        return None
+    try:
+        os.link(probe, landed)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            logger.debug("硬链探针失败（%s），无法判断：%s", exc.strerror, target_dir)
+            return None
+        logger.debug("硬链探针 EXDEV，判为跨盘：%s → %s", source_dir, target_dir)
+        return False
+    finally:
+        landed.unlink(missing_ok=True)
+        probe.unlink(missing_ok=True)
+    return True
+
+
 def headroom_for(cross_device_bytes: int) -> int:
     """跨盘复制需要目标盘留出的总空间（含余量）。"""
     if cross_device_bytes <= 0:

@@ -99,22 +99,21 @@ async def test_mapping_and_watch_repairs_keep_the_same_facts(db, tmp_path, monke
 
 
 def test_hardlink_checks_translate_each_outcome_without_changing_status(monkeypatch):
-    from types import SimpleNamespace
+    """同盘检测走 probe_hardlink 三态：True 同盘 / False 跨盘 / None 目录不可用。
 
+    只需验证"探针结论 → 体检状态"的映射与三种语言的文案，探针本身的
+    真实 link/EXDEV 行为由 test_library_preflight 覆盖。
+    """
+    from movieclaw_api.services.subscription import health as health_module
     from movieclaw_api.services.subscription.health import _check_transfer
     from movieclaw_db.models import Library
 
     library = Library(name="原始库名", kind="movie", root_paths=["/library"])
     rule = ImportWatch(source_path="/source", library_id=1, strategy="hardlink")
     for outcome, expected in (("same", "ok"), ("different", "error"), ("unavailable", "warn")):
-
-        def stat(path, *, outcome=outcome):
-            if outcome == "unavailable":
-                raise OSError("offline")
-            return SimpleNamespace(st_dev=1 if path == "/source" or outcome == "same" else 2)
-
+        verdict = {"same": True, "different": False, "unavailable": None}[outcome]
         with monkeypatch.context() as patch:
-            patch.setattr("movieclaw_api.services.subscription.health.os.stat", stat)
+            patch.setattr(health_module, "probe_hardlink", lambda *_, v=verdict: v)
             for locale in ("en", "zh-Hans", "en"):
                 with use_locale(locale):
                     checks = _check_transfer(rule, library, frozenset({"/source"}))
