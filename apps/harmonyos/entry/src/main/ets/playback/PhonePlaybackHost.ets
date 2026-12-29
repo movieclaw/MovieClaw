@@ -935,7 +935,14 @@ export class PhonePlaybackHost implements PlaybackTestHost {
    * mpv 路径、SDR 源、映射成 SDR 的一律保持默认色彩空间。
    */
   syncHdrOutput(engine: string): void {
-    const want: boolean = engine === 'avplayer' && this.sessionDeliversHdr();
+    // mpv 的杜比视界 P5 直通走 vo=gpu-next + HDR10 swapchain（DOVI reshape 后
+    // 直出 PQ/BT.2020），同样要打开窗口广色域与 XComponent.hdrBrightness 峰值
+    // 亮度余量；否则系统按普通亮度渲染，画面比直出 HDR 的播放器偏暗。
+    const view: PlaybackSessionView | null = this.session;
+    const mpvDvHdr: boolean = engine === 'mpv' && view !== null
+      && view.source?.hdr === 'Dolby Vision'
+      && view.decision.video?.action === 'copy';
+    const want: boolean = (engine === 'avplayer' || mpvDvHdr) && this.sessionDeliversHdr();
     if (want === this.hdrOutputWanted) { return; }
     this.hdrOutputWanted = want;
     if (want) {
