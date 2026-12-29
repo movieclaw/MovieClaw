@@ -113,7 +113,11 @@ export class MpvEngine implements PlayerEngine {
           'msg-level': 'all=warn,cplayer=info'
         }
         : {
-          'vo': 'gpu', 'gpu-api': 'vulkan', 'gpu-context': 'ohosvk', 'ao': 'ohaudio',
+          // 杜比视界 P5 直通（vo_gpu-next）：libplacebo 只在 gpu-next 里按
+          // AV_FRAME_DATA_DOVI_METADATA 做 DOVI reshape（IPT-PQc2 → RGB）；
+          // 老 vo=gpu 会把 repr.sys 还原成原 YCbCr，P5 偏绿/偏紫。
+          'vo': source.dolbyVision ? 'gpu-next' : 'gpu',
+          'gpu-api': 'vulkan', 'gpu-context': 'ohosvk', 'ao': 'ohaudio',
           // Buffer-mode hardware decode. The dex2oat fork (vd_lavc.c select_and_set_hwdec)
           // only accepts ohcodec surface entries for vo=ohcodec* VOs; under vo=gpu the
           // surface entry "ohcodec" is skipped and playback silently falls back to

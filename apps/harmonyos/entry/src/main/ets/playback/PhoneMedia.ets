@@ -56,6 +56,8 @@ export class PhoneMedia implements PlaybackMedia {
   private stallSamples: number;
   /** 冻结重开上限的会话标识：同文件换引擎/换档共用一个 key，上限跨 open 累计。 */
   public sessionKey?: string;
+  /** 杜比视界原文件直通（P5）：mpv 走 vo=gpu-next 做 DOVI reshape。 */
+  private dolbyVision: boolean;
   constructor(originMs: number,
     durationMs: number,
     url: string,
@@ -65,7 +67,8 @@ export class PhoneMedia implements PlaybackMedia {
     cacheDirectory: string = '',
     isHls: boolean = false,
     sessionKey: string = '',
-    stallSamples: number = 0) {
+    stallSamples: number = 0,
+    dolbyVision: boolean = false) {
     this.originMs = originMs;
     this.durationMs = durationMs;
     this.url = url;
@@ -75,6 +78,7 @@ export class PhoneMedia implements PlaybackMedia {
     this.cacheDirectory = cacheDirectory;
     this.isHls = isHls;
     this.stallSamples = stallSamples;
+    this.dolbyVision = dolbyVision;
     // 空串归一为缺省：控制器按「缺省=每次 open 清零」的旧口径处理。
     this.sessionKey = sessionKey.length > 0 ? sessionKey : undefined;
   }
@@ -114,7 +118,8 @@ export class PhoneMedia implements PlaybackMedia {
         length: media === null ? 0 : OfflineDisk.fileSize(this.path),
         subtitleUrl: '', subtitleFd: subtitle?.fd ?? -1,
         subtitleOffsetMs: engine === 'mpv' ? this.originMs : 0,
-        subtitleFormat: subtitleFormat, isHls: this.isHls, stallSamples: this.stallSamples };
+        subtitleFormat: subtitleFormat, isHls: this.isHls, stallSamples: this.stallSamples,
+        dolbyVision: this.dolbyVision };
       return new PhoneMediaLease(source, media, subtitle, temporaryPath);
     } catch (error) {
       if (media !== null) { fileIo.closeSync(media); }

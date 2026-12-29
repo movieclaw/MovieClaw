@@ -18,11 +18,7 @@ export class MovieClawPlaybackGateway {
     const maxChannels: number | undefined = isMobile && engine !== 'mpv' ? 2 : 8;
     for (const codec of videos) { video.push({ codec: codec, max_height: 2160 }); }
     for (const codec of audios) { audio.push({ codec: codec, max_channels: maxChannels }); }
-    // 杜比视界 profiles 不申报：本机没有杜比视界解码器（HDR Vivid 屏 ≠ 杜比
-    // 视界），申报了服务端就给原样直通，画面会错色。
-    // hevc_transcode 不申报：申报的契约是「HEVC 放不了就剥掉它重试同一硬件
-    // 档、不把档记成失败」（#1008），客户端还没实现这层回退，先不领。
-    return { video: video, audio: audio, containers: engine === 'mpv'
+    const cap: ClientCapabilityIn = { video: video, audio: audio, containers: engine === 'mpv'
       ? ['mp4', 'mkv', 'ts', 'avi', 'mov', 'webm', 'flv'] : ['mp4', 'mkv', 'ts'],
       local_tracks: true, hdr_passthrough: HdrCapabilityProbe.hdrPassthrough,
       mse: 'full', native_hls: true, is_mobile: isMobile, universal: false,
@@ -30,6 +26,16 @@ export class MovieClawPlaybackGateway {
       // 下载 .sup 旁挂后按次强制 mpv 渲染（对齐 0.49 网页/Android 的本地渲染
       // 路线）。申报是 app 级能力，与本次协商的投递引擎无关。
       pgs_overlay: pgsOverlay };
+    // 杜比视界 P5：mpv 引擎走 OHCodec 硬解 + 包内 RPU 解析（AV_FRAME_DATA_
+    // DOVI_METADATA），vo=gpu-next 交 libplacebo 做 DOVI reshape（IPT-PQc2→RGB）
+    // 与 HDR→SDR 色调映射，直放原文件颜色正确。AVPlayer 没有杜比视界解码器，
+    // 不申报（申报会被服务端直通出偏色）。
+    if (engine === 'mpv') {
+      cap.dolby_vision_profiles = [5];
+    }
+    // hevc_transcode 不申报：申报的契约是「HEVC 放不了就剥掉它重试同一硬件
+    // 档、不把档记成失败」（#1008），客户端还没实现这层回退，先不领。
+    return cap;
   }
   private api: MovieClawApi;
   private slug: string;
