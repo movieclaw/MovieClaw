@@ -270,6 +270,12 @@ class AcquisitionBridge(Protocol):
         """文件来源任务是否仍关联在途订阅单元（GRABBED/DOWNLOADED），腾空本地前守卫用。"""
         ...
 
+    async def in_flight_subscription_file_ids(
+        self, session: AsyncSession, file_ids: Collection[int]
+    ) -> set[int]:
+        """批量返回给定文件中被在途订阅阻塞、暂不宜腾空本地的 ``library_file.id`` 集合。"""
+        ...
+
     # ---- 入库：条目要不要处理（入库桥块 A、B）
     async def download_tasks(self) -> list | None:
         """外部下载任务概览（每项有 ``name``、``content_name``、``completed``、``info_hash``）。
@@ -402,6 +408,11 @@ class NullBridge:
 
     async def has_in_flight_subscription(self, session: AsyncSession, file_id: int) -> bool:
         return False
+
+    async def in_flight_subscription_file_ids(
+        self, session: AsyncSession, file_ids: Collection[int]
+    ) -> set[int]:
+        return set()
 
     async def download_tasks(self) -> list | None:
         return []
