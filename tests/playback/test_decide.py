@@ -1565,6 +1565,21 @@ def test_hdr_is_not_handed_to_the_cpu_after_the_hardware_tier_failed():
     assert "色调映射" in render_value(decision.reason)
 
 
+def test_profile_5_is_handed_to_software_after_the_hardware_tier_failed():
+    """实验：P5 因本机后端不认 RPU 降档（failed_tiers 含硬件档）时允许走软件 tonemapx
+    （apply_dovi 认 RPU），区别于 HDR10 仍拒绝 CPU tone-map。"""
+    decision = decide_playback(
+        dv(5, False),
+        CHROME_NO_HEVC,
+        SOFT_ON_WITH_GPU,
+        failed_tiers=frozenset({PlaybackTier.HARDWARE_TRANSCODE}),
+    )
+    assert isinstance(decision, PlaybackPlan)
+    assert decision.tier is PlaybackTier.SOFTWARE_TRANSCODE
+    assert decision.video.dolby_vision == "apply"
+    assert decision.video.tone_map is True
+
+
 def test_sdr_still_falls_back_to_software_after_the_hardware_tier_failed():
     decision = decide_playback(
         media(video_codec="hevc"),

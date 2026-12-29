@@ -414,8 +414,9 @@ def probed_vaapi_hdr(controlled_hardware_probe):
 def test_profile_5_transcode_prefers_a_transcoder_whose_tonemap_reads_the_rpu(
     remote_workers_run_any_plan, probed_vaapi_hdr,
 ):
-    """P5 的 IPT 基础层要吃 RPU：VAAPI 的映射不认、出来整片发紫，Mac 转码器在线就交给它；
-    不在线时照旧用本机（与原来相同）。不是 P5 的不受影响"""
+    """实验：P5 的 IPT 基础层要吃 RPU，VAAPI 的映射不认（出来整片发紫）一律不接：
+    远程转码器在线就交给它；不在线时返回无执行者 → 路由降档走软件 tonemapx。
+    不是 P5 的不受影响"""
     def p5(dolby_vision):
         return PlaybackPlan(
             tier=PlaybackTier.HARDWARE_TRANSCODE,
@@ -431,7 +432,7 @@ def test_profile_5_transcode_prefers_a_transcoder_whose_tonemap_reads_the_rpu(
     select = routes_playback.playback_plan.select_execution_backend
     both = dict(available=("vaapi", "videotoolbox"), local_backends=("vaapi",))
     assert select(p5("apply"), **both, remote_video_available=True) == ("videotoolbox", True)
-    assert select(p5("apply"), **both, remote_video_available=False) == ("vaapi", False)
+    assert select(p5("apply"), **both, remote_video_available=False) == (None, False)
     assert select(p5(None), **both, remote_video_available=True) == ("vaapi", False)
 
 
@@ -473,11 +474,11 @@ def test_profile_5_caveat_only_when_a_rpu_blind_local_gpu_does_the_tone_map(prob
         register_native_tonemap("nvenc", None)
 
 
-def test_profile_5_session_on_a_local_gpu_tells_the_user_why_the_colors_are_off(
+def test_profile_5_session_on_a_local_gpu_falls_to_software_consent(
     probed_vaapi_hdr, client, tmp_path, monkeypatch
 ):
-    """《空枪》（杜比视界 P5）在只有 VAAPI 的 NAS 上：能放，判定理由里写明为什么偏绿、怎么修；
-    同样走 VAAPI 的普通 HDR10 不该有这句。"""
+    """实验：《空枪》（杜比视界 P5）在只有 VAAPI 的 NAS 上，VAAPI 不认 RPU 不再静默偏色，
+    降档到软件转码（默认先弹同意；开启后 tier 4 + tonemapx 认 RPU）。普通 HDR10 仍走 VAAPI。"""
     from movieclaw_api.services.playback import hwprobe
     from movieclaw_api.services.playback import plan as plan_mod
 
@@ -494,10 +495,14 @@ def test_profile_5_session_on_a_local_gpu_tells_the_user_why_the_colors_are_off(
     hdr10 = seed(client, tmp_path, container="mkv", codec="hevc", hdr="HDR10", resolution="2160p")
 
     data = start_session(client, p5)
-    assert data["decision"]["tier"] == int(PlaybackTier.HARDWARE_TRANSCODE), data["decision"]
-    assert data["hw_backend"] == "vaapi"
-    assert "杜比视界 P5" in data["decision"]["reason"]
-    assert "转码器" in data["decision"]["reason"]
+    assert data["decision"]["outcome"] == "consent", data["decision"]
+
+    assert client.put(f"{_PB}/policy", json={"software_transcode_enabled": True}).status_code == 200
+    data = start_session(client, p5)
+    assert data["decision"]["outcome"] == "plan", data["decision"]
+    assert data["decision"]["tier"] == int(PlaybackTier.SOFTWARE_TRANSCODE), data["decision"]
+    assert data["hw_backend"] is None
+    assert data["decision"]["video"]["tone_map"] is True
 
     plain = start_session(client, hdr10)
     assert plain["hw_backend"] == "vaapi"
@@ -3646,8 +3651,12 @@ def test_vaapi_without_hdr_vpp_rejects_before_creating_a_broken_session(
     try:
         file_id = seed(client, tmp_path, codec="hevc", hdr=hdr, resolution="2160p")
         data = start_session(client, file_id)
-        assert data["decision"]["outcome"] == "rejected", data
-        assert "色调映射" in data["decision"]["reason"]
+        if hdr == "Dolby Vision":
+            # 实验：P5/未知 DV 不允许落到读不了 RPU 的 VAAPI，降档软件转码（先弹同意）
+            assert data["decision"]["outcome"] == "consent", data
+        else:
+            assert data["decision"]["outcome"] == "rejected", data
+            assert "色调映射" in data["decision"]["reason"]
         assert data["session_id"] is None
         assert hwprobe.available_local_backends() == ("vaapi",)
         # 同一块卡仍可接 SDR，不把 HDR VPP 失败扩大成禁用所有 VAAPI 转码。
@@ -3722,9 +3731,14 @@ def test_hdr_session_waits_for_initial_vaapi_tonemap_probe(
                 release_hdr.set()
             warmup.result(timeout=10)
             data = playback.result(timeout=30)
-        assert data["decision"]["outcome"] == "plan", data
-        assert data["decision"]["tier"] == int(PlaybackTier.HARDWARE_TRANSCODE)
-        assert data["hw_backend"] == "vaapi" and data["session_id"]
+        if hdr == "Dolby Vision":
+            # 实验：即使 VAAPI VPP 探通，它也不认 RPU，DV 降档到软件转码同意
+            assert data["decision"]["outcome"] == "consent", data
+            assert data["session_id"] is None
+        else:
+            assert data["decision"]["outcome"] == "plan", data
+            assert data["decision"]["tier"] == int(PlaybackTier.HARDWARE_TRANSCODE)
+            assert data["hw_backend"] == "vaapi" and data["session_id"]
         assert probe_calls == [True]
     finally:
         hwprobe.reset_probe_cache()

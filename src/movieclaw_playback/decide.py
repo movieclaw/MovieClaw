@@ -1179,6 +1179,7 @@ def _resolve_tier(
         tier is PlaybackTier.SOFTWARE_TRANSCODE
         and PlaybackTier.HARDWARE_TRANSCODE in failed_tiers
         and media.hdr
+        and _transcode_dolby_vision(media) != "apply"
     ):
         # 与 _judge_video 同一条底线：HDR 转码要显卡做色调映射，软件 tone-map 是
         # 幻灯片。那道闸是按 hardware_available 判的，而硬件档可能在执行时落空
