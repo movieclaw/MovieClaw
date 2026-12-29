@@ -75,9 +75,16 @@ export struct PlayerTabletopDeck {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
 
-            AVCastPicker({ normalColor: '#eef2f8', pickerStyle: AVCastPickerStyle.STYLE_PANEL })
-              .width(34)
-              .height(34)
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.wireless_projection'))
+                .fontSize(20)
+                .fontColor(['#eef2f8'])
+              AVCastPicker({ normalColor: 'rgba(0,0,0,0)', pickerStyle: AVCastPickerStyle.STYLE_PANEL })
+                .width(34)
+                .height(34)
+            }
+            .width(34)
+            .height(34)
 
             this.RoundBtn($r('sys.symbol.rectangle_on_rectangle'), '画中画', (): void => {
               Haptics.tick();
