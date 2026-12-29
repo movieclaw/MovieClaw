@@ -104,6 +104,19 @@
             "resource": "$profile:backup_config"
           }
         ]
+      },
+      {
+        "name": "MovieClawAgentAbility",
+        "srcEntry": "./ets/agentextability/AgentExtAbility.ets",
+        "description": "小艺端侧 A2A 智能体（MovieClaw）",
+        "type": "agent",
+        "exported": true,
+        "metadata": [
+          {
+            "name": "ohos.extension.agent",
+            "resource": "$profile:agent_config"
+          }
+        ]
       }
     ]
   }

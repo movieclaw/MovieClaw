@@ -12,6 +12,8 @@
 # 小艺意图框架与桌面服务卡片入口不可混淆（防止拉起即闪退）
 -keep
 ./src/main/ets/insight/XiaoyiIntentExecutor.ets
+./src/main/ets/agentextability/AgentExtAbility.ets
+./src/main/ets/agentextability/AgentIntentParser.ets
 ./src/main/ets/entryformability/EntryFormAbility.ets
 ./src/main/ets/widget/pages/ContinueWatchingCard.ets
 ./src/main/ets/common/ContinuationBridge.ets

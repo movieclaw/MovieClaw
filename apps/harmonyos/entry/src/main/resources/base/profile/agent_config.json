@@ -1,0 +1,59 @@
+{
+  "agentCards": [
+    {
+      "agentId": "movieclaw_mediabutler",
+      "name": "MovieClaw",
+      "description": "MovieClaw 私人影音库助手：继续播放上次观看的影片、播放指定影片、搜索库内影片、查看或创建订阅。",
+      "provider": {
+        "organization": "MovieClaw",
+        "url": "https://github.com/movieclaw/MovieClaw"
+      },
+      "version": "1.0.0",
+      "capabilities": {
+        "streaming": false,
+        "pushNotifications": false,
+        "stateTransitionHistory": false,
+        "extendedAgentCard": false
+      },
+      "defaultInputModes": ["text/plain"],
+      "defaultOutputModes": ["text/plain"],
+      "skills": [
+        {
+          "id": "continue_play",
+          "name": "继续播放",
+          "description": "继续播放上次在 MovieClaw 里的观看进度",
+          "tags": ["继续播放", "续播", "MovieClaw", "影视"],
+          "examples": ["继续播放", "用 MovieClaw 接着看", "打开 MovieClaw 续播"]
+        },
+        {
+          "id": "play_title",
+          "name": "播放指定影片",
+          "description": "在 MovieClaw 中打开并播放指定片名的影片或剧集",
+          "tags": ["播放", "看电影", "MovieClaw", "影视"],
+          "examples": ["用 MovieClaw 播放流浪地球", "在 MovieClaw 看三体"]
+        },
+        {
+          "id": "search_library",
+          "name": "搜索影片",
+          "description": "在 MovieClaw 媒体库里搜索指定片名",
+          "tags": ["搜索", "找片", "MovieClaw", "影视"],
+          "examples": ["在 MovieClaw 里搜三体", "用 MovieClaw 找流浪地球"]
+        },
+        {
+          "id": "subscriptions",
+          "name": "订阅管理",
+          "description": "查看 MovieClaw 的订阅列表、订阅详情或为指定影片创建订阅",
+          "tags": ["订阅", "追剧", "MovieClaw", "影视"],
+          "examples": ["打开 MovieClaw 的订阅", "用 MovieClaw 订阅三体", "三体更到几集了"]
+        }
+      ],
+      "iconUrl": "icon.png",
+      "category": "entertainment",
+      "extension": "movieclaw_a2a_v1",
+      "appInfo": {
+        "deviceTypes": ["phone", "tablet", "2in1"],
+        "minAppVersion": "1.0.0"
+      }
+    }
+  ]
+}
