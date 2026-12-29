@@ -745,9 +745,14 @@ export struct PlayerPage {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (!this.host.isClip()) {
           Stack({ alignContent: Alignment.Center }) {
-            AVCastPicker({ normalColor: '#ffffff', pickerStyle: AVCastPickerStyle.STYLE_PANEL })
-              .width(24)
-              .height(24)
+            // 系统 AVCastPicker 的图标异步加载会晚于外圈出现：自己同步画图标，
+            // 系统组件保持透明只负责点击/面板与状态回调
+            SymbolGlyph($r('sys.symbol.wireless_projection'))
+              .fontSize(22)
+              .fontColor(['#ffffff'])
+            AVCastPicker({ normalColor: 'rgba(0,0,0,0)', pickerStyle: AVCastPickerStyle.STYLE_PANEL })
+              .width(44)
+              .height(44)
           }
           .id('player-cast')
           .width(44)
