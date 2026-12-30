@@ -191,28 +191,29 @@ def probe_hardlink(source_dir: Path, target_dir: Path) -> bool | None:
 
     探针自己收尾：无论哪条路径退出，两边都不留临时文件。
     """
-probe = source_dir / f".movieclaw-hl-probe-{token}"
-landed = target_dir / f".movieclaw-hl-probe-{token}"
-try:
-    probe.touch(exist_ok=False)
-except OSError:
-    logger.debug("硬链探针无法在源目录建临时文件，无法判断：%s", source_dir)
-    return None
-linked = False
-try:
-    os.link(probe, landed)
-    linked = True
-except OSError as exc:
-    if exc.errno != errno.EXDEV:
-        logger.debug("硬链探针失败（%s），无法判断：%s", exc.strerror, target_dir)
+    token = uuid.uuid4().hex[:12]
+    probe = source_dir / f".movieclaw-hl-probe-{token}"
+    landed = target_dir / f".movieclaw-hl-probe-{token}"
+    try:
+        probe.touch(exist_ok=False)
+    except OSError:
+        logger.debug("硬链探针无法在源目录建临时文件，无法判断：%s", source_dir)
         return None
-    logger.debug("硬链探针 EXDEV，判为跨盘：%s → %s", source_dir, target_dir)
-    return False
-finally:
-    if linked:
-        landed.unlink(missing_ok=True)
-    probe.unlink(missing_ok=True)
-return True
+    linked = False
+    try:
+        os.link(probe, landed)
+        linked = True
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            logger.debug("硬链探针失败（%s），无法判断：%s", exc.strerror, target_dir)
+            return None
+        logger.debug("硬链探针 EXDEV，判为跨盘：%s → %s", source_dir, target_dir)
+        return False
+    finally:
+        if linked:
+            landed.unlink(missing_ok=True)
+        probe.unlink(missing_ok=True)
+    return True
 
 
 def headroom_for(cross_device_bytes: int) -> int:
