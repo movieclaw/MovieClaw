@@ -178,6 +178,7 @@ async def dispatch(
     submission_intent: SubscriptionDownloadAttempt | None = None,
     replacing_attempt: SubscriptionDownloadAttempt | None = None,
     replace_file_id: int | None = None,
+    raise_unsatisfiable: bool = False,
 ) -> bool:
     """把候选投递给下载器，满足给定的一批工单。返回是否有实际投递发生。
 
@@ -518,6 +519,8 @@ async def dispatch(
                         units_text(released) if released else "（无）",
                         exc,
                     )
+                    if raise_unsatisfiable:
+                        raise
                     return False
                 from movieclaw_api.services.subscription.smart_submission import (
                     SMART_LINK_FAILURE_MAX_ATTEMPTS,
@@ -629,7 +632,7 @@ async def dispatch(
                 UnsatisfiableSelection,
             )
 
-            if isinstance(exc, UnsatisfiableSelection):
+            if isinstance(exc, UnsatisfiableSelection) and exc.confirmed_missing:
                 await _settle_rule_unsatisfiable(
                     session,
                     repo=repo,
@@ -659,6 +662,8 @@ async def dispatch(
                     ),
                     retry_delay=DISPATCH_RETRY_DELAY,
                 )
+                if raise_unsatisfiable:
+                    raise
                 return False
             await _rollback_claim(session, claimed, retry_delay=DISPATCH_RETRY_DELAY)
             await repo.add_activity(
@@ -1355,41 +1360,29 @@ async def _claim(session: AsyncSession, wanted_rows: list[WantedItem]) -> list[W
     return claimed
 
 
-async def _settle_rule_unsatisfiable(
+async def record_unsatisfiable_content_missing(
     session: AsyncSession,
     *,
-    repo: SubscriptionRepository,
-    subscription: Subscription,
-    item: MediaItem,
-    claimed: list[WantedItem],
-    upgrade_rows: list[WantedItem],
-    all_targets: list[WantedItem],
+    subscription_id: int,
     candidate: TorrentCandidate,
-    source: str,
-    match: IdentityMatch | None,
-    manual: bool,
-    dispatch_dir: str | None,
+    missing_units: set[tuple[int, int]],
     exc,
     info_hash: str | None,
     downloader_id: int | None,
-    retry_delay,
+    save_path: str | None,
+    match: IdentityMatch | None,
+    purpose: str,
+    manual: bool,
 ) -> None:
-    """规则模式文件清单确定缺集：退回工单、记 content_missing 负面记忆并留活动记录。"""
-    from movieclaw_api.services.subscription.core import recompute_subscription_status
-    from movieclaw_api.services.subscription.matching import units_text
-
-    assert subscription.id is not None
-    await _rollback_claim(session, claimed, retry_delay=retry_delay)
-
+    """将清单确认缺失的单元写入或合并到 SubscriptionDownloadAttempt.content_missing。"""
     now = utcnow()
-    missing_units = set(exc.units) or {(w.season_number, w.episode_number) for w in all_targets}
     resolved_hash = (
         info_hash or f"unsatisfiable:{candidate.site_id}:{candidate.torrent_id}"
     ).lower()
     existing_attempt = (
         await session.execute(
             select(SubscriptionDownloadAttempt).where(
-                SubscriptionDownloadAttempt.subscription_id == subscription.id,
+                SubscriptionDownloadAttempt.subscription_id == subscription_id,
                 SubscriptionDownloadAttempt.info_hash == resolved_hash,
             )
         )
@@ -1420,9 +1413,14 @@ async def _settle_rule_unsatisfiable(
             if candidate.site_id and candidate.torrent_id
             else []
         )
+        note_key = (
+            "subscription.smart.unsatisfiedAllRemoved"
+            if getattr(exc, "task_removed", True)
+            else "subscription.smart.unsatisfiedAll"
+        )
         session.add(
             SubscriptionDownloadAttempt(
-                subscription_id=subscription.id,
+                subscription_id=subscription_id,
                 downloader_id=downloader_id,
                 info_hash=resolved_hash,
                 site_id=candidate.site_id,
@@ -1430,7 +1428,7 @@ async def _settle_rule_unsatisfiable(
                 torrent_title=candidate.title,
                 identity_confidence=match.confidence if match is not None else None,
                 matched_alias=match.matched_alias if match is not None else None,
-                save_path=dispatch_dir,
+                save_path=save_path,
                 units=[],
                 quality=candidate.attrs.model_dump(exclude_defaults=True),
                 content_missing={
@@ -1439,25 +1437,72 @@ async def _settle_rule_unsatisfiable(
                 },
                 hit_and_run=candidate.hit_and_run,
                 owned_by_movieclaw=True,
-                purpose="upgrade" if upgrade_rows and not claimed else "download",
+                purpose=purpose,
                 manual=manual,
                 status=DownloadAttemptStatus.FAILED,
                 last_progress_at=now,
-                **note_fields(
-                    reference("subscription.smart.unsatisfiedAllRemoved", reason=exc.ref)
-                ),
+                **note_fields(reference(note_key, reason=exc.ref)),
             )
         )
+
+
+async def _settle_rule_unsatisfiable(
+    session: AsyncSession,
+    *,
+    repo: SubscriptionRepository,
+    subscription: Subscription,
+    item: MediaItem,
+    claimed: list[WantedItem],
+    upgrade_rows: list[WantedItem],
+    all_targets: list[WantedItem],
+    candidate: TorrentCandidate,
+    source: str,
+    match: IdentityMatch | None,
+    manual: bool,
+    dispatch_dir: str | None,
+    exc,
+    info_hash: str | None,
+    downloader_id: int | None,
+    retry_delay,
+) -> None:
+    """规则模式文件清单确定缺集：退回工单、记 content_missing 负面记忆并留活动记录。"""
+    from movieclaw_api.services.subscription.core import recompute_subscription_status
+    from movieclaw_api.services.subscription.matching import units_text
+
+    assert subscription.id is not None
+    await _rollback_claim(session, claimed, retry_delay=retry_delay)
+
+    missing_units = set(exc.units) or {(w.season_number, w.episode_number) for w in all_targets}
+    await record_unsatisfiable_content_missing(
+        session,
+        subscription_id=subscription.id,
+        candidate=candidate,
+        missing_units=missing_units,
+        exc=exc,
+        info_hash=info_hash,
+        downloader_id=downloader_id,
+        save_path=dispatch_dir,
+        match=match,
+        purpose="upgrade" if upgrade_rows and not claimed else "download",
+        manual=manual,
+    )
 
     missing_rows = [
         w for w in all_targets if (w.season_number, w.episode_number) in missing_units
     ] or all_targets
+    task_removed = bool(getattr(exc, "task_removed", True))
+    reason_ref = (
+        exc.ref
+        if task_removed
+        else reference("subscription.smart.unsatisfiedAll", reason=exc.ref)
+    )
     payload: dict = {
         "site_id": candidate.site_id,
         "torrent_id": candidate.torrent_id,
         "source": source,
         "reason": "content_missing",
         "units": [[season, episode] for season, episode in sorted(missing_units)],
+        "task_removed": task_removed,
     }
     if info_hash:
         payload["info_hash"] = info_hash.lower()
@@ -1471,15 +1516,16 @@ async def _settle_rule_unsatisfiable(
                 "activity.subscription.releaseMissingUnits",
                 units=units_reference(missing_rows),
                 title=candidate.title,
-                reason=exc.ref,
+                reason=reason_ref,
             ),
         )
     )
     await recompute_subscription_status(session, subscription, item)
     await session.commit()
     logger.warning(
-        "规则投递文件清单缺集（%s）：《%s》%s ← %s/%s：%s",
+        "规则投递文件清单缺集（%s，移除任务=%s）：《%s》%s ← %s/%s：%s",
         source,
+        task_removed,
         item.title,
         units_text(missing_rows),
         candidate.site_id,

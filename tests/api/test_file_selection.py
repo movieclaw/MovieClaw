@@ -102,17 +102,25 @@ class TestPlanFileSelection:
         assert plan.skip_indices == [0]
 
     def test_all_videos_resolved_but_needed_missing_raises_unsatisfiable(self):
-        # 清单里所有视频都能明确解析季集号、但所需单元不在清单中 → 确定不可满足（issue #1459）
+        # 清单里所有视频都能明确解析季集号、且所需单元全部不在清单中 → 确定不可满足（issue #1459）
         paths = S01_PACK[:5] + ["Pack/poster.jpg", "Pack/info.nfo"]
         with pytest.raises(UnsatisfiableSelection) as exc:
             plan_file_selection(paths, {(1, 7), (1, 8)}, known_seasons=[1])
         assert exc.value.units == frozenset({(1, 7), (1, 8)})
+        assert exc.value.confirmed_missing is True
 
-    def test_partial_missing_with_no_skippable_files_raises_unsatisfiable(self):
-        # 即使没有可跳过的多余文件，所有视频可明确解析而仍缺集 → 确定不可满足
-        with pytest.raises(UnsatisfiableSelection) as exc:
-            plan_file_selection(["Pack/S01E01.mkv"], {(1, 1), (1, 2)}, known_seasons=[1])
-        assert exc.value.units == frozenset({(1, 2)})
+    def test_partial_missing_selects_present_episodes(self, caplog):
+        # P1-1：部分命中时照常生成选择计划，只下包内存在的 E05，不整包拒绝
+        with caplog.at_level(logging.WARNING, logger="movieclaw_api.file_selection"):
+            plan = plan_file_selection(S01_PACK[:5], {(1, 5), (1, 7)}, known_seasons=[1])
+        assert plan is not None
+        assert plan.keep_indices == [4]
+        assert plan.skip_indices == [0, 1, 2, 3]
+        assert "S01E07" in caplog.text and "S01E05" in caplog.text
+
+    def test_partial_missing_with_no_skippable_files_returns_none(self):
+        # 仅含 E01、缺 E01 与 E02：部分命中且无可跳过文件，直接恢复下载 E01
+        assert plan_file_selection(["Pack/S01E01.mkv"], {(1, 1), (1, 2)}, known_seasons=[1]) is None
 
     def test_unparseable_video_missing_needed_falls_back_with_warning(self, caplog):
         # 存在无法解析季集的视频文件时，保留全量兜底并输出 warning 日志
@@ -198,11 +206,13 @@ class _FakeDownloader:
         submit_result=None,
         fail_selection: bool = False,
         fail_resume: bool = False,
+        fail_delete: bool = False,
     ) -> None:
         self._files = files or []
         self._submit_result = submit_result or SubmitResult(info_hash="b" * 40, name="Pack")
         self.fail_selection = fail_selection
         self.fail_resume = fail_resume
+        self.fail_delete = fail_delete
         self.requests: list = []
         self.selection_calls: list[tuple[str, list[int]]] = []
         self.resume_calls: list[str] = []
@@ -237,6 +247,8 @@ class _FakeDownloader:
         self.resume_calls.append(info_hash)
 
     async def delete_torrent(self, info_hash: str, *, delete_files: bool = False) -> None:
+        if self.fail_delete:
+            raise RuntimeError("下载器拒绝删除任务")
         self.delete_calls.append((info_hash, delete_files))
 
     async def close(self) -> None:
@@ -321,9 +333,27 @@ class TestSubmitTorrentSelection:
 
         assert exc.value.units == frozenset({(1, 7), (1, 8)})
         assert exc.value.info_hash == "b" * 40
+        assert exc.value.task_removed is True
         assert fake.selection_calls == []
         assert fake.resume_calls == []
         assert fake.delete_calls == [("b" * 40, False)]
+
+    async def test_confirmed_missing_delete_failure_marks_task_not_removed(
+        self, db, default_downloader_id, monkeypatch
+    ):
+        # P2-1：删除暂停任务失败时仍不恢复下载，并标记 task_removed=False 供上层记入活动
+        fake = _FakeDownloader(PACK_FILES[:5], fail_delete=True)
+        _install(monkeypatch, fake)
+
+        async with db.session() as session:
+            with pytest.raises(UnsatisfiableSelection) as exc:
+                await torrent_submit_service.submit_torrent(
+                    session, **_SUBMIT, select_units={(1, 7), (1, 8)}, known_seasons=[1]
+                )
+
+        assert exc.value.task_removed is False
+        assert fake.resume_calls == []
+        assert fake.selection_calls == []
 
     async def test_unparseable_files_fall_back_to_full_download(
         self, db, default_downloader_id, monkeypatch

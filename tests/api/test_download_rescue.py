@@ -406,12 +406,14 @@ def test_season_pack_gets_no_early_release_tolerance() -> None:
 
 
 def test_season_pack_respects_same_day_release_forecast_time() -> None:
-    """issue #1459：同日发布的整季包若早于预计播出时刻，不得认领该集；
-    晚于预计时刻的整季包以及同日明确集号单集不受阻挡。"""
+    """issue #1459 / P1-2：仅在播出当天按预测窗口下界（window_start，缺失时退回 predicted_at）
+    拦截过早发布的整季包；窗口内（早于中位数）与播出次日发布的整季包正常覆盖，
+    同日明确集号单集不受阻挡。"""
     day = date(2026, 12, 30)
     forecast = {
         "version": 1,
         "target_air_date": "2026-12-30",
+        "window_start": "2026-12-30T08:57:00+00:00",
         "predicted_at": "2026-12-30T09:57:00+00:00",
     }
     e05 = _dated(1, 5, date(2026, 12, 29))
@@ -421,7 +423,7 @@ def test_season_pack_respects_same_day_release_forecast_time() -> None:
     e08.release_forecast = forecast
     open_units = {(1, 5): e05, (1, 7): e07, (1, 8): e08}
 
-    # 早于预计时刻（07:26 UTC < 09:57 UTC）：整季包只认已播的 E05，不认领 E07/E08
+    # 早于窗口下界（07:26 UTC < 08:57 UTC）：整季包只认已播的 E05，不认领 E07/E08
     early_pack = covered_units(
         IdentityMatch(pack_seasons=frozenset({1})),
         open_units,
@@ -430,7 +432,7 @@ def test_season_pack_respects_same_day_release_forecast_time() -> None:
     )
     assert [(w.season_number, w.episode_number) for w in early_pack] == [(1, 5)]
 
-    # 全集包与映射整季包同样遵守预测时刻下限
+    # 全集包同样遵守窗口下界
     early_complete = covered_units(
         IdentityMatch(is_complete_series=True),
         open_units,
@@ -439,14 +441,52 @@ def test_season_pack_respects_same_day_release_forecast_time() -> None:
     )
     assert [(w.season_number, w.episode_number) for w in early_complete] == [(1, 5)]
 
-    # 晚于预计时刻（10:30 UTC >= 09:57 UTC）：同日整季包可覆盖 E07/E08
-    late_pack = covered_units(
+    # 早于中位数 predicted_at 7 分钟、但已进入窗口（09:50 UTC >= 08:57 UTC）：正常覆盖
+    in_window_pack = covered_units(
         IdentityMatch(pack_seasons=frozenset({1})),
         open_units,
         published=day,
-        published_at=datetime(2026, 12, 30, 10, 30, 0),
+        published_at=datetime(2026, 12, 30, 9, 50, 0),
     )
-    assert [(w.season_number, w.episode_number) for w in late_pack] == [(1, 5), (1, 7), (1, 8)]
+    assert [(w.season_number, w.episode_number) for w in in_window_pack] == [
+        (1, 5),
+        (1, 7),
+        (1, 8),
+    ]
+
+    # 仅含 predicted_at（无 window_start）时退回 predicted_at 作为下界
+    point_only = _dated(1, 10, day)
+    point_only.release_forecast = {
+        "version": 1,
+        "target_air_date": "2026-12-30",
+        "predicted_at": "2026-12-30T09:57:00+00:00",
+    }
+    assert (
+        covered_units(
+            IdentityMatch(pack_seasons=frozenset({1})),
+            {(1, 10): point_only},
+            published=day,
+            published_at=datetime(2026, 12, 30, 9, 50, 0),
+        )
+        == []
+    )
+
+    # 播出次日发布（air_date=12-29，预测在次日 02:00 UTC，包于次日 00:30 UTC 发布）：
+    # 非播出当天，不受时刻下限阻挡
+    next_day_ep = _dated(1, 11, date(2026, 12, 29))
+    next_day_ep.release_forecast = {
+        "version": 1,
+        "target_air_date": "2026-12-29",
+        "window_start": "2026-12-30T01:00:00+00:00",
+        "predicted_at": "2026-12-30T02:00:00+00:00",
+    }
+    next_day_pack = covered_units(
+        IdentityMatch(pack_seasons=frozenset({1})),
+        {(1, 11): next_day_ep},
+        published=day,
+        published_at=datetime(2026, 12, 30, 0, 30, 0),
+    )
+    assert [(w.season_number, w.episode_number) for w in next_day_pack] == [(1, 11)]
 
     # 明确集号单集保留 _explicit_airable 口径：同日更早发布仍可正常覆盖
     explicit_single = covered_units(
@@ -462,6 +502,7 @@ def test_season_pack_respects_same_day_release_forecast_time() -> None:
     stale.release_forecast = {
         "version": 1,
         "target_air_date": "2026-12-29",
+        "window_start": "2026-12-30T22:00:00+00:00",
         "predicted_at": "2026-12-30T23:00:00+00:00",
     }
     stale_pack = covered_units(

@@ -348,10 +348,8 @@ async def grab_manual(
         )
 
     published = publish_calendar_date(publish_time)
-    covered = covered_units(match, open_wanted, published=published, published_at=publish_time)
-    upgrade_covered = covered_units(
-        match, upgrade_pool, published=published, published_at=publish_time
-    )
+    covered = covered_units(match, open_wanted, published=published)
+    upgrade_covered = covered_units(match, upgrade_pool, published=published)
     if replace_file_id is not None and not upgrade_covered and len(upgrade_pool) == 1:
         (rep_season, rep_ep), rep_wanted = next(iter(upgrade_pool.items()))
         within_declared = not (
@@ -399,24 +397,33 @@ async def grab_manual(
         )
 
     # 手动选种 = 用户显式覆盖规则组：verdict 直接放行（score=0 只进活动 payload）
-    done = await dispatch(
-        session,
-        subscription=subscription,
-        item=item,
-        wanted_rows=covered,
-        candidate=candidate,
-        verdict=RuleVerdict(accepted=True, score=0),
-        # i18n-ignore: audit source label for logs and activity payload
-        source="手动选种",
-        upgrade_rows=upgrade_covered,
-        upgrade_labels=upgrade_labels,
-        upgrade_relation=upgrade_relation,
-        upgraded_rows=strictly_upgraded if upgrade_relation == "partial" else None,
-        manual=True,
-        match=match,
-        actor_member_id=actor_member_id,
-        replace_file_id=replace_file_id,
-    )
+    from movieclaw_api.services.subscription.file_selection import UnsatisfiableSelection
+
+    try:
+        done = await dispatch(
+            session,
+            subscription=subscription,
+            item=item,
+            wanted_rows=covered,
+            candidate=candidate,
+            verdict=RuleVerdict(accepted=True, score=0),
+            # i18n-ignore: audit source label for logs and activity payload
+            source="手动选种",
+            upgrade_rows=upgrade_covered,
+            upgrade_labels=upgrade_labels,
+            upgrade_relation=upgrade_relation,
+            upgraded_rows=strictly_upgraded if upgrade_relation == "partial" else None,
+            manual=True,
+            match=match,
+            actor_member_id=actor_member_id,
+            replace_file_id=replace_file_id,
+            raise_unsatisfiable=True,
+        )
+    except UnsatisfiableSelection as exc:
+        raise BadRequestException(
+            message_key=exc.ref["message_key"],
+            params=exc.ref.get("params"),
+        ) from exc
     if not done:
         raise ConflictException(message_key="errors.subscription.alreadySubmitted")
     return covered + upgrade_covered
