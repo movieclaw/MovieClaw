@@ -30,10 +30,13 @@ export class AppNavBar {
   static readonly HEIGHT: number = 56;
 
   /** 根页签右上角图标钮的统一尺寸（圆形玻璃底） */
-  static readonly ACTION_SIZE: number = 40;
+  static readonly ACTION_SIZE: number = 36;
+
+  /** 根页签右上角图标钮里的图标尺寸（与 20vp 标题视觉尺度接近） */
+  static readonly ACTION_ICON_SIZE: number = 18;
 
   /** 根页签右上角动作之间的统一间距 */
-  static readonly ACTION_GAP: number = 8;
+  static readonly ACTION_GAP: number = 6;
 
   /** 沉浸：内容铺进顶部系统安全区（Hero 从屏幕最顶端钻到状态栏底下） */
   static readonly SAFE_AREA_TYPES: LayoutSafeAreaType[] = [LayoutSafeAreaType.SYSTEM];
@@ -128,7 +131,7 @@ export struct AppNavTitleBar {
 }
 
 /**
- * 根页签右上角的统一图标钮：40vp 银色玻璃圆底 + 22vp 图标。
+ * 根页签右上角的统一图标钮：36vp 银色玻璃圆底 + 18vp 图标。
  * 五个页签的扫码、搜索、更多、筛选等纯图标动作都用这一份，避免有人裸图标、
  * 有人系统菜单圆钮、大小和右边界各差几 vp。
  */
@@ -141,7 +144,7 @@ export struct AppNavIconButton {
   build() {
     Button() {
       SymbolGlyph(this.icon)
-        .fontSize(22)
+        .fontSize(AppNavBar.ACTION_ICON_SIZE)
         .fontColor([this.iconColor])
     }
     .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))

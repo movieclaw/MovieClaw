@@ -120,7 +120,7 @@ export struct LibraryNavHost {
     Row({ space: AppNavBar.ACTION_GAP }) {
       Button() {
         SymbolGlyph($r('sys.symbol.more'))
-          .fontSize(22)
+          .fontSize(AppNavBar.ACTION_ICON_SIZE)
           .fontColor([Theme.textMuted])
       }
       .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
@@ -142,7 +142,7 @@ export struct LibraryNavHost {
         Button() {
           Row({ space: 4 }) {
             SymbolGlyph($r('sys.symbol.play_circle'))
-              .fontSize(16)
+              .fontSize(AppNavBar.ACTION_ICON_SIZE)
               .fontColor([Theme.textMuted])
             Text('片段')
               .fontSize(13)

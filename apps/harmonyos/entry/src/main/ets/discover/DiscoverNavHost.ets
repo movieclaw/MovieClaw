@@ -220,7 +220,7 @@ export struct DiscoverNavHost {
     Button() {
       Row({ space: 5 }) {
         SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-          .fontSize(22)
+          .fontSize(AppNavBar.ACTION_ICON_SIZE)
           .fontColor([this.filters.activeCount() > 0 ? Theme.accent2 : Theme.textMuted])
         if (this.filters.activeCount() > 0) {
           Text(`${this.filters.activeCount()}`)
