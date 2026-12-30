@@ -334,6 +334,7 @@ async def dispatch(
 
     extended = None
     refreshed_urls: list[str] = []
+    submitted_meta: dict[str, object] = {}
     if not dry_run:
         try:
             submit_options = {}
@@ -378,7 +379,9 @@ async def dispatch(
                     "on_url_refreshed": refreshed_urls.append,
                 }
             elif not is_trial:
-                async def before_submit(info_hash, _downloader_id):
+                async def before_submit(info_hash, downloader_id):
+                    submitted_meta["info_hash"] = info_hash.lower()
+                    submitted_meta["downloader_id"] = downloader_id
                     conflict_units = await _find_imported_hash_conflict(
                         session,
                         subscription_id=subscription.id,  # type: ignore[arg-type]
@@ -620,6 +623,41 @@ async def dispatch(
                     failures,
                     int(retry_after.total_seconds() // 60),
                     reason,
+                )
+                return False
+            from movieclaw_api.services.subscription.file_selection import (
+                UnsatisfiableSelection,
+            )
+
+            if isinstance(exc, UnsatisfiableSelection):
+                await _settle_rule_unsatisfiable(
+                    session,
+                    repo=repo,
+                    subscription=subscription,
+                    item=item,
+                    claimed=claimed,
+                    upgrade_rows=upgrade_rows,
+                    all_targets=all_targets,
+                    candidate=candidate,
+                    source=source,
+                    match=match,
+                    manual=manual,
+                    dispatch_dir=dispatch_dir,
+                    exc=exc,
+                    info_hash=(
+                        exc.info_hash
+                        or (
+                            submitted_meta["info_hash"]
+                            if isinstance(submitted_meta.get("info_hash"), str)
+                            else None
+                        )
+                    ),
+                    downloader_id=(
+                        submitted_meta["downloader_id"]
+                        if isinstance(submitted_meta.get("downloader_id"), int)
+                        else None
+                    ),
+                    retry_delay=DISPATCH_RETRY_DELAY,
                 )
                 return False
             await _rollback_claim(session, claimed, retry_delay=DISPATCH_RETRY_DELAY)
@@ -1315,6 +1353,139 @@ async def _claim(session: AsyncSession, wanted_rows: list[WantedItem]) -> list[W
             claimed.append(wanted)
     await session.commit()
     return claimed
+
+
+async def _settle_rule_unsatisfiable(
+    session: AsyncSession,
+    *,
+    repo: SubscriptionRepository,
+    subscription: Subscription,
+    item: MediaItem,
+    claimed: list[WantedItem],
+    upgrade_rows: list[WantedItem],
+    all_targets: list[WantedItem],
+    candidate: TorrentCandidate,
+    source: str,
+    match: IdentityMatch | None,
+    manual: bool,
+    dispatch_dir: str | None,
+    exc,
+    info_hash: str | None,
+    downloader_id: int | None,
+    retry_delay,
+) -> None:
+    """规则模式文件清单确定缺集：退回工单、记 content_missing 负面记忆并留活动记录。"""
+    from movieclaw_api.services.subscription.core import recompute_subscription_status
+    from movieclaw_api.services.subscription.matching import units_text
+
+    assert subscription.id is not None
+    await _rollback_claim(session, claimed, retry_delay=retry_delay)
+
+    now = utcnow()
+    missing_units = set(exc.units) or {(w.season_number, w.episode_number) for w in all_targets}
+    resolved_hash = (
+        info_hash or f"unsatisfiable:{candidate.site_id}:{candidate.torrent_id}"
+    ).lower()
+    existing_attempt = (
+        await session.execute(
+            select(SubscriptionDownloadAttempt).where(
+                SubscriptionDownloadAttempt.subscription_id == subscription.id,
+                SubscriptionDownloadAttempt.info_hash == resolved_hash,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_attempt is not None:
+        memory = dict(existing_attempt.content_missing or {})
+        units = {
+            (int(u[0]), int(u[1]))
+            for u in memory.get("units", [])
+            if isinstance(u, list) and len(u) == 2
+        } | missing_units
+        sources = {
+            (str(s[0]), str(s[1]))
+            for s in memory.get("sources", [])
+            if isinstance(s, list) and len(s) == 2
+        }
+        if candidate.site_id and candidate.torrent_id:
+            sources.add((candidate.site_id, candidate.torrent_id))
+        existing_attempt.content_missing = {
+            "units": [[season, episode] for season, episode in sorted(units)],
+            "sources": [[site_id, torrent_id] for site_id, torrent_id in sorted(sources)],
+        }
+        existing_attempt.updated_at = now
+        session.add(existing_attempt)
+    else:
+        sources = (
+            [[candidate.site_id, candidate.torrent_id]]
+            if candidate.site_id and candidate.torrent_id
+            else []
+        )
+        session.add(
+            SubscriptionDownloadAttempt(
+                subscription_id=subscription.id,
+                downloader_id=downloader_id,
+                info_hash=resolved_hash,
+                site_id=candidate.site_id,
+                torrent_id=candidate.torrent_id,
+                torrent_title=candidate.title,
+                identity_confidence=match.confidence if match is not None else None,
+                matched_alias=match.matched_alias if match is not None else None,
+                save_path=dispatch_dir,
+                units=[],
+                quality=candidate.attrs.model_dump(exclude_defaults=True),
+                content_missing={
+                    "units": [[season, episode] for season, episode in sorted(missing_units)],
+                    "sources": sources,
+                },
+                hit_and_run=candidate.hit_and_run,
+                owned_by_movieclaw=True,
+                purpose="upgrade" if upgrade_rows and not claimed else "download",
+                manual=manual,
+                status=DownloadAttemptStatus.FAILED,
+                last_progress_at=now,
+                **note_fields(
+                    reference("subscription.smart.unsatisfiedAllRemoved", reason=exc.ref)
+                ),
+            )
+        )
+
+    missing_rows = [
+        w for w in all_targets if (w.season_number, w.episode_number) in missing_units
+    ] or all_targets
+    payload: dict = {
+        "site_id": candidate.site_id,
+        "torrent_id": candidate.torrent_id,
+        "source": source,
+        "reason": "content_missing",
+        "units": [[season, episode] for season, episode in sorted(missing_units)],
+    }
+    if info_hash:
+        payload["info_hash"] = info_hash.lower()
+    await repo.add_activity(
+        SubscriptionActivity(
+            subscription_id=subscription.id,
+            wanted_item_id=missing_rows[0].id,
+            type=ActivityType.DISPATCH_FAILED,
+            payload=payload,
+            **stored_fields(
+                "activity.subscription.releaseMissingUnits",
+                units=units_reference(missing_rows),
+                title=candidate.title,
+                reason=exc.ref,
+            ),
+        )
+    )
+    await recompute_subscription_status(session, subscription, item)
+    await session.commit()
+    logger.warning(
+        "规则投递文件清单缺集（%s）：《%s》%s ← %s/%s：%s",
+        source,
+        item.title,
+        units_text(missing_rows),
+        candidate.site_id,
+        candidate.torrent_id,
+        exc,
+    )
 
 
 async def _rollback_claim(session: AsyncSession, claimed: list[WantedItem], *, retry_delay) -> None:

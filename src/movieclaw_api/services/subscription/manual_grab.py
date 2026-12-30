@@ -348,8 +348,10 @@ async def grab_manual(
         )
 
     published = publish_calendar_date(publish_time)
-    covered = covered_units(match, open_wanted, published=published)
-    upgrade_covered = covered_units(match, upgrade_pool, published=published)
+    covered = covered_units(match, open_wanted, published=published, published_at=publish_time)
+    upgrade_covered = covered_units(
+        match, upgrade_pool, published=published, published_at=publish_time
+    )
     if replace_file_id is not None and not upgrade_covered and len(upgrade_pool) == 1:
         (rep_season, rep_ep), rep_wanted = next(iter(upgrade_pool.items()))
         within_declared = not (

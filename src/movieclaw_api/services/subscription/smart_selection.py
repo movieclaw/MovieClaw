@@ -314,7 +314,10 @@ async def plan_selection(session, ctx, entries, *, identity_rejections=None):
                 ctx,
                 candidate,
                 covered_units(
-                    match, open_rows, published=publish_calendar_date(candidate.publish_time)
+                    match,
+                    open_rows,
+                    published=publish_calendar_date(candidate.publish_time),
+                    published_at=candidate.publish_time,
                 ),
             )
             if cand_source
@@ -649,6 +652,7 @@ async def change_wait(
                 match,
                 {(wanted.season_number, wanted.episode_number): wanted},
                 published=publish_calendar_date(candidate.publish_time),
+                published_at=candidate.publish_time,
             )
         ):
             raise conflict()

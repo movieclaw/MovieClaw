@@ -22,14 +22,44 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from movieclaw_api.i18n.stored import reference, source_render
 from movieclaw_api.services.library.layout import SUBTITLE_EXTS, VIDEO_EXTS
-from movieclaw_api.services.library.units import resolve_units
+from movieclaw_api.services.library.units import FileUnit, resolve_units
 from movieclaw_matcher.seasons import EPISODE_AMBIGUOUS, SeasonMapping, normalize_unit
+
+logger = logging.getLogger("movieclaw_api.file_selection")
+
+_COMBINED_EPISODE_RE = re.compile(
+    r"(?:EP?\d+|\d+x\d+)\s*(?:[-~+&]\s*(?:S\d+)?(?:EP?)?\d+(?![0-9A-Za-z])|E\d+)",
+    re.I,
+)
+_EXPLICIT_EPISODE_TOKEN_RE = re.compile(r"S\d+E\d+|\d+x\d+", re.I)
+
+
+def _is_multi_episode_stem(stem: str) -> bool:
+    return (
+        bool(_COMBINED_EPISODE_RE.search(stem))
+        or len(_EXPLICIT_EPISODE_TOKEN_RE.findall(stem)) > 1
+    )
+
+
+def _video_resolved_unit(path: Path, unit: FileUnit | None) -> tuple[int, int] | None:
+    if (
+        unit is None
+        or unit.season is None
+        or unit.episode <= 0
+        or unit.explicit_pilot
+        or unit.rejected_reason is not None
+        or _is_multi_episode_stem(path.stem)
+    ):
+        return None
+    return (unit.season, unit.episode)
 
 
 class UnsatisfiableSelection(ValueError):
@@ -39,10 +69,17 @@ class UnsatisfiableSelection(ValueError):
     这些单元一个终态（退回重找并记负面记忆），不能当作网络故障无限重试。
     """
 
-    def __init__(self, ref: dict, units: Collection[tuple[int, int]]) -> None:
+    def __init__(
+        self,
+        ref: dict,
+        units: Collection[tuple[int, int]],
+        *,
+        info_hash: str | None = None,
+    ) -> None:
         super().__init__(source_render(ref))
         self.ref = ref
         self.units = frozenset(units)
+        self.info_hash = info_hash.lower() if info_hash else None
 
 
 def _unit_labels(units: Collection[tuple[int, int]]) -> str:
@@ -113,16 +150,19 @@ def plan_file_selection(
     keep: list[int] = []
     skip: list[int] = []
     skip_bytes = 0
+    video_count = 0
+    unresolved_videos: list[str] = []
+    resolved: set[tuple[int, int]] = set()
     for index, path in enumerate(paths):
-        unit = units.get(path)
-        skippable = (
-            path.suffix.lower() in VIDEO_EXTS
-            and unit is not None
-            and unit.season is not None
-            and unit.episode > 0
-            and not unit.explicit_pilot
-            and (unit.season, unit.episode) not in needed_units
-        )
+        is_video = path.suffix.lower() in VIDEO_EXTS
+        resolved_unit = _video_resolved_unit(path, units.get(path)) if is_video else None
+        if is_video:
+            video_count += 1
+            if resolved_unit is None:
+                unresolved_videos.append(path.name)
+            else:
+                resolved.add(resolved_unit)
+        skippable = resolved_unit is not None and resolved_unit not in needed_units
         if skippable:
             skip.append(index)
             if file_sizes is not None and index < len(file_sizes):
@@ -130,16 +170,32 @@ def plan_file_selection(
         else:
             keep.append(index)
 
+    # 安全阀：所需单元在清单中缺失时，若清单里所有视频都能明确解析出季集号，
+    # 说明这份发布确定不含所需集（issue #1459），直接拒绝而不是回退全量下载；
+    # 存在无法解析/多集合并/无视频文件等不确定情况时，才保留全量回退。
+    missing = needed_units - resolved
+    if missing:
+        if video_count > 0 and not unresolved_videos:
+            raise UnsatisfiableSelection(
+                reference("subscription.smart.missingEpisodes", units=_unit_labels(missing)),
+                missing,
+            )
+        if unresolved_videos:
+            logger.warning(
+                "选择性下载无法定位所需单元 %s，清单存在 %d 个未明确解析的视频文件（如 %s），"
+                "回退全量下载",
+                _unit_labels(missing),
+                len(unresolved_videos),
+                unresolved_videos[0],
+            )
+        else:
+            logger.warning(
+                "选择性下载无法定位所需单元 %s，清单不含可解析的视频文件，回退全量下载",
+                _unit_labels(missing),
+            )
+        return None
     if not skip:
         return None  # 没有可跳过的文件，选择没有意义
-    # 安全阀：每个保障单元都必须在保留文件里有落点，否则全量下载
-    resolved = {
-        (unit.season, unit.episode)
-        for unit in units.values()
-        if unit.season is not None and unit.episode > 0
-    }
-    if not needed_units <= resolved:
-        return None
     return FileSelectionPlan(keep_indices=keep, skip_indices=skip, skip_bytes=skip_bytes)
 
 
@@ -164,8 +220,6 @@ def plan_strict_file_selection(
     :func:`plan_file_selection`——站点 S02 的文件必须先翻译成 ``(1, 13)``，
     否则它们全部不选，整包等于什么都没下。
     """
-    import re
-
     from movieclaw_api.services.library.layout import (
         explicit_episode,
         explicit_unit,
@@ -199,15 +253,9 @@ def plan_strict_file_selection(
             season = season_from_dir(path.parent) or pack_season(path.parent.name) or sole_season
             episode = explicit_episode(path.stem)
             key = (season, episode) if season is not None and episode is not None else None
-        combined = re.search(
-            r"(?:EP?\d+|\d+x\d+)\s*"
-            r"(?:[-~+&]\s*(?:S\d+)?(?:EP?)?\d+(?![0-9A-Za-z])|E\d+)",
-            path.stem,
-            re.I,
-        )
-        multiple = len(re.findall(r"S\d+E\d+|\d+x\d+", path.stem, re.I)) > 1
+        multi_episode = _is_multi_episode_stem(path.stem)
         key = _translate(key)
-        if combined or multiple or key is None or key[1] <= 0:
+        if multi_episode or key is None or key[1] <= 0:
             if not is_subtitle:
                 unclear.append(path.name)  # 季集不明确或不可拆分：不选，也不算作任何一集
             continue
