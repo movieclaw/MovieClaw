@@ -164,12 +164,33 @@ final class LibraryHomeStore {
             if let latestFavorites { favorites = latestFavorites } else if favorites == nil { favorites = API.FavoritesView(items: [], total: 0) }
             PerfTrace.pageStage("library", "upNext+favorites")
 
-            if let next = await rowsTask {
-                let genres = await genresTask ?? [:]
+            if let rowsOutcome = await rowsTask {
+                let genresOutcome = await genresTask
                 guard owner == key else { return }
-                rowsFingerprint = fingerprint
-                itemsByKey = next
-                genresByKind = genres
+                var mergedItems: [String: [API.LibraryItemView]] = [:]
+                for (rowKey, fetched) in rowsOutcome.items {
+                    if let fetched {
+                        mergedItems[rowKey] = fetched
+                    } else if let existing = itemsByKey[rowKey] {
+                        mergedItems[rowKey] = existing
+                    }
+                }
+                var mergedGenres: [String: [API.LibraryKindGenreView]] = [:]
+                if let genresOutcome {
+                    for (kind, fetched) in genresOutcome.genres {
+                        if let fetched {
+                            mergedGenres[kind] = fetched
+                        } else if let existing = genresByKind[kind] {
+                            mergedGenres[kind] = existing
+                        }
+                    }
+                }
+                let hadFailure = rowsOutcome.hadFailure || (genresOutcome?.hadFailure ?? false)
+                if !hadFailure {
+                    rowsFingerprint = fingerprint
+                }
+                itemsByKey = mergedItems
+                genresByKind = mergedGenres
                 rowsLoaded = true
             }
             refreshedAt = .now
@@ -286,27 +307,45 @@ final class LibraryHomeStore {
         return try? await api.playbackFavorites(limit: rowCount, offset: 0, unwatchedFirst: query.unwatchedFirst, sort: query.sort, order: query.order)
     }
 
-    /// 各行条目并发取回；单行失败按空行处理（同原来）
-    private nonisolated static func fetchRows(_ fetches: [String: @Sendable () async throws -> [API.LibraryItemView]]) async -> [String: [API.LibraryItemView]] {
-        await withTaskGroup(of: (String, [API.LibraryItemView]).self) { group in
+    /// 各行条目并发取回；单行失败返回 nil，保留旧数据且不提交指纹以便下轮轮询重试
+    private nonisolated static func fetchRows(
+        _ fetches: [String: @Sendable () async throws -> [API.LibraryItemView]]
+    ) async -> (items: [String: [API.LibraryItemView]?], hadFailure: Bool) {
+        await withTaskGroup(of: (String, [API.LibraryItemView]?).self) { group in
             for (key, fetch) in fetches {
-                group.addTask { (key, (try? await fetch()) ?? []) }
+                group.addTask {
+                    do { return (key, try await fetch()) }
+                    catch { return (key, nil) }
+                }
             }
-            var next: [String: [API.LibraryItemView]] = [:]
-            for await (key, items) in group { next[key] = items }
-            return next
+            var items: [String: [API.LibraryItemView]?] = [:]
+            var hadFailure = false
+            for await (key, value) in group {
+                items[key] = value
+                if value == nil { hadFailure = true }
+            }
+            return (items, hadFailure)
         }
     }
 
-    /// 类型色块：每种类型的 TMDB 类型分布并发取回；单种失败按空处理（那一区不画）
-    private nonisolated static func fetchGenres(_ api: APIClient, _ kinds: [String]) async -> [String: [API.LibraryKindGenreView]] {
-        await withTaskGroup(of: (String, [API.LibraryKindGenreView]).self) { group in
+    /// 类型色块：每种类型的 TMDB 类型分布并发取回；单种失败返回 nil，保留旧数据并在下轮重试
+    private nonisolated static func fetchGenres(
+        _ api: APIClient, _ kinds: [String]
+    ) async -> (genres: [String: [API.LibraryKindGenreView]?], hadFailure: Bool) {
+        await withTaskGroup(of: (String, [API.LibraryKindGenreView]?).self) { group in
             for kind in kinds {
-                group.addTask { (kind, (try? await api.uiLibraryKindGenres(kind: kind)) ?? []) }
+                group.addTask {
+                    do { return (kind, try await api.uiLibraryKindGenres(kind: kind)) }
+                    catch { return (kind, nil) }
+                }
             }
-            var next: [String: [API.LibraryKindGenreView]] = [:]
-            for await (kind, genres) in group { next[kind] = genres }
-            return next
+            var genres: [String: [API.LibraryKindGenreView]?] = [:]
+            var hadFailure = false
+            for await (kind, value) in group {
+                genres[kind] = value
+                if value == nil { hadFailure = true }
+            }
+            return (genres, hadFailure)
         }
     }
 

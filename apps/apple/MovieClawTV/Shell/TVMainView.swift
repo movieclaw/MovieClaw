@@ -60,6 +60,9 @@ struct TVMainView: View {
         .task {
             await libraries.load(api: api)
         }
+        .onChange(of: LibraryHomeStore.shared.libraries, initial: true) { _, fresh in
+            if let fresh { libraries.sync(fresh) }
+        }
         .onChange(of: scenePhase) { old, new in
             // 退到后台拆掉大图预告，回来重新计停留（不在后台留一个引擎）
             if new == .background { TVStagePreview.shared.interrupt(.background) }
