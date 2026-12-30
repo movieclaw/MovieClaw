@@ -2,7 +2,7 @@ import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { Theme } from '../theme/AppTheme';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
-import { AppNavBar, AppNavTitleBar } from '../common/AppNavBar';
+import { AppNavBar, AppNavIconButton, AppNavTitleBar } from '../common/AppNavBar';
 import { Permissions } from '../common/Permissions';
 import { AppModel } from '../common/AppModel';
 import { NavStacks, ShareRouter } from '../common/ShareLinks';
@@ -117,22 +117,26 @@ export struct LibraryNavHost {
   /** 右上角动作：⋯ · 搜索 · 片段（顺序同 iOS 工具栏） */
   @Builder
   TopMenus() {
-    Row({ space: 2 }) {
-      SymbolGlyph($r('sys.symbol.more'))
-        .fontSize(22)
-        .fontColor([Theme.textMuted])
-        .width(36)
-        .height(36)
-        .bindMenu(this.MoreMenu())
-      if (this.searchGate) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+    Row({ space: AppNavBar.ACTION_GAP }) {
+      Button() {
+        SymbolGlyph($r('sys.symbol.more'))
           .fontSize(22)
           .fontColor([Theme.textMuted])
-          .width(36)
-          .height(36)
-          .onClick(() => {
+      }
+      .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+      .width(AppNavBar.ACTION_SIZE)
+      .height(AppNavBar.ACTION_SIZE)
+      .borderRadius(AppNavBar.ACTION_SIZE / 2)
+      .padding(0)
+      .clip(true)
+      .bindMenu(this.MoreMenu())
+      if (this.searchGate) {
+        AppNavIconButton({
+          icon: $r('sys.symbol.magnifyingglass'),
+          onTap: (): void => {
             this.navStack.pushPathByName('search', new SearchLaunchParams(SearchMode.library));
-          })
+          }
+        })
       }
       if (this.screenReaderOpen()) {
         Button() {
@@ -144,13 +148,14 @@ export struct LibraryNavHost {
               .fontSize(13)
               .fontColor(Theme.textMuted)
           }
-          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .height('100%')
+          .padding({ left: 12, right: 12 })
         }
         .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+        .height(AppNavBar.ACTION_SIZE)
         .padding(0)
         .clip(true)
-        .borderRadius(17)
-        .margin({ left: 4 })
+        .borderRadius(AppNavBar.ACTION_SIZE / 2)
         .onClick(() => {
           this.navStack.pushPathByName('reels', new ReelsParams(0));
         })

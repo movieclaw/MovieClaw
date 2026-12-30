@@ -1,8 +1,7 @@
-import { SymbolGlyphModifier } from '@kit.ArkUI';
-import { HdsNavigation, HdsNavigationMenuItemOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit';
+import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
 import { Permissions } from '../common/Permissions';
 import { Theme } from '../theme/AppTheme';
-import { AppNavBar, AppNavTitleBar } from '../common/AppNavBar';
+import { AppNavBar, AppNavIconButton, AppNavTitleBar } from '../common/AppNavBar';
 import { AppModel } from '../common/AppModel';
 import { NavStacks, ShareRouter } from '../common/ShareLinks';
 import { SharePageParams } from '../share/SharePage';
@@ -55,10 +54,6 @@ export struct MoreNavHost {
         content: {
           stackBuilder: (): void => {
             this.TitleRow();
-          },
-          // 右上角动作交给官方标题栏菜单渲染（系统导航栏图标按钮，间距/命中区由官方负责）
-          menu: {
-            value: this.menuItems()
           }
         },
         style: AppNavBar.style()
@@ -76,40 +71,27 @@ export struct MoreNavHost {
     .backgroundColor(Theme.bg)
   }
 
-  /** 标题栏内容行（stackBuilder 扩展点）：只画标题，右侧动作走官方 `menu` */
+  /** 标题栏内容行（stackBuilder 扩展点）：标题 + 扫码 · 搜索（与其余页签同一套圆钮） */
   @Builder
   TitleRow() {
-    AppNavTitleBar({ title: '我的' })
-  }
-
-  /** 右上角动作（官方标题栏菜单项）：扫码 · 搜索 */
-  private menuItems(): HdsNavigationMenuItemOptions[] {
-    const items: HdsNavigationMenuItemOptions[] = [];
-    const scanIcon: SymbolGlyphModifier = new SymbolGlyphModifier($r('sys.symbol.qrcode'));
-    scanIcon.fontSize(22);
-    scanIcon.fontColor([Theme.textMuted]);
-    items.push({
-      content: {
-        icon: scanIcon,
-        action: (): void => {
-          this.scanSignal = this.scanSignal + 1;
+    AppNavTitleBar({ title: '我的' }) {
+      Row({ space: AppNavBar.ACTION_GAP }) {
+        AppNavIconButton({
+          icon: $r('sys.symbol.qrcode'),
+          onTap: (): void => {
+            this.scanSignal = this.scanSignal + 1;
+          }
+        })
+        if (this.showSearch()) {
+          AppNavIconButton({
+            icon: $r('sys.symbol.magnifyingglass'),
+            onTap: (): void => {
+              this.navStack.pushPathByName('search', null);
+            }
+          })
         }
       }
-    });
-    if (this.showSearch()) {
-      const searchIcon: SymbolGlyphModifier = new SymbolGlyphModifier($r('sys.symbol.magnifyingglass'));
-      searchIcon.fontSize(22);
-      searchIcon.fontColor([Theme.textMuted]);
-      items.push({
-        content: {
-          icon: searchIcon,
-          action: (): void => {
-            this.navStack.pushPathByName('search', null);
-          }
-        }
-      });
     }
-    return items;
   }
 
   private showSearch(): boolean {
