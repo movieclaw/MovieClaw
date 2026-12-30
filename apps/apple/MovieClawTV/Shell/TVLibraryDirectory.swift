@@ -16,10 +16,16 @@ final class TVLibraryDirectory {
     func load(api: APIClient) async {
         do {
             let fresh = try await api.libraryList(scope: "all")
-            if fresh != libraries { libraries = fresh }
+            sync(fresh)
         } catch {
-            // 拿不到就保持原样（首页会挂自己的错误提示）
+            // 拿不到就保持原样（首页会挂自己的错误提示，并在后续轮询成功时经 sync 补齐）
+            loaded = true
         }
+    }
+
+    /// 同步首页已拉到的库清单（含本机快照与 60 秒轮询），避免启动那一次失败后「我的媒体库」行永久为空
+    func sync(_ fresh: [API.LibraryView]) {
+        if fresh != libraries { libraries = fresh }
         loaded = true
     }
 
