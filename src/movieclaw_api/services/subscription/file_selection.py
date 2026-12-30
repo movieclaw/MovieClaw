@@ -75,11 +75,14 @@ class UnsatisfiableSelection(ValueError):
         units: Collection[tuple[int, int]],
         *,
         info_hash: str | None = None,
+        confirmed_missing: bool = True,
     ) -> None:
         super().__init__(source_render(ref))
         self.ref = ref
         self.units = frozenset(units)
         self.info_hash = info_hash.lower() if info_hash else None
+        self.confirmed_missing = confirmed_missing
+        self.task_removed: bool = True
 
 
 def _unit_labels(units: Collection[tuple[int, int]]) -> str:
@@ -170,30 +173,41 @@ def plan_file_selection(
         else:
             keep.append(index)
 
-    # 安全阀：所需单元在清单中缺失时，若清单里所有视频都能明确解析出季集号，
-    # 说明这份发布确定不含所需集（issue #1459），直接拒绝而不是回退全量下载；
-    # 存在无法解析/多集合并/无视频文件等不确定情况时，才保留全量回退。
+    # 安全阀：所需单元在清单中缺失时：
+    # - 清单存在视频且所有视频均明确解析出季集号：
+    #   * 所需单元全部不在清单中 → 确定不可满足（issue #1459），拒绝并移除暂停任务；
+    #   * 部分命中 → 照常按选择计划只下载包内存在的集，缺失集交由下载完成核验退回并记负面记忆；
+    # - 存在无法解析/多集合并/无视频文件等不确定情形 → 记 warning 并保留全量回退。
     missing = needed_units - resolved
     if missing:
         if video_count > 0 and not unresolved_videos:
-            raise UnsatisfiableSelection(
-                reference("subscription.smart.missingEpisodes", units=_unit_labels(missing)),
-                missing,
-            )
-        if unresolved_videos:
+            matched = needed_units & resolved
+            if not matched:
+                raise UnsatisfiableSelection(
+                    reference("subscription.smart.missingEpisodes", units=_unit_labels(missing)),
+                    missing,
+                    confirmed_missing=True,
+                )
             logger.warning(
-                "选择性下载无法定位所需单元 %s，清单存在 %d 个未明确解析的视频文件（如 %s），"
-                "回退全量下载",
+                "选择性下载仅部分命中：清单缺少 %s，将仅下载包内存在的 %s",
                 _unit_labels(missing),
-                len(unresolved_videos),
-                unresolved_videos[0],
+                _unit_labels(matched),
             )
         else:
-            logger.warning(
-                "选择性下载无法定位所需单元 %s，清单不含可解析的视频文件，回退全量下载",
-                _unit_labels(missing),
-            )
-        return None
+            if unresolved_videos:
+                logger.warning(
+                    "选择性下载无法定位所需单元 %s，清单存在 %d 个未明确解析的视频文件（如 %s），"
+                    "回退全量下载",
+                    _unit_labels(missing),
+                    len(unresolved_videos),
+                    unresolved_videos[0],
+                )
+            else:
+                logger.warning(
+                    "选择性下载无法定位所需单元 %s，清单不含可解析的视频文件，回退全量下载",
+                    _unit_labels(missing),
+                )
+            return None
     if not skip:
         return None  # 没有可跳过的文件，选择没有意义
     return FileSelectionPlan(keep_indices=keep, skip_indices=skip, skip_bytes=skip_bytes)
@@ -237,7 +251,9 @@ def plan_strict_file_selection(
         translated = normalize_unit(season_mapping, key[0], key[1])
         if translated.reason == EPISODE_AMBIGUOUS:
             raise UnsatisfiableSelection(
-                reference("subscription.smart.episodeBaseAmbiguous"), needed_units
+                reference("subscription.smart.episodeBaseAmbiguous"),
+                needed_units,
+                confirmed_missing=False,
             )
         return translated.unit
 
@@ -265,7 +281,9 @@ def plan_strict_file_selection(
                 continue
             if key in found:
                 raise UnsatisfiableSelection(
-                    reference("subscription.smart.duplicateEpisodeFile", name=path.name), {key}
+                    reference("subscription.smart.duplicateEpisodeFile", name=path.name),
+                    {key},
+                    confirmed_missing=False,
                 )
             selected.append(index)
             found.add(key)
@@ -283,5 +301,5 @@ def plan_strict_file_selection(
             )
         else:
             reason = reference("subscription.smart.missingEpisodes", units=_unit_labels(missing))
-        raise UnsatisfiableSelection(reason, missing)
+        raise UnsatisfiableSelection(reason, missing, confirmed_missing=not unclear)
     return FileSelectionPlan(selected, [i for i in range(len(paths)) if i not in selected], 0)

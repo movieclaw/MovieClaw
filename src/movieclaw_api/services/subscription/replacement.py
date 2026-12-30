@@ -624,12 +624,25 @@ async def _try_candidates(
                 replacing_attempt=attempt,
             )
 
-        async def before_submit(info_hash: str | None, _downloader_id: int | None) -> None:
+        submitted_meta: dict[str, object] = {}
+
+        async def before_submit(
+            info_hash: str | None,
+            downloader_id: int | None,
+            meta: dict[str, object] = submitted_meta,
+        ) -> None:
             if not info_hash:
                 return
             normalized = info_hash.lower()
+            meta["info_hash"] = normalized
+            meta["downloader_id"] = downloader_id
             if normalized == attempt_hash or normalized in existing_hashes:
                 raise _DuplicateReplacementHash(normalized)
+
+        from movieclaw_api.services.subscription.dispatch import (
+            record_unsatisfiable_content_missing,
+        )
+        from movieclaw_api.services.subscription.file_selection import UnsatisfiableSelection
 
         try:
             result, downloader = await submit_torrent(
@@ -663,6 +676,43 @@ async def _try_candidates(
             )
         except _DuplicateReplacementHash as exc:
             logger.info("替代候选实际 infohash 已尝试过，跳过：%s", exc.info_hash)
+            continue
+        except UnsatisfiableSelection as exc:
+            if exc.confirmed_missing:
+                await record_unsatisfiable_content_missing(
+                    session,
+                    subscription_id=attempt.subscription_id,
+                    candidate=candidate,
+                    missing_units=(
+                        set(exc.units)
+                        or {(row.season_number, row.episode_number) for row in covered}
+                    ),
+                    exc=exc,
+                    info_hash=(
+                        exc.info_hash
+                        or (
+                            submitted_meta["info_hash"]
+                            if isinstance(submitted_meta.get("info_hash"), str)
+                            else None
+                        )
+                    ),
+                    downloader_id=(
+                        submitted_meta["downloader_id"]
+                        if isinstance(submitted_meta.get("downloader_id"), int)
+                        else None
+                    ),
+                    save_path=decision.path,
+                    match=match,
+                    purpose=attempt.purpose,
+                    manual=False,
+                )
+                await session.commit()
+            logger.warning(
+                "替代源文件清单缺集，继续尝试下一候选：%s/%s：%s",
+                candidate.site_id,
+                candidate.torrent_id,
+                exc,
+            )
             continue
         except Exception as exc:  # noqa: BLE001 -- 单个候选失败继续尝试下一名
             logger.warning(

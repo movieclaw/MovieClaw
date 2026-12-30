@@ -418,101 +418,6 @@ async def load_match_context(
             continue
         ctx.open_wanted[(wanted.season_number, wanted.episode_number)] = wanted
 
-    # -- 下载核验的负面记忆 ---------------------------------------------------
-    # 实测缺集的来源永久按单元排除；文件集号无法解释的来源通常只在映射快照
-    # 未变时排除。旧快照仍有单元在途时也暂不放行，避免同一 hash 同时承担两份
-    # 解释。两者都要在选种前生效，否则会立刻再次认领同一份已完成内容。
-    gap_subscriptions = {
-        ctx.subscription.id
-        for ctx in contexts.values()
-        if ctx.open_wanted and ctx.subscription.id is not None
-    }
-    if gap_subscriptions:
-        from movieclaw_db.models import SubscriptionDownloadAttempt
-
-        proven: dict[int, dict[tuple[int, int], set[tuple[str, str]]]] = {}
-        unresolved: dict[int, dict[tuple[int, int], set[tuple[str, str]]]] = {}
-        contexts_by_subscription = {
-            ctx.subscription.id: ctx
-            for ctx in contexts.values()
-            if ctx.subscription.id is not None
-        }
-        in_flight_tasks = {
-            (subscription_id, info_hash.lower())
-            for subscription_id, info_hash in (
-                await session.execute(
-                    select(WantedItem.subscription_id, WantedItem.info_hash).where(
-                        WantedItem.subscription_id.in_(gap_subscriptions),  # type: ignore[union-attr]
-                        WantedItem.info_hash.is_not(None),  # type: ignore[union-attr]
-                        WantedItem.status.in_(  # type: ignore[attr-defined]
-                            (WantedStatus.GRABBED, WantedStatus.DOWNLOADED)
-                        ),
-                    )
-                )
-            ).tuples()
-            if info_hash
-        }
-        attempts = (
-            await session.execute(
-                select(SubscriptionDownloadAttempt).where(
-                    SubscriptionDownloadAttempt.subscription_id.in_(gap_subscriptions),  # type: ignore[union-attr]
-                )
-            )
-        ).scalars()
-        for attempt in attempts:
-            memory = attempt.content_missing or {}
-            sources = {
-                (str(source[0]), str(source[1]))
-                for source in memory.get("sources", [])
-                if isinstance(source, list) and len(source) == 2
-            }
-            if sources:
-                for unit in memory.get("units", []):
-                    if isinstance(unit, list) and len(unit) == 2:
-                        proven.setdefault(attempt.subscription_id, {}).setdefault(
-                            (int(unit[0]), int(unit[1])), set()
-                        ).update(sources)
-            ctx = contexts_by_subscription.get(attempt.subscription_id)
-            if ctx is None:
-                continue
-            current_mapping = ctx.item.season_mapping or []
-            submission = attempt.submission or {}
-            frozen_mapping = submission.get(SNAPSHOT_KEY)
-            task_still_active = (
-                attempt.subscription_id,
-                attempt.info_hash.lower(),
-            ) in in_flight_tasks
-            for memory in submission.get(UNIT_UNRESOLVED_MEMORY_KEY, []):
-                if not isinstance(memory, dict):
-                    continue
-                memory_mapping = memory.get("mapping")
-                if memory_mapping != current_mapping and not (
-                    task_still_active and frozen_mapping == memory_mapping
-                ):
-                    continue
-                sources = {
-                    (str(source[0]), str(source[1]))
-                    for source in memory.get("sources", [])
-                    if isinstance(source, list) and len(source) == 2
-                }
-                if memory_mapping != current_mapping:
-                    # 旧快照仍有单元在途时，同一来源不能抢先按新边界认领任何
-                    # 当前缺口；等旧解释结束后，映射版本变化才让它重新参选。
-                    for unit in ctx.open_wanted:
-                        unresolved.setdefault(attempt.subscription_id, {}).setdefault(
-                            unit, set()
-                        ).update(sources)
-                    continue
-                for unit in memory.get("units", []):
-                    if isinstance(unit, list) and len(unit) == 2:
-                        unresolved.setdefault(attempt.subscription_id, {}).setdefault(
-                            (int(unit[0]), int(unit[1])), set()
-                        ).update(sources)
-        for ctx in contexts.values():
-            if ctx.subscription.id is not None:
-                ctx.content_missing = proven.get(ctx.subscription.id, {})
-                ctx.unit_unresolved = unresolved.get(ctx.subscription.id, {})
-
     # -- 洗版单元（quality-upgrade.md §5）------------------------------------
     upgrade_rule_ids = {
         rid for rid, spec in specs.items() if spec is not None and spec.upgrade_source is not None
@@ -667,15 +572,100 @@ async def load_match_context(
         media_id: ctx for media_id, ctx in contexts.items() if ctx.open_wanted or ctx.upgrade_wanted
     }
 
-    # -- 同 info_hash 已入库单元记忆（issue #1394）----------------------------
-    # 同一份资源已经作为别的单元入库时，后续搜索即使命中季号映射也不能再静默
-    # 投给另一组单元。按 (subscription_id, info_hash) 查真实在库工单，再通过
-    # attempt 反查已知站点来源（含跨站冲突后补记的来源）。
+    # -- 下载核验的负面记忆 ---------------------------------------------------
+    # 实测缺集的来源永久按单元排除（缺口与洗版共用，纯洗版订阅也要加载）；
+    # 文件集号无法解释的来源通常只在映射快照未变时排除。旧快照仍有单元在途时
+    # 也暂不放行，避免同一 hash 同时承担两份解释。
     active_contexts_by_sub = {
         ctx.subscription.id: ctx
         for ctx in contexts.values()
         if ctx.subscription.id is not None
     }
+    if active_contexts_by_sub:
+        from movieclaw_db.models import SubscriptionDownloadAttempt
+
+        proven: dict[int, dict[tuple[int, int], set[tuple[str, str]]]] = {}
+        unresolved: dict[int, dict[tuple[int, int], set[tuple[str, str]]]] = {}
+        in_flight_tasks = {
+            (subscription_id, info_hash.lower())
+            for subscription_id, info_hash in (
+                await session.execute(
+                    select(WantedItem.subscription_id, WantedItem.info_hash).where(
+                        WantedItem.subscription_id.in_(active_contexts_by_sub),  # type: ignore[union-attr]
+                        WantedItem.info_hash.is_not(None),  # type: ignore[union-attr]
+                        WantedItem.status.in_(  # type: ignore[attr-defined]
+                            (WantedStatus.GRABBED, WantedStatus.DOWNLOADED)
+                        ),
+                    )
+                )
+            ).tuples()
+            if info_hash
+        }
+        attempts = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.subscription_id.in_(active_contexts_by_sub),  # type: ignore[union-attr]
+                )
+            )
+        ).scalars()
+        for attempt in attempts:
+            memory = attempt.content_missing or {}
+            sources = {
+                (str(source[0]), str(source[1]))
+                for source in memory.get("sources", [])
+                if isinstance(source, list) and len(source) == 2
+            }
+            if sources:
+                for unit in memory.get("units", []):
+                    if isinstance(unit, list) and len(unit) == 2:
+                        proven.setdefault(attempt.subscription_id, {}).setdefault(
+                            (int(unit[0]), int(unit[1])), set()
+                        ).update(sources)
+            ctx = active_contexts_by_sub.get(attempt.subscription_id)
+            if ctx is None:
+                continue
+            current_mapping = ctx.item.season_mapping or []
+            submission = attempt.submission or {}
+            frozen_mapping = submission.get(SNAPSHOT_KEY)
+            task_still_active = (
+                attempt.subscription_id,
+                attempt.info_hash.lower(),
+            ) in in_flight_tasks
+            for memory in submission.get(UNIT_UNRESOLVED_MEMORY_KEY, []):
+                if not isinstance(memory, dict):
+                    continue
+                memory_mapping = memory.get("mapping")
+                if memory_mapping != current_mapping and not (
+                    task_still_active and frozen_mapping == memory_mapping
+                ):
+                    continue
+                sources = {
+                    (str(source[0]), str(source[1]))
+                    for source in memory.get("sources", [])
+                    if isinstance(source, list) and len(source) == 2
+                }
+                if memory_mapping != current_mapping:
+                    # 旧快照仍有单元在途时，同一来源不能抢先按新边界认领任何
+                    # 当前缺口；等旧解释结束后，映射版本变化才让它重新参选。
+                    for unit in ctx.open_wanted:
+                        unresolved.setdefault(attempt.subscription_id, {}).setdefault(
+                            unit, set()
+                        ).update(sources)
+                    continue
+                for unit in memory.get("units", []):
+                    if isinstance(unit, list) and len(unit) == 2:
+                        unresolved.setdefault(attempt.subscription_id, {}).setdefault(
+                            (int(unit[0]), int(unit[1])), set()
+                        ).update(sources)
+        for ctx in contexts.values():
+            if ctx.subscription.id is not None:
+                ctx.content_missing = proven.get(ctx.subscription.id, {})
+                ctx.unit_unresolved = unresolved.get(ctx.subscription.id, {})
+
+    # -- 同 info_hash 已入库单元记忆（issue #1394）----------------------------
+    # 同一份资源已经作为别的单元入库时，后续搜索即使命中季号映射也不能再静默
+    # 投给另一组单元。按 (subscription_id, info_hash) 查真实在库工单，再通过
+    # attempt 反查已知站点来源（含跨站冲突后补记的来源）。
     if active_contexts_by_sub:
         from movieclaw_db.models import SubscriptionDownloadAttempt
 
@@ -846,8 +836,13 @@ def _as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def _forecast_predicted_at(wanted: WantedItem) -> datetime | None:
-    """读取工单预测发布时刻（aware UTC）；无预测、快照不匹配当前播出日或格式异常返回 None。"""
+def _forecast_earliest_at(wanted: WantedItem) -> datetime | None:
+    """读取工单预测发布窗口下界（aware UTC）：优先 ``window_start``，缺失时退回 ``predicted_at``。
+
+    ``predicted_at`` 是历史发布偏移的中位数，完整资源早于中位数几分钟发布属常态；
+    以窗口下界 ``window_start`` 为准，避免永久排除在窗口内正常发布的整季包。
+    无预测、快照不匹配当前播出日或格式异常时返回 None。
+    """
     forecast = wanted.release_forecast
     if not isinstance(forecast, dict):
         return None
@@ -858,14 +853,16 @@ def _forecast_predicted_at(wanted: WantedItem) -> datetime | None:
         and target_air_date != wanted.air_date.isoformat()
     ):
         return None
-    raw = forecast.get("predicted_at")
-    if not isinstance(raw, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    return _as_utc(parsed)
+    for key in ("window_start", "predicted_at"):
+        raw = forecast.get(key)
+        if not isinstance(raw, str):
+            continue
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            continue
+        return _as_utc(parsed)
+    return None
 
 
 def covered_units(
@@ -880,15 +877,16 @@ def covered_units(
     **发布时间是覆盖范围的物理上限**（真实教训：2025-12 发布的他剧整季包曾把
     2026-06 才开播订阅的未播集标记为已投递）：
     - 整季/全集包展开只覆盖"种子发布时已播出"的集；未定档集无证据，不覆盖；
-      若工单已有发布时间预测（``release_forecast.predicted_at``）且种子有发布
-      时刻（``published_at``），发布早于预测时刻的整季/全集包也不覆盖该集，
-      防止同日早些时候发布的半季包误认领当晚才播的集（issue #1459）；
+      在播出日当天（``w.air_date == published``），若工单已有发布时间预测
+      （优先 ``release_forecast.window_start``，缺失时退回 ``predicted_at``）
+      且种子有发布时刻（``published_at``），发布早于该下界的整季/全集包不覆盖
+      该集，防止同日早些时候发布的半季包误认领当晚才播的集（issue #1459）；
     - 显式声明的集号（标题写明 E05）信其声明，容许播出日比发布日晚
       ``EARLY_RELEASE_TOLERANCE``（平台常提前一两天首发，issue #1044）；再晚的
       仍剔除——远期集在物理上不可能已经存在于种子里。
     ``published``：种子发布日期（date）；未知时调用方传评估当日（保守可用）。
-    ``published_at``：种子发布时刻（datetime，可选）；提供时对整季/全集包启用
-    预测时刻粒度比较。
+    ``published_at``：种子发布时刻（datetime，可选）；提供时对播出当天的整季/全集包
+    启用预测窗口下界比较。
     """
     published_utc = _as_utc(published_at) if published_at is not None else None
 
@@ -897,9 +895,9 @@ def covered_units(
             return not require_dated
         if w.air_date > published:
             return False
-        if published_utc is not None:
-            predicted_at = _forecast_predicted_at(w)
-            if predicted_at is not None and published_utc < predicted_at:
+        if w.air_date == published and published_utc is not None:
+            earliest_at = _forecast_earliest_at(w)
+            if earliest_at is not None and published_utc < earliest_at:
                 return False
         return True
 
@@ -1023,8 +1021,12 @@ async def _resolve_upgrade(
         return [], None  # 既往证伪的候选（§4.3），不抓第二次
     covered = [
         w
-        for w in covered_units(
-            match, units, published=published, published_at=candidate.publish_time
+        for w in drop_proven_missing(
+            ctx,
+            candidate,
+            covered_units(
+                match, units, published=published, published_at=candidate.publish_time
+            ),
         )
         if cand_source
         not in ctx.upgrade_current_sources.get((w.season_number, w.episode_number), ())

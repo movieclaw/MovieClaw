@@ -1081,7 +1081,11 @@ async def _apply_strict_to_new_task(
             exc.info_hash = submit_result.info_hash.lower()
         try:
             await downloader.delete_torrent(submit_result.info_hash, delete_files=False)
+            if isinstance(exc, UnsatisfiableSelection):
+                exc.task_removed = True
         except Exception:  # noqa: BLE001 -- 清理失败只记录，原始错误才是要抛的
+            if isinstance(exc, UnsatisfiableSelection):
+                exc.task_removed = False
             logger.warning("严格取舍失败后移除新任务失败：hash=%s", submit_result.info_hash)
         raise
 
@@ -1136,7 +1140,9 @@ async def _apply_file_selection(
             exc.info_hash = info_hash.lower()
         try:
             await downloader.delete_torrent(info_hash, delete_files=False)
+            exc.task_removed = True
         except Exception:  # noqa: BLE001 -- 清理失败只记录，原始不可满足结论仍要抛出
+            exc.task_removed = False
             logger.warning("选择性下载确认缺集后移除暂停任务失败：hash=%s", info_hash)
         raise
     except Exception as exc:  # noqa: BLE001 -- 选择失败退回全量下载，不影响投递
