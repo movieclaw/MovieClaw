@@ -799,6 +799,156 @@ async def test_marker_blocks_and_resets_quiet_window(db, tmp_path, monkeypatch):
     assert (root / "某电影 (2020)" / "某电影 (2020).mkv").read_bytes() == b"video"
 
 
+def test_snapshot_can_ignore_unselected_marker_bases(tmp_path):
+    """未选中分片残留的未完成标记可按相对路径豁免，且不影响整树指纹口径。"""
+    entry = tmp_path / "pack"
+    entry.mkdir()
+    (entry / "ep1.mkv").write_bytes(b"video")
+    (entry / "ep2.mkv.!qB").write_bytes(b"marker")
+
+    plain = ingest_mod._snapshot(entry)
+    assert plain.has_marker is True
+    snap = ingest_mod._snapshot(entry, ignored_marker_bases=frozenset({"ep2.mkv"}))
+    assert snap.has_marker is False
+    assert [path.name for path in snap.videos] == ["ep1.mkv"]
+    assert snap.fingerprint == plain.fingerprint
+
+
+@pytest.mark.asyncio
+async def test_completed_torrent_ignores_stale_unselected_marker_and_queues_job(
+    db, tmp_path, monkeypatch
+):
+    """qB 已确认整种完成时，未选中分片残留的 .!qB 不应让条目永久静默挂起。"""
+    from movieclaw_downloader import TorrentBrief, TorrentFile, TorrentStatus
+
+    root, watch = tmp_path / "movies", tmp_path / "watch"
+    watch.mkdir()
+    library_id = await _make_library(db, kind=MediaKind.MOVIE, root=root)
+    item = await _make_item(db, kind=MediaKind.MOVIE, title="残留标记电影", year=2026)
+    _stub_identify(monkeypatch, item)
+    monkeypatch.setattr(ingest_mod, "probe_media", lambda _path: _FAKE_SPEC)
+
+    entry = watch / "Stale.Marker.Movie.2026"
+    entry.mkdir()
+    movie = entry / "movie.mkv"
+    movie.write_bytes(b"video")
+    stale_marker = entry / "unselected.mkv.!qB"
+    stale_marker.write_bytes(b"stale-marker")
+
+    brief = TorrentBrief(
+        name=entry.name,
+        content_name=entry.name,
+        completed=True,
+        info_hash="completed-hash",
+    )
+    status = TorrentStatus(
+        info_hash=brief.info_hash,
+        name=entry.name,
+        progress=1.0,
+        completed=True,
+        save_path=str(watch),
+        files=[
+            TorrentFile(
+                path=f"{entry.name}/{movie.name}",
+                size_bytes=movie.stat().st_size,
+                completed_bytes=movie.stat().st_size,
+                selected=True,
+            ),
+            TorrentFile(
+                path=f"{entry.name}/unselected.mkv",
+                size_bytes=999,
+                completed_bytes=0,
+                selected=False,
+            ),
+        ],
+    )
+
+    async def briefs():
+        return [brief]
+
+    async def statuses(_matches):
+        return [(SimpleNamespace(path_mappings=None), status)]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", briefs)
+    monkeypatch.setattr(acquisition_ingest, "_matched_torrent_statuses", statuses)
+
+    await _make_rule(db, library_id=library_id, source=watch)
+    async with db.session() as session:
+        rule = (await session.execute(select(ImportWatch))).scalar_one()
+    library = await _get_library(db, library_id)
+    await ingest_mod._sweep_dir(rule, library)
+    async with db.session() as session:
+        job = (await session.execute(select(Job))).scalar_one()
+    await jobs.init_job_dispatcher(max_parallel=1)
+    await _wait_job_status(job.id, JobStatus.SUCCEEDED)
+
+    target = root / "残留标记电影 (2026)" / "残留标记电影 (2026).mkv"
+    assert target.read_bytes() == b"video"
+    assert stale_marker.exists()
+    assert str(entry) not in ingest_mod._stability
+    async with db.session() as session:
+        record = (await session.execute(select(IngestEntry))).scalar_one()
+    assert record.status == IngestStatus.IMPORTED
+
+
+@pytest.mark.asyncio
+async def test_completed_torrent_selected_marker_still_blocks_ingest(db, tmp_path, monkeypatch):
+    """仍被选中的文件带未完成标记时保持从严：即使下载器声称完成也不放行。"""
+    from movieclaw_downloader import TorrentBrief, TorrentFile, TorrentStatus
+
+    root, watch = tmp_path / "movies", tmp_path / "watch"
+    watch.mkdir()
+    library_id = await _make_library(db, kind=MediaKind.MOVIE, root=root)
+    item = await _make_item(db, kind=MediaKind.MOVIE, title="选中标记电影", year=2026)
+    _stub_identify(monkeypatch, item)
+    monkeypatch.setattr(ingest_mod, "probe_media", lambda _path: _FAKE_SPEC)
+
+    entry = watch / "Selected.Marker.Movie.2026"
+    entry.mkdir()
+    movie = entry / "movie.mkv"
+    movie.write_bytes(b"video")
+    marker = entry / "movie.mkv.!qB"
+    marker.write_bytes(b"unexpected-marker")
+
+    brief = TorrentBrief(
+        name=entry.name,
+        content_name=entry.name,
+        completed=True,
+        info_hash="completed-hash",
+    )
+    status = TorrentStatus(
+        info_hash=brief.info_hash,
+        name=entry.name,
+        progress=1.0,
+        completed=True,
+        save_path=str(watch),
+        files=[
+            TorrentFile(
+                path=f"{entry.name}/{movie.name}",
+                size_bytes=movie.stat().st_size,
+                completed_bytes=movie.stat().st_size,
+                selected=True,
+            )
+        ],
+    )
+
+    async def briefs():
+        return [brief]
+
+    async def statuses(_matches):
+        return [(SimpleNamespace(path_mappings=None), status)]
+
+    monkeypatch.setattr(acquisition_ingest, "downloader_briefs", briefs)
+    monkeypatch.setattr(acquisition_ingest, "_matched_torrent_statuses", statuses)
+    library = await _get_library(db, library_id)
+    await ingest_mod._sweep_dir(
+        _fixed_rule(watch, library_id=library_id), library, execute_inline=True
+    )
+
+    assert not (root / "选中标记电影 (2026)").exists()
+    assert str(entry) in ingest_mod._stability
+
+
 @pytest.mark.asyncio
 async def test_unstable_fingerprint_defers_import(db, tmp_path, monkeypatch):
     """指纹还在变化（写入中）：不导入；稳定后下一轮才导入。"""

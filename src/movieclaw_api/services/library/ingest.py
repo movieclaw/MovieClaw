@@ -528,8 +528,13 @@ class _DownloadFileBatch:
     consumable_hashes: tuple[str, ...]
 
 
-def _snapshot(entry: Path) -> _EntrySnapshot:
-    """遍历条目（文件或目录）产出快照。纯 stat，线程池内运行。"""
+def _snapshot(entry: Path, *, ignored_marker_bases: frozenset[str] = frozenset()) -> _EntrySnapshot:
+    """遍历条目（文件或目录）产出快照。纯 stat，线程池内运行。
+
+    ``ignored_marker_bases`` 是条目内相对路径（不含未完成后缀）；对应文件
+    是下载器未选中分片时，它们残留的 .!qB 等标记不算仍在下载——详见
+    ``_snapshot_ignoring_unselected_markers``。指纹口径不变（标记仍计数）。
+    """
     total, count, max_mtime = 0, 0, 0.0
     has_marker = False
     has_disc = False
@@ -546,7 +551,11 @@ def _snapshot(entry: Path) -> _EntrySnapshot:
         count += 1
         max_mtime = max(max_mtime, stat.st_mtime)
         lower = file.name.lower()
-        if any(lower.endswith(marker) for marker in IN_PROGRESS_MARKERS):
+        matched_marker = next((m for m in IN_PROGRESS_MARKERS if lower.endswith(m)), None)
+        if matched_marker is not None:
+            relative = _relative_entry_file(entry, file)
+            if relative is not None and relative[: -len(matched_marker)] in ignored_marker_bases:
+                return
             has_marker = True
             return
         if (
@@ -650,6 +659,43 @@ def _snapshot_ready_files(entry: Path, ready_files: list[_ReadyDownloadFile]) ->
         has_disc=False,
         videos=sorted(videos),
     )
+
+
+async def _snapshot_ignoring_unselected_markers(
+    entry: Path, snap: _EntrySnapshot, matches: list
+) -> _EntrySnapshot:
+    """下载器确认整种完成时，忽略未选中分片残留的未完成标记（qB 的 .!qB）。
+
+    季包/合集只勾选目标集时，qB 仍可能给未选中文件留下 .!qB 残标；它不是
+    “仍在下载”，但整树快照会因此永久 has_marker=True，条目被静默挂起。
+    这里与删种复核（remove_source._scan_landing_path）同口径：仅在权威信号
+    为 complete 且下载器明确报告该文件未选中时豁免对应标记。
+    """
+    if not snap.has_marker:
+        return snap
+    tasks = await acquisition.current().task_files(matches)
+    if not tasks:
+        return snap
+    ignored: set[str] = set()
+    for task in tasks:
+        if not task.completed:
+            continue
+        for task_file in task.files:
+            if task_file.selected or task_file.source is None:
+                continue
+            relative = _relative_entry_file(entry, task_file.source)
+            if relative is not None:
+                ignored.add(relative)
+    if not ignored:
+        return snap
+    rescan = await asyncio.to_thread(_snapshot, entry, ignored_marker_bases=frozenset(ignored))
+    if not rescan.has_marker:
+        logger.info(
+            "「%s」下载器已确认完成：按 %d 个未选中分片豁免残留未完成标记",
+            entry.name,
+            len(ignored),
+        )
+    return rescan
 
 
 def _ready_batch_sources(videos: list[Path]) -> list[Path]:
@@ -1461,6 +1507,8 @@ async def _process_entry(
 
         if snap is None:
             snap = await asyncio.to_thread(_snapshot, entry)
+            if verdict == "complete" and snap.has_marker:
+                snap = await _snapshot_ignoring_unselected_markers(entry, snap, matches)
         disc_retry = bool(
             snap.has_disc
             and record is not None
@@ -1492,15 +1540,6 @@ async def _process_entry(
                 latest_job.status == JobStatus.CANCELLED or terminal_fingerprint == snap.fingerprint
             ):
                 return
-        # 标记文件与权威信号矛盾（说完成却还有 .!qB 等）说明匹配可疑，从严按
-        # 下载中处理。必须在静默观察表留痕：CIFS/NFS 等不产生 fs 事件的挂载
-        # 上，标记消失不会有事件叫醒我们，一忘了之条目就永远卡死；留痕后
-        # _has_pending 看得见它，到点自检与每小时兜底会持续回来看（标记文件
-        # 计入指纹，它消失后指纹必变，自然重新起算静默窗口）
-        if snap.has_marker:
-            _stability[path_str] = (snap.fingerprint, time.monotonic())
-            return
-
         if record is not None and record.fingerprint == snap.fingerprint:
             if (
                 record.status != IngestStatus.FAILED
@@ -1523,6 +1562,23 @@ async def _process_entry(
                 # 只在真正决定重跑时说话：FAILED 记录本来就按小时退避重试，
                 # 不属于升级补偿，不能让退避中的新记录每轮巡检都刷这条日志
                 logger.info("升级后重新检查旧版部分入库记录：%s", entry.name)
+
+        # 标记文件与权威信号矛盾（说完成却还有 .!qB 等）说明匹配可疑，从严按
+        # 下载中处理（已按下载器文件选中证据豁免的未选中分片残标除外，见上
+        # 方快照）。必须在静默观察表留痕：CIFS/NFS 等不产生 fs 事件的挂载
+        # 上，标记消失不会有事件叫醒我们，一忘了之条目就永远卡死；留痕后
+        # _has_pending 看得见它，到点自检与每小时兜底会持续回来看（标记文件
+        # 计入指纹，它消失后指纹必变，自然重新起算静默窗口）
+        if snap.has_marker:
+            first_wait = path_str not in _stability
+            _stability[path_str] = (snap.fingerprint, time.monotonic())
+            if first_wait:
+                logger.warning(
+                    "「%s」存在下载中标记文件，暂不入库（下载器判定：%s）",
+                    entry.name,
+                    verdict or "未匹配",
+                )
+            return
 
         if verdict == "complete" or partial_batch is not None:
             # 下载器确认完成：整种或单文件证据都跳过静默窗口，立即处理。
@@ -4396,6 +4452,8 @@ async def _execute_ingest_job(
         )
     except IngestSourceChanged as exc:
         raise jobs.JobRetry(**_job_text(exc.ref), delay_seconds=30) from exc
+    if not file_scoped and verdict == "complete" and snap.has_marker:
+        snap = await _snapshot_ignoring_unselected_markers(entry, snap, matches)
     if not file_scoped and snap.has_marker:
         raise jobs.JobRetry(
             **stored_fields("library.ingest.retry.marker"),
@@ -4944,7 +5002,10 @@ async def claim_entry(
     snap = await asyncio.to_thread(_snapshot, entry)
     briefs = await acquisition.current().download_tasks()
     matches = _match_briefs(entry.name, briefs)
-    if snap.has_marker or _torrent_verdict(matches) == "downloading":
+    verdict = _torrent_verdict(matches)
+    if verdict == "complete" and snap.has_marker:
+        snap = await _snapshot_ignoring_unselected_markers(entry, snap, matches)
+    if snap.has_marker or verdict == "downloading":
         raise BadRequestException(message_key="errors.ingest.stillDownloading")
     kind = MediaKind(library.kind if library is not None else rule.kind)
     unresolved = record.unresolved_files or []
