@@ -719,6 +719,17 @@ export struct PlayerPage {
   }
 
   @Builder
+  castPickerIconBuilder() {
+    Stack({ alignContent: Alignment.Center }) {
+      SymbolGlyph($r('sys.symbol.wireless_projection'))
+        .fontSize(22)
+        .fontColor(['#ffffff'])
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
   Controls() {
     Column() {
       Row({ space: 12 }) {
@@ -745,12 +756,11 @@ export struct PlayerPage {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (!this.host.isClip()) {
           Stack({ alignContent: Alignment.Center }) {
-            // 系统 AVCastPicker 的图标异步加载会晚于外圈出现：自己同步画图标，
-            // 系统组件保持透明只负责点击/面板与状态回调
-            SymbolGlyph($r('sys.symbol.wireless_projection'))
-              .fontSize(22)
-              .fontColor(['#ffffff'])
-            AVCastPicker({ normalColor: 'rgba(0,0,0,0)', pickerStyle: AVCastPickerStyle.STYLE_PANEL })
+            // 自绘图标放进 AVCastPicker 的 customPicker，系统不再异步加载默认图标
+            AVCastPicker({
+              pickerStyle: AVCastPickerStyle.STYLE_PANEL,
+              customPicker: (): void => { this.castPickerIconBuilder(); }
+            })
               .width(44)
               .height(44)
           }
