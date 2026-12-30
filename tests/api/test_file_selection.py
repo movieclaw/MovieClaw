@@ -143,6 +143,33 @@ class TestPlanFileSelection:
             assert plan_file_selection(["Pack/Complete.zip"], {(1, 8)}, known_seasons=[1]) is None
         assert "S01E08" in caplog.text
 
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "Pack/Show.S01E{ep:02d}.1920x1080.WEB-DL.mkv",
+            "Pack/Show.S01E{ep:02d}.3840x2160.WEB-DL.mkv",
+            "Pack/Show.S01E{ep:02d}-2026.WEB-DL.mkv",
+        ],
+    )
+    def test_resolution_and_year_in_filename_not_misread_as_multi_episode(self, template):
+        # 1920x1080 / 3840x2160 / -2026 年份不得误判为多集合并：
+        # 完整包只选所需集；半季包部分命中只下包内集；半季包全部缺失正确拒绝
+        full_pack = [template.format(ep=ep) for ep in range(1, 9)]
+        plan = plan_file_selection(full_pack, {(1, 7), (1, 8)}, known_seasons=[1])
+        assert plan is not None
+        assert plan.keep_indices == [6, 7]
+        assert plan.skip_indices == [0, 1, 2, 3, 4, 5]
+
+        half_pack = full_pack[:5]
+        partial = plan_file_selection(half_pack, {(1, 5), (1, 7)}, known_seasons=[1])
+        assert partial is not None
+        assert partial.keep_indices == [4]
+        assert partial.skip_indices == [0, 1, 2, 3]
+
+        with pytest.raises(UnsatisfiableSelection) as exc:
+            plan_file_selection(half_pack, {(1, 7), (1, 8)}, known_seasons=[1])
+        assert exc.value.units == frozenset({(1, 7), (1, 8)})
+
     def test_nothing_to_skip_returns_none(self):
         # 两个文件都是缺口：没有可跳的，选择没有意义
         paths = ["Pack/S01E08.mkv", "Pack/S01E09.mkv"]

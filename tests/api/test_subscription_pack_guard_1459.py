@@ -910,3 +910,132 @@ async def test_rule_mode_unparseable_or_merged_files_keep_full_download_fallback
         wanted = await _wanted_by_ep(session, sub_id)
         assert wanted[7].status == WantedStatus.GRABBED
         assert wanted[8].status == WantedStatus.GRABBED
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Whispers.of.Time.S01/Whispers.of.Time.S01E{ep:02d}.1920x1080.WEB-DL.mkv",
+        "Whispers.of.Time.S01/Whispers.of.Time.S01E{ep:02d}.3840x2160.WEB-DL.mkv",
+        "Whispers.of.Time.S01/Whispers.of.Time.S01E{ep:02d}-2026.WEB-DL.mkv",
+    ],
+)
+async def test_rule_mode_resolution_and_year_filenames_keep_selective_and_missing_guard(
+    db, monkeypatch, template
+) -> None:
+    """二次复审 P1 回归：文件名带 1920x1080 / 3840x2160 / -2026 年份时：
+    1. 完整包 E01-E08 缺 E07/E08 → 仅选择性下载 E07、E08，不退回整包；
+    2. 半季包 E01-E05 缺 E05/E07 → 仅选择性下载 E05，不退回整包；
+    3. 半季包 E01-E05 缺 E07/E08 → 正确判定全部缺集并移除暂停任务、记负面记忆。
+    """
+    full_files = [(template.format(ep=ep), 8_500_000_000) for ep in range(1, 9)]
+    half_files = full_files[:5]
+
+    # 1. 完整包 E01-E08，缺 E07、E08 → 只下索引 [6, 7]
+    torrent_full = _make_torrent_bytes(b"Whispers.Full.Res")
+    hash_full = compute_info_hash(torrent_full).lower()
+    fake_dl_full = _FakeDownloader(full_files)
+    monkeypatch.setattr(torrent_submit_service, "create_downloader", lambda cfg: fake_dl_full)
+    monkeypatch.setattr(
+        torrent_submit_service,
+        "get_site_access",
+        lambda: _FakeSiteAccess(_FakeSite(torrent_full)),
+    )
+
+    async with db.session() as session:
+        sub_id = await _setup_rule_subscription(session, wanted_episodes={7, 8})
+        pack_full = await _insert_torrent(
+            session,
+            torrent_id="1324901",
+            title="Whispers of Time S01 2026 2160p WEB-DL H.265 AAC 2.0-FULL",
+            attrs=_S01_PACK_ATTRS,
+            publish_time=datetime(2026, 12, 30, 12, 0, 0),
+        )
+        summary_full = await evaluate_and_dispatch(session, [pack_full], source="被动匹配")
+        assert summary_full.dispatched_units == 2
+        assert fake_dl_full.delete_calls == []
+        assert fake_dl_full.selection_calls == [(hash_full, [6, 7])]
+        assert fake_dl_full.resume_calls == [hash_full]
+
+    # 2. 半季包 E01-E05，缺 E05、E07 → 部分命中，只下索引 [4]（E05）
+    torrent_partial = _make_torrent_bytes(b"Whispers.Half.Partial")
+    hash_partial = compute_info_hash(torrent_partial).lower()
+    fake_dl_partial = _FakeDownloader(half_files)
+    monkeypatch.setattr(torrent_submit_service, "create_downloader", lambda cfg: fake_dl_partial)
+    monkeypatch.setattr(
+        torrent_submit_service,
+        "get_site_access",
+        lambda: _FakeSiteAccess(_FakeSite(torrent_partial)),
+    )
+    async with db.session() as session:
+        rows = (
+            await session.execute(select(WantedItem).where(WantedItem.subscription_id == sub_id))
+        ).scalars().all()
+        for row in rows:
+            row.status = (
+                WantedStatus.WANTED if row.episode_number in {5, 7} else WantedStatus.IMPORTED
+            )
+            row.info_hash = None
+            row.grabbed_at = None
+            session.add(row)
+        await session.commit()
+
+        pack_partial = await _insert_torrent(
+            session,
+            torrent_id="1324902",
+            title="Whispers of Time S01 2026 2160p WEB-DL H.265 AAC 2.0-HALF1",
+            attrs=_S01_PACK_ATTRS,
+            publish_time=datetime(2026, 12, 30, 12, 0, 0),
+        )
+        summary_partial = await evaluate_and_dispatch(session, [pack_partial], source="被动匹配")
+        assert summary_partial.dispatched_units == 2
+        assert fake_dl_partial.delete_calls == []
+        assert fake_dl_partial.selection_calls == [(hash_partial, [4])]
+        assert fake_dl_partial.resume_calls == [hash_partial]
+
+    # 3. 半季包 E01-E05，缺 E07、E08 → 全部缺失，移除暂停任务并记负面记忆
+    torrent_miss = _make_torrent_bytes(b"Whispers.Half.Miss")
+    hash_miss = compute_info_hash(torrent_miss).lower()
+    fake_dl_miss = _FakeDownloader(half_files)
+    monkeypatch.setattr(torrent_submit_service, "create_downloader", lambda cfg: fake_dl_miss)
+    monkeypatch.setattr(
+        torrent_submit_service,
+        "get_site_access",
+        lambda: _FakeSiteAccess(_FakeSite(torrent_miss)),
+    )
+    async with db.session() as session:
+        rows = (
+            await session.execute(select(WantedItem).where(WantedItem.subscription_id == sub_id))
+        ).scalars().all()
+        for row in rows:
+            row.status = (
+                WantedStatus.WANTED if row.episode_number in {7, 8} else WantedStatus.IMPORTED
+            )
+            row.info_hash = None
+            row.grabbed_at = None
+            session.add(row)
+        await session.commit()
+
+        pack_miss = await _insert_torrent(
+            session,
+            torrent_id="1324903",
+            title="Whispers of Time S01 2026 2160p WEB-DL H.265 AAC 2.0-HALF2",
+            attrs=_S01_PACK_ATTRS,
+            publish_time=datetime(2026, 12, 30, 12, 0, 0),
+        )
+        summary_miss = await evaluate_and_dispatch(session, [pack_miss], source="被动匹配")
+        assert summary_miss.dispatched_units == 0
+        assert fake_dl_miss.delete_calls == [(hash_miss, False)]
+        assert fake_dl_miss.resume_calls == []
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.subscription_id == sub_id,
+                    SubscriptionDownloadAttempt.info_hash == hash_miss,
+                )
+            )
+        ).scalar_one()
+        assert attempt.content_missing == {
+            "units": [[1, 7], [1, 8]],
+            "sources": [["mteam", "1324903"]],
+        }

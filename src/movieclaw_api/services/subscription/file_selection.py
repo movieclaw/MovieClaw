@@ -36,10 +36,13 @@ from movieclaw_matcher.seasons import EPISODE_AMBIGUOUS, SeasonMapping, normaliz
 logger = logging.getLogger("movieclaw_api.file_selection")
 
 _COMBINED_EPISODE_RE = re.compile(
-    r"(?:EP?\d+|\d+x\d+)\s*(?:[-~+&]\s*(?:S\d+)?(?:EP?)?\d+(?![0-9A-Za-z])|E\d+)",
+    r"(?:EP?\d+|(?<![0-9A-Za-z])\d{1,2}x\d{2,3}(?!\d))"
+    r"\s*(?:[-~+&]\s*(?:S\d+)?(?:EP?)?\d{1,3}(?![0-9A-Za-z])|E\d+)",
     re.I,
 )
-_EXPLICIT_EPISODE_TOKEN_RE = re.compile(r"S\d+E\d+|\d+x\d+", re.I)
+_EXPLICIT_EPISODE_TOKEN_RE = re.compile(
+    r"S\d+E\d+|(?<![0-9A-Za-z])\d{1,2}x\d{2,3}(?!\d)", re.I
+)
 
 
 def _is_multi_episode_stem(stem: str) -> bool:
