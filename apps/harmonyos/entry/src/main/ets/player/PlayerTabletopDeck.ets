@@ -1,4 +1,4 @@
-import { AVCastPicker, AVCastPickerStyle } from '@kit.AVSessionKit';
+import { AVCastPicker, AVCastPickerState, AVCastPickerStyle } from '@kit.AVSessionKit';
 import { EpisodeView } from '../api/Models';
 import { AmbientColorStore } from '../common/AmbientColor';
 import { Haptics } from '../common/Haptics';
@@ -75,7 +75,13 @@ export struct PlayerTabletopDeck {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
 
-            AVCastPicker({ normalColor: '#eef2f8', pickerStyle: AVCastPickerStyle.STYLE_PANEL })
+            AVCastPicker({
+              normalColor: '#eef2f8',
+              pickerStyle: AVCastPickerStyle.STYLE_PANEL,
+              onStateChange: (state: AVCastPickerState): void => {
+                this.host.setCastPickerOpen(state === AVCastPickerState.STATE_APPEARING);
+              }
+            })
               .width(34)
               .height(34)
 

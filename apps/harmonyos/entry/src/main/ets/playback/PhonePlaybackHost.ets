@@ -7,7 +7,7 @@ import { PiPWindow, window, UIContext, display } from '@kit.ArkUI';
 import { audio } from '@kit.AudioKit';
 import { image } from '@kit.ImageKit';
 import { http } from '@kit.NetworkKit';
-import { PlaybackGuard } from '@movieclaw/playback';
+import { CastListener, CastSource, PlaybackGuard } from '@movieclaw/playback';
 import { PlayerPrefs, SubStyle } from '../player/PlayerPrefs';
 import { PlaybackController, PlaybackSnapshot, PlaybackIntent, PlaybackSessionCoordinator, PlaybackOwnership, SkipSegments, SubtitleCue, parseSubtitleCues, subtitleCueTextAt, assToSrt } from '@movieclaw/playback';
 import { EngineEvent, EngineFailure, EngineSource, DefaultEngineFactory } from '@movieclaw/player-engine';
@@ -283,12 +283,17 @@ export class PhonePlaybackHost implements PlaybackTestHost {
    *  所以「这一档放不了」只能靠自己计时判定，不能等 error 事件。 */
   /** 系统合规壳：后台播放 + 音频焦点 + 系统媒体控制 */
   guard: PlaybackGuard | null = null;
+  /** 投播中（系统投播面板选设备后连到远端）：本机停播，进度与状态跟随远端播控回调 */
+  @Trace casting: boolean = false;
+  @Trace castDeviceName: string = '';
   /** 画中画控制器（懒建；只在系统支持时才建） */
   pip: PiPWindow.PiPController | null = null;
   @Trace pipActive: boolean = false;
   /** 浮层控制条显隐（iOS：点画面切换，播放中 4 秒后自动收起；暂停/弹层开着时钉住） */
   @Trace chromeVisible: boolean = true;
   chromeTimer: number = -1;
+  /** 系统投播面板开着：控制层不能自动收起（否则 AVCastPicker 随控制层销毁，面板跟着关掉） */
+  castPickerOpen: boolean = false;
   /** 视频宽高比（用来把 surface 摆成视频的形状，不然画面会被拉伸） */
   @Trace videoAspect: number = 16 / 9;
   /** 字幕：候选轨、当前选中的下标（-1 = 关） */
@@ -523,6 +528,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     this.pgsPreparing.reset();
     this.surfaceWaiter?.(''); this.surfaceWaiter = null;
     PlaybackOwnership.release(this);
+    this.castPickerOpen = false;
     if (this.chromeTimer >= 0) { clearTimeout(this.chromeTimer); }
     this.pip?.setAutoStartEnabled(false);
     this.chrome.pop('player');
@@ -970,9 +976,19 @@ export class PhonePlaybackHost implements PlaybackTestHost {
   }
 
   async attachPlayer(url: string): Promise<void> {
-    if (this.surfaceId.length === 0 || this.disposed) { return; }
+    if (this.disposed) { return; }
     const view = this.session;
     if (view === null) { return; }
+    // 投播中（含投播中换集）：本机引擎不启动，直接让远端设备换新的投播源
+    const guarding: PlaybackGuard | null = this.guard;
+    if (guarding !== null && guarding.isCasting()) {
+      this.pendingSeekMs = -1;
+      this.playing = true;
+      this.ended = false;
+      guarding.castPlayCurrent();
+      return;
+    }
+    if (this.surfaceId.length === 0) { return; }
     const plans = view.decision.subtitles;
     // mpv 直连档选内封轨走原生 sid，不下旁挂字幕（旁挂首抽要通读整个容器，太慢）；
     // 已烧进画面的轨同样不旁挂——它没有独立可解的流，下载 .sup 只会失败。
@@ -1285,6 +1301,8 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     };
     this.controller.onSnapshot = (snapshot: PlaybackSnapshot): void => {
       if (this.disposed) { return; }
+      // 投播中本机引擎已停播：快照（暂停态/旧进度）不再驱动界面与播控，远端回调接管
+      if (this.casting) { PlaybackTestProbe.observe(snapshot); return; }
       PlaybackTestProbe.observe(snapshot);
       this.tickAvpSubtitle(snapshot);
       this.syncHdrOutput(snapshot.engine);
@@ -1397,11 +1415,17 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     };
   }
 
-  play(): void { this.claimPlayback(); this.pausedIntent = false; this.controller.play(); }
+  play(): void {
+    if (this.casting) { this.guard?.castPlay(); return; }
+    this.claimPlayback(); this.pausedIntent = false; this.controller.play();
+  }
   claimPlayback(): void {
     PlaybackOwnership.claim(this, (): void => { this.pause(); });
   }
-  pause(): void { this.pausedIntent = true; this.controller.pause(); }
+  pause(): void {
+    if (this.casting) { this.guard?.castPause(); return; }
+    this.pausedIntent = true; this.controller.pause();
+  }
 
   /** 会话播放里换档救不了的失败（引擎不可用 / internal 异常）：直接落错误页，不空转重试 */
   private failSession(message: string): void {
@@ -1469,6 +1493,11 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     this.noteUserActivity();
     let target = Math.max(0, this.durationMs > 0 ? Math.min(this.durationMs, ms) : ms);
     if (this.isClip()) { target = Math.max(this.clipStartMs, Math.min(this.clipEndMs, target)); }
+    if (this.casting) {
+      this.guard?.castSeek(target);
+      this.positionMs = target; this.timeBucket = Math.floor(target / 500);
+      return;
+    }
     this.controller.seek(target);
     this.positionMs = target; this.timeBucket = Math.floor(target / 500);
   }
@@ -1808,12 +1837,93 @@ export class PhonePlaybackHost implements PlaybackTestHost {
       (): void => { if (!this.clipEnded) { this.play(); } }, (): void => this.pause(),
       (position: number): void => this.seekTo(position));
     created.setEpisodeCommands((): void => { this.playPrevious(); }, (): void => { this.playNext(); });
+    created.setCastBridge((): CastSource | null => this.castSource(), this.buildCastListener());
     const epSub: string = this.episodeNumber > 0 ? `第 ${this.seasonNumber} 季 · 第 ${this.episodeNumber} 集` : '';
     if (this.posterUrl.length > 0 || epSub.length > 0) {
       created.setArtwork(this.posterUrl.length > 0 ? this.posterUrl : null, epSub);
     }
     this.guard = created;
     return created;
+  }
+
+  // MARK: 投屏（AVCastPicker → 系统投播 → AVCastController）
+
+  /** 投播源：服务端会话 stream_url 自带 token，远端投播设备可直接拉流 */
+  castSource(): CastSource | null {
+    const view: PlaybackSessionView | null = this.session;
+    if (view === null || this.localUnit !== null || this.isClip()) { return null; }
+    const raw: string = view.stream_url ?? '';
+    if (raw.length === 0) { return null; }
+    return {
+      assetId: `movieclaw-${this.mediaItemId}-${this.seasonNumber}-${this.episodeNumber}`,
+      title: this.title.length > 0 ? this.title : '播放',
+      subtitle: this.episodeNumber > 0 ? `第 ${this.seasonNumber} 季 · 第 ${this.episodeNumber} 集` : '',
+      mediaUri: playbackUrl(AppModel.origin(), raw),
+      durationMs: this.durationMs > 0 ? this.durationMs : (view.watch?.duration_ms ?? 0),
+      positionMs: Math.max(0, Math.round(this.positionMs)),
+      posterUrl: this.posterUrl
+    };
+  }
+
+  private buildCastListener(): CastListener {
+    return {
+      onCastConnected: (deviceName: string, hasSource: boolean): void => {
+        this.onCastConnected(deviceName, hasSource);
+      },
+      onCastPlayback: (playing: boolean, positionMs: number, durationMs: number): void => {
+        this.onCastPlayback(playing, positionMs, durationMs);
+      },
+      onCastEnded: (): void => { this.onCastEnded(); },
+      onCastNext: (): void => { this.playNext(); },
+      onCastPrevious: (): void => { this.playPrevious(); },
+      onCastDisconnected: (positionMs: number): void => { this.onCastDisconnected(positionMs); },
+      onCastError: (message: string): void => { this.toast(message); }
+    };
+  }
+
+  private onCastConnected(deviceName: string, hasSource: boolean): void {
+    if (!hasSource || this.disposed) { return; }
+    this.casting = true;
+    this.castDeviceName = deviceName;
+    this.pausedIntent = true;
+    // 本机停播但不释放引擎与会话：投播断开后可就近续播
+    this.controller.pause();
+    this.allowScreenOff();
+    this.pip?.setAutoStartEnabled(false);
+  }
+
+  private onCastPlayback(playing: boolean, positionMs: number, durationMs: number): void {
+    if (!this.casting) { return; }
+    this.playing = playing;
+    this.ended = false;
+    if (positionMs >= 0) { this.positionMs = positionMs; }
+    if (durationMs > 0) { this.durationMs = durationMs; }
+    if (playing) { this.armChromeTimer(); }
+    this.sessionCoordinator.update(this.positionMs, this.durationMs, playing, this.audioRef, this.subtitleRef);
+  }
+
+  private onCastEnded(): void {
+    if (!this.casting || this.disposed) { return; }
+    this.playing = false;
+    this.ended = true;
+    this.nextDismissed = false;
+    const next: EpisodeView | null = this.nextEpisode();
+    if (next !== null && next.owned) {
+      this.playEpisode(next);
+    }
+  }
+
+  private onCastDisconnected(positionMs: number): void {
+    const wasCasting: boolean = this.casting;
+    this.casting = false;
+    this.castDeviceName = '';
+    if (!wasCasting || this.disposed) { return; }
+    this.toast('投屏已断开，回到本机播放');
+    const resumeMs: number = Math.max(0, Math.round(positionMs));
+    this.pausedIntent = false;
+    this.startMs = resumeMs;
+    this.resumeExplicit = resumeMs > 0;
+    this.negotiate().catch((): void => {});
   }
 
   /**
@@ -2341,7 +2451,22 @@ export class PhonePlaybackHost implements PlaybackTestHost {
 
   /** 控制条必须常显（同 Web chromeMustStayVisible）：用户暂停在找播放键、弹层开着在等选择 */
   chromeMustStayVisible(): boolean {
-    return (!this.playing && this.phase === PlayerPhase.ready) || this.showSheet;
+    return (!this.playing && this.phase === PlayerPhase.ready) || this.showSheet || this.castPickerOpen;
+  }
+
+  /** 投播面板显隐（AVCastPicker onStateChange）：面板开着钉住控制层，关掉再恢复自动收起计时 */
+  setCastPickerOpen(open: boolean): void {
+    if (this.castPickerOpen === open) { return; }
+    this.castPickerOpen = open;
+    if (open) {
+      this.chromeVisible = true;
+      if (this.chromeTimer >= 0) {
+        clearTimeout(this.chromeTimer);
+        this.chromeTimer = -1;
+      }
+    } else {
+      this.armChromeTimer();
+    }
   }
 
   // MARK: 手势层（对应 iOS PlayerGestureLayer）
