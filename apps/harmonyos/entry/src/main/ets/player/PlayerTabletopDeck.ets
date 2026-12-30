@@ -29,6 +29,17 @@ export struct PlayerTabletopDeck {
     this.host.selectDisplay(next);
   }
 
+  @Builder
+  castPickerIconBuilder() {
+    Stack({ alignContent: Alignment.Center }) {
+      SymbolGlyph($r('sys.symbol.wireless_projection'))
+        .fontSize(20)
+        .fontColor(['#eef2f8'])
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       // 动态环境光晕背板（从海报提取影院氛围色）
@@ -75,16 +86,12 @@ export struct PlayerTabletopDeck {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
 
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.wireless_projection'))
-                .fontSize(20)
-                .fontColor(['#eef2f8'])
-              AVCastPicker({ normalColor: 'rgba(0,0,0,0)', pickerStyle: AVCastPickerStyle.STYLE_PANEL })
-                .width(34)
-                .height(34)
-            }
-            .width(34)
-            .height(34)
+            AVCastPicker({
+              pickerStyle: AVCastPickerStyle.STYLE_PANEL,
+              customPicker: (): void => { this.castPickerIconBuilder(); }
+            })
+              .width(34)
+              .height(34)
 
             this.RoundBtn($r('sys.symbol.rectangle_on_rectangle'), '画中画', (): void => {
               Haptics.tick();
