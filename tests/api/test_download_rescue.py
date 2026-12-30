@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from importlib import import_module
 from types import SimpleNamespace
 
@@ -403,6 +403,74 @@ def test_season_pack_gets_no_early_release_tolerance() -> None:
         IdentityMatch(pack_seasons=frozenset({1})), open_units, published=published
     )
     assert [(w.season_number, w.episode_number) for w in covered] == [(1, 14)]
+
+
+def test_season_pack_respects_same_day_release_forecast_time() -> None:
+    """issue #1459：同日发布的整季包若早于预计播出时刻，不得认领该集；
+    晚于预计时刻的整季包以及同日明确集号单集不受阻挡。"""
+    day = date(2026, 12, 30)
+    forecast = {
+        "version": 1,
+        "target_air_date": "2026-12-30",
+        "predicted_at": "2026-12-30T09:57:00+00:00",
+    }
+    e05 = _dated(1, 5, date(2026, 12, 29))
+    e07 = _dated(1, 7, day)
+    e07.release_forecast = forecast
+    e08 = _dated(1, 8, day)
+    e08.release_forecast = forecast
+    open_units = {(1, 5): e05, (1, 7): e07, (1, 8): e08}
+
+    # 早于预计时刻（07:26 UTC < 09:57 UTC）：整季包只认已播的 E05，不认领 E07/E08
+    early_pack = covered_units(
+        IdentityMatch(pack_seasons=frozenset({1})),
+        open_units,
+        published=day,
+        published_at=datetime(2026, 12, 30, 7, 26, 33),
+    )
+    assert [(w.season_number, w.episode_number) for w in early_pack] == [(1, 5)]
+
+    # 全集包与映射整季包同样遵守预测时刻下限
+    early_complete = covered_units(
+        IdentityMatch(is_complete_series=True),
+        open_units,
+        published=day,
+        published_at=datetime(2026, 12, 30, 7, 26, 33),
+    )
+    assert [(w.season_number, w.episode_number) for w in early_complete] == [(1, 5)]
+
+    # 晚于预计时刻（10:30 UTC >= 09:57 UTC）：同日整季包可覆盖 E07/E08
+    late_pack = covered_units(
+        IdentityMatch(pack_seasons=frozenset({1})),
+        open_units,
+        published=day,
+        published_at=datetime(2026, 12, 30, 10, 30, 0),
+    )
+    assert [(w.season_number, w.episode_number) for w in late_pack] == [(1, 5), (1, 7), (1, 8)]
+
+    # 明确集号单集保留 _explicit_airable 口径：同日更早发布仍可正常覆盖
+    explicit_single = covered_units(
+        IdentityMatch(episodes=frozenset({(1, 7)})),
+        open_units,
+        published=day,
+        published_at=datetime(2026, 12, 30, 7, 26, 33),
+    )
+    assert [(w.season_number, w.episode_number) for w in explicit_single] == [(1, 7)]
+
+    # 过期预测快照（target_air_date 与当前 air_date 不符）不阻挡覆盖
+    stale = _dated(1, 9, day)
+    stale.release_forecast = {
+        "version": 1,
+        "target_air_date": "2026-12-29",
+        "predicted_at": "2026-12-30T23:00:00+00:00",
+    }
+    stale_pack = covered_units(
+        IdentityMatch(pack_seasons=frozenset({1})),
+        {(1, 9): stale},
+        published=day,
+        published_at=datetime(2026, 12, 30, 7, 26, 33),
+    )
+    assert [(w.season_number, w.episode_number) for w in stale_pack] == [(1, 9)]
 
 
 # ---------------------------------------------------------------------------

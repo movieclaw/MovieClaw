@@ -1070,7 +1070,15 @@ async def _apply_strict_to_new_task(
             season_mapping=season_mapping,
             owner=owner,
         )
-    except Exception:
+    except Exception as exc:
+        from movieclaw_api.services.subscription.file_selection import UnsatisfiableSelection
+
+        if (
+            isinstance(exc, UnsatisfiableSelection)
+            and exc.info_hash is None
+            and submit_result.info_hash
+        ):
+            exc.info_hash = submit_result.info_hash.lower()
         try:
             await downloader.delete_torrent(submit_result.info_hash, delete_files=False)
         except Exception:  # noqa: BLE001 -- 清理失败只记录，原始错误才是要抛的
@@ -1094,10 +1102,14 @@ async def _apply_file_selection(
     单以 GRABBED 永久挂起（文件清单里"看得到"、磁盘上却没有，库存对账
     既不退回也不关单）——后者才是必须不惜代价避免的失败。
     """
-    from movieclaw_api.services.subscription.file_selection import plan_file_selection
+    from movieclaw_api.services.subscription.file_selection import (
+        UnsatisfiableSelection,
+        plan_file_selection,
+    )
 
     info_hash = submit_result.info_hash
     assert info_hash is not None  # 调用方已保证非空
+    unsatisfiable = False
     try:
         status = await downloader.get_torrent(info_hash, include_files=True)
         plan = None
@@ -1118,14 +1130,24 @@ async def _apply_file_selection(
                 plan.skip_bytes / 1e9,
             )
             return submit_result.model_copy(update={"skipped_file_count": len(plan.skip_indices)})
+    except UnsatisfiableSelection as exc:
+        unsatisfiable = True
+        if exc.info_hash is None:
+            exc.info_hash = info_hash.lower()
+        try:
+            await downloader.delete_torrent(info_hash, delete_files=False)
+        except Exception:  # noqa: BLE001 -- 清理失败只记录，原始不可满足结论仍要抛出
+            logger.warning("选择性下载确认缺集后移除暂停任务失败：hash=%s", info_hash)
+        raise
     except Exception as exc:  # noqa: BLE001 -- 选择失败退回全量下载，不影响投递
         logger.warning("选择性下载规划失败，按全量下载继续（hash=%s）：%s", info_hash, exc)
     finally:
-        # 暂停态任务必须恢复：成功路径恢复开始下载，失败路径恢复保证全量
-        try:
-            await downloader.resume(info_hash)
-        except Exception:  # noqa: BLE001
-            logger.warning("恢复下载任务失败，请在下载器里手动开始：%s", info_hash)
+        if not unsatisfiable:
+            # 暂停态任务必须恢复：成功路径恢复开始下载，失败路径恢复保证全量
+            try:
+                await downloader.resume(info_hash)
+            except Exception:  # noqa: BLE001
+                logger.warning("恢复下载任务失败，请在下载器里手动开始：%s", info_hash)
     return submit_result
 
 

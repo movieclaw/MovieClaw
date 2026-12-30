@@ -842,27 +842,66 @@ def _recheck_mismatch_verdict(candidate: TorrentCandidate) -> RuleVerdict:
 _CONFIDENCE_RANK = {"exact_id": 2, "title_year": 1, "title_only": 0}
 
 
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _forecast_predicted_at(wanted: WantedItem) -> datetime | None:
+    """读取工单预测发布时刻（aware UTC）；无预测、快照不匹配当前播出日或格式异常返回 None。"""
+    forecast = wanted.release_forecast
+    if not isinstance(forecast, dict):
+        return None
+    target_air_date = forecast.get("target_air_date")
+    if (
+        isinstance(target_air_date, str)
+        and wanted.air_date is not None
+        and target_air_date != wanted.air_date.isoformat()
+    ):
+        return None
+    raw = forecast.get("predicted_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return _as_utc(parsed)
+
+
 def covered_units(
     match: IdentityMatch,
     open_units: dict[tuple[int, int], WantedItem],
     *,
     published,
+    published_at: datetime | None = None,
 ) -> list[WantedItem]:
     """身份匹配结果 × 未满足工单 → 本候选能满足的工单列表（整季/全集包在此展开）。
 
     **发布时间是覆盖范围的物理上限**（真实教训：2025-12 发布的他剧整季包曾把
     2026-06 才开播订阅的未播集标记为已投递）：
     - 整季/全集包展开只覆盖"种子发布时已播出"的集；未定档集无证据，不覆盖；
+      若工单已有发布时间预测（``release_forecast.predicted_at``）且种子有发布
+      时刻（``published_at``），发布早于预测时刻的整季/全集包也不覆盖该集，
+      防止同日早些时候发布的半季包误认领当晚才播的集（issue #1459）；
     - 显式声明的集号（标题写明 E05）信其声明，容许播出日比发布日晚
       ``EARLY_RELEASE_TOLERANCE``（平台常提前一两天首发，issue #1044）；再晚的
       仍剔除——远期集在物理上不可能已经存在于种子里。
     ``published``：种子发布日期（date）；未知时调用方传评估当日（保守可用）。
+    ``published_at``：种子发布时刻（datetime，可选）；提供时对整季/全集包启用
+    预测时刻粒度比较。
     """
+    published_utc = _as_utc(published_at) if published_at is not None else None
 
     def _airable(w: WantedItem, *, require_dated: bool) -> bool:
         if w.air_date is None:
             return not require_dated
-        return w.air_date <= published
+        if w.air_date > published:
+            return False
+        if published_utc is not None:
+            predicted_at = _forecast_predicted_at(w)
+            if predicted_at is not None and published_utc < predicted_at:
+                return False
+        return True
 
     def _explicit_airable(w: WantedItem) -> bool:
         # 标题明确写了这一集：容许常见的一两天提前首发（EARLY_RELEASE_TOLERANCE），
@@ -984,7 +1023,9 @@ async def _resolve_upgrade(
         return [], None  # 既往证伪的候选（§4.3），不抓第二次
     covered = [
         w
-        for w in covered_units(match, units, published=published)
+        for w in covered_units(
+            match, units, published=published, published_at=candidate.publish_time
+        )
         if cand_source
         not in ctx.upgrade_current_sources.get((w.season_number, w.episode_number), ())
     ]
@@ -1003,7 +1044,9 @@ async def _resolve_upgrade(
     if (
         not allow_partial
         and ctx.upgrade_blocked
-        and covered_units(match, ctx.upgrade_blocked, published=published)
+        and covered_units(
+            match, ctx.upgrade_blocked, published=published, published_at=candidate.publish_time
+        )
     ):
         return [], None
     labels: tuple[str, str] | None = None
@@ -1105,7 +1148,14 @@ async def evaluate_and_dispatch(
                 await _log_unit_rejection(repo, ctx, candidate, match, source)
                 continue
             covered = drop_proven_missing(
-                ctx, candidate, covered_units(match, ctx.open_wanted, published=published)
+                ctx,
+                candidate,
+                covered_units(
+                    match,
+                    ctx.open_wanted,
+                    published=published,
+                    published_at=candidate.publish_time,
+                ),
             )
             upgrade_covered, _ = await _resolve_upgrade(
                 repo, ctx, candidate, match, ctx.upgrade_wanted, published, source
@@ -1256,7 +1306,14 @@ async def evaluate_and_dispatch(
         for candidate, match, verdict, rank in entries:
             published = publish_calendar_date(candidate.publish_time)
             targets = drop_proven_missing(
-                ctx, candidate, covered_units(match, ctx.open_wanted, published=published)
+                ctx,
+                candidate,
+                covered_units(
+                    match,
+                    ctx.open_wanted,
+                    published=published,
+                    published_at=candidate.publish_time,
+                ),
             )
             upgrade_targets, _ = await _resolve_upgrade(
                 repo, ctx, candidate, match, ctx.upgrade_wanted, published, source, quiet=True
@@ -1327,7 +1384,14 @@ async def evaluate_and_dispatch(
         for candidate, match, verdict, _rank in entries:
             published = publish_calendar_date(candidate.publish_time)
             targets = drop_proven_missing(
-                ctx, candidate, covered_units(match, remaining, published=published)
+                ctx,
+                candidate,
+                covered_units(
+                    match,
+                    remaining,
+                    published=published,
+                    published_at=candidate.publish_time,
+                ),
             )
             upgrade_targets, upgrade_labels = await _resolve_upgrade(
                 repo, ctx, candidate, match, remaining_upgrade, published, source, quiet=True

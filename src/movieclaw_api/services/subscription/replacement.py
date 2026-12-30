@@ -532,6 +532,7 @@ async def _try_candidates(
             match,
             open_units,
             published=publish_calendar_date(candidate.publish_time),
+            published_at=candidate.publish_time,
         )
         if not covered:
             continue
