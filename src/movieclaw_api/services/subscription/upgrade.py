@@ -783,12 +783,29 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
         unit_files = files_by_unit.get(unit) or []
         if len(unit_files) < 2 and (wanted.subscription_id, unit) not in attempts_by_unit:
             continue  # 单版本且无在途洗版：没有可裁决的事
-        quarantine = [
-            f
-            for f in unit_files
-            if (stamp := stamps.get(f.id or 0))
-            and (wanted.subscription_id, *stamp) in failed_sources
-        ]
+        baseline = QualitySnapshot.model_validate(wanted.quality)
+        spec = specs.get(wanted.subscription_id)
+        # 已证伪来源的残留：整季包共享 attempt 时一颗种子可能只证伪了某一集，
+        # 其余集若**实测分辨率**严格更高（如 4K 洗掉 1080p），不能连坐隔离——
+        # 放回正常验证按实测裁决；实测分辨率不更高仍按残留清理（文件名/来源
+        # 宣称的高档不可采信，见 test_refuted_residue_file_quarantined_not_reborn）。
+        from movieclaw_matcher import resolution_rank
+
+        rank_spec = spec if isinstance(spec, RuleSetSpec) else _NEUTRAL_SPEC
+        baseline_rank = resolution_rank(baseline.resolution, rank_spec)
+        quarantine: list[LibraryFile] = []
+        for file in unit_files:
+            stamp = stamps.get(file.id or 0)
+            if not stamp or (wanted.subscription_id, *stamp) not in failed_sources:
+                continue
+            measured_rank = resolution_rank(file.resolution, rank_spec)
+            if (
+                measured_rank is not None
+                and baseline_rank is not None
+                and measured_rank > baseline_rank
+            ):
+                continue
+            quarantine.append(file)
         if quarantine and len(quarantine) < len(unit_files):
             for file in quarantine:
                 outcome = await recycle_file(
@@ -802,8 +819,6 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
                     await session.delete(file)
             await session.commit()
             unit_files = [f for f in unit_files if f not in quarantine]
-        baseline = QualitySnapshot.model_validate(wanted.quality)
-        spec = specs.get(wanted.subscription_id)
         # 同一单元可能同时挂着旧洗版源（等替换）与试用源两个 attempt：优先
         # 选与单元文件来源精确对应的那个（site/torrent 匹配），避免把试用源
         # 交付的文件记到死源头上；无精确匹配时取最新创建的
@@ -947,7 +962,27 @@ async def _verify_upgrades_locked(session: AsyncSession, media_item_id: int) -> 
             trash_paths: list[str] = []
             if attempt is not None and _file_from_attempt(best_file, attempt, stamps):
                 wanted.info_hash = attempt.info_hash
-                attempt.status = DownloadAttemptStatus.IMPORTED
+                # 整季包多集共享一个 attempt：只洗成第一集就置 IMPORTED 会让
+                # 后续集验证找不到 attempt（丢掉投递定格的平台/编码等信息，
+                # 且该来源之后若被证伪就会被整包连坐）。等该 attempt 照看的
+                # 单元全部达标/已被本次确认替换后再收口。
+                claimed_quality = QualitySnapshot.model_validate(attempt.quality or {})
+                attempt_units = {
+                    (int(u[0]), int(u[1]))
+                    for u in (attempt.units or [])
+                    if isinstance(u, list) and len(u) == 2
+                }
+                pending_units = any(
+                    row.id != wanted.id
+                    and row.subscription_id == wanted.subscription_id
+                    and (row.season_number, row.episode_number) in attempt_units
+                    and row.info_hash != attempt.info_hash
+                    and row.quality
+                    and _better(claimed_quality, QualitySnapshot.model_validate(row.quality), spec)
+                    for row in rows
+                )
+                if not pending_units:
+                    attempt.status = DownloadAttemptStatus.IMPORTED
                 set_note(attempt, reference("subscription.attempt.upgradeDone"))
                 attempt.updated_at = now
                 # 旧任务交给换源清理状态机（H&R/所有权/文件重叠证据齐备才删）。

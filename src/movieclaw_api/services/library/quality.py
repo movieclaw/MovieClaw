@@ -59,7 +59,10 @@ def snapshot_from_file(
     不能把 hdr=None 当成"测得 SDR"覆盖名称信息）。
     """
     if name_attrs is None:
-        parsed = enrich(Path(file.file_path).stem)
+        # 优先用入库时记下的原始发布名：整理改名后 file_path 已变成规范名
+        # （``标题 (年份) - SxxEyy - 2160p.mkv``），平台/编码/HDR 等标记丢失，
+        # 洗版比较会在这些维度变成单侧未知而判否（如整季包后续集）。
+        parsed = enrich(file.release_name or Path(file.file_path).stem)
         name_attrs = QualitySnapshot.model_validate(parsed.model_dump(exclude_defaults=True))
         if file.media_source is not None:
             name_attrs.media_source = file.media_source
