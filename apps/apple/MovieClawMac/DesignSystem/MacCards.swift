@@ -69,13 +69,14 @@ struct MacPosterCard: View {
     var badge: String?
     /// 悬停时左下角的播放键（能直接播的才给）
     var play: (() -> Void)?
-    /// 悬停「⋯」与右键菜单
-    var menu: [MacCardAction] = []
+    /// 悬停「⋯」与右键菜单；菜单弹出时才取，卡片刷新时不算
+    var menu: (() -> [MacCardAction])?
     /// 片名下面挂不挂字：影人页等需要
     var showsCaption = true
     let action: () -> Void
 
     var body: some View {
+        let _ = WorkCounter.add("card.poster")
         MacCardLabel(title: title, subtitle: subtitle, width: width, artHeight: width * 1.5, showsCaption: showsCaption, play: play,
                      menu: menu, badge: badge) {
             RemoteImage(url: imageURL, placeholderText: title)
@@ -103,10 +104,11 @@ struct MacLandscapeCard: View {
     var badge: String?
     var detail: String?
     var play: (() -> Void)?
-    var menu: [MacCardAction] = []
+    var menu: (() -> [MacCardAction])?
     let action: () -> Void
 
     var body: some View {
+        let _ = WorkCounter.add("card.landscape")
         MacCardLabel(title: title, subtitle: subtitle, width: width, artHeight: width * 9 / 16, showsCaption: true, play: play,
                      menu: menu, badge: badge, centeredControls: true) {
             RemoteImage(url: imageURL, placeholderText: title)
@@ -156,9 +158,9 @@ struct MacGenreCard: View {
     let action: () -> Void
 
     @State private var hovering = MacCardDebug.forceHover
-    @Environment(\.macScrollInProgress) private var scrolling
+    @Environment(\.macScroll) private var scroll
 
-    private var active: Bool { hovering && !scrolling }
+    private var active: Bool { hovering && scroll?.moving != true }
 
     var body: some View {
         GenreCardFace(label: label, count: count, mediaKind: mediaKind, coverURL: coverURL, width: MacMetrics.genreWidth,
@@ -167,7 +169,7 @@ struct MacGenreCard: View {
                 RoundedRectangle(cornerRadius: 12 * MacMetrics.genreWidth / 236, style: .continuous)
                     .strokeBorder(.white.opacity(active ? 0.25 : 0), lineWidth: 1)
             }
-            .animation(scrolling ? nil : .easeOut(duration: 0.2), value: active)
+            .animation(hovering && !active ? nil : .easeOut(duration: 0.2), value: active)
             .onHover { hovering = $0 || MacCardDebug.forceHover }
             .macCardTap((mediaKind == "tv" ? String(localized: .libraryBrowseGenreSeries(label, count)) : String(localized: .libraryBrowseGenreMovies(label, count))), action: action)
     }
@@ -184,7 +186,7 @@ struct MacLibraryCard: View {
     let action: () -> Void
 
     var body: some View {
-        MacCardLabel(title: name, subtitle: nil, width: width, artHeight: width * 9 / 16, showsCaption: false, play: nil, menu: [],
+        MacCardLabel(title: name, subtitle: nil, width: width, artHeight: width * 9 / 16, showsCaption: false, play: nil, menu: nil,
                      badge: nil) {
             RemoteImage(url: imageURL, placeholderSymbol: collection ? "rectangle.stack" : "film")
                 .frame(width: width, height: width * 10 / 21)
@@ -280,7 +282,7 @@ private struct MacCardLabel<Art: View>: View {
     let artHeight: CGFloat
     let showsCaption: Bool
     let play: (() -> Void)?
-    let menu: [MacCardAction]
+    let menu: (() -> [MacCardAction])?
     let badge: String?
     /// 横版剧照卡：底部暗带里写着第几集、剩多久，悬停的播放键放正中、「⋯」放右上，不压住那行字
     var centeredControls = false
@@ -290,15 +292,19 @@ private struct MacCardLabel<Art: View>: View {
     @Environment(\.macCardFocusEffect) private var focusEffect
     @Environment(\.macCardSelected) private var selected
     @Environment(\.macCardControlsInFocus) private var controlsInFocus
-    @Environment(\.macScrollInProgress) private var scrolling
+    @Environment(\.macScroll) private var scroll
     /// 聚焦时指针在图上的位置（0～1），图外为 nil
     @State private var pointer: UnitPoint?
 
-    private var hovered: Bool { hovering && !scrolling }
+    /// 先看指针在不在、再读滚动状态：没被指着的卡片不读它，开始 / 停下滚动就不用重画
+    private var hovered: Bool { hovering && scroll?.moving != true }
     private var focused: Bool { focusEffect && hovered }
+    /// 滚动中收起聚焦不带动画
+    private var focusAnimation: Animation? { hovering && !hovered ? nil : .spring(response: 0.34, dampingFraction: 0.72) }
     private var controlsOnHover: Bool { hovered && (!focusEffect || controlsInFocus) }
 
     var body: some View {
+        let _ = WorkCounter.add("card.label")
         VStack(alignment: .leading, spacing: 8) {
             art()
                 .overlay {
@@ -316,7 +322,7 @@ private struct MacCardLabel<Art: View>: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    if controlsOnHover, !centeredControls, play != nil || !menu.isEmpty {
+                    if controlsOnHover, !centeredControls, play != nil || menu != nil {
                         hoverControls
                             .transition(.opacity)
                     }
@@ -329,7 +335,7 @@ private struct MacCardLabel<Art: View>: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     // 「⋯」只在不做聚焦效果的卡片上出；聚焦卡片的更多操作走右键菜单
-                    if controlsOnHover, !focusEffect, centeredControls, !menu.isEmpty {
+                    if controlsOnHover, !focusEffect, centeredControls, menu != nil {
                         menuButton
                             .padding(8)
                             .transition(.opacity)
@@ -358,7 +364,7 @@ private struct MacCardLabel<Art: View>: View {
                 .scaleEffect(focused ? 1.05 : 1)
                 .shadow(color: .black.opacity(focused ? 0.5 : hovered ? 0.35 : 0.2),
                         radius: focused ? 18 : hovered ? 10 : 4, y: focused ? 12 : hovered ? 5 : 2)
-                .animation(scrolling ? nil : .spring(response: 0.34, dampingFraction: 0.72), value: focused)
+                .animation(focusAnimation, value: focused)
             if showsCaption {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -377,18 +383,19 @@ private struct MacCardLabel<Art: View>: View {
                 .allowsHitTesting(false)
                 // 封面放大后片名往下让一点
                 .offset(y: focused ? 6 : 0)
-                .animation(scrolling ? nil : .spring(response: 0.34, dampingFraction: 0.72), value: focused)
+                .animation(focusAnimation, value: focused)
             }
         }
         .contentShape(.rect)
         // 悬停进出与指针位置用同一个悬停处理（少一个悬停响应者）。在未变换的卡片区域读坐标：图片的倾斜、缩放不能反过来改变下一次悬停位置
         .onContinuousHover { phase in hover(phase) }
-        .onChange(of: scrolling) { _, active in
-            if active, pointer != nil { pointer = nil }
+        .onChange(of: hovered) { _, active in
+            if !active, pointer != nil { pointer = nil }
         }
     }
 
     private func hover(_ phase: HoverPhase) {
+        let scrolling = scroll?.moving == true
         let inside: Bool
         switch phase {
         case .active(let location):
@@ -422,7 +429,7 @@ private struct MacCardLabel<Art: View>: View {
         HStack {
             if let play { playButton(play, size: 32) }
             Spacer(minLength: 0)
-            if !menu.isEmpty { menuButton }
+            if menu != nil { menuButton }
         }
         .padding(8)
     }
@@ -466,8 +473,30 @@ extension EnvironmentValues {
     @Entry var macCardSelected = false
     /// 聚焦时仍浮出播放键（首页「接下来继续」：点卡片进详情，点播放键才起播）
     @Entry var macCardControlsInFocus = false
-    /// 滚动及惯性期间暂停卡片悬停效果，停稳后再恢复。
-    @Entry var macScrollInProgress = false
+    /// 卡片所在的滚动视图：滚动及惯性期间暂停卡片悬停效果，停稳后再恢复。
+    @Entry var macScroll: MacScrollActivity?
+}
+
+/// 一个滚动视图此刻是否在滚（含惯性）。按引用往下传，只有读它的那一小块会更新：
+/// 写成视图的 @State，每次开始、停下滚动，屏上所有卡片都要重画一遍（首页 6 排在 M1 上 70 毫秒）
+@Observable
+final class MacScrollActivity {
+    var active = false
+    /// 外层的滚动视图（横排套在竖向滚动的页面里）
+    @ObservationIgnored var outer: MacScrollActivity?
+
+    var moving: Bool { active || outer?.moving == true }
+}
+
+/// 滚动中不做命中测试：内容在静止的指针下移动时，SwiftUI 每帧都要重算悬停、光标与窗口拖拽区域
+struct MacScrollQuiet: ViewModifier {
+    let scroll: MacScrollActivity
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.macScroll, scroll)
+            .allowsHitTesting(!scroll.active)
+    }
 }
 
 /// 开发期出图用：环境变量 MC_FORCE_HOVER=1 让所有卡片一出来就是悬停的样子（合成的鼠标事件触发不了系统的悬停追踪）
@@ -481,10 +510,10 @@ enum MacCardDebug {
 
 /// 右键菜单与悬停「⋯」共用的菜单内容
 struct MacCardMenu: View {
-    let actions: [MacCardAction]
+    let actions: (() -> [MacCardAction])?
 
     var body: some View {
-        ForEach(actions) { action in
+        ForEach(actions?() ?? []) { action in
             Button(role: action.role, action: action.perform) {
                 Label(action.title, systemImage: action.symbol)
             }
@@ -614,36 +643,32 @@ struct MacShelf<Content: View>: View {
     var scrollingChanged: ((Bool) -> Void)?
     @ViewBuilder let content: () -> Content
 
-    @State private var position = ScrollPosition(idType: Int.self)
     @State private var scrollMetrics = MacShelfScrollMetrics()
-    @State private var canBack = false
-    @State private var canForward = false
-    @State private var hovering = false
-    @State private var scrolling = false
-    @Environment(\.macScrollInProgress) private var parentScrolling
+    @State private var scroll = MacScrollActivity()
+    @Environment(\.macScroll) private var outerScroll
 
     var body: some View {
+        let _ = scroll.outer = outerScroll
         VStack(alignment: .leading, spacing: 10) {
             header
                 .padding(.horizontal, MacMetrics.edge)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: MacMetrics.cardSpacing) {
                     content()
-                        .environment(\.macScrollInProgress, parentScrolling || scrolling)
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, MacMetrics.edge)
                 .padding(.vertical, 6)
-                .allowsHitTesting(!scrolling)
+                .modifier(MacScrollQuiet(scroll: scroll))
             }
             .scrollIndicators(.never)
-            .scrollPosition($position)
             .scrollClipDisabled()
             .onScrollPhaseChange { _, phase in
                 PerfTrace.record("scroll.phase", ["axis": "horizontal", "shelf": title, "phase": String(describing: phase)])
-                if scrolling != phase.isScrolling {
-                    scrolling = phase.isScrolling
-                    scrollingChanged?(scrolling)
+                if scroll.active != phase.isScrolling {
+                    WorkCounter.add("scroll.shelf")
+                    scroll.active = phase.isScrolling
+                    scrollingChanged?(phase.isScrolling)
                 }
             }
             .onScrollGeometryChange(for: [CGFloat].self) { geometry in
@@ -655,29 +680,12 @@ struct MacShelf<Content: View>: View {
                 // 逐像素的位移只供下一次翻页计算；只有箭头可用性变了才更新视图。
                 let back = scrollMetrics.offset > 4
                 let forward = scrollMetrics.offset + scrollMetrics.viewport < scrollMetrics.contentWidth - 4
-                if canBack != back { canBack = back }
-                if canForward != forward { canForward = forward }
+                if scrollMetrics.canBack != back { scrollMetrics.canBack = back }
+                if scrollMetrics.canForward != forward { scrollMetrics.canForward = forward }
             }
-            .overlay(alignment: artHeight == nil ? .center : .top) {
-                // 翻页键（交互式玻璃）只在指针停在这一行上时才建：常驻的话每行两枚，滚动时每帧都要跟着重算
-                if hovering {
-                    pager
-                        .frame(height: artHeight.map { $0 + 12 })
-                        .transition(.opacity)
-                }
-            }
+            .modifier(MacShelfPosition(metrics: scrollMetrics, scrollTo: scrollTo, scrollAnchor: scrollAnchor, artHeight: artHeight))
         }
-        .onHover { inside in withAnimation(.easeOut(duration: 0.18)) { hovering = inside } }
-        .task(id: scrollTo) {
-            guard let scrollTo else { return }
-            // 等横排建好、量出宽度再滚；目标卡停在左边距处，前面露一点上一张，看得出前面还有
-            try? await Task.sleep(for: .milliseconds(60))
-            if let scrollAnchor {
-                position.scrollTo(id: scrollTo, anchor: scrollAnchor)
-            } else {
-                withAnimation(.easeInOut(duration: 0.35)) { position.scrollTo(id: scrollTo) }
-            }
-        }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.18)) { scrollMetrics.hovering = inside } }
     }
 
     @ViewBuilder
@@ -705,14 +713,60 @@ struct MacShelf<Content: View>: View {
         }
         .font(.system(size: 20, weight: .bold))
     }
+}
 
-    private var pager: some View {
-        HStack {
-            pageButton("chevron.backward", visible: canBack) { page(-1) }
-                .padding(.leading, 8)
-            Spacer()
-            pageButton("chevron.forward", visible: canForward) { page(1) }
-                .padding(.trailing, 8)
+/// 横排的滚动位置，以及要挪动它的翻页键、「滚到某一张」。系统在滚动中会不断改写 `position`，
+/// 所以单独放一层：写成 `MacShelf` 的 @State，每滚过一张整排卡片都要重画
+private struct MacShelfPosition: ViewModifier {
+    let metrics: MacShelfScrollMetrics
+    let scrollTo: Int?
+    let scrollAnchor: UnitPoint?
+    let artHeight: CGFloat?
+
+    @State private var position = ScrollPosition(idType: Int.self)
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .overlay(alignment: artHeight == nil ? .center : .top) {
+                MacShelfPager(metrics: metrics, height: artHeight.map { $0 + 12 }, page: page)
+            }
+            .task(id: scrollTo) {
+                guard let scrollTo else { return }
+                // 等横排建好、量出宽度再滚；目标卡停在左边距处，前面露一点上一张，看得出前面还有
+                try? await Task.sleep(for: .milliseconds(60))
+                if let scrollAnchor {
+                    position.scrollTo(id: scrollTo, anchor: scrollAnchor)
+                } else {
+                    withAnimation(.easeInOut(duration: 0.35)) { position.scrollTo(id: scrollTo) }
+                }
+            }
+    }
+
+    /// 翻一屏：留一张卡的宽度不翻过去，人知道接上的是哪里
+    private func page(_ direction: CGFloat) {
+        let target = metrics.target(direction: direction)
+        withAnimation(.smooth(duration: 0.45)) { position.scrollTo(x: target) }
+    }
+}
+
+/// 横排两端的翻页键（交互式玻璃）：只在指针停在这一行上时才建，常驻的话每行两枚，滚动时每帧都要跟着重算
+private struct MacShelfPager: View {
+    let metrics: MacShelfScrollMetrics
+    let height: CGFloat?
+    let page: (CGFloat) -> Void
+
+    var body: some View {
+        if metrics.hovering {
+            HStack {
+                pageButton("chevron.backward", visible: metrics.canBack) { page(-1) }
+                    .padding(.leading, 8)
+                Spacer()
+                pageButton("chevron.forward", visible: metrics.canForward) { page(1) }
+                    .padding(.trailing, 8)
+            }
+            .frame(height: height)
+            .transition(.opacity)
         }
     }
 
@@ -728,19 +782,18 @@ struct MacShelf<Content: View>: View {
         .disabled(!visible)
         .accessibilityLabel(symbol.hasSuffix("backward") ? String(localized: .libraryRecyclePrevious) : String(localized: .libraryRecycleNext))
     }
-
-    /// 翻一屏：留一张卡的宽度不翻过去，人知道接上的是哪里
-    private func page(_ direction: CGFloat) {
-        let target = scrollMetrics.target(direction: direction)
-        withAnimation(.smooth(duration: 0.45)) { position.scrollTo(x: target) }
-    }
 }
 
-/// 不参与 SwiftUI 观察的滚动位置，避免每个滚动事件重建整行卡片。
+/// 横排滚到哪、指针在不在上面。放在对象里、只由 `MacShelfPager` 读：写成 `MacShelf` 的 @State，每变一次整排卡片都要重画
+@Observable
 final class MacShelfScrollMetrics {
-    var offset: CGFloat = 0
-    var contentWidth: CGFloat = 0
-    var viewport: CGFloat = 0
+    var canBack = false
+    var canForward = false
+    var hovering = false
+    /// 逐像素变的位置不参与观察
+    @ObservationIgnored var offset: CGFloat = 0
+    @ObservationIgnored var contentWidth: CGFloat = 0
+    @ObservationIgnored var viewport: CGFloat = 0
 
     func target(direction: CGFloat) -> CGFloat {
         let step = max(200, viewport - MacMetrics.edge * 2 - 80)

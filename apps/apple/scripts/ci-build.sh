@@ -31,4 +31,5 @@ if ! xcodebuild -project MovieClaw.xcodeproj -scheme "$scheme" -configuration "$
 fi
 # 各阶段耗时（编译、链接、资源处理…），以后要继续提速时先看这里
 sed -n '/Build Timing Summary/,$p' "$log" | head -30
+scripts/check-app-bundle.py "build-ci/DerivedData-$scheme/Build/Products"
 echo "✅ $scheme 编译通过"

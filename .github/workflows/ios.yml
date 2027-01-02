@@ -48,16 +48,17 @@ jobs:
         id: filter
         with:
           filters: |
-            # 发版 PR（bump 版本号）：三个 App 都按 Release 编
+            # 发版 PR（bump 版本号）：三个 App 都按 Release 编。App 自己的版本号在 project.yml 里，
+            # 只发 App 时不动服务端版本；这个文件另外管编译选项与依赖版本，改了同样值得按 Release 编一遍
             release: &release
               - "src/movieclaw_api/__init__.py"
+              - "apps/apple/project.yml"
             common: &common
               - *release
               - ".github/workflows/ios.yml"
               - ".github/workflows/release.yml"
               - ".github/workflows/apple-release.yml"
               - "apps/apple/scripts/**"
-              - "apps/apple/project.yml"
               - "apps/apple/XcodeConfig/**"
               - "apps/apple/Shared/**"
               - "apps/apple/AetherCore/**"
@@ -75,6 +76,7 @@ jobs:
               - *common
               - "apps/apple/MovieClawMac/**"
               - "apps/apple/MovieClawMacDirect/**"
+              - "apps/apple/MovieClawMacTests/**"
               - "apps/apple/tests/mac_player_menu_*"
 
   iphone:
@@ -169,6 +171,14 @@ jobs:
 
       - name: 编译 Mac 版（${{ needs.changes.outputs.configuration }}）
         run: apps/apple/scripts/ci-build.sh MovieClawMac macOS ${{ needs.changes.outputs.configuration }}
+
+      # 含首页工作量预算（docs/design/performance.md §3.1）：离屏托管真首页、接假接口，不登录、不发送输入。
+      # 发版 PR 开整模块优化再跑：有的错误只在优化后才出现，编译照样通过，跑起来才崩（#1462 让 Release 包启动就退）
+      - name: Mac 单元测试与性能预算
+        timeout-minutes: 30
+        env:
+          MC_OPTIMIZED: ${{ needs.changes.outputs.configuration == 'Release' && '1' || '' }}
+        run: apps/apple/scripts/mac-unit-tests.sh
 
       # GitHub 直接分发版：同一份代码多链 Sparkle 自动更新（canImport(Sparkle) 那部分只有这个目标编得到）
       - name: 编译 Mac 直接分发版（${{ needs.changes.outputs.configuration }}）

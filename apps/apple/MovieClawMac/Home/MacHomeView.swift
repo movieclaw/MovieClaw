@@ -22,15 +22,12 @@ struct MacHomeView: View {
     /// 大图区正在讲的那一部（条目 id）
     @State private var stageId: Int?
     /// 鼠标正停在哪张「接下来继续」卡上（停稳才换大图）
-    @State private var hoveredId: Int?
+    @State private var hover = MacStageHover()
     /// 用箭头、圆点、轻扫换了大图：「接下来继续」那一行滚到这一张（悬停换大图时不滚，卡片不能在指针底下跑开）
     @State private var shelfTarget: Int?
-    /// 指针在大图上：左右箭头只在这时浮出
-    @State private var heroHovering = MacCardDebug.forceHover
     /// 剧照边缘色（大图区以下的底色从它过渡到页面底色）
-    @State private var tint: Color?
-    @State private var scrolling = false
-    @State private var upNextScrolling = false
+    @State private var tint = MacStageTint()
+    @State private var scroll = MacScrollActivity()
 
     /// 预载相邻两部的剧照：整张大图几百 KB 起，等鼠标移过去才下载会闪一下空底
     private static let prefetcher = ImagePrefetcher()
@@ -39,13 +36,14 @@ struct MacHomeView: View {
         PageSnapshots.owner(server: api.server, username: model.session?.username ?? "")
     }
 
-    private var rows: [HomeRows.Row] {
+    fileprivate static var rows: [HomeRows.Row] {
+        let store = LibraryHomeStore.shared
         guard let libraries = store.libraries else { return [] }
         return HomeRows.build(prefs: LibraryHomePrefs.shared.rows ?? store.snapshotRows ?? [], libraries: libraries, collections: store.collections)
             .filter { !$0.hidden }
     }
 
-    private var homeCollections: [API.CollectionView] { HomeRows.pinnedCollections(rows) }
+    fileprivate static var collections: [API.CollectionView] { HomeRows.pinnedCollections(rows) }
 
     var body: some View {
         Group {
@@ -58,7 +56,7 @@ struct MacHomeView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else if rows.allSatisfy(isEmpty) {
+            } else if Self.rows.allSatisfy(isEmpty) {
                 MacStateView(symbol: "film.stack", title: String(localized: .libraryMediaEmpty),
                              message: String(localized: .libraryAddOnWebHint))
             } else {
@@ -81,8 +79,8 @@ struct MacHomeView: View {
     }
 
     private var content: some View {
-        let visibleRows = rows
-        let upNext = visibleRows.contains { $0.kind == .upNext } ? (store.upNext ?? []) : []
+        WorkCounter.add("home.refresh")
+        let upNext = Self.rows.contains { $0.kind == .upNext } ? (store.upNext ?? []) : []
         let stage = upNext.first { $0.mediaItemId == stageId } ?? upNext.first
         return GeometryReader { window in
             let heroHeight = MacStageLayout.height(for: window.size.width, windowHeight: window.size.height + window.safeAreaInsets.top)
@@ -93,41 +91,41 @@ struct MacHomeView: View {
                         upNextShelf(upNext, stage: stage)
                             .padding(.top, -MacMetrics.rowSpacing * 0.8)
                     }
-                    ForEach(visibleRows) { row in
-                        rowView(row)
-                    }
+                    MacHomeRows()
                 }
                 .padding(.top, stage == nil ? 16 : 0)
                 .padding(.bottom, 48)
-                .environment(\.macScrollInProgress, scrolling)
-                // 滚动中不做命中测试：内容在静止的指针下移动时，SwiftUI 每帧都要重算悬停、光标与窗口拖拽区域
-                .allowsHitTesting(!scrolling)
+                .modifier(MacScrollQuiet(scroll: scroll))
             }
             .onScrollPhaseChange { _, phase in
                 PerfTrace.record("scroll.phase", ["axis": "vertical", "phase": String(describing: phase)])
-                if scrolling != phase.isScrolling { scrolling = phase.isScrolling }
+                if scroll.active != phase.isScrolling {
+                    WorkCounter.add("scroll.page")
+                    scroll.active = phase.isScrolling
+                }
             }
             .ignoresSafeArea(edges: stage == nil ? [] : .top)
             .background(alignment: .top) {
                 // 大图区以下的底色：剧照边缘色往下 520 点渐变到页面底色，行与行落在这片颜色上，不是一条硬边
                 if stage != nil {
-                    LinearGradient(stops: [.init(color: tint ?? .macPage, location: 0),
-                                           .init(color: tint ?? .macPage, location: 0.55),
-                                           .init(color: .macPage, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: heroHeight + 520)
-                        .ignoresSafeArea()
-                        .animation(.easeInOut(duration: 0.8), value: tint?.description)
+                    MacStageTinted(tint: tint) { color in
+                        LinearGradient(stops: [.init(color: color ?? .macPage, location: 0),
+                                               .init(color: color ?? .macPage, location: 0.55),
+                                               .init(color: .macPage, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: heroHeight + 520)
+                            .ignoresSafeArea()
+                            .animation(.easeInOut(duration: 0.8), value: color?.description)
+                    }
                 }
             }
         }
-        // 鼠标停稳 0.3 秒才换大图：一路划过一排卡片时不逐张闪
-        .task(id: scrolling || upNextScrolling ? nil : hoveredId) {
-            guard !scrolling, !upNextScrolling, let id = hoveredId, id != stageId else { return }
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            PerfTrace.record("home.stage.hover", ["item": id])
-            withAnimation(.easeInOut(duration: 0.45)) { stageId = id }
+        .background {
+            MacStageHoverDwell(hover: hover, page: scroll) { id in
+                guard id != stageId else { return }
+                PerfTrace.record("home.stage.hover", ["item": id])
+                withAnimation(.easeInOut(duration: 0.45)) { stageId = id }
+            }
         }
         .task(id: stage.map { stageImageURL($0) } ?? nil) {
             guard let stage else { return }
@@ -136,7 +134,7 @@ struct MacHomeView: View {
                 Self.prefetcher.startPrefetching(with: neighbours.compactMap { stageImageURL(upNext[$0]) })
             }
             guard let url = stageImageURL(stage), let color = await MacStageEdgeColor.color(for: url), !Task.isCancelled else { return }
-            tint = color
+            tint.color = color
         }
     }
 
@@ -175,9 +173,11 @@ struct MacHomeView: View {
         // （同 Apple TV App、Apple Music）。渐隐起点不动（按钮与简介背后照旧压暗），只把终点挪下去；
         // 布局高度不变，下面的行不被推开，多出的这截画在行的底下
         .background(alignment: .top) {
-            MacStageBackdrop(url: stageImageURL(stage), tint: tint, fadeFrom: 0.6 * height / (height + Self.fadeOverhang),
-                             animatesZoom: false)
-                .frame(height: height + Self.fadeOverhang)
+            MacStageTinted(tint: tint) { color in
+                MacStageBackdrop(url: stageImageURL(stage), tint: color, fadeFrom: 0.6 * height / (height + Self.fadeOverhang),
+                                 animatesZoom: false)
+                    .frame(height: height + Self.fadeOverhang)
+            }
         }
         .overlay(alignment: .bottomTrailing) {
             if items.count > 1 {
@@ -186,41 +186,14 @@ struct MacHomeView: View {
                     .padding(.bottom, 50)
             }
         }
-        .overlay { stageArrows(items, current: stage.mediaItemId) }
-        .onHover { inside in withAnimation(.easeOut(duration: 0.2)) { heroHovering = inside } }
+        .overlay {
+            MacStageArrows(hover: hover, index: items.firstIndex { $0.mediaItemId == stage.mediaItemId } ?? 0, count: items.count) { step in
+                moveStage(by: step, in: items, current: stage.mediaItemId)
+            }
+        }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.2)) { hover.overStage = inside } }
         // 触控板在大图上左右轻扫：换前一部 / 后一部
         .modifier(MacHorizontalSwipe { step in moveStage(by: step, in: items, current: stage.mediaItemId) })
-    }
-
-    /// 大图两侧的箭头：指针在大图上、那一侧还有片子时浮出，点一下换过去（到头不绕回）
-    private func stageArrows(_ items: [API.UpNextItemView], current: Int) -> some View {
-        let index = items.firstIndex { $0.mediaItemId == current } ?? 0
-        return HStack {
-            if heroHovering, index > 0 {
-                stageArrow("chevron.left", help: String(localized: .libraryPreviousTitle)) { moveStage(by: -1, in: items, current: current) }
-                    .transition(.opacity)
-            }
-            Spacer(minLength: 0)
-            if heroHovering, index < items.count - 1 {
-                stageArrow("chevron.right", help: String(localized: .libraryNextTitle)) { moveStage(by: 1, in: items, current: current) }
-                    .transition(.opacity)
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private func stageArrow(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .help(help)
-        .accessibilityLabel(help)
     }
 
     private func moveStage(by step: Int, in items: [API.UpNextItemView], current: Int) {
@@ -285,7 +258,7 @@ struct MacHomeView: View {
     private func upNextShelf(_ items: [API.UpNextItemView], stage: API.UpNextItemView) -> some View {
         MacShelf(title: String(localized: .libraryRowsUpNext), artHeight: MacMetrics.landscapeWidth * 9 / 16,
                  scrollTo: shelfTarget, scrollAnchor: nil,
-                 scrollingChanged: { upNextScrolling = $0 }) {
+                 scrollingChanged: { hover.shelfScrolling = $0 }) {
             ForEach(Array(items.enumerated()), id: \.element.mediaItemId) { index, item in
                 upNextCard(item)
                     .id(item.mediaItemId)
@@ -293,7 +266,7 @@ struct MacHomeView: View {
                     .environment(\.macCardSelected, item.mediaItemId == stage.mediaItemId && items.count > 1)
                     .environment(\.macCardControlsInFocus, true)
                     .onHover { inside in
-                        if inside { hoveredId = item.mediaItemId } else if hoveredId == item.mediaItemId { hoveredId = nil }
+                        if inside { hover.id = item.mediaItemId } else if hover.id == item.mediaItemId { hover.id = nil }
                     }
                     .accessibilityIdentifier("mac-home-continue-\(index)")
             }
@@ -311,19 +284,32 @@ struct MacHomeView: View {
             badge: item.advanced ? String(localized: .playerControlsNextEpisode) : nil,
             detail: Self.upNextBand(item),
             play: { resume(item) },
-            menu: [
+            menu: { [
                 MacCardAction(title: item.positionMs > 0 ? String(localized: .libraryItemContinuePlaying) : String(localized: .libraryHeroPlay), symbol: "play.fill") { resume(item) },
                 MacCardAction(title: String(localized: .commonViewDetails), symbol: "info.circle") {
                     router.push(.item(libraryId: item.libraryId, itemId: item.mediaItemId))
                 },
-            ]
+            ] }
         ) {
             // 点封面进详情（悬停停稳已把大图换成这一部）；起播走悬停时浮出的播放键、右键菜单或大图的「继续播放」
             router.push(.item(libraryId: item.libraryId, itemId: item.mediaItemId))
         }
     }
+}
 
-    // MARK: 其余的行
+// MARK: - 其余的行
+
+/// 大图区以下的各行。单独成一个视图：换大图、取到剧照的边缘色都会重算首页，不必带着各行的卡片一起重画
+private struct MacHomeRows: View {
+    @Environment(\.api) private var api
+    @Environment(MacRouter.self) private var router
+    @Environment(MacLibraryDirectory.self) private var directory
+
+    private var store: LibraryHomeStore { .shared }
+
+    var body: some View {
+        ForEach(MacHomeView.rows) { rowView($0) }
+    }
 
     @ViewBuilder
     private func rowView(_ row: HomeRows.Row) -> some View {
@@ -351,7 +337,7 @@ struct MacHomeView: View {
                 posterShelf(row, items: items.map(\.asLibraryItem), total: store.favorites?.total)
             }
         case .libraries:
-            let collections = homeCollections
+            let collections = MacHomeView.collections
             if !directory.browsable.isEmpty || !collections.isEmpty {
                 MacShelf(title: row.title) {
                     ForEach(directory.browsable, id: \.id) { library in
@@ -373,7 +359,7 @@ struct MacHomeView: View {
         case .library, .mediaKind, .collection:
             let items = store.itemsByKey[LibraryHomeStore.fetchKey(row)] ?? []
             if !items.isEmpty {
-                posterShelf(row, items: items, total: Self.rowTotal(row))
+                posterShelf(row, items: items, total: MacHomeView.rowTotal(row))
             }
         }
     }
@@ -383,13 +369,13 @@ struct MacHomeView: View {
         let seeAll: (() -> Void)? = source.map { source in { router.push(.rowWall(title: row.title, source: source)) } }
         return MacShelf(title: row.title, seeAll: seeAll, artHeight: MacMetrics.posterWidth * 1.5) {
             ForEach(items, id: \.mediaItemId) { item in
-                let libraryId = item.libraryId ?? Self.libraryId(of: row)
+                let libraryId = item.libraryId ?? MacHomeView.libraryId(of: row)
                 MacPosterCard(
                     title: item.title,
                     subtitle: item.year.map(String.init),
                     imageURL: api.image(item.posterUrl, width: ImageWidth.macCard(MacMetrics.posterWidth)),
                     play: { router.play(PlayRequest(mediaItemId: item.mediaItemId)) },
-                    menu: MacItemMenu.actions(item: item, libraryId: libraryId, router: router)
+                    menu: { MacItemMenu.actions(item: item, libraryId: libraryId, router: router) }
                 ) {
                     if let libraryId { router.push(.item(libraryId: libraryId, itemId: item.mediaItemId)) }
                 }
@@ -401,9 +387,11 @@ struct MacHomeView: View {
         }
         .id(row.id)
     }
+}
 
-    // MARK: 派生
+// MARK: - 派生
 
+extension MacHomeView {
     /// 「2023 · 古装 · 喜剧」，电影再加片长；类型只取前两个
     private static func stageMeta(_ item: API.UpNextItemView) -> String {
         var parts: [String] = []
@@ -457,7 +445,7 @@ struct MacHomeView: View {
         case .upNext: (store.upNext ?? []).isEmpty
         case let .genres(kind, _): (store.genresByKind[kind] ?? []).isEmpty
         case .favorites: (store.favorites?.items ?? []).isEmpty
-        case .libraries: directory.browsable.isEmpty && homeCollections.isEmpty
+        case .libraries: directory.browsable.isEmpty && Self.collections.isEmpty
         case .library, .mediaKind, .collection: (store.itemsByKey[LibraryHomeStore.fetchKey(row)] ?? []).isEmpty
         }
     }
@@ -515,5 +503,81 @@ private struct MacHorizontalSwipe: ViewModifier {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }
+    }
+}
+
+/// 大图区与「接下来继续」的悬停状态。单独放、只由 `MacStageHoverDwell` 与 `MacStageArrows` 读：
+/// 放在首页视图上，鼠标每进出一次整个首页都要重算一遍
+@Observable
+final class MacStageHover {
+    /// 指针停在「接下来继续」的哪一张上
+    var id: Int?
+    var shelfScrolling = false
+    /// 指针在大图上
+    var overStage = MacCardDebug.forceHover
+}
+
+/// 鼠标停稳 0.3 秒才报出来：一路划过一排卡片时不逐张换大图；滚动中不算，停下后重新计时
+struct MacStageHoverDwell: View {
+    let hover: MacStageHover
+    let page: MacScrollActivity
+    let settled: (Int) -> Void
+
+    var body: some View {
+        let target = page.active || hover.shelfScrolling ? nil : hover.id
+        Color.clear.task(id: target) {
+            guard let target else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            settled(target)
+        }
+    }
+}
+
+/// 大图的剧照边缘色。单独放、只由铺底色的两处经 `MacStageTinted` 读：颜色总比剧照晚到，别为它把首页再重算一遍
+@Observable
+final class MacStageTint { var color: Color? }
+
+private struct MacStageTinted<Content: View>: View {
+    let tint: MacStageTint
+    @ViewBuilder let content: (Color?) -> Content
+
+    var body: some View { content(tint.color) }
+}
+
+/// 大图两侧的箭头：指针在大图上、那一侧还有片子时浮出，点一下换过去（到头不绕回）
+private struct MacStageArrows: View {
+    let hover: MacStageHover
+    let index: Int
+    let count: Int
+    let move: (Int) -> Void
+
+    var body: some View {
+        HStack {
+            if hover.overStage, index > 0 {
+                arrow("chevron.left", help: String(localized: .libraryPreviousTitle)) { move(-1) }
+                    .transition(.opacity)
+            }
+            Spacer(minLength: 0)
+            if hover.overStage, index < count - 1 {
+                arrow("chevron.right", help: String(localized: .libraryNextTitle)) { move(1) }
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func arrow(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }

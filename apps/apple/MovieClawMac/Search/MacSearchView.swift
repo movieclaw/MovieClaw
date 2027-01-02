@@ -156,7 +156,7 @@ struct MacSearchView: View {
                 imageURL: api.image(item.posterUrl, width: ImageWidth.macCard(200)),
                 width: proxy.size.width,
                 play: { router.play(PlayRequest(mediaItemId: item.mediaItemId)) },
-                menu: MacItemMenu.actions(item: item, libraryId: libraryId, router: router)
+                menu: { MacItemMenu.actions(item: item, libraryId: libraryId, router: router) }
             ) {
                 guard let libraryId else { return }
                 remember(trimmed)
