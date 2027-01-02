@@ -43,6 +43,8 @@ export interface EngineSource {
    * 停走、零 error，2026-11-21 取证），楔死确定性复现，12 秒判死换引擎比
    * 30 秒少冻一半。 */
   stallSamples?: number;
+  /** 源为杜比视界且已协商原文件直通（DV P5）：mpv 用 vo=gpu-next 做 DOVI reshape。 */
+  dolbyVision?: boolean;
 }
 
 export interface EngineTrack {

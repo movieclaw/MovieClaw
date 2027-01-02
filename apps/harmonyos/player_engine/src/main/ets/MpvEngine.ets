@@ -113,7 +113,11 @@ export class MpvEngine implements PlayerEngine {
           'msg-level': 'all=warn,cplayer=info'
         }
         : {
-          'vo': 'gpu', 'gpu-api': 'vulkan', 'gpu-context': 'ohosvk', 'ao': 'ohaudio',
+          // 杜比视界 P5 直通（vo_gpu-next）：libplacebo 只在 gpu-next 里按
+          // AV_FRAME_DATA_DOVI_METADATA 做 DOVI reshape（IPT-PQc2 → RGB）；
+          // 老 vo=gpu 会把 repr.sys 还原成原 YCbCr，P5 偏绿/偏紫。
+          'vo': source.dolbyVision ? 'gpu-next' : 'gpu',
+          'gpu-api': 'vulkan', 'gpu-context': 'ohosvk', 'ao': 'ohaudio',
           // Buffer-mode hardware decode. The dex2oat fork (vd_lavc.c select_and_set_hwdec)
           // only accepts ohcodec surface entries for vo=ohcodec* VOs; under vo=gpu the
           // surface entry "ohcodec" is skipped and playback silently falls back to
@@ -128,6 +132,13 @@ export class MpvEngine implements PlayerEngine {
           // MpvLog 进 hilog，用于排查「sid 选中但不渲染」类问题。
           'msg-level': 'all=warn,sub=v,dec_sub=v,ass=v,osd=v,cplayer=info'
         };
+      if (source.dolbyVision) {
+        // 杜比视界 P5 直通走 HDR10 直出：不写 colorspace hint 时 OHOS Vulkan
+        // swapchain 保持 SDR sRGB，libplacebo 把 HDR 色调映射到 100nit SDR 白点，
+        // 比直出 HDR 的播放器明显偏暗。target-colorspace-hint=yes 让 swapchain
+        // 选 VK_COLOR_SPACE_HDR10_ST2084_EXT 并通过 VK_EXT_hdr_metadata 下发亮度。
+        options['target-colorspace-hint'] = 'yes';
+      }
       // 外网 https：mbedtls 在鸿蒙上没有系统信任路径，必须显式给 CA 包，
       // 否则 tls-verify 下证书校验必败（BADCERT_NOT_TRUSTED，打开秒退 -13）。
       if (this.caPath.length > 0) { options['tls-ca-file'] = this.caPath; }

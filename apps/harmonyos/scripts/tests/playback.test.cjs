@@ -1297,11 +1297,13 @@ for (const backgroundFails of [false, true]) {
   for (const deactivateFails of [false, true]) {
     test(`AVSession is destroyed with background failure=${backgroundFails}, deactivate failure=${deactivateFails}`, async () => {
       const calls = [];
-      const session = { on() {}, setAVMetadata: async () => {}, activate: async () => {},
+      const session = { on() {}, off() {}, setAVMetadata: async () => {}, setExtras: async () => {},
+        stopCasting: async () => {}, activate: async () => {},
         deactivate: async () => { calls.push('deactivate'); if (deactivateFails) { throw new Error('deactivate'); } },
         destroy: async () => { calls.push('destroy'); } };
       const load = runtime({
-        '@kit.AVSessionKit': { avSession: { createAVSession: async () => session } },
+        '@kit.AVSessionKit': { avSession: { createAVSession: async () => session,
+          ProtocolType: { TYPE_CAST_PLUS_STREAM: 2, TYPE_DLNA: 4 } } },
         '@kit.AbilityKit': { wantAgent: { getWantAgent: async () => ({}), OperationType: {}, WantAgentFlags: {} } },
         '@kit.BackgroundTasksKit': { backgroundTaskManager: { BackgroundMode: {},
           startBackgroundRunning: async () => {},
@@ -1703,6 +1705,9 @@ test('a vivid-capable screen reports passthrough without dolby vision or hevc tr
   assert.equal(cap.dolby_vision_profiles, undefined);
   assert.equal(cap.dolby_vision_base_layer_profiles, undefined);
   assert.equal(cap.hevc_transcode, undefined);
+  // mpv 引擎经 OHCodec 硬解 P5（解码器转 BT.2020 PQ）+ libplacebo 色调映射，可直通。
+  const mpvCap = MovieClawPlaybackGateway.capability('mpv');
+  assert.deepEqual(mpvCap.dolby_vision_profiles, [5]);
 });
 
 test('HDR output follows the actual engine: only avplayer playing an HDR stream goes wide gamut', async () => {

@@ -935,7 +935,14 @@ export class PhonePlaybackHost implements PlaybackTestHost {
    * mpv 路径、SDR 源、映射成 SDR 的一律保持默认色彩空间。
    */
   syncHdrOutput(engine: string): void {
-    const want: boolean = engine === 'avplayer' && this.sessionDeliversHdr();
+    // mpv 的杜比视界 P5 直通走 vo=gpu-next + HDR10 swapchain（DOVI reshape 后
+    // 直出 PQ/BT.2020），同样要打开窗口广色域与 XComponent.hdrBrightness 峰值
+    // 亮度余量；否则系统按普通亮度渲染，画面比直出 HDR 的播放器偏暗。
+    const view: PlaybackSessionView | null = this.session;
+    const mpvDvHdr: boolean = engine === 'mpv' && view !== null
+      && view.source?.hdr === 'Dolby Vision'
+      && view.decision.video?.action === 'copy';
+    const want: boolean = (engine === 'avplayer' || mpvDvHdr) && this.sessionDeliversHdr();
     if (want === this.hdrOutputWanted) { return; }
     this.hdrOutputWanted = want;
     if (want) {
@@ -987,7 +994,12 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     // 不再触发服务端发烧录），burnedRef 只会出现在不认该申报的老服务器上。
     const pgsRender: boolean = currentKind === 'pgs' && currentRef !== burnedRef;
     const assNativeRender: boolean = currentKind === 'ass' && this.subNativeAss && currentRef !== burnedRef;
-    const enginePref: string = (pgsRender || assNativeRender) ? 'mpv' : PlayerPrefs.engine();
+    // 杜比视界直通（服务端按 mpv 申报的 P5 能力给的原文件直连）：必须走 mpv——
+    // OHCodec 硬解 + RPU 元数据 + vo=gpu-next 的 libplacebo DOVI reshape 才有
+    // 正确颜色；AVPlayer 没有杜比视界解码器，放出来会错色。
+    const dvDirect: boolean = view.source?.hdr === 'Dolby Vision'
+      && view.decision.video?.action === 'copy';
+    const enginePref: string = (pgsRender || assNativeRender || dvDirect) ? 'mpv' : PlayerPrefs.engine();
     const nativeOrdinal: number | null = this.nativeEmbeddedOrdinalFor(enginePref);
     const subtitleUrl = nativeOrdinal === null && this.subtitleIndex >= 0
       && this.subtitleIndex < view.subtitle_urls.length && currentRef !== burnedRef && currentKind !== 'pgs'
@@ -1056,7 +1068,7 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     await this.controller.open(new PhoneMedia(origin, view.watch?.duration_ms ?? 0,
       PlaybackTestProbe.mediaUrl(playbackUrl(AppModel.origin(), openUrl)), '', subtitleUrl, pgsPath,
       this.getUIContext().getHostContext()?.cacheDir ?? '', isHls,
-      `file:${view.decision.file_id ?? 0}`, stallSamples), this.surfaceId, intent, enginePref);
+      `file:${view.decision.file_id ?? 0}`, stallSamples, dvDirect), this.surfaceId, intent, enginePref);
     // 需要客户端渲染又没有现成文件：起后台预备（不阻塞起播；首抽可能要几分钟）
     if (pgsRender && nativeOrdinal === null && pgsPath.length === 0
       && this.subtitleIndex >= 0 && this.subtitleIndex < view.subtitle_urls.length) {
