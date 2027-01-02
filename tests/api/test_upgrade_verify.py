@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 
 import pytest
 import pytest_asyncio
@@ -658,6 +659,200 @@ async def test_refuted_residue_file_quarantined_not_reborn(db, tmp_path):
         assert wanted.quality == _WEBDL  # 基线纹丝不动
         assert not residue.exists()  # 残留文件被隔离进回收站
         assert old_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_failed_source_better_file_is_not_quarantined(db, tmp_path):
+    """整季包某集被证伪后，同来源的另一集实测严格更优（4K 洗 1080p）
+    不能被连坐隔离：应正常走确认升级，旧 1080p 进回收站。"""
+    library, item_id, sub_id, wanted_id, root, old_file = await _seed(db, tmp_path)
+    upgrade_file = root / "Testshow.S01E01.2160p.WEB-DL.mkv"
+    _write_seeded(upgrade_file, b"real4k")
+    async with db.session() as session:
+        session.add(
+            SubscriptionDownloadAttempt(
+                subscription_id=sub_id,
+                info_hash="packhash",
+                site_id="site-a",
+                torrent_id="pack1",
+                units=[[1, 1]],
+                quality={"resolution": "2160p", "media_source": "WEB-DL"},
+                purpose="upgrade",
+                status=DownloadAttemptStatus.FAILED,
+                last_progress_at=utcnow(),
+            )
+        )
+        row = LibraryFile(
+            library_id=library.id,
+            media_item_id=item_id,
+            season_number=1,
+            episode_number=1,
+            file_path=str(upgrade_file),
+            size_bytes=6,
+            source=FileSource.IMPORTED,
+            site_id="site-a",
+            torrent_id="pack1",
+            resolution="2160p",
+            media_source="WEB-DL",
+            bit_rate=20_000_000,
+        )
+        session.add(row)
+        await session.flush()
+        await record_source(
+            session,
+            row.id,
+            info_hash="packhash",
+            downloader_id=None,
+            site_id="site-a",
+            torrent_id="pack1",
+        )
+        await session.commit()
+        await close_fulfilled_wanted(session, item_id)
+        wanted = await session.get(WantedItem, wanted_id)
+        assert wanted.quality["resolution"] == "2160p"
+        assert not old_file.exists()
+        assert upgrade_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_pack_attempt_imported_only_after_all_units_confirmed(db, tmp_path):
+    """整季包分批入库：第一集确认后 attempt 不能提前收口为 IMPORTED，
+    否则后续集验证丢失投递定格的快照信息并脱离 attempt 追踪。"""
+    library, item_id, sub_id, _wanted_id, root, _old1 = await _seed(db, tmp_path)
+    new1 = root / "Testshow.S01E01.2160p.WEB-DL.mkv"
+    _write_seeded(new1, b"new1")
+    old2 = root / "Testshow.S01E02.1080p.WEB-DL.mkv"
+    _write_seeded(old2, b"old2")
+    async with db.session() as session:
+        session.add(
+            WantedItem(
+                subscription_id=sub_id,
+                media_item_id=item_id,
+                season_number=1,
+                episode_number=2,
+                status=WantedStatus.IMPORTED,
+                quality=_WEBDL,
+                info_hash="old2",
+                imported_at=utcnow(),
+            )
+        )
+        session.add(
+            LibraryFile(
+                library_id=library.id,
+                media_item_id=item_id,
+                season_number=1,
+                episode_number=2,
+                file_path=str(old2),
+                size_bytes=4,
+                source=FileSource.IMPORTED,
+                resolution="1080p",
+                media_source="WEB-DL",
+                bit_rate=5_000_000,
+                created_at=utcnow() - timedelta(minutes=5),
+            )
+        )
+        session.add(
+            SubscriptionDownloadAttempt(
+                subscription_id=sub_id,
+                info_hash="pack1",
+                site_id="site-a",
+                torrent_id="pack1",
+                units=[[1, 1], [1, 2]],
+                quality={"resolution": "2160p", "media_source": "WEB-DL"},
+                purpose="upgrade",
+                status=DownloadAttemptStatus.COMPLETED,
+                last_progress_at=utcnow(),
+            )
+        )
+        row1 = LibraryFile(
+            library_id=library.id,
+            media_item_id=item_id,
+            season_number=1,
+            episode_number=1,
+            file_path=str(new1),
+            size_bytes=6,
+            source=FileSource.IMPORTED,
+            site_id="site-a",
+            torrent_id="pack1",
+            resolution="2160p",
+            media_source="WEB-DL",
+            bit_rate=20_000_000,
+        )
+        session.add(row1)
+        await session.flush()
+        await record_source(
+            session,
+            row1.id,
+            info_hash="pack1",
+            downloader_id=None,
+            site_id="site-a",
+            torrent_id="pack1",
+        )
+        await session.commit()
+        await close_fulfilled_wanted(session, item_id)
+        attempt = (
+            await session.execute(
+                select(SubscriptionDownloadAttempt).where(
+                    SubscriptionDownloadAttempt.info_hash == "pack1"
+                )
+            )
+        ).scalar_one()
+        assert attempt.status == DownloadAttemptStatus.COMPLETED
+        assert old2.exists()
+        # 第二集到齐并确认后，整包 attempt 才收口
+        new2 = root / "Testshow.S01E02.2160p.WEB-DL.mkv"
+        _write_seeded(new2, b"new2")
+        row2 = LibraryFile(
+            library_id=library.id,
+            media_item_id=item_id,
+            season_number=1,
+            episode_number=2,
+            file_path=str(new2),
+            size_bytes=6,
+            source=FileSource.IMPORTED,
+            site_id="site-a",
+            torrent_id="pack1",
+            resolution="2160p",
+            media_source="WEB-DL",
+            bit_rate=20_000_000,
+        )
+        session.add(row2)
+        await session.flush()
+        await record_source(
+            session,
+            row2.id,
+            info_hash="pack1",
+            downloader_id=None,
+            site_id="site-a",
+            torrent_id="pack1",
+        )
+        await session.commit()
+        await close_fulfilled_wanted(session, item_id)
+        await session.refresh(attempt)
+        assert attempt.status == DownloadAttemptStatus.IMPORTED
+        assert not old2.exists()
+
+
+def test_renamed_file_snapshot_keeps_release_name_attributes():
+    """整理改名后快照从入库原始发布名补齐平台/编码等名称维度。"""
+    from movieclaw_api.services.library.quality import snapshot_from_file
+
+    row = LibraryFile(
+        library_id=1,
+        media_item_id=1,
+        season_number=2,
+        episode_number=2,
+        file_path="/tv/信号 (2016)/Season 02/信号 (2016) - S02E02 - 2160p.mkv",
+        release_name="Signal.S02E02.2016.2160p.HMAX.WEB-DL.H.264.DDP2.0",
+        resolution="2160p",
+        media_source="WEB-DL",
+        bit_rate=16_000_000,
+        source=FileSource.IMPORTED,
+    )
+    snapshot = snapshot_from_file(row, None)
+    assert snapshot.resolution == "2160p"
+    assert snapshot.platforms == ["hbo_max"]
+    assert snapshot.video_codec == "H.264"
 
 
 @pytest.mark.asyncio
