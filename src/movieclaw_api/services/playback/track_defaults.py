@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 from movieclaw_api.i18n import t
 from movieclaw_api.services.playback.track_memory import (
+    Source,
     inheritance_sources,
     translate_audio,
     translate_subtitle,
@@ -94,11 +95,13 @@ def file_track_defaults(
     context: TrackContext,
     states: Mapping[Unit, PlaybackState],
     unit_files: Mapping[Unit, LibraryFile],
+    latest: tuple[Source | None, Source | None],
 ) -> FileTrackDefaults | None:
     """这个文件起播时（用户不动菜单）会放的音轨与字幕，和开会话同一口径。
 
     ``states`` 是这个成员在该条目上的全部观看状态，``unit_files`` 是详情页手里各单元的
-    在位文件（找上一集的文件用）；详情页只看一个库里的一个条目，上下文共用一份。
+    在位文件（找上一集的文件用），``latest`` 是同剧最近的选择（``latest_choices``，整部剧算一次）；
+    详情页只看一个库里的一个条目，上下文共用一份。
     原盘、还没探测过轨道的文件返回 None（界面退回按片源标注的默认旗标展示）。
     """
     if file.is_disc() or file.audio_streams is None or file.subtitle_streams is None:
@@ -106,7 +109,7 @@ def file_track_defaults(
     unit = (file.media_item_id or 0, file.season_number or 0, file.episode_number or 0)
     own = states.get(unit)
     inherited_audio = inherited_subtitle = None
-    audio_from, subtitle_from = inheritance_sources(states, unit)
+    audio_from, subtitle_from = inheritance_sources(states, unit, latest)
     if audio_from is not None and (source := unit_files.get(audio_from[0])) is not None:
         inherited_audio = translate_audio(audio_from[1].audio_track, source, file, context)
     if subtitle_from is not None and (source := unit_files.get(subtitle_from[0])) is not None:

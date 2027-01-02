@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from typing import Any
 
 from movieclaw_api.i18n.stored import reference, source_render
@@ -108,19 +109,24 @@ def scan_origin(trigger: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=8)
+def _legacy_snapshot(kind: str, label: str, detail: str | None = None) -> dict[str, Any]:
+    """旧行的粗文案只有固定几句（中文原文），渲染一次就够；调用方拿到的是同一份，别改它。"""
+    return _snapshot(kind, reference(label), reference(detail) if detail else None)
+
+
 def _legacy_fallback(row: LibraryFile) -> dict[str, Any]:
     """旧行的粗文案（没有获取领域、或它也推导不出时）。站点名、种子标题由获取领域推导（describe_origins）。"""
     if row.source == FileSource.SCANNED:
-        return _snapshot(KIND_SCAN, reference("library.origin.scan"))
+        return {**_legacy_snapshot(KIND_SCAN, "library.origin.scan")}
     if row.site_id or row.torrent_id:
-        snapshot = _snapshot(KIND_WATCH_IMPORT, reference("library.origin.manualOrWatch"))
-        snapshot["detail"] = row.site_id or None  # 站点 id 是数据，不翻译
-        return snapshot
-    return _snapshot(
-        KIND_WATCH_IMPORT,
-        reference("library.origin.legacyWatch"),
-        reference("library.origin.missingTorrent"),
-    )
+        snapshot = _legacy_snapshot(KIND_WATCH_IMPORT, "library.origin.manualOrWatch")
+        return {**snapshot, "detail": row.site_id or None}  # 站点 id 是数据，不翻译
+    return {
+        **_legacy_snapshot(
+            KIND_WATCH_IMPORT, "library.origin.legacyWatch", "library.origin.missingTorrent"
+        )
+    }
 
 
 def origin_of(row: LibraryFile, derived: dict[int, dict[str, Any]]) -> dict[str, Any]:

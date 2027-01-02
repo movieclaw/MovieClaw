@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from itertools import chain
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -371,7 +372,11 @@ class ImportWatchConfigService:
 
 
 async def resolve_dispatch_rule(
-    session: AsyncSession, library_id: int | None, *, kind: str | None = None
+    session: AsyncSession,
+    library_id: int | None,
+    *,
+    kind: str | None = None,
+    rules: list[ImportWatch] | None = None,
 ) -> ImportWatch | None:
     """投递会命中的监听导入规则：
     目标库的专属规则 → 同 kind 的自动路由规则 → 同 kind 的自定义目录规则 → None。
@@ -384,54 +389,17 @@ async def resolve_dispatch_rule(
     （docs/design/strm-workflow.md——外部流转后由库根扫描收尾）。
     多条规则指向同一库时取最早创建的一条。
     投递方（dispatch/预检）只关心源目录，链路体检还要读策略——故返回规则本体。
+
+    ``rules`` 是读好的整张规则表（总共就几条，按创建先后）；要逐库、逐部作品推导
+    去向的调用方读一次传进来，不给就现读。
     """
-    if library_id is not None:
-        rule = (
-            (
-                await session.execute(
-                    select(ImportWatch)
-                    .where(ImportWatch.library_id == library_id)
-                    .order_by(ImportWatch.id)
-                )
-            )
-            .scalars()
-            .first()
-        )
-        if rule is not None:
-            return rule
-    if kind is not None:
-        auto_rule = (
-            (
-                await session.execute(
-                    select(ImportWatch)
-                    .where(
-                        ImportWatch.library_id.is_(None),  # type: ignore[union-attr]
-                        ImportWatch.target_path.is_(None),  # type: ignore[union-attr]
-                        ImportWatch.kind == kind,
-                    )
-                    .order_by(ImportWatch.id)
-                )
-            )
-            .scalars()
-            .first()
-        )
-        if auto_rule is not None:
-            return auto_rule
-        return (
-            (
-                await session.execute(
-                    select(ImportWatch)
-                    .where(
-                        ImportWatch.target_path.is_not(None),  # type: ignore[union-attr]
-                        ImportWatch.kind == kind,
-                    )
-                    .order_by(ImportWatch.id)
-                )
-            )
-            .scalars()
-            .first()
-        )
-    return None
+    if rules is None:
+        rules = await ImportWatchConfigService(session).list_all()
+    own = (r for r in rules if library_id is not None and r.library_id == library_id)
+    same_kind = [r for r in rules if kind is not None and r.kind == kind]
+    auto = (r for r in same_kind if r.library_id is None and r.target_path is None)
+    custom = (r for r in same_kind if r.target_path is not None)
+    return next(chain(own, auto, custom), None)
 
 
 async def _reconcile_orphaned_jobs() -> None:

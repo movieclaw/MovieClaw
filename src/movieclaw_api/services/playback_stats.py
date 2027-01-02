@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -390,18 +390,18 @@ def _day_series(
 
     场次与看完记在一次观看开始的那天，时长按实际经过的时段摊到各天。
     """
-    buckets: dict[str, dict] = defaultdict(
+    buckets: dict[date, dict] = defaultdict(
         lambda: {"plays": 0, "watched": 0, "done": 0, "members": set()}
     )
     for viewing in viewings:
-        day = buckets[(viewing.first.started_at + offset).strftime("%Y-%m-%d")]
+        day = buckets[(viewing.first.started_at + offset).date()]
         day["plays"] += 1
         day["done"] += int(viewing.finished)
         if viewing.first.member_id >= 0:
             day["members"].add(viewing.first.member_id)
     for row in segments:
         for hour, watched in _spread(row, offset):
-            day = buckets[hour.strftime("%Y-%m-%d")]
+            day = buckets[hour.date()]
             day["watched"] += watched
             if row.member_id >= 0:
                 day["members"].add(row.member_id)
@@ -409,11 +409,10 @@ def _day_series(
     cursor = (since + offset).date()
     last = (until + offset).date()
     while cursor <= last:
-        key = cursor.strftime("%Y-%m-%d")
-        day = buckets.get(key)
+        day = buckets.get(cursor)
         out.append(
             PlaybackStatsDayRow(
-                date=key,
+                date=cursor.isoformat(),
                 plays=day["plays"] if day else 0,
                 watched_ms=day["watched"] if day else 0,
                 completed=day["done"] if day else 0,

@@ -175,9 +175,12 @@ nonisolated extension APIClient {
 
 /// 一档排序的方向档案（Web `SortDirection`）：自然方向与两个方向的人话；nil = 没有方向
 struct WallSortDirection: Hashable {
+    /// 两个方向的说法总是成对的，这里只记是哪一对，显示时才取文字：首页每次刷新都逐行判断
+    /// 「是否反转」，那时用不着文字，而系统 26 每取一条都要重读整张文字表
+    enum Wording { case title, date, played, rating, runtime, size, custom }
+
     var naturalAsc: Bool
-    var asc: String
-    var desc: String
+    var wording: Wording
 
     /// 反转了自然方向才带 order（与 Web orderParam 同一条规矩）
     func orderParam(reversed: Bool) -> String? {
@@ -188,7 +191,15 @@ struct WallSortDirection: Hashable {
     /// 当前方向的人话
     func label(reversed: Bool) -> String {
         let asc = naturalAsc != reversed
-        return asc ? self.asc : desc
+        return switch wording {
+        case .title: asc ? "A→Z" : "Z→A"
+        case .date: asc ? String(localized: .libraryRowsOldToNew) : String(localized: .libraryRowsNewToOld)
+        case .played: asc ? String(localized: .libraryRowsFarToNear) : String(localized: .libraryRowsNearToFar)
+        case .rating: asc ? String(localized: .libraryRowsLowToHigh) : String(localized: .libraryRowsHighToLow)
+        case .runtime: asc ? String(localized: .librarySortShortToLong) : String(localized: .librarySortLongToShort)
+        case .size: asc ? String(localized: .librarySortSmallToLarge) : String(localized: .librarySortLargeToSmall)
+        case .custom: asc ? String(localized: .libraryCollectionsForward) : String(localized: .libraryCollectionsReverse)
+        }
     }
 
     /// 存下来的 order → 是否反转
@@ -202,12 +213,12 @@ struct WallSortDirection: Hashable {
 enum WallSortDirections {
     static func of(_ sort: String) -> WallSortDirection? {
         switch sort {
-        case "title", "probing": WallSortDirection(naturalAsc: true, asc: "A→Z", desc: "Z→A")
-        case "added_at", "release_date", "favorited_at": WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsOldToNew), desc: String(localized: .libraryRowsNewToOld))
-        case "rating": WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsLowToHigh), desc: String(localized: .libraryRowsHighToLow))
-        case "runtime": WallSortDirection(naturalAsc: true, asc: String(localized: .librarySortShortToLong), desc: String(localized: .librarySortLongToShort))
-        case "size": WallSortDirection(naturalAsc: false, asc: String(localized: .librarySortSmallToLarge), desc: String(localized: .librarySortLargeToSmall))
-        case "last_played": WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsFarToNear), desc: String(localized: .libraryRowsNearToFar))
+        case "title", "probing": WallSortDirection(naturalAsc: true, wording: .title)
+        case "added_at", "release_date", "favorited_at": WallSortDirection(naturalAsc: false, wording: .date)
+        case "rating": WallSortDirection(naturalAsc: false, wording: .rating)
+        case "runtime": WallSortDirection(naturalAsc: true, wording: .runtime)
+        case "size": WallSortDirection(naturalAsc: false, wording: .size)
+        case "last_played": WallSortDirection(naturalAsc: false, wording: .played)
         default: nil
         }
     }

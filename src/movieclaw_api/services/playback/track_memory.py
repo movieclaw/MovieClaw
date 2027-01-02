@@ -174,8 +174,35 @@ async def _unit_file(session: AsyncSession, unit: Unit) -> LibraryFile | None:
 Source = tuple[Unit, PlaybackState]
 
 
+def latest_choices(
+    states: Mapping[Unit, PlaybackState], media_item_id: int
+) -> tuple[Source | None, Source | None]:
+    """同剧最近一次选过（音轨, 字幕）的各是哪一集；都没选过对应一项为 None。
+
+    逐文件算默认轨时先算好、传给 ``inheritance_sources``：不传的话每个文件都要把全部观看状态
+    扫一遍，看完的长剧就是「集数 × 集数」。
+    """
+
+    def latest(field: str) -> Source | None:
+        candidates = [
+            (key, row)
+            for key, row in states.items()
+            if key[0] == media_item_id and getattr(row, field)
+        ]
+        # 「最近」按上次播放时间比：updated_at 连标记已看、收藏这类写入都会动
+        return max(
+            candidates,
+            key=lambda item: item[1].last_played_at or item[1].updated_at,
+            default=None,
+        )
+
+    return latest("audio_track"), latest("subtitle_track")
+
+
 def inheritance_sources(
-    states: Mapping[Unit, PlaybackState], unit: Unit
+    states: Mapping[Unit, PlaybackState],
+    unit: Unit,
+    latest: tuple[Source | None, Source | None] | None = None,
 ) -> tuple[Source | None, Source | None]:
     """本集缺记忆时（音轨从哪一集沿用, 字幕从哪一集沿用）：两样各找同剧最近一次选过它的那一集。
 
@@ -187,23 +214,12 @@ def inheritance_sources(
     if season == 0 and episode == 0:
         return None, None
     own = states.get(unit)
-
-    def latest(field: str) -> Source | None:
-        if own is not None and getattr(own, field):
-            return None
-        candidates = [
-            (key, row)
-            for key, row in states.items()
-            if key != unit and key[0] == media_item_id and getattr(row, field)
-        ]
-        # 「最近」按上次播放时间比：updated_at 连标记已看、收藏这类写入都会动
-        return max(
-            candidates,
-            key=lambda item: item[1].last_played_at or item[1].updated_at,
-            default=None,
-        )
-
-    return latest("audio_track"), latest("subtitle_track")
+    audio, subtitle = latest or latest_choices(states, media_item_id)
+    # 本集没记着这一项时，最近选过的那一集必然是别的集
+    return (
+        None if own is not None and own.audio_track else audio,
+        None if own is not None and own.subtitle_track else subtitle,
+    )
 
 
 async def series_track_memory(

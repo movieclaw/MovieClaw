@@ -262,6 +262,7 @@ from movieclaw_api.services.people_images import avatar_url
 from movieclaw_api.services.playback import warmup as playback_warmup
 from movieclaw_api.services.playback.track_context import library_track_context
 from movieclaw_api.services.playback.track_defaults import FileTrackDefaults, file_track_defaults
+from movieclaw_api.services.playback.track_memory import latest_choices
 from movieclaw_api.services.scrape_config import resolve_scrape_library
 from movieclaw_api.services.subscription import SubscriptionService
 from movieclaw_api.services.title_discovery import parse_title_ref
@@ -3000,9 +3001,9 @@ def _file_view(
         )
         for stream in (row.subtitle_streams or [])
     ]
-    stem = PurePath(row.file_path).stem
+    path = PurePath(row.file_path)
     for name in external_subs:
-        extra = match_subtitle_filename(stem, name)
+        extra = match_subtitle_filename(path.stem, name)
         parsed = parse_subtitle_tokens(extra or "")
         subtitles.append(
             SubtitleStreamView(
@@ -3018,7 +3019,7 @@ def _file_view(
     return LibraryFileView(
         id=row.id,  # type: ignore[arg-type]  # 落库后必有主键
         file_path=row.file_path,
-        file_name=PurePath(row.file_path).name,
+        file_name=path.name,
         size_bytes=row.size_bytes,
         container=row.container,
         resolution=row.resolution,
@@ -3264,6 +3265,7 @@ async def get_library_item(
     unit_files: dict[tuple[int, int, int], LibraryFile] = {}
     for row in in_place_rows:
         unit_files.setdefault((media_item_id, row.season_number, row.episode_number), row)
+    latest = latest_choices(watch_states, media_item_id)
     file_views = [
         _file_view(
             row,
@@ -3271,7 +3273,7 @@ async def get_library_item(
             origins,
             chapters_enabled=library.extract_chapter_images,
             defaults=(
-                file_track_defaults(row, track_context, watch_states, unit_files)
+                file_track_defaults(row, track_context, watch_states, unit_files, latest)
                 if row.state == FileState.IN_PLACE
                 else None
             ),

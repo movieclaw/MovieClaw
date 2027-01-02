@@ -414,6 +414,7 @@ def _aggregate_issues(
 
 async def pipeline_health(session: AsyncSession) -> dict:
     """全部库的链路体检。返回 dict（路由层直接进响应模型）。"""
+    from movieclaw_api.services.import_watch_config import ImportWatchConfigService
     from movieclaw_api.services.library.profile import profile_of
     from movieclaw_api.services.library.routing import resolve_save_path
     from movieclaw_api.services.torrent_submit import mapping_covers
@@ -444,6 +445,7 @@ async def pipeline_health(session: AsyncSession) -> dict:
     if common_root == "/":
         common_root = None  # 公共父目录退化到根：建议映射 / 没有意义
 
+    rules = await ImportWatchConfigService(session).list_all()
     pipelines: list[LibraryPipeline] = []
     for library in libraries:
         assert library.id is not None
@@ -471,7 +473,7 @@ async def pipeline_health(session: AsyncSession) -> dict:
             )
 
         # 投递目录三级兜底走全仓唯一实现（与真实投递/预检/手动下载同源）
-        decision = await resolve_save_path(session, library, kind=library.kind)
+        decision = await resolve_save_path(session, library, kind=library.kind, rules=rules)
         rule = decision.rule
         base = decision.path
         mode = decision.mode

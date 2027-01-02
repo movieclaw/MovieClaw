@@ -36,6 +36,26 @@ struct HomeRowsTests {
                            kind: "user", hidden: false, position: 0)
     }
 
+    /// 方向只记「是哪一对说法」，显示时才取文字：逐档核对自然方向的叫法、反转后的叫法与要带的 order
+    @Test(arguments: [
+        ("title", "A→Z", "Z→A", "desc"),
+        ("added_at", String(localized: .libraryRowsNewToOld), String(localized: .libraryRowsOldToNew), "asc"),
+        ("last_played", String(localized: .libraryRowsNearToFar), String(localized: .libraryRowsFarToNear), "asc"),
+        ("rating", String(localized: .libraryRowsHighToLow), String(localized: .libraryRowsLowToHigh), "asc"),
+        ("runtime", String(localized: .librarySortShortToLong), String(localized: .librarySortLongToShort), "desc"),
+        ("size", String(localized: .librarySortLargeToSmall), String(localized: .librarySortSmallToLarge), "asc"),
+    ])
+    func directionWordingFollowsNaturalOrder(sort: String, natural: String, reversed: String, order: String) throws {
+        let direction = try #require(WallSortDirections.of(sort))
+        #expect(direction.label(reversed: false) == natural)
+        #expect(direction.label(reversed: true) == reversed)
+        #expect(direction.orderParam(reversed: true) == order)
+        #expect(direction.isReversed(order: order))
+        if let preset = HomeRows.allSorts.contains(sort) ? HomeRows.preset(sort).direction : nil {
+            #expect(preset == direction)
+        }
+    }
+
     @Test func unfinishedPreferenceSurvivesNativeEditing() throws {
         let decoded = try JSONDecoder().decode(API.HomeRowPref.self, from: Data(#"{"id":"lib:1","sort":"rating","order":"asc","unfinished":true,"unwatched":true}"#.utf8))
         let row = try #require(HomeRows.build(prefs: [decoded], libraries: [library(1, "movie")], collections: []).first { $0.id == "lib:1" })

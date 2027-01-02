@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import PurePath
 from typing import Any
 
@@ -142,10 +143,13 @@ _DESCRIPTION_WORDS = ("audio description", "descriptive", "口述", "描述音�
 _PARTIAL_WORDS = ("signs", "songs", "特效", "歌词", "歌詞", "forced", "强制", "強制", "foreign")
 
 
-def _latin_tokens(text: str) -> set[str]:
-    return set(re.findall(r"[a-z]+", text.lower()))
+@lru_cache(maxsize=4096)
+def _latin_tokens(text: str) -> frozenset[str]:
+    return frozenset(re.findall(r"[a-z]+", text.lower()))
 
 
+# 缓存：一条轨要拿标题比十来张词表，而整部剧几百集的轨道标题都一样
+@lru_cache(maxsize=4096)
 def _has_word(text: str, words: tuple[str, ...]) -> bool:
     """英文单词按整词比（免得 sc 命中 script），中文与带空格的短语按子串比。"""
     lowered = text.lower()

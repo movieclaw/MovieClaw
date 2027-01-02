@@ -1926,8 +1926,10 @@ async def _assign_genre_covers(
                 picks[view.value] = item_id
                 used.add(item_id)
                 break
+    # 没取满说明整个范围都在 recent 里了，再按类型查也是同一批片，不会有新的
+    whole_scope = len(recent) < _GENRE_COVER_RECENT
     for view in views:
-        if view.value in picks:
+        if whole_scope or view.value in picks:
             continue
         candidates = await _wall_page_ids(
             session,
@@ -2839,16 +2841,24 @@ class ItemDetailBundle:
 
 
 def resolve_entry_dirs(roots: list[Path], files: list[LibraryFile]) -> list[Path]:
-    """条目目录集合：多根/多版本可能给出多个，去重保序（第一个用于 NFO 与美术图）。"""
-    entry_dirs: list[Path] = []
+    """条目目录集合：多根/多版本可能给出多个，去重保序（第一个用于 NFO 与美术图）。
+
+    归属只取决于文件所在的目录，同目录的文件只解析一次：上千集的剧逐个文件解析，
+    打开一次详情光这里就要一秒多（NAS 实测）。
+    """
+    by_parent: dict[str, Path | None] = {}
+    entry_dirs: dict[Path, None] = {}
     for row in files:
-        entry = entry_dir_of(roots, Path(row.file_path))
+        parent = os.path.dirname(row.file_path)
+        if parent not in by_parent:
+            by_parent[parent] = entry_dir_of(roots, Path(row.file_path))
+        entry = by_parent[parent]
         # 原盘条目 file_path 本身就是目录（BDMV/VIDEO_TS），直接在根下时以它为条目目录
         if entry is None and row.container in ("bluray", "dvd"):
             entry = Path(row.file_path)
-        if entry is not None and entry not in entry_dirs:
-            entry_dirs.append(entry)
-    return entry_dirs
+        if entry is not None:
+            entry_dirs[entry] = None
+    return list(entry_dirs)
 
 
 async def layered_item_meta(session: AsyncSession, item: MediaItem) -> EntryMetadata | None:
@@ -2903,8 +2913,8 @@ def local_item_artwork(
 
 def _detail_local_files(
     roots: list[Path], files: list[LibraryFile], *, media_kind: str
-) -> tuple[Path | None, Path | None, dict[Path, list[str]]]:
-    """详情页要的全部本地磁盘信息，**一次线程跳转、一批目录只列一次**。
+) -> tuple[Path | None, Path | None, dict[int, list[str]]]:
+    """详情页要的全部本地磁盘信息（外挂字幕按文件 id 给），**一次线程跳转、一批目录只列一次**。
 
     海报、背景图、逐文件外挂字幕原本是三段独立的磁盘遍历，把同一个条目
     目录（剧集则是每个季目录）翻来覆去列好几遍。合成一次之后，一次详情页
@@ -2913,12 +2923,15 @@ def _detail_local_files(
     cache: DirListing = {}
     poster = local_item_artwork(roots, files, "poster", media_kind=media_kind, cache=cache)
     fanart = local_item_artwork(roots, files, "fanart", media_kind=media_kind, cache=cache)
-    videos = [
-        Path(row.file_path)
+    videos = {
+        row.id: Path(row.file_path)
         for row in files
-        if row.state == FileState.IN_PLACE and row.container not in ("bluray", "dvd")
-    ]
-    return poster, fanart, _external_subtitles_many(videos, cache)
+        if row.id is not None
+        and row.state == FileState.IN_PLACE
+        and row.container not in ("bluray", "dvd")
+    }
+    subtitles = _external_subtitles_many(list(videos.values()), cache)
+    return poster, fanart, {file_id: subtitles[video] for file_id, video in videos.items()}
 
 
 async def build_item_detail(
@@ -2933,16 +2946,9 @@ async def build_item_detail(
     entry_dirs = resolve_entry_dirs(roots, files)
     local_meta = await layered_item_meta(session, item)
 
-    poster_art, fanart_art, subtitles_by_path = await asyncio.to_thread(
+    poster_art, fanart_art, external = await asyncio.to_thread(
         _detail_local_files, roots, files, media_kind=item.kind
     )
-
-    external: dict[int, list[str]] = {}
-    for row in files:
-        if row.state != FileState.IN_PLACE or row.container in ("bluray", "dvd"):
-            continue
-        assert row.id is not None
-        external[row.id] = subtitles_by_path.get(Path(row.file_path), [])
 
     return ItemDetailBundle(
         item=item,

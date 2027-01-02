@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from movieclaw_api.i18n import t
@@ -55,14 +55,14 @@ logger = logging.getLogger("movieclaw_api.playback_activity")
 class _UnitContext:
     """一个播放单元在装配视图时需要的全部媒体上下文。"""
 
-    item: MediaItem
+    item: Row  # MediaItem 的几列，见 _load_unit_contexts
     poster_url: str | None
     episode_title: str | None
     duration_ms: int | None
-    file: LibraryFile | None
+    file: Row | None  # LibraryFile 的几列
 
 
-def _poster_url(item: MediaItem, poster_file: str | None, image_base: str) -> str | None:
+def _poster_url(item: Row, poster_file: str | None, image_base: str) -> str | None:
     if poster_file:
         return f"/images/assets/{poster_file}?v={asset_version(poster_file)}"
     if item.poster_path:
@@ -146,23 +146,30 @@ async def _load_unit_contexts(
 
     ``preferred_file_ids`` 是活跃字节流正在读的台账行——多版本条目优先展示
     真正被播放的那个文件的规格，而不是猜第一个。
+
+    四张表都只取装配要用的列：整行带着音轨 / 字幕轨、简介、演职员这些大段 JSON，观看统计一次
+    要几百个单元，光解析它们就占这个接口的一大半时间。
     """
     item_ids = {u[0] for u in units}
     if not item_ids:
         return {}
     items = {
         i.id: i
-        for i in (
-            await session.execute(select(MediaItem).where(MediaItem.id.in_(item_ids)))
-        ).scalars()
+        for i in await session.execute(
+            select(
+                MediaItem.id, MediaItem.kind, MediaItem.title, MediaItem.year, MediaItem.poster_path
+            ).where(MediaItem.id.in_(item_ids))
+        )
     }
     metadata_rows = {
         m.media_item_id: m
-        for m in (
-            await session.execute(
-                select(MediaMetadata).where(MediaMetadata.media_item_id.in_(item_ids))
-            )
-        ).scalars()
+        for m in await session.execute(
+            select(
+                MediaMetadata.media_item_id,
+                MediaMetadata.poster_file,
+                MediaMetadata.runtime_minutes,
+            ).where(MediaMetadata.media_item_id.in_(item_ids))
+        )
     }
     # 分集档案与台账行都按 (条目, 季, 集) 精确命中，而不是按条目整表拉取：
     # 一页 30 条播放记录若落在几部几百集的长剧上，按条目拉会把几千行分集
@@ -173,37 +180,53 @@ async def _load_unit_contexts(
     unit_keys = list(units)
     episode_rows = {
         (e.media_item_id, e.season_number, e.episode_number): e
-        for e in (
-            await session.execute(
-                select(MediaEpisode).where(
-                    tuple_in(
-                        (
-                            MediaEpisode.media_item_id,
-                            MediaEpisode.season_number,
-                            MediaEpisode.episode_number,
-                        ),
-                        unit_keys,
-                    )
-                )
-            )
-        ).scalars()
-    }
-    file_rows: dict[Unit, list[LibraryFile]] = {}
-    for f in (
-        await session.execute(
-            select(LibraryFile).where(
+        for e in await session.execute(
+            select(
+                MediaEpisode.media_item_id,
+                MediaEpisode.season_number,
+                MediaEpisode.episode_number,
+                MediaEpisode.name,
+                MediaEpisode.runtime_minutes,
+            ).where(
                 tuple_in(
                     (
-                        LibraryFile.media_item_id,
-                        LibraryFile.season_number,
-                        LibraryFile.episode_number,
+                        MediaEpisode.media_item_id,
+                        MediaEpisode.season_number,
+                        MediaEpisode.episode_number,
                     ),
                     unit_keys,
-                ),
-                LibraryFile.in_place(),
+                )
             )
         )
-    ).scalars():
+    }
+    file_rows: dict[Unit, list[Row]] = {}
+    for f in await session.execute(
+        select(
+            LibraryFile.id,
+            LibraryFile.library_id,
+            LibraryFile.media_item_id,
+            LibraryFile.season_number,
+            LibraryFile.episode_number,
+            LibraryFile.file_path,
+            LibraryFile.duration_seconds,
+            LibraryFile.resolution,
+            LibraryFile.video_codec,
+            LibraryFile.hdr,
+            LibraryFile.container,
+            LibraryFile.bit_rate,
+            LibraryFile.size_bytes,
+        ).where(
+            tuple_in(
+                (
+                    LibraryFile.media_item_id,
+                    LibraryFile.season_number,
+                    LibraryFile.episode_number,
+                ),
+                unit_keys,
+            ),
+            LibraryFile.in_place(),
+        )
+    ):
         file_rows.setdefault(
             (f.media_item_id, f.season_number, f.episode_number), []
         ).append(f)
@@ -257,7 +280,7 @@ async def _member_names(session: AsyncSession, member_ids: set[int]) -> dict[int
     return names
 
 
-def _file_spec(f: LibraryFile | None) -> PlaybackFileSpec | None:
+def _file_spec(f: Row | None) -> PlaybackFileSpec | None:
     if f is None:
         return None
     return PlaybackFileSpec(
