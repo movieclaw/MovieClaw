@@ -313,9 +313,13 @@ final class LibraryHomeStore {
     ) async -> (items: [String: [API.LibraryItemView]?], hadFailure: Bool) {
         await withTaskGroup(of: (String, [API.LibraryItemView]?).self) { group in
             for (key, fetch) in fetches {
+                // 先取到局部变量再返回：写成 `return (key, try await fetch())`，优化编译后一条都收不到，iOS 26 上启动就崩
+                // （见 scripts/tests/test_task_group_returns.py）
                 group.addTask {
-                    do { return (key, try await fetch()) }
-                    catch { return (key, nil) }
+                    do {
+                        let items = try await fetch()
+                        return (key, items)
+                    } catch { return (key, nil) }
                 }
             }
             var items: [String: [API.LibraryItemView]?] = [:]
@@ -335,8 +339,10 @@ final class LibraryHomeStore {
         await withTaskGroup(of: (String, [API.LibraryKindGenreView]?).self) { group in
             for kind in kinds {
                 group.addTask {
-                    do { return (kind, try await api.uiLibraryKindGenres(kind: kind)) }
-                    catch { return (kind, nil) }
+                    do {
+                        let genres = try await api.uiLibraryKindGenres(kind: kind)
+                        return (kind, genres)
+                    } catch { return (kind, nil) }
                 }
             }
             var genres: [String: [API.LibraryKindGenreView]?] = [:]

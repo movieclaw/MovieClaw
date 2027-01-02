@@ -552,7 +552,10 @@ struct OfflineProfileSheet: View {
             await withTaskGroup(of: (Int, Result<API.OfflineManifestView, Error>).self) { group in
                 for id in chunk {
                     group.addTask {
-                        do { return (id, .success(try await api.offlineManifest(fileId: id))) } catch { return (id, .failure(error)) }
+                        do {
+                            let manifest = try await api.offlineManifest(fileId: id)
+                            return (id, .success(manifest))
+                        } catch { return (id, .failure(error)) }
                     }
                 }
                 for await (id, result) in group {
