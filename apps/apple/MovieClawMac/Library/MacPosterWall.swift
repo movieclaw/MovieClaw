@@ -143,6 +143,7 @@ private struct MacWallCell: View {
 /// 一部片的右键菜单 / 悬停「⋯」：播放、查看详情、收藏 / 取消收藏
 enum MacItemMenu {
     static func actions(item: API.LibraryItemView, libraryId: Int?, router: MacRouter) -> [MacCardAction] {
+        WorkCounter.add("card.menu")
         var actions = [MacCardAction(title: String(localized: .libraryHeroPlay), symbol: "play.fill") {
             router.play(PlayRequest(mediaItemId: item.mediaItemId))
         }]

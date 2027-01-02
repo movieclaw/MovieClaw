@@ -351,7 +351,7 @@ struct MacControlBarLayoutTests {
 
         let initialSize = CGSize(width: 1200, height: 700)
         let host = NSHostingView(rootView: Harness(controller: controller, trickplay: trickplay, volume: volume, probe: probe))
-        let window = NSWindow(
+        let window = StageWindow(
             contentRect: NSRect(origin: CGPoint(x: 80, y: 80), size: initialSize),
             styleMask: [.titled, .resizable],
             backing: .buffered,
@@ -528,7 +528,7 @@ struct MacControlBarLayoutTests {
 
         let stageSize = CGSize(width: 1200, height: 700)
         let host = NSHostingView(rootView: InteractiveHarness(controller: controller, trickplay: trickplay, volume: volume, probe: probe))
-        let window = NSWindow(
+        let window = StageWindow(
             contentRect: NSRect(origin: CGPoint(x: 80, y: 80), size: stageSize),
             styleMask: [.titled, .resizable],
             backing: .buffered,
@@ -613,4 +613,9 @@ struct MacControlBarLayoutTests {
         #expect(probe.playToggles == 1)
         #expect(probe.dragEndedCount == 1)
     }
+}
+
+/// 带标题栏的窗口会被系统压到屏幕大小；CI 的虚拟屏幕比要测的舞台小，不拦住的话位置与点击全都对不上
+private final class StageWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }

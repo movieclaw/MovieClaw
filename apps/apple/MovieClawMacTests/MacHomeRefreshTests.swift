@@ -38,10 +38,10 @@ struct MacHomeRefreshTests {
     private struct Home: View {
         let hover: MacStageHover
         let bodies: Counter
-        var paused = false
+        var page = MacScrollActivity()
         var body: some View {
             bodies.value += 1
-            return Color.clear.background { MacStageHoverDwell(hover: hover, paused: paused) { bodies.ids.append($0) } }
+            return Color.clear.background { MacStageHoverDwell(hover: hover, page: page) { bodies.ids.append($0) } }
         }
     }
 
@@ -75,8 +75,9 @@ struct MacHomeRefreshTests {
         try await Task.sleep(for: .milliseconds(600))
         #expect(bodies.ids == [7])
 
-        let paused = Counter()
-        let other = host(Home(hover: hover, bodies: paused, paused: true))
+        let paused = Counter(), page = MacScrollActivity()
+        page.active = true
+        let other = host(Home(hover: hover, bodies: paused, page: page))
         defer { other.close() }
         try await Task.sleep(for: .milliseconds(600))
         #expect(paused.ids.isEmpty)
