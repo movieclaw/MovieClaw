@@ -111,7 +111,7 @@ private struct MacWallCell: View {
                 imageURL: api.image(item.posterUrl, width: ImageWidth.macCard(200)),
                 width: proxy.size.width,
                 play: { router.play(PlayRequest(mediaItemId: item.mediaItemId)) },
-                menu: MacItemMenu.actions(item: item, libraryId: item.libraryId ?? fallbackLibrary, router: router)
+                menu: { MacItemMenu.actions(item: item, libraryId: item.libraryId ?? fallbackLibrary, router: router) }
             ) {
                 open()
             }

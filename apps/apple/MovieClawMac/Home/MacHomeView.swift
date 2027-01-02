@@ -22,7 +22,7 @@ struct MacHomeView: View {
     /// 大图区正在讲的那一部（条目 id）
     @State private var stageId: Int?
     /// 鼠标正停在哪张「接下来继续」卡上（停稳才换大图）
-    @State private var hoveredId: Int?
+    @State private var hover = MacStageHover()
     /// 用箭头、圆点、轻扫换了大图：「接下来继续」那一行滚到这一张（悬停换大图时不滚，卡片不能在指针底下跑开）
     @State private var shelfTarget: Int?
     /// 指针在大图上：左右箭头只在这时浮出
@@ -30,7 +30,6 @@ struct MacHomeView: View {
     /// 剧照边缘色（大图区以下的底色从它过渡到页面底色）
     @State private var tint: Color?
     @State private var scrolling = false
-    @State private var upNextScrolling = false
 
     /// 预载相邻两部的剧照：整张大图几百 KB 起，等鼠标移过去才下载会闪一下空底
     private static let prefetcher = ImagePrefetcher()
@@ -121,13 +120,12 @@ struct MacHomeView: View {
                 }
             }
         }
-        // 鼠标停稳 0.3 秒才换大图：一路划过一排卡片时不逐张闪
-        .task(id: scrolling || upNextScrolling ? nil : hoveredId) {
-            guard !scrolling, !upNextScrolling, let id = hoveredId, id != stageId else { return }
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            PerfTrace.record("home.stage.hover", ["item": id])
-            withAnimation(.easeInOut(duration: 0.45)) { stageId = id }
+        .background {
+            MacStageHoverDwell(hover: hover, paused: scrolling) { id in
+                guard id != stageId else { return }
+                PerfTrace.record("home.stage.hover", ["item": id])
+                withAnimation(.easeInOut(duration: 0.45)) { stageId = id }
+            }
         }
         .task(id: stage.map { stageImageURL($0) } ?? nil) {
             guard let stage else { return }
@@ -285,7 +283,7 @@ struct MacHomeView: View {
     private func upNextShelf(_ items: [API.UpNextItemView], stage: API.UpNextItemView) -> some View {
         MacShelf(title: String(localized: .libraryRowsUpNext), artHeight: MacMetrics.landscapeWidth * 9 / 16,
                  scrollTo: shelfTarget, scrollAnchor: nil,
-                 scrollingChanged: { upNextScrolling = $0 }) {
+                 scrollingChanged: { hover.shelfScrolling = $0 }) {
             ForEach(Array(items.enumerated()), id: \.element.mediaItemId) { index, item in
                 upNextCard(item)
                     .id(item.mediaItemId)
@@ -293,7 +291,7 @@ struct MacHomeView: View {
                     .environment(\.macCardSelected, item.mediaItemId == stage.mediaItemId && items.count > 1)
                     .environment(\.macCardControlsInFocus, true)
                     .onHover { inside in
-                        if inside { hoveredId = item.mediaItemId } else if hoveredId == item.mediaItemId { hoveredId = nil }
+                        if inside { hover.id = item.mediaItemId } else if hover.id == item.mediaItemId { hover.id = nil }
                     }
                     .accessibilityIdentifier("mac-home-continue-\(index)")
             }
@@ -311,12 +309,12 @@ struct MacHomeView: View {
             badge: item.advanced ? String(localized: .playerControlsNextEpisode) : nil,
             detail: Self.upNextBand(item),
             play: { resume(item) },
-            menu: [
+            menu: { [
                 MacCardAction(title: item.positionMs > 0 ? String(localized: .libraryItemContinuePlaying) : String(localized: .libraryHeroPlay), symbol: "play.fill") { resume(item) },
                 MacCardAction(title: String(localized: .commonViewDetails), symbol: "info.circle") {
                     router.push(.item(libraryId: item.libraryId, itemId: item.mediaItemId))
                 },
-            ]
+            ] }
         ) {
             // 点封面进详情（悬停停稳已把大图换成这一部）；起播走悬停时浮出的播放键、右键菜单或大图的「继续播放」
             router.push(.item(libraryId: item.libraryId, itemId: item.mediaItemId))
@@ -389,7 +387,7 @@ struct MacHomeView: View {
                     subtitle: item.year.map(String.init),
                     imageURL: api.image(item.posterUrl, width: ImageWidth.macCard(MacMetrics.posterWidth)),
                     play: { router.play(PlayRequest(mediaItemId: item.mediaItemId)) },
-                    menu: MacItemMenu.actions(item: item, libraryId: libraryId, router: router)
+                    menu: { MacItemMenu.actions(item: item, libraryId: libraryId, router: router) }
                 ) {
                     if let libraryId { router.push(.item(libraryId: libraryId, itemId: item.mediaItemId)) }
                 }
@@ -514,6 +512,30 @@ private struct MacHorizontalSwipe: ViewModifier {
         func remove() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+        }
+    }
+}
+
+/// 「接下来继续」的悬停状态。单独放、只由 `MacStageHoverDwell` 读：放在首页视图上，鼠标每进出一张卡整个首页都要重算一遍
+@Observable
+final class MacStageHover {
+    var id: Int?
+    var shelfScrolling = false
+}
+
+/// 鼠标停稳 0.3 秒才报出来：一路划过一排卡片时不逐张换大图；滚动中不算，停下后重新计时
+struct MacStageHoverDwell: View {
+    let hover: MacStageHover
+    let paused: Bool
+    let settled: (Int) -> Void
+
+    var body: some View {
+        let target = paused || hover.shelfScrolling ? nil : hover.id
+        Color.clear.task(id: target) {
+            guard let target else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            settled(target)
         }
     }
 }

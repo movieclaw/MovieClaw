@@ -47,6 +47,9 @@ settings:
     STRING_CATALOG_GENERATE_SYMBOLS: YES
     SWIFT_EMIT_LOC_STRINGS: NO
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+    # 文字表打包成二进制：macOS 默认是 XML，而系统 26 上 String(localized:) 每取一条都重读整张表，XML 约 5 ms 一条，
+    # 首页一刷新就卡（#1465）。iOS / tvOS 默认就是二进制
+    STRINGS_FILE_OUTPUT_ENCODING: binary
     # Swift 6.2 起的「易上手并发」：默认主线程隔离，UI 代码不必处处标 @MainActor
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES

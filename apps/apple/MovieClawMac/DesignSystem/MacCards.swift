@@ -69,8 +69,8 @@ struct MacPosterCard: View {
     var badge: String?
     /// 悬停时左下角的播放键（能直接播的才给）
     var play: (() -> Void)?
-    /// 悬停「⋯」与右键菜单
-    var menu: [MacCardAction] = []
+    /// 悬停「⋯」与右键菜单；菜单弹出时才取，卡片刷新时不算
+    var menu: (() -> [MacCardAction])?
     /// 片名下面挂不挂字：影人页等需要
     var showsCaption = true
     let action: () -> Void
@@ -103,7 +103,7 @@ struct MacLandscapeCard: View {
     var badge: String?
     var detail: String?
     var play: (() -> Void)?
-    var menu: [MacCardAction] = []
+    var menu: (() -> [MacCardAction])?
     let action: () -> Void
 
     var body: some View {
@@ -184,7 +184,7 @@ struct MacLibraryCard: View {
     let action: () -> Void
 
     var body: some View {
-        MacCardLabel(title: name, subtitle: nil, width: width, artHeight: width * 9 / 16, showsCaption: false, play: nil, menu: [],
+        MacCardLabel(title: name, subtitle: nil, width: width, artHeight: width * 9 / 16, showsCaption: false, play: nil, menu: nil,
                      badge: nil) {
             RemoteImage(url: imageURL, placeholderSymbol: collection ? "rectangle.stack" : "film")
                 .frame(width: width, height: width * 10 / 21)
@@ -280,7 +280,7 @@ private struct MacCardLabel<Art: View>: View {
     let artHeight: CGFloat
     let showsCaption: Bool
     let play: (() -> Void)?
-    let menu: [MacCardAction]
+    let menu: (() -> [MacCardAction])?
     let badge: String?
     /// 横版剧照卡：底部暗带里写着第几集、剩多久，悬停的播放键放正中、「⋯」放右上，不压住那行字
     var centeredControls = false
@@ -316,7 +316,7 @@ private struct MacCardLabel<Art: View>: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    if controlsOnHover, !centeredControls, play != nil || !menu.isEmpty {
+                    if controlsOnHover, !centeredControls, play != nil || menu != nil {
                         hoverControls
                             .transition(.opacity)
                     }
@@ -329,7 +329,7 @@ private struct MacCardLabel<Art: View>: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     // 「⋯」只在不做聚焦效果的卡片上出；聚焦卡片的更多操作走右键菜单
-                    if controlsOnHover, !focusEffect, centeredControls, !menu.isEmpty {
+                    if controlsOnHover, !focusEffect, centeredControls, menu != nil {
                         menuButton
                             .padding(8)
                             .transition(.opacity)
@@ -422,7 +422,7 @@ private struct MacCardLabel<Art: View>: View {
         HStack {
             if let play { playButton(play, size: 32) }
             Spacer(minLength: 0)
-            if !menu.isEmpty { menuButton }
+            if menu != nil { menuButton }
         }
         .padding(8)
     }
@@ -481,10 +481,10 @@ enum MacCardDebug {
 
 /// 右键菜单与悬停「⋯」共用的菜单内容
 struct MacCardMenu: View {
-    let actions: [MacCardAction]
+    let actions: (() -> [MacCardAction])?
 
     var body: some View {
-        ForEach(actions) { action in
+        ForEach(actions?() ?? []) { action in
             Button(role: action.role, action: action.perform) {
                 Label(action.title, systemImage: action.symbol)
             }
