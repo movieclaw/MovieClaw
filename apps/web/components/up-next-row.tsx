@@ -165,6 +165,7 @@ function UpNextCard({ item }: { item: UpNextItem }) {
     <div className="group/recent relative w-[224px] shrink-0 max-md:w-[200px] xl:w-[240px]">
       <Link
         href={itemHref(item)}
+        prefetch={false}
         aria-label={t("activity.upNext.cardAria", { title: item.title, hasContext: context ? "yes" : "no", context, state: stateLabel(item, timeLabel != null, locale), hasTime: timeLabel ? "yes" : "no", time: timeLabel ?? "", hasRemaining: unwatchedLabel ? "yes" : "no", remaining: unwatchedLabel ?? "" })}
         {...tapGuard}
         className="group/card block outline-none"
@@ -262,6 +263,7 @@ function UpNextCard({ item }: { item: UpNextItem }) {
       <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-video items-center justify-center transition duration-300 group-hover/recent:-translate-y-1">
         <Link
           href={cardPlayHref(item)}
+          prefetch={false}
           aria-label={t("activity.upNext.playAria", { action: playVerb(item, locale), title: item.title, hasContext: context ? "yes" : "no", context })}
           {...playTapGuard}
           className="pointer-events-auto flex size-11 items-center justify-center rounded-full border-[1.5px] border-white/75 text-white shadow-[0_1px_10px_rgba(0,0,0,0.45)] transition duration-200 hover:scale-[1.06] hover:border-white hover:bg-white/15 hover:shadow-[0_6px_20px_rgba(0,0,0,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 group-hover/recent:border-white max-md:size-10"

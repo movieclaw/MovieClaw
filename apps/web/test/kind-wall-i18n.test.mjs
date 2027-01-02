@@ -59,7 +59,7 @@ test("kind-wall labels change while sorting options and library ownership keep t
   assert.match(render(load("en", [items, 1, 2, false]).KindWallView, { kind: "movie", genre: 878 }), /Science Fiction/);
   assert.match(render(load("en").KindWallView, { kind: "movie", genre: 999999 }), /Genre 999999/);
   assert.equal(JSON.stringify(items), before);
-  assert.deepEqual(Object.keys(genreLabels.genreLabels("en")), Object.keys(genreLabels.GENRE_LABELS));
+  assert.deepEqual(Object.keys(genreLabels.genreLabels("en")), Object.keys(genreLabels.genreLabels("zh-Hans")));
   assert.equal(Object.keys(genreLabels.genreLabels("en")).length, 27);
   assert.doesNotMatch(Object.values(genreLabels.genreLabels("en")).join(" "), /[\u3400-\u9fff]/);
 });

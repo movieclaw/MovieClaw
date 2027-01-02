@@ -304,6 +304,7 @@ function PersonChip({ person }: { person: LibrarySearchPerson }) {
   return (
     <Link
       href={`/people/${person.tmdb_person_id}` as Route}
+      prefetch={false}
       {...tapGuard}
       aria-label={t("search.library.personLabel", { name: person.name })}
       className={className}

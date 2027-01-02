@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DISPLAY_MODES, currentDisplaySelection, displayLayout, subtitleCanvasTransform } from "../lib/player/display-mode.ts";
+import { currentDisplaySelection, displayLayout, displayModes, subtitleCanvasTransform } from "../lib/player/display-mode.ts";
 
 test("三种模式；同剧换集/换版本保留，换影片清除且不复活旧选择", () => {
-  assert.deepEqual(DISPLAY_MODES.map(m => m.id), ["fit", "fill", "stretch"]);
+  assert.deepEqual(displayModes().map(m => m.id), ["fit", "fill", "stretch"]);
   const selected = { mediaItemId: 7, mode: "fill" };
   // 连播、手动选集、换版本和重建会话都保持 mediaItemId。
   assert.equal(currentDisplaySelection(selected, 7), selected);
@@ -22,7 +22,7 @@ test("内嵌上下黑边的16:9视频等比例铺满后左右贴边", () => {
 
 test("普通16:9、宽银幕、4:3和竖屏：字幕使用可见画面", () => {
   for (const [cw, ch, vw, vh] of [[1280, 589, 1920, 804], [1024, 768, 1920, 1080], [390, 844, 1440, 1080]]) {
-    for (const mode of DISPLAY_MODES) {
+    for (const mode of displayModes()) {
       const box = displayLayout(mode.id, cw, ch, vw, vh);
       assert.ok(box.bottomInset >= 0 && box.height <= ch);
     }

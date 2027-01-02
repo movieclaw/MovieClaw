@@ -129,9 +129,9 @@ export function removeAccount(username: string): Promise<SessionView | null> {
   );
 }
 
-/** 查询当前登录状态；未登录时抛 401（由 http.ts 统一跳转登录页）。 */
+/** 查询当前登录状态；未登录时抛 401，不自动跳转——新装机要去引导页，由调用方决定。 */
 export function getSession(): Promise<SessionView> {
-  return unwrap(request<ApiEnvelope<SessionView>>("/auth/me"));
+  return unwrap(request<ApiEnvelope<SessionView>>("/auth/me", {}, { stayOn401: true }));
 }
 
 /** 修改展示昵称（登录用户名不可改）。 */

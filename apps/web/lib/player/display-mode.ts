@@ -13,8 +13,6 @@ export function displayModes(locale: AppLocale = requestLocale() ?? "zh-Hans") {
   ] as const;
 }
 
-export const DISPLAY_MODES = displayModes("zh-Hans");
-
 export type DisplaySelection = { mediaItemId: number; mode: DisplayMode };
 
 export function currentDisplaySelection(selection: DisplaySelection | null, mediaItemId: number): DisplaySelection | null {

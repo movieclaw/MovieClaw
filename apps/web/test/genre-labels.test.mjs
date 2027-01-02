@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { GENRE_LABELS } from "../lib/genre-labels.ts";
+import { genreLabels } from "../lib/genre-labels.ts";
 
 const repo = new URL("../../../", import.meta.url);
 test("类型墙名称保留后端电影与剧集的全部 27 个类型，Apple 与 Web 一致", () => {
@@ -12,7 +12,7 @@ test("类型墙名称保留后端电影与剧集的全部 27 个类型，Apple �
     for (const [, id, label] of body.matchAll(/\s*(\d+): "([^"]+)"/g)) expected[id] = label;
   }
   assert.equal(Object.keys(expected).length, 27);
-  assert.deepEqual(GENRE_LABELS, expected);
+  assert.deepEqual(genreLabels("zh-Hans"), expected);
   // Apple 卡面按编号取 String Catalog 的键（.mediaGenresAction ↔ media.genres.action），比对其中文
   const swift = readFileSync(new URL("apps/apple/Shared/DesignSystem/GenreCardFace.swift", repo), "utf8");
   const catalog = JSON.parse(readFileSync(new URL("apps/apple/Shared/Localizable.xcstrings", repo), "utf8")).strings;

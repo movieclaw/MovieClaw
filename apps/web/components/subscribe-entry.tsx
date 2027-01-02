@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -16,6 +17,7 @@ import { fetchDiscoveredTitleDetails, titleRef } from "@/lib/api/discover";
 import { listSubscriptions, type Subscription } from "@/lib/api/subscriptions";
 import type { MediaType } from "@/lib/media-types";
 import { usePermissions } from "@/lib/permissions";
+import { keepIfEqual } from "@/lib/poll-reconcile";
 
 /**
  * 海报卡片「订阅影片」入口 + 全站订阅状态的唯一数据源。
@@ -73,9 +75,14 @@ export function SubscribeEntryProvider({ children }: { children: ReactNode }) {
   // 不影响订阅入口本身（弹层预检有自己的错误提示）
   const [subs, setSubs] = useState<Subscription[] | null>(null);
 
+  const requested = useRef(false);
+
   const refresh = useCallback(async () => {
+    requested.current = true;
     try {
-      setSubs(await listSubscriptions());
+      const next = await listSubscriptions();
+      // 内容没变就保留原来的数组：换成新数组，订阅页会跟着把整周预告与刚刚入库再取一遍
+      setSubs((prev) => keepIfEqual(prev, next));
       return true;
     } catch {
       return false;
@@ -83,7 +90,8 @@ export function SubscribeEntryProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // 直接打开订阅页时，页面自己的刷新（子组件先执行）已经发出，不再取第二份
+    if (!requested.current) void refresh();
   }, [refresh]);
 
   const open = useCallback(

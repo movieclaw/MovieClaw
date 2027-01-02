@@ -92,6 +92,7 @@ function RecentCard({ card, now }: { card: RecentSubscriptionArrival; now: Date 
   return (
     <Link
       href={playHref(mediaItemId, { season, episode }) as Route}
+      prefetch={false}
       aria-label={t("subscription.feed.playRecent", { title: card.media.title, detail, hasNote: note ? "yes" : "no", note: note ?? "" })}
       {...tapGuard}
       className="group/recent block w-[264px] shrink-0 outline-none md:w-[300px]"
@@ -266,6 +267,7 @@ function AgendaRow({ entry }: { entry: SubsHomeScheduleEntry }) {
   return (
     <Link
       href={`/subscriptions/${entry.subscriptionId}` as Route}
+      prefetch={false}
       aria-label={t("subscription.feed.agendaAria", { title: entry.title, episode: entry.episodeLabel, status: entry.status, time: entry.time ?? t("subscription.feed.timePending") })}
       className="flex items-center gap-3 rounded-[18px] px-3 py-2.5 outline-none transition hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-white/60"
     >

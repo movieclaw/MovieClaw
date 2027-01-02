@@ -44,7 +44,7 @@ export const PREF_TO_SORT: Record<
   random: "random",
 };
 
-/** 非默认档的展示名，各面墙拼自己的选项列表时取用（与筛选条的 SORT_LABELS 同一套叫法）。 */
+/** 非默认档的展示名，各面墙拼自己的选项列表时取用（与筛选条的 librarySortLabels 同一套叫法）。 */
 export function sortPrefLabels(locale?: AppLocale): Record<
   Exclude<WallSortPref, "default">,
   string
@@ -63,7 +63,19 @@ export function sortPrefLabels(locale?: AppLocale): Record<
   };
 }
 
-export const SORT_PREF_LABELS = sortPrefLabels("zh-Hans");
+/** 每档的自然方向是不是升序。与语言无关，请求与偏好只看它；文案在 sortDirections 里。 */
+export const SORT_NATURAL_ASC: Record<LibraryItemSort, boolean> = {
+  title: true,
+  added_at: false,
+  release_date: false,
+  probing: true,
+  rating: false,
+  runtime: true,
+  size: false,
+  last_played: false,
+  release_date_asc: true,
+  random: true,
+};
 
 /**
  * 每档的自然方向与方向的人话（2026-09-11 起排序可切换正倒序）。
@@ -78,22 +90,20 @@ export function sortDirections(locale?: AppLocale): Record<
 > {
   const t = appTranslator(locale);
   return {
-    title: { naturalAsc: true, asc: "A→Z", desc: "Z→A" },
-    added_at: { naturalAsc: false, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
-    release_date: { naturalAsc: false, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
-    probing: { naturalAsc: true, asc: "A→Z", desc: "Z→A" },
-    rating: { naturalAsc: false, asc: t("library.rows.lowToHigh"), desc: t("library.rows.highToLow") },
-    runtime: { naturalAsc: true, asc: t("library.sort.shortToLong"), desc: t("library.sort.longToShort") },
-    size: { naturalAsc: false, asc: t("library.sort.smallToLarge"), desc: t("library.sort.largeToSmall") },
-    last_played: { naturalAsc: false, asc: t("library.rows.farToNear"), desc: t("library.rows.nearToFar") },
+    title: { naturalAsc: SORT_NATURAL_ASC.title, asc: "A→Z", desc: "Z→A" },
+    added_at: { naturalAsc: SORT_NATURAL_ASC.added_at, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
+    release_date: { naturalAsc: SORT_NATURAL_ASC.release_date, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
+    probing: { naturalAsc: SORT_NATURAL_ASC.probing, asc: "A→Z", desc: "Z→A" },
+    rating: { naturalAsc: SORT_NATURAL_ASC.rating, asc: t("library.rows.lowToHigh"), desc: t("library.rows.highToLow") },
+    runtime: { naturalAsc: SORT_NATURAL_ASC.runtime, asc: t("library.sort.shortToLong"), desc: t("library.sort.longToShort") },
+    size: { naturalAsc: SORT_NATURAL_ASC.size, asc: t("library.sort.smallToLarge"), desc: t("library.sort.largeToSmall") },
+    last_played: { naturalAsc: SORT_NATURAL_ASC.last_played, asc: t("library.rows.farToNear"), desc: t("library.rows.nearToFar") },
     // 下面两档不进墙的排序下拉（上映正序只作系列合集的 sort；随机只作首页自定义行的
     // 排序，按天换一批），这里补上只是让 Record 完整；方向文案不会被读到
-    release_date_asc: { naturalAsc: true, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
-    random: { naturalAsc: true, asc: t("library.sort.random"), desc: t("library.sort.random") },
+    release_date_asc: { naturalAsc: SORT_NATURAL_ASC.release_date_asc, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
+    random: { naturalAsc: SORT_NATURAL_ASC.random, asc: t("library.sort.random"), desc: t("library.sort.random") },
   };
 }
-
-export const SORT_DIRECTIONS = sortDirections("zh-Hans");
 
 /** 单库页的偏好键：全站共用一个（在哪个库里选的「按评分」，换个库还是按评分）。 */
 export const WALL_SORT_STORAGE_KEY = "movieclaw.library.wall-sort";
@@ -146,7 +156,7 @@ export function useWallSortPref(
   const current = urlSort ? {
     pref: urlSort,
     reversed: urlSort !== "random" && (order === "asc" || order === "desc")
-      ? (order === "asc") !== SORT_DIRECTIONS[urlSort].naturalAsc : false,
+      ? (order === "asc") !== SORT_NATURAL_ASC[urlSort] : false,
   } : state;
   const stateRef = useRef(current);
   stateRef.current = current;
@@ -177,7 +187,7 @@ export function useWallSortPref(
           query.delete("order");
         } else {
           query.set("sort", urlPref);
-          const ascending = SORT_DIRECTIONS[urlPref].naturalAsc !== next.reversed;
+          const ascending = SORT_NATURAL_ASC[urlPref] !== next.reversed;
           query.set("order", ascending ? "asc" : "desc");
         }
         const rest = query.toString();
@@ -218,5 +228,5 @@ export function orderParam(
   reversed: boolean,
 ): "asc" | "desc" | undefined {
   if (!reversed) return undefined;
-  return SORT_DIRECTIONS[sort].naturalAsc ? "desc" : "asc";
+  return SORT_NATURAL_ASC[sort] ? "desc" : "asc";
 }

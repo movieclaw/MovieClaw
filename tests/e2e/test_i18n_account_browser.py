@@ -148,7 +148,7 @@ def test_startup_http_failures_translate_and_retry_without_reloading(stack, brow
     page = context.new_page()
     shots = theme.REPO / ".tmp-uidev/i18n/account"
     shots.mkdir(parents=True, exist_ok=True)
-    pattern = "**/api/v1/auth/bootstrap"
+    pattern = "**/api/v1/auth/me"
     for locale, title, reconnect in (
         ("en", "Could not load workspace", "Reconnect"),
         ("zh-Hans", "工作台加载失败", "重新连接"),

@@ -137,6 +137,7 @@ function CastCard({
     return (
       <Link
         href={`/library/${person.actorLibraryId}?actor=${encodeURIComponent(person.name.trim())}` as Route}
+        prefetch={false}
         {...tapGuard}
         aria-label={t("media.cards.actorInLibrary", { name: person.name })}
         className="group/cast w-[104px] shrink-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
@@ -151,6 +152,7 @@ function CastCard({
   return (
     <Link
       href={`${personHrefPrefix}/${person.tmdbPersonId}` as Route}
+      prefetch={false}
       {...tapGuard}
       aria-label={t("media.cards.personPage", { name: person.name })}
       className="group/cast w-[104px] shrink-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"

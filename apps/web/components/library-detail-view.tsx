@@ -125,7 +125,7 @@ import {
 import { useWallRecall } from "@/lib/use-wall-recall";
 import {
   PREF_TO_SORT,
-  SORT_DIRECTIONS,
+  SORT_NATURAL_ASC,
   sortDirections,
   useWallSortPref,
   type WallSortPref,
@@ -960,12 +960,12 @@ export function LibraryDetailView({ libraryId }: { libraryId: number }) {
         : "title";
   // 这一次是不是升序：该档自然方向，用户反转过就倒过来（补探序与相册墙不理会方向）
   const sortAscending =
-    SORT_DIRECTIONS[effectiveSort].naturalAsc !==
+    SORT_NATURAL_ASC[effectiveSort] !==
     (wallSortReversed && effectiveSort !== "probing" && !photoWall);
   // 请求里的方向：只有反转了自然方向才带 order，不反转时与加方向之前的请求逐字相同。
   // 海报墙与图廊传**同一个** sort / order——两面墙是同一份名单的两种画法
   const wallOrderParam: LibraryItemOrder | undefined =
-    sortAscending === SORT_DIRECTIONS[effectiveSort].naturalAsc
+    sortAscending === SORT_NATURAL_ASC[effectiveSort]
       ? undefined
       : sortAscending
         ? "asc"

@@ -503,8 +503,6 @@ export function librarySortLabels(locale?: AppLocale): Record<LibraryItemSort, s
   };
 }
 
-export const SORT_LABELS = librarySortLabels("zh-Hans");
-
 /**
  * 墙的排序控件——**显值、无边框**的文字下拉。
  *

@@ -4,6 +4,12 @@
   "engines": {
     "node": ">=20"
   },
+  "imports": {
+    "#i18n-messages": {
+      "browser": "./lib/i18n/messages.client.ts",
+      "default": "./lib/i18n/messages.ts"
+    }
+  },
   "scripts": {
     "predev": "node scripts/copy-jassub.mjs",
     "dev": "next dev",

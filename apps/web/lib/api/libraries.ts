@@ -222,7 +222,6 @@ export function scanPhaseLabels(locale?: AppLocale): Record<ScanPhase, string> {
     organizing: t("library.status.organizing"),
   };
 }
-export const SCAN_PHASE_LABELS = scanPhaseLabels("zh-Hans");
 
 /** 阶段对应的一句补充说明（详情页胶囊用，讲清"现在等的是什么"）。 */
 export function scanPhaseHints(locale?: AppLocale): Record<ScanPhase, string> {
@@ -236,7 +235,6 @@ export function scanPhaseHints(locale?: AppLocale): Record<ScanPhase, string> {
     organizing: t("library.scan.organizingHint"),
   };
 }
-export const SCAN_PHASE_HINTS = scanPhaseHints("zh-Hans");
 
 /** 扫描/整理的实时进度。 */
 export interface ScanProgress {

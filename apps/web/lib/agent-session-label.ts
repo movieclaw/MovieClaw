@@ -19,11 +19,11 @@ export function sessionLabel(text: string, ref: SessionLabelRef | null | undefin
 export function optimisticSessionLabel(input: string, imageCount = 0): {title: string; titleRef?: SessionLabelRef} {
   const { names, text } = parseSkillTokens(input);
   if (names.length) return {
-    title: appTranslator("zh-Hans")(text ? "agent.session.skill" : "agent.session.skillOnly", {text}).trim().slice(0, 30),
+    title: appTranslator()(text ? "agent.session.skill" : "agent.session.skillOnly", {text}).trim().slice(0, 30),
     titleRef: text ? {message_key: "agent.session.skill", params: {text: text.slice(0, 25)}} : {message_key: "agent.session.skillOnly"},
   };
   if (!input && imageCount) return {
-    title: appTranslator("zh-Hans")(imageCount === 1 ? "agent.session.image" : "agent.session.images", {count: imageCount}),
+    title: appTranslator()(imageCount === 1 ? "agent.session.image" : "agent.session.images", {count: imageCount}),
     titleRef: imageCount === 1 ? {message_key:"agent.session.image"} : {message_key:"agent.session.images",params:{count:imageCount}},
   };
   return {title: input.slice(0, 30), titleRef: undefined};

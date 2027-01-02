@@ -36,5 +36,3 @@ export function genreLabels(locale?: AppLocale): Record<number, string> {
   const t = appTranslator(locale);
   return Object.fromEntries(Object.entries(GENRE_KEYS).map(([id, key]) => [id, t(key)]));
 }
-
-export const GENRE_LABELS = genreLabels("zh-Hans");
