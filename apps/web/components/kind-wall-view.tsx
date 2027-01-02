@@ -25,7 +25,7 @@ import { homeMediaKindLabels } from "@/lib/home-rows";
 import { readLibraryFilter, filterKey, type LibraryFilter, type WatchFilter } from "@/lib/library-filter";
 import {
   PREF_TO_SORT,
-  SORT_DIRECTIONS,
+  SORT_NATURAL_ASC,
   sortPrefLabels,
   sortDirections,
   orderParam,
@@ -113,7 +113,7 @@ function KindWallContent({ kind, genre, filter }: {
     useWallSortPref(`movieclaw.library.kind-wall-sort.${kind}`, params, "added_at");
   const effectiveSort: LibraryItemSort =
     sortPref === "default" ? "added_at" : PREF_TO_SORT[sortPref];
-  const sortAscending = SORT_DIRECTIONS[effectiveSort].naturalAsc !== sortReversed;
+  const sortAscending = SORT_NATURAL_ASC[effectiveSort] !== sortReversed;
   const sortKey = `${effectiveSort}${sortReversed ? ":rev" : ""}`;
   // ref 版：翻页回调每轮读最新值，不必为换排序重建回调链
   const sortRef = useRef({ sort: effectiveSort, order: orderParam(effectiveSort, sortReversed) });

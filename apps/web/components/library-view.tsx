@@ -42,7 +42,7 @@ import {
   listKindGenres,
   listKindItems,
   listLibraryItems,
-  SCAN_PHASE_LABELS,
+  scanPhaseLabels,
 } from "@/lib/api/libraries";
 import { type Collection, listCollectionItems, listCollections } from "@/lib/api/collections";
 import { withDeadline } from "@/lib/first-paint-deadline";
@@ -60,12 +60,12 @@ import {
   homeRowWatch,
   homeRowHref,
   homeCollectionIds,
-  FAVORITES_SORT_PRESETS,
+  FAVORITES_SORT_DIRECTIONS,
   type GenreRowKind,
   type HomeRow,
   orderParamFor,
   rowTitle,
-  SORT_PRESETS,
+  ROW_SORT_DIRECTIONS,
 } from "@/lib/home-rows";
 import { genreLabels } from "@/lib/genre-labels";
 import { formatBytes } from "@/lib/format";
@@ -219,7 +219,7 @@ export function LibraryView({ hero }: { hero?: ReactNode }) {
     );
   }, [actionsInTopBar, canManageLibraries, router, setTopBarActions, t]);
   // 首页的行清单存在界面偏好里（成员各存各的），应用启动时已随全站偏好拉过一次
-  const { prefs } = useUiPrefs();
+  const { prefs, settled: prefsSettled } = useUiPrefs();
   const homePrefs = prefs.home;
   const scrollRef = useScrollRestoration("library");
   // 片段的入口：手机触屏上首页下拉二楼（同 iOS / Android，docs/design/reels.md §6）。
@@ -306,36 +306,6 @@ export function LibraryView({ hero }: { hero?: ReactNode }) {
 
         // 只取**显示中的**行：隐藏的行不发请求
         const rows = buildHomeRows(homePrefs, libs, collectionsNow).filter((row) => !row.hidden);
-        const favoritesRow = rows.find((row) => row.kind === "favorites");
-        // 接下来继续 / 我的收藏随播放状态变，每轮都拉；失败不拖垮首页，保留旧数据
-        const [latestUpNext, latestFavorites] = await Promise.all([
-          rows.some((row) => row.kind === "up-next")
-            ? listUpNext(UP_NEXT_COUNT).catch(() => null)
-            : Promise.resolve(null),
-          favoritesRow && favoritesRow.kind === "favorites"
-            ? listFavorites(
-                FAVORITES_COUNT,
-                0,
-                // 「未看优先」是首页这一行的默认：没看完的提前（全量页不传，保持收藏时间序）
-                favoritesRow.sort === "unwatched_first",
-                {
-                  sort:
-                    favoritesRow.sort === "unwatched_first" ? "favorited_at" : favoritesRow.sort,
-                  // 反转了自然方向才带 order，与海报墙同一条规矩
-                  order: orderParamFor(
-                    FAVORITES_SORT_PRESETS[favoritesRow.sort].direction,
-                    favoritesRow.reversed,
-                  ),
-                },
-              ).catch(() => null)
-            : Promise.resolve(null),
-        ]);
-        if (seq !== reloadSeq.current) return;
-        if (latestUpNext !== null) setUpNext(latestUpNext);
-        else setUpNext((previous) => previous ?? []);
-        if (latestFavorites !== null) setFavorites(latestFavorites);
-        else setFavorites((previous) => previous ?? { items: [], total: 0 });
-
         const fetches = rowFetches(rows, libs);
         const genreKinds = rows.flatMap((row) => (row.kind === "genres" ? [row.mediaKind] : []));
         // 库状态（含作品数）没变，类型分布也不会变：与条目共用同一个快照闸。
@@ -364,13 +334,47 @@ export function LibraryView({ hero }: { hero?: ReactNode }) {
       .catch(() => {
         if (seq === reloadSeq.current) setFailed(true);
       });
+
+    // 接下来继续 / 我的收藏随播放状态变，每轮都拉；失败不拖垮首页，保留旧数据。
+    // 这两行显不显示、怎么排只看偏好，用不着库列表：与上面同时发出，各行条目也不等它们
+    const personalRows = buildHomeRows(homePrefs, [], []).filter((row) => !row.hidden);
+    const favoritesRow = personalRows.find((row) => row.kind === "favorites");
+    void Promise.all([
+      personalRows.some((row) => row.kind === "up-next")
+        ? listUpNext(UP_NEXT_COUNT).catch(() => null)
+        : Promise.resolve(null),
+      favoritesRow && favoritesRow.kind === "favorites"
+        ? listFavorites(
+            FAVORITES_COUNT,
+            0,
+            // 「未看优先」是首页这一行的默认：没看完的提前（全量页不传，保持收藏时间序）
+            favoritesRow.sort === "unwatched_first",
+            {
+              sort: favoritesRow.sort === "unwatched_first" ? "favorited_at" : favoritesRow.sort,
+              // 反转了自然方向才带 order，与海报墙同一条规矩
+              order: orderParamFor(
+                FAVORITES_SORT_DIRECTIONS[favoritesRow.sort],
+                favoritesRow.reversed,
+              ),
+            },
+          ).catch(() => null)
+        : Promise.resolve(null),
+    ]).then(([latestUpNext, latestFavorites]) => {
+      if (seq !== reloadSeq.current) return;
+      if (latestUpNext !== null) setUpNext(latestUpNext);
+      else setUpNext((previous) => previous ?? []);
+      if (latestFavorites !== null) setFavorites(latestFavorites);
+      else setFavorites((previous) => previous ?? { items: [], total: 0 });
+    });
   }, [homePrefs]);
 
   useEffect(() => {
     reloadRef.current = reload;
-    reload();
-  }, [reload]);
-  useWallBadgesRefetch(() => reloadRef.current());
+    // 还不知道用户排过哪些行（新浏览器、刚登录）时先不取：按默认布局取完还得重来一遍
+    if (prefsSettled) reload();
+  }, [reload, prefsSettled]);
+  // 首轮还没取到就不用补：那一轮本来就带着最新的角标
+  useWallBadgesRefetch(() => painted.current && reloadRef.current());
 
   // 成功到手的数据随手更新模块级快照，供下次重挂载首帧直出（见 lastLoadedHome）。
   // 只在 libraries 已加载时写：加载态/失败态不该顶掉上一份好数据。
@@ -836,7 +840,7 @@ function rowFetches(
         listLibraryItems(library.id, {
           sort,
           // 反转了自然方向才带 order；不带时服务端按自然方向排，与加方向之前逐字相同
-          order: orderParamFor(SORT_PRESETS[sort].direction, reversed),
+          order: orderParamFor(ROW_SORT_DIRECTIONS[sort], reversed),
           limit: RECENT_COUNT,
           filter: watch ? { watch } : undefined,
         }),
@@ -848,7 +852,7 @@ function rowFetches(
       fetches.set(rowFetchKey(row), () =>
         listKindItems(mediaKind, {
           sort,
-          order: orderParamFor(SORT_PRESETS[sort].direction, reversed),
+          order: orderParamFor(ROW_SORT_DIRECTIONS[sort], reversed),
           limit: RECENT_COUNT,
           filter: watch ? { watch } : undefined,
         }),
@@ -858,7 +862,7 @@ function rowFetches(
       fetches.set(rowFetchKey(row), () =>
         listCollectionItems(collection.id, {
           sort,
-          order: orderParamFor(SORT_PRESETS[sort].direction, reversed),
+          order: orderParamFor(ROW_SORT_DIRECTIONS[sort], reversed),
           limit: RECENT_COUNT,
         }),
       );
@@ -998,7 +1002,7 @@ function LibraryCard({ library, items }: { library: MediaLibrary; items: Library
                   看起来就是卡死了 */}
               <span className="text-caption font-semibold text-white/85">
                 {library.scanning
-                  ? (SCAN_PHASE_LABELS[library.scan_progress?.phase ?? "ingesting"] ?? t("library.home.scanning"))
+                  ? (scanPhaseLabels()[library.scan_progress?.phase ?? "ingesting"] ?? t("library.home.scanning"))
                   : library.organizing
                     ? t("library.home.organizing")
                     : t("library.home.refreshing")}

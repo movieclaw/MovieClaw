@@ -3,11 +3,11 @@ import test from "node:test";
 
 import {
   QUALITY_MEMORY_LIMIT,
-  QUALITY_OPTIONS,
   loadQualityFor,
   qualityChangeNeedsRestart,
   qualityLabel,
   qualityLimits,
+  qualityOptions,
   rememberQualityFor,
   sourceHeight,
 } from "../lib/player/quality.ts";
@@ -92,10 +92,16 @@ test("上限不低于片源等于没限", () => {
 });
 
 test("选项含自动且高度全部在码率阶梯语义内", () => {
-  assert.equal(QUALITY_OPTIONS[0].maxHeight, null);
-  for (const option of QUALITY_OPTIONS.slice(1)) {
-    assert.equal(typeof option.maxHeight, "number");
+  const [auto, ...limited] = qualityOptions();
+  assert.equal(auto.maxHeight, null);
+  // 能选的档都得记得住：认旧值的那张表与选项分开写，漏改一处就会把用户的选择当坏数据丢掉
+  const restore = withStorage({});
+  for (const { maxHeight } of limited) {
+    assert.equal(typeof maxHeight, "number");
+    rememberQualityFor(1, maxHeight);
+    assert.equal(loadQualityFor(1), maxHeight);
   }
+  restore();
   assert.equal(qualityLabel(null), "自动");
   assert.equal(qualityLabel(720), "720p");
 });

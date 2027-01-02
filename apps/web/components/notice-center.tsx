@@ -12,7 +12,7 @@ import { useLocale, useTranslations } from "next-intl";
  *
  * 形态：侧栏主导航下方一行红色入口（折叠态为带红点的居中图标），点击
  * 打开居中弹窗列出全部事项；每条可跳转到能修它的页面，或手动忽略。
- * 轮询 30s 一次 + 窗口回焦立即刷一次——查询极轻（active 空表短路）。
+ * 页面可见时 30s 轮询一次、重新可见立即刷一次——查询极轻（active 空表短路）。
  * 另有 bell 变体：Netflix 主题顶栏的纯图标铃铛（红点提示），弹窗同款。
  */
 
@@ -32,6 +32,7 @@ import {
   type SystemNotice,
 } from "@/lib/api/notices";
 import { formatRelativeTime } from "@/lib/time";
+import { useVisiblePolling } from "@/lib/use-visible-polling";
 
 const POLL_MS = 30_000;
 
@@ -76,16 +77,8 @@ function NoticeCenterInner({
       });
   }, [locale]);
 
-  useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, POLL_MS);
-    const onFocus = () => refresh();
-    window.addEventListener("focus", onFocus);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", onFocus);
-    };
-  }, [refresh]);
+  useEffect(refresh, [refresh]);
+  useVisiblePolling(refresh, POLL_MS);
 
   // 目录级根因告警（payload.group_key）存在时，被它收编的单种子告警
   // （payload.grouped_under 指向那个 key）折叠不显示：用户看到的是一条

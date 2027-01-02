@@ -298,8 +298,11 @@ export function PosterCardVisual({
       ...badgeDescriptions,
     ].filter(Boolean);
     return (
+      // 关掉预取：本站页面都是动态渲染，预取只拿得回约 200 字节的空壳，点开照样重新请求，
+      // 而海报墙每滚出一张就多一个请求，和海报抢连接。各处成排的卡片同理
       <Link
         href={href}
+        prefetch={false}
         scroll={false}
         ref={rootRef as React.Ref<HTMLAnchorElement>}
         {...tapGuard}

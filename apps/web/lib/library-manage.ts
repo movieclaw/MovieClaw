@@ -40,7 +40,7 @@ export interface LibraryStatus {
 }
 
 export interface LibraryStatusContext {
-  /** 扫描阶段 → 文案（传 SCAN_PHASE_LABELS；纯模块不直接依赖 API 模块） */
+  /** 扫描阶段 → 文案（传 scanPhaseLabels()；纯模块不直接依赖 API 模块） */
   phaseLabels: Record<ScanPhase, string>;
   /** ISO 时间 → 「X 前」 */
   relativeTime: (iso: string) => string;

@@ -12,7 +12,7 @@ import type { Route } from "next";
 import { usePathname, useRouter } from "next/navigation";
 
 import { getBootstrapStatus, getSession, type SessionView } from "@/lib/api/auth";
-import { HttpError, resolveRequestUrl } from "@/lib/http";
+import { HttpError, redirectToLoginOn401, resolveRequestUrl } from "@/lib/http";
 import { SessionProvider } from "@/lib/session";
 import { accessiblePathFor } from "@/lib/permissions";
 
@@ -27,7 +27,7 @@ interface StartupFailure {
  * 为什么需要：工作台（(app) 组）与播放器（/play）是**两个 layout、各挂一个
  * AuthGate**。Next.js 跨 layout 导航会把旧 layout 整个卸掉、新的从零挂载——
  * 新 AuthGate 的 session 初值是 null，用户就会看到一屏「正在连接服务…」，等
- * bootstrap + me 两个串行请求跑完才见到播放器，观感像整页刷新了一次。点播放、
+ * 登录状态查完才见到播放器，观感像整页刷新了一次。点播放、
  * 退播放各来一回。
  *
  * 有缓存后：新挂载的 AuthGate 直接放行渲染，后台静默复验（权限被改、会话被
@@ -43,9 +43,10 @@ let cachedSession: SessionView | null = null;
  * "先闪一下主界面、再跳转登录/引导页"的割裂体验。
  *
  * 判定顺序（都是一次极轻的 GET）：
- * 1. 系统未初始化 → 直接去 /setup（不再经 /login 二连跳）；
- * 2. 已初始化但未登录 → getSession 得到 401，由 http.ts 统一跳 /login；
- * 3. 已登录 → 把会话数据注入 SessionProvider，放行渲染工作台。
+ * 1. 已登录 → 把会话数据注入 SessionProvider，放行渲染工作台。登录着就说明系统早已
+ *    初始化，所以先问这个：绝大多数打开只等一个来回；
+ * 2. 未登录（401）才问系统初始化没有：没有 → 直接去 /setup（不经 /login 二连跳）；
+ * 3. 已初始化 → 去 /login。
  * 等待与失败状态使用不依赖业务 Provider 的轻量面板，API 不可达时仍可重试和自检。
  */
 export function AuthGate({ children }: { children: React.ReactNode }) {
@@ -82,23 +83,25 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    // 缓存在手 = 系统必然已初始化，bootstrap 那一跳可以省掉
     const revalidating = cachedSession !== null;
-    let endpoint = revalidating ? "/auth/me" : "/auth/bootstrap";
+    let endpoint = "/auth/me";
     setFailure(null);
     (async () => {
       try {
-        if (!revalidating) {
-          const status = await getBootstrapStatus();
-          if (cancelled) return;
-          if (!status.initialized) {
-            router.replace("/setup");
-            return;
-          }
-        }
-        endpoint = "/auth/me";
-        const view = await getSession(); // 未登录时抛 401，http.ts 拦截并整页跳 /login
+        const view = await getSession().catch((error: unknown) => {
+          if (error instanceof HttpError && error.status === 401) return null;
+          throw error;
+        });
         if (cancelled) return;
+        if (view === null) {
+          endpoint = "/auth/bootstrap";
+          const { initialized } = await getBootstrapStatus();
+          if (cancelled) return;
+          // 停在启动态等页面跳走
+          if (initialized) redirectToLoginOn401(401);
+          else router.replace("/setup");
+          return;
+        }
         cachedSession = view;
         const allowedPath = accessiblePathFor(view, pathname);
         if (allowedPath !== pathname) {

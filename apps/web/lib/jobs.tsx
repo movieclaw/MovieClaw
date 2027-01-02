@@ -25,7 +25,10 @@ interface JobsContextValue {
 }
 
 const JobsContext = createContext<JobsContextValue | null>(null);
+/** 事件流不通时靠它更新 */
 const FALLBACK_POLL_MS = 15_000;
+/** 快照最多等事件流这么久 */
+const STREAM_READY_WAIT_MS = 1_000;
 
 /**
  * 全站唯一后台任务数据源：首次进页面取快照，之后 SSE 即时刷新；反代不支持
@@ -87,35 +90,67 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
       setJobs([]);
       return;
     }
-    refresh();
-    const timer = window.setInterval(refresh, FALLBACK_POLL_MS);
-    const onFocus = () => refresh();
-    window.addEventListener("focus", onFocus);
-
     let source: EventSource | null = null;
-    let eventRefreshTimer: number | null = null;
-    const scheduleEventRefresh = () => {
-      if (eventRefreshTimer !== null) return;
-      // 服务端一次读取可能连续推送多个事件，合为一次快照校准。
-      eventRefreshTimer = window.setTimeout(() => {
-        eventRefreshTimer = null;
+    // 事件确实送到过才算通：反代可能攒着不发，光连上不算
+    let streaming = false;
+    let refreshTimer: number | null = null;
+    const scheduleRefresh = (delayMs: number) => {
+      refreshTimer ??= window.setTimeout(() => {
+        refreshTimer = null;
         refresh();
-      }, 120);
+      }, delayMs);
     };
-    try {
-      source = new EventSource(resolveRequestUrl("/jobs/stream"), { withCredentials: true });
-      source.addEventListener("ready", scheduleEventRefresh);
-      source.addEventListener("job", scheduleEventRefresh);
-    } catch {
-      // 部分 WebView 没有 EventSource，低频轮询仍能提供完整能力。
-    }
+    const cancelRefresh = () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = null;
+    };
+    const connect = () => {
+      // 快照等事件流就绪再取：服务端先立好游标，两者之间没有空档，不必前后各取一遍。
+      // 一秒还没就绪（反代攒流、WebView 没有 EventSource）就先取，就绪后再校准
+      scheduleRefresh(STREAM_READY_WAIT_MS);
+      try {
+        source = new EventSource(resolveRequestUrl("/jobs/stream"), { withCredentials: true });
+        source.addEventListener("ready", () => {
+          streaming = true;
+          cancelRefresh();
+          refresh();
+        });
+        source.addEventListener("job", () => {
+          streaming = true;
+          // 服务端一次读取可能连续推送多个事件，合为一次快照校准。
+          scheduleRefresh(120);
+        });
+        source.addEventListener("error", () => { streaming = false; });
+      } catch {
+        // 部分 WebView 没有 EventSource，低频轮询仍能提供完整能力。
+      }
+    };
+    const disconnect = () => {
+      cancelRefresh();
+      source?.close();
+      source = null;
+      streaming = false;
+    };
+    // 看不见的页面不留连接：浏览器对同一地址最多开六条，后台标签页和离开后留在往返缓存里的
+    // 旧页面各挂一条的话，开到第六个就一个请求也发不出去。回到眼前再接上，并补一份快照
+    const onVisibilityChange = () => {
+      disconnect();
+      if (!document.hidden) connect();
+    };
+    onVisibilityChange();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    let ticks = 0;
+    const poll = window.setInterval(() => {
+      ticks += 1;
+      // 事件流通着时四次里只取一次：只为兜住看着还连着、其实已断的连接（如睡眠唤醒后）
+      if (!document.hidden && (!streaming || ticks % 4 === 0)) refresh();
+    }, FALLBACK_POLL_MS);
     return () => {
       requestSeq.current += 1;
       refreshQueued.current = false;
-      if (eventRefreshTimer !== null) window.clearTimeout(eventRefreshTimer);
-      source?.close();
-      window.clearInterval(timer);
-      window.removeEventListener("focus", onFocus);
+      disconnect();
+      window.clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [enabled, refresh, locale]);
 

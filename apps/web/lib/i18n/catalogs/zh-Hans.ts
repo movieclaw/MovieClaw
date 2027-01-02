@@ -1,0 +1,20 @@
+import download from "../../../locales/zh-Hans/download.json" with { type: "json" };
+import player from "../../../locales/zh-Hans/player.json" with { type: "json" };
+import media from "../../../locales/zh-Hans/media.json" with { type: "json" };
+import library from "../../../locales/zh-Hans/library.json" with { type: "json" };
+import subscription from "../../../locales/zh-Hans/subscription.json" with { type: "json" };
+import auth from "../../../locales/zh-Hans/auth.json" with { type: "json" };
+import setup from "../../../locales/zh-Hans/setup.json" with { type: "json" };
+import common from "../../../locales/zh-Hans/common.json" with { type: "json" };
+import settings from "../../../locales/zh-Hans/settings.json" with { type: "json" };
+import units from "../../../locales/zh-Hans/units.json" with { type: "json" };
+import home from "../../../locales/zh-Hans/home.json" with { type: "json" };
+import nav from "../../../locales/zh-Hans/nav.json" with { type: "json" };
+import search from "../../../locales/zh-Hans/search.json" with { type: "json" };
+import agent from "../../../locales/zh-Hans/agent.json" with { type: "json" };
+import notify from "../../../locales/zh-Hans/notify.json" with { type: "json" };
+import errors from "../../../locales/zh-Hans/errors.json" with { type: "json" };
+import activity from "../../../locales/zh-Hans/activity.json" with { type: "json" };
+
+const messages = { download, player, media, library, subscription, auth, setup, common, settings, units, home, nav, search, agent, notify, errors, activity };
+export default messages;

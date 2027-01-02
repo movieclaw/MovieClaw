@@ -1,6 +1,6 @@
 import { requestLocale } from "@/lib/i18n/negotiate";
 import { createTranslator } from "next-intl";
-import { messagesFor } from "@/lib/i18n/messages";
+import { messagesFor } from "#i18n-messages";
 
 import { publicEnv } from "@/lib/env";
 import { clearBackdropCache } from "@/lib/backdrop-cache";
@@ -110,6 +110,8 @@ export interface RequestOptions {
    * 音轨、上传要传完文件，给它们套一个数字只会把能成功的请求打断。
    */
   timeoutMs?: number;
+  /** 未登录（401）时不自动跳登录页，由调用方决定去哪。 */
+  stayOn401?: boolean;
 }
 
 /** 把调用方的 signal 与超时合成一个：AbortSignal.any 在旧 WebView 上没有。 */
@@ -169,7 +171,7 @@ export async function request<T>(
           ? String(payload.message)
           : `Request failed with status ${response.status}`;
 
-      redirectToLoginOn401(response.status);
+      if (!options.stayOn401) redirectToLoginOn401(response.status);
 
       throw new HttpError(message, response.status, payload);
     }

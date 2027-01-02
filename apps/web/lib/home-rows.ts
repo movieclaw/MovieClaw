@@ -29,7 +29,7 @@ import type { AppLocale } from "./i18n/negotiate.ts";
 /**
  * 库行 / 合集行可选的排序档。取值与海报墙的 WallSort 同名（含首页独有的 random）。
  *
- * 方向**不再**合并在取值里：每档有自己的自然方向（见 SORT_PRESETS.naturalAsc），
+ * 方向**不再**合并在取值里：每档有自己的自然方向（见 ROW_SORT_DIRECTIONS），
  * 行上另存一个 `reversed`，与海报墙的 `WallSortState.reversed` 同一语义。
  * 初稿把方向烧进取值（`release_date_asc`），理由是「用户选的是『最近上映』这个
  * 名字，不是『上映时间 + 倒序』」；后来推翻——用户明确要每个指标都能自己定正倒序，
@@ -87,7 +87,6 @@ export function homeMediaKindLabels(locale?: AppLocale): Record<HomeMediaKind, s
     video: t("library.kind.videos"),
   };
 }
-export const MEDIA_KIND_LABELS = homeMediaKindLabels("zh-Hans");
 
 /** 合并只用到库的这几个字段（真实的 MediaLibrary 还带统计、扫描状态等）。 */
 export interface HomeLibraryLike {
@@ -180,7 +179,7 @@ export type HomeRow =
  * 一档排序的方向档案：自然方向是不是升序，以及两个方向各自的人话。
  * `null` = 这一档没有方向（随机、未看优先），控件不画方向开关。
  *
- * 方向文案与海报墙的 `SORT_DIRECTIONS`（lib/wall-sort.ts）逐字相同——同一档在墙上
+ * 方向文案与海报墙的 `sortDirections`（lib/wall-sort.ts）逐字相同——同一档在墙上
  * 和首页得说同一句话。没有直接 import 那张表：本模块要保持零依赖给 node --test
  * 直接跑，而 wall-sort.ts 带着 React 钩子。改文案请两处一起改。
  */
@@ -191,6 +190,25 @@ export interface SortDirection {
   /** 降序时的人话，如「新→旧」「Z→A」 */
   desc: string;
 }
+
+/** 各档自然方向与语言无关的那一半：取数、存偏好只看它，不必先有文案。 */
+export type NaturalDirection = Pick<SortDirection, "naturalAsc">;
+
+export const ROW_SORT_DIRECTIONS = {
+  added_at: { naturalAsc: false },
+  release_date: { naturalAsc: false },
+  last_played: { naturalAsc: false },
+  rating: { naturalAsc: false },
+  random: null,
+  title: { naturalAsc: true },
+} satisfies Record<HomeRowSort, NaturalDirection | null>;
+
+export const FAVORITES_SORT_DIRECTIONS = {
+  unwatched_first: null,
+  favorited_at: { naturalAsc: false },
+  rating: { naturalAsc: false },
+  title: { naturalAsc: true },
+} satisfies Record<FavoritesSort, NaturalDirection | null>;
 
 /**
  * 排序预设：一档 = 指标 + 两个方向各自的推荐名 + 方向档案 + 一句规则。
@@ -214,26 +232,26 @@ export function homeSortPresets(locale?: AppLocale): Record<
     added_at: {
       name: (l, r) => (r ? t("library.rows.firstAddedName", { library: l }) : t("library.rows.recentAddedName", { library: l })),
       short: (r) => (r ? t("library.rows.firstAdded") : t("library.rows.recentAdded")),
-      direction: { naturalAsc: false, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
+      direction: { ...ROW_SORT_DIRECTIONS.added_at, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
       hint: t("library.rows.addedHint"),
     },
     release_date: {
       name: (l, r) => (r ? t("library.rows.firstReleasedName", { library: l }) : t("library.rows.recentReleasedName", { library: l })),
       short: (r) => (r ? t("library.rows.firstReleased") : t("library.rows.recentReleased")),
-      direction: { naturalAsc: false, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
+      direction: { ...ROW_SORT_DIRECTIONS.release_date, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
       hint: t("library.rows.releasedHint"),
     },
     last_played: {
       // 反转 = 上次播放离现在最远的在前：「很久没看的」比「最早观看的」更像人话
       name: (l, r) => (r ? t("library.rows.longUnwatchedName", { library: l }) : t("library.rows.recentWatchedName", { library: l })),
       short: (r) => (r ? t("library.rows.longUnwatched") : t("library.rows.recentWatched")),
-      direction: { naturalAsc: false, asc: t("library.rows.farToNear"), desc: t("library.rows.nearToFar") },
+      direction: { ...ROW_SORT_DIRECTIONS.last_played, asc: t("library.rows.farToNear"), desc: t("library.rows.nearToFar") },
       hint: t("library.rows.watchedHint"),
     },
     rating: {
       name: (l, r) => (r ? t("library.rows.lowestRatedName", { library: l }) : t("library.rows.highestRatedName", { library: l })),
       short: (r) => (r ? t("library.rows.lowestRated") : t("library.rows.highestRated")),
-      direction: { naturalAsc: false, asc: t("library.rows.lowToHigh"), desc: t("library.rows.highToLow") },
+      direction: { ...ROW_SORT_DIRECTIONS.rating, asc: t("library.rows.lowToHigh"), desc: t("library.rows.highToLow") },
       hint: t("library.rows.ratingHint"),
     },
     random: {
@@ -245,12 +263,11 @@ export function homeSortPresets(locale?: AppLocale): Record<
     title: {
       name: (l, r) => (r ? `${l} Z–A` : `${l} A–Z`),
       short: (r) => (r ? "Z–A" : "A–Z"),
-      direction: { naturalAsc: true, asc: "A→Z", desc: "Z→A" },
+      direction: { ...ROW_SORT_DIRECTIONS.title, asc: "A→Z", desc: "Z→A" },
       hint: t("library.rows.titleHint"),
     },
   };
 }
-export const SORT_PRESETS = homeSortPresets("zh-Hans");
 
 /** 排序预设按库的 kind 裁剪：评分、上映对家庭录像与照片没有意义，列出来只会选到一行空的。 */
 export function sortPresetsFor(kind: HomeLibraryKind): HomeRowSort[] {
@@ -314,24 +331,23 @@ export function favoritesSortPresets(locale?: AppLocale): Record<
     },
     favorited_at: {
       name: (r) => (r ? t("library.rows.firstFavorited") : t("library.rows.recentFavorited")),
-      direction: { naturalAsc: false, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
+      direction: { ...FAVORITES_SORT_DIRECTIONS.favorited_at, asc: t("library.rows.oldToNew"), desc: t("library.rows.newToOld") },
       hint: t("library.rows.favoritedHint"),
     },
     rating: {
       name: (r) => (r ? t("library.rows.lowestRated") : t("library.rows.highestRated")),
-      direction: { naturalAsc: false, asc: t("library.rows.lowToHigh"), desc: t("library.rows.highToLow") },
+      direction: { ...FAVORITES_SORT_DIRECTIONS.rating, asc: t("library.rows.lowToHigh"), desc: t("library.rows.highToLow") },
       hint: t("library.rows.ratingHint"),
     },
     title: {
       name: (r) => (r ? t("library.rows.titleZA") : t("library.rows.titleAZ")),
-      direction: { naturalAsc: true, asc: "A→Z", desc: "Z→A" },
+      direction: { ...FAVORITES_SORT_DIRECTIONS.title, asc: "A→Z", desc: "Z→A" },
       hint: t("library.rows.titleHint"),
     },
   };
 }
-export const FAVORITES_SORT_PRESETS = favoritesSortPresets("zh-Hans");
 
-const FAVORITES_SORTS = new Set<string>(Object.keys(FAVORITES_SORT_PRESETS));
+const FAVORITES_SORTS = new Set<string>(Object.keys(FAVORITES_SORT_DIRECTIONS));
 
 /**
  * 把存下来的（sort, order）认成（档位, 是否反转）。
@@ -353,11 +369,11 @@ function asRowSort(
   const sort = allowed.includes(value as HomeRowSort)
     ? (value as HomeRowSort)
     : allowed[0];
-  return { sort, reversed: isReversed(SORT_PRESETS[sort].direction, order) };
+  return { sort, reversed: isReversed(ROW_SORT_DIRECTIONS[sort], order) };
 }
 
 function isReversed(
-  direction: SortDirection | null,
+  direction: NaturalDirection | null,
   order: HomeRowOrder | null | undefined,
 ): boolean {
   if (!direction || !order) return false;
@@ -370,7 +386,7 @@ function isReversed(
  * 也是偏好里 `order` 字段的写法。
  */
 export function orderParamFor(
-  direction: SortDirection | null,
+  direction: NaturalDirection | null,
   reversed: boolean,
 ): HomeRowOrder | undefined {
   if (!direction || !reversed) return undefined;
@@ -614,7 +630,7 @@ function resolveRow(
       kind: "favorites",
       hidden,
       sort,
-      reversed: isReversed(FAVORITES_SORT_PRESETS[sort].direction, pref.order),
+      reversed: isReversed(FAVORITES_SORT_DIRECTIONS[sort], pref.order),
     };
   }
   if (pref.id.startsWith("lib:")) {
@@ -728,7 +744,7 @@ export function rowsToPrefs(rows: HomeRow[]): HomeRowPref[] {
       case "favorites": {
         if (row.sort !== "unwatched_first") base.sort = row.sort;
         const order = orderParamFor(
-          FAVORITES_SORT_PRESETS[row.sort].direction,
+          FAVORITES_SORT_DIRECTIONS[row.sort],
           row.reversed,
         );
         if (order) base.order = order;
@@ -738,7 +754,7 @@ export function rowsToPrefs(rows: HomeRow[]): HomeRowPref[] {
         if (!row.builtin) base.library_id = row.library.id;
         base.sort = row.sort;
         const order = orderParamFor(
-          SORT_PRESETS[row.sort].direction,
+          ROW_SORT_DIRECTIONS[row.sort],
           row.reversed,
         );
         if (order) base.order = order;
@@ -752,7 +768,7 @@ export function rowsToPrefs(rows: HomeRow[]): HomeRowPref[] {
         if (row.id.startsWith("row:")) base.media_kind = row.mediaKind;
         base.sort = row.sort;
         const order = orderParamFor(
-          SORT_PRESETS[row.sort].direction,
+          ROW_SORT_DIRECTIONS[row.sort],
           row.reversed,
         );
         if (order) base.order = order;
@@ -765,7 +781,7 @@ export function rowsToPrefs(rows: HomeRow[]): HomeRowPref[] {
         base.collection_id = row.collection.id;
         base.sort = row.sort;
         const order = orderParamFor(
-          SORT_PRESETS[row.sort].direction,
+          ROW_SORT_DIRECTIONS[row.sort],
           row.reversed,
         );
         if (order) base.order = order;
@@ -861,7 +877,7 @@ export function homeRowWatch(row: HomeRow): "seen" | "unfinished" | "unwatched" 
 export function homeRowHref(row: HomeRow): string {
   if (row.kind !== "library" && row.kind !== "media-kind") return "/library";
   const query = new URLSearchParams({ sort: row.sort });
-  const direction = SORT_PRESETS[row.sort].direction;
+  const direction = ROW_SORT_DIRECTIONS[row.sort];
   if (direction) query.set("order", direction.naturalAsc !== row.reversed ? "asc" : "desc");
   const watch = homeRowWatch(row);
   if (watch) query.set("w", watch);

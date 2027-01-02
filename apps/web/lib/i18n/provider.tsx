@@ -1,12 +1,12 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, use, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { NextIntlClientProvider } from "next-intl";
 import { useRouter } from "next/navigation";
 
-import { APP_FORMATS } from "./translate";
+import { loadMessages, messagesFor } from "#i18n-messages";
 
-import { messagesFor } from "./messages";
+import { APP_FORMATS } from "./translate";
 import { writeLanguageCookie, type AppLocale, type LanguagePreference } from "./negotiate";
 
 const LanguageContext = createContext<{
@@ -19,15 +19,20 @@ export function LanguageProvider({ locale: initialLocale, browserLocale, childre
   browserLocale: AppLocale;
   children: React.ReactNode;
 }) {
+  // 浏览器里等这一种语言的文字到齐才接管页面，这期间显示的是服务端渲染好的内容
+  use(loadMessages(initialLocale));
   const [locale, setLocale] = useState(initialLocale);
+  /** 正在换过去、文字还没下载完的语言 */
+  const switching = useRef<AppLocale | null>(null);
   const [timeZone, setTimeZone] = useState("UTC");
   const router = useRouter();
   const [debugMessages, setDebugMessages] = useState<ReturnType<typeof messagesFor> | null>(null);
   useEffect(() => {
     setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
     if (process.env.NODE_ENV === "development") {
-      void import("./pseudo").then(({ pseudoEnabled, pseudoMessages }) => {
+      void import("./pseudo").then(async ({ pseudoEnabled, pseudoMessages }) => {
         if (pseudoEnabled(process.env.NODE_ENV, window.location.search)) {
+          await loadMessages("en");
           setDebugMessages(pseudoMessages(messagesFor("en")));
         }
       });
@@ -40,9 +45,17 @@ export function LanguageProvider({ locale: initialLocale, browserLocale, childre
   const setLanguage = useCallback((language: LanguagePreference) => {
     const next = language === "auto" ? browserLocale : language;
     writeLanguageCookie(language);
-    document.documentElement.lang = next;
-    setLocale(next);
-    router.refresh();
+    // 每次打开页面拿到账号偏好都会走到这里，多半就是正在用的语言，不必让服务端重出一遍页面
+    if (next === (switching.current ?? document.documentElement.lang)) return;
+    switching.current = next;
+    // 先下载再切换，切换本身仍是一次到位。下载不到时保持现在的语言，网络恢复后自己换过去
+    void loadMessages(next).then(() => {
+      if (switching.current !== next) return;
+      switching.current = null;
+      document.documentElement.lang = next;
+      setLocale(next);
+      router.refresh();
+    });
   }, [browserLocale, router]);
 
   return (

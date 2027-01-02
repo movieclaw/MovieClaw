@@ -1,0 +1,20 @@
+import download from "../../../locales/en/download.json" with { type: "json" };
+import player from "../../../locales/en/player.json" with { type: "json" };
+import media from "../../../locales/en/media.json" with { type: "json" };
+import library from "../../../locales/en/library.json" with { type: "json" };
+import subscription from "../../../locales/en/subscription.json" with { type: "json" };
+import auth from "../../../locales/en/auth.json" with { type: "json" };
+import setup from "../../../locales/en/setup.json" with { type: "json" };
+import common from "../../../locales/en/common.json" with { type: "json" };
+import settings from "../../../locales/en/settings.json" with { type: "json" };
+import units from "../../../locales/en/units.json" with { type: "json" };
+import home from "../../../locales/en/home.json" with { type: "json" };
+import nav from "../../../locales/en/nav.json" with { type: "json" };
+import search from "../../../locales/en/search.json" with { type: "json" };
+import agent from "../../../locales/en/agent.json" with { type: "json" };
+import notify from "../../../locales/en/notify.json" with { type: "json" };
+import errors from "../../../locales/en/errors.json" with { type: "json" };
+import activity from "../../../locales/en/activity.json" with { type: "json" };
+
+const messages = { download, player, media, library, subscription, auth, setup, common, settings, units, home, nav, search, agent, notify, errors, activity };
+export default messages;

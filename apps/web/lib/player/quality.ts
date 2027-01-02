@@ -20,6 +20,9 @@ export interface QualityOption {
   hint: string | null;
 }
 
+/** 「自动」之外能选的上限；认记忆里的旧值只看它，不必先有文案。 */
+const MAX_HEIGHTS: readonly unknown[] = [1080, 720, 480];
+
 export function qualityOptions(locale: AppLocale = requestLocale() ?? "zh-Hans"): readonly QualityOption[] {
   const t = appTranslator(locale);
   return [
@@ -29,8 +32,6 @@ export function qualityOptions(locale: AppLocale = requestLocale() ?? "zh-Hans")
     { maxHeight: 480, label: "480p", hint: t("player.quality.sdHint") },
   ];
 }
-
-export const QUALITY_OPTIONS = qualityOptions("zh-Hans");
 
 /**
  * 画质按影片记（与 iOS App 的 `QualityMemory` 同一口径，apps/apple/MovieClaw/Features/Player/PlayerPreferences.swift）。
@@ -51,7 +52,7 @@ export const QUALITY_MEMORY_LIMIT = 300;
 type QualityEntries = Record<string, [number, number]>;
 
 function isValidHeight(value: unknown): value is number {
-  return QUALITY_OPTIONS.some((o) => o.maxHeight !== null && o.maxHeight === value);
+  return MAX_HEIGHTS.includes(value);
 }
 
 function readEntries(): QualityEntries {

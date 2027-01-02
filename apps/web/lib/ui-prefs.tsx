@@ -49,6 +49,7 @@ import {
   type ThemeMeta,
 } from "@/lib/themes";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { keepIfEqual } from "@/lib/poll-reconcile";
 import { posterBadgeRequest } from "@/lib/poster-badges";
 import { readUiPrefsCache, writeUiPrefsCache } from "@/lib/ui-prefs-cache";
 import { setWallBadgeRequest } from "@/lib/wall-badges";
@@ -75,6 +76,11 @@ interface UiPrefsContextValue {
   savedPrefs: UiPreferences;
   /** 首次向后端拉取是否进行中 */
   loading: boolean;
+  /**
+   * 偏好能当真了：有上次的缓存，或首次拉取已经结束。没缓存时（新浏览器、刚登录）先给的
+   * 是内置默认，照它取数的页面等偏好到了还得整页重取一遍——这类页面等它再开始。
+   */
+  settled: boolean;
   /** 整体保存偏好；失败时状态回滚并抛错，由调用方展示错误 */
   savePrefs: (next: UiPreferences) => Promise<void>;
   /**
@@ -147,9 +153,8 @@ export function UiPrefsProvider({ children }: { children: React.ReactNode }) {
   // （见 components/app-shell.tsx），不参与 SSR，故可直接读 localStorage。
   // 缓存内容不可信，统一过一遍 normalizeUiPreferences 补齐缺项（无缓存时
   // 它补出来的就是 DEFAULT_UI_PREFS，与改动前的初始值完全一致）。
-  const [prefs, setPrefs] = useState<UiPreferences>(() =>
-    normalizeUiPreferences(readUiPrefsCache()),
-  );
+  const [cached] = useState(readUiPrefsCache);
+  const [prefs, setPrefs] = useState<UiPreferences>(() => normalizeUiPreferences(cached));
   const [preview, setPreview] = useState<UiPreferences | null>(null);
   const [loading, setLoading] = useState(true);
   // 写入串行化（PR #1250 第二轮评审）：每次 PUT 都是整份偏好，并发发出去时较旧的请求
@@ -173,7 +178,9 @@ export function UiPrefsProvider({ children }: { children: React.ReactNode }) {
         // 首拉回来之前已经开始保存：这份是更旧的值，不能盖掉保存的结果
         if (cancelled || saveVersion.current > 0) return;
         confirmed.current = data;
-        setPrefs(data);
+        // 和首帧缓存内容一样就保留原来的对象：换成新对象，按引用取数的页面（媒体库首页）
+        // 会把刚取过的整页数据再取一遍
+        setPrefs((prev) => keepIfEqual(prev, data));
         // 服务端值即下次启动的首帧值
         writeUiPrefsCache(data);
       })
@@ -316,12 +323,13 @@ export function UiPrefsProvider({ children }: { children: React.ReactNode }) {
       prefs: preview ?? prefs,
       savedPrefs: prefs,
       loading,
+      settled: cached !== null || !loading,
       savePrefs,
       setPreview,
       themeId: effectiveTheme,
       themePending,
     }),
-    [prefs, preview, loading, savePrefs, effectiveTheme, themePending],
+    [prefs, preview, cached, loading, savePrefs, effectiveTheme, themePending],
   );
 
   return <UiPrefsContext.Provider value={value}>{children}</UiPrefsContext.Provider>;
