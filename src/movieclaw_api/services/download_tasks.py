@@ -39,6 +39,7 @@ from movieclaw_db.models import (
     DownloadAttemptStatus,
     DownloaderClient,
     FileState,
+    ImportWatch,
     LibraryFile,
     ManualDownloadIntent,
     MediaItem,
@@ -131,10 +132,12 @@ def _delivery_plan_resolver(session: AsyncSession):
     走同一个入口，否则会把"未手动指定库"误报成"未配置媒体库、不会自动入库"
     （#994）。轮询视图只读本地刮削档案做路由事实，不打 TMDB。
     """
+    from movieclaw_api.services.import_watch_config import ImportWatchConfigService
     from movieclaw_api.services.library.config import LibraryConfigService
     from movieclaw_api.services.library.routing import resolve_save_path
 
     libraries = LibraryConfigService(session)
+    rules: list[ImportWatch] | None = None
     PlanKey = tuple[int | None, int | None, str, str | None, int | None]
     cache: dict[PlanKey, dict[str, Any] | None] = {}
 
@@ -145,6 +148,7 @@ def _delivery_plan_resolver(session: AsyncSession):
         year: int | None,
         item: MediaItem | None = None,
     ) -> dict[str, Any] | None:
+        nonlocal rules
         if not kind:
             return None
         # 库未定格时选库取决于条目本身（收藏范围），缓存键要带上条目
@@ -155,8 +159,10 @@ def _delivery_plan_resolver(session: AsyncSession):
         library = await libraries.resolve_for_subscription(
             library_id, kind, item=item, remote_facts=False
         )
+        if rules is None:
+            rules = await ImportWatchConfigService(session).list_all()
         decision = await resolve_save_path(
-            session, library, kind=kind, title=title, year=year, item=item
+            session, library, kind=kind, title=title, year=year, item=item, rules=rules
         )
         rule = decision.rule
         # 自定义目录规则：整理改名后落规则目录、**不进任何库**，后续由库根
@@ -264,20 +270,28 @@ async def _relations(
     unit_hash_by_subscription: dict[int, dict[tuple[int, int], str]] = defaultdict(dict)
     unit_imported_at_by_subscription: dict[int, dict[tuple[int, int], datetime]] = defaultdict(dict)
     if related_subscription_ids:
-        for w in (
-            await session.execute(
-                select(WantedItem).where(
-                    WantedItem.subscription_id.in_(related_subscription_ids),  # type: ignore[attr-defined]
-                    WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
-                )
+        # 只取用得上的列：这里是相关订阅的全部历史工单，整行取要把每行的 JSON 都解一遍，
+        # 一个下载任务都没有时也得花掉大半时间（网页开着每 10 秒取一次）
+        rows = await session.execute(
+            select(
+                WantedItem.subscription_id,
+                WantedItem.season_number,
+                WantedItem.episode_number,
+                WantedItem.status,
+                WantedItem.info_hash,
+                WantedItem.imported_at,
+            ).where(
+                WantedItem.subscription_id.in_(related_subscription_ids),  # type: ignore[attr-defined]
+                WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
             )
-        ).scalars():
-            unit = (w.season_number, w.episode_number)
-            unit_status_by_subscription[w.subscription_id][unit] = str(w.status)
-            if w.info_hash:
-                unit_hash_by_subscription[w.subscription_id][unit] = w.info_hash.lower()
-            if w.imported_at is not None:
-                unit_imported_at_by_subscription[w.subscription_id][unit] = w.imported_at
+        )
+        for subscription_id, season, episode, status, info_hash, imported_at in rows:
+            unit = (season, episode)
+            unit_status_by_subscription[subscription_id][unit] = str(status)
+            if info_hash:
+                unit_hash_by_subscription[subscription_id][unit] = info_hash.lower()
+            if imported_at is not None:
+                unit_imported_at_by_subscription[subscription_id][unit] = imported_at
     # 洗版 attempt 的关联走升级语义（quality-upgrade.md §6.2）：工单不重开、
     # info_hash 指向旧版本，缺口语义（在途工单 ∩ attempt 单元）对它恒为空——
     # 必须按「attempt 单元 ∩ 已入库 in_scope 工单」关联，否则洗版种子会被

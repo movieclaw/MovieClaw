@@ -85,9 +85,15 @@ def parse_message(message: str) -> list:
     return Parser().parse(message)
 
 
+@lru_cache(maxsize=8)
+def babel_locale(locale: str) -> Locale:
+    """Locale.parse rebuilds the object and stats the disk, far too much to repeat per message."""
+    return Locale.parse(locale, sep="-")
+
+
 def render(message: str, locale: str, params: dict) -> str:
     """The supported ICU subset is arguments, number, plural and select (including nesting)."""
-    babel_locale = Locale.parse(locale, sep="-")
+    parsed = babel_locale(locale)
 
     def visit(nodes, offsets):
         result = []
@@ -103,7 +109,7 @@ def render(message: str, locale: str, params: dict) -> str:
                 offset = node.get("offset", 0)
                 selector = str(value) if kind == "select" else f"={value}"
                 if kind == "plural" and selector not in options:
-                    selector = babel_locale.plural_form(value - offset)
+                    selector = parsed.plural_form(value - offset)
                 result.append(
                     visit(
                         options.get(selector, options["other"]),
@@ -113,7 +119,7 @@ def render(message: str, locale: str, params: dict) -> str:
             elif kind == "number":
                 if node.get("hash"):
                     value -= offsets.get(name, 0)
-                result.append(format_decimal(value, format=node.get("format"), locale=babel_locale))
+                result.append(format_decimal(value, format=node.get("format"), locale=parsed))
             elif kind is None:
                 result.append(str(value))
             else:

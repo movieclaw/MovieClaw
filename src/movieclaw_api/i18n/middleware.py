@@ -22,8 +22,11 @@ class LocaleMiddleware:
         async def localized_send(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                headers["Content-Language"] = locale
-                headers.add_vary_header("Accept-Language, Cookie")
+                # 声明 public 的（海报、头像、主题文件）对谁、用哪种语言都一样。给它们也带上
+                # Vary: Cookie，浏览器重新登录、换账号或换语言后会把缓存着的海报全部重下一遍
+                if "public" not in headers.get("cache-control", ""):
+                    headers["Content-Language"] = locale
+                    headers.add_vary_header("Accept-Language, Cookie")
             await send(message)
 
         try:

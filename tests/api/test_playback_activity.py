@@ -1205,16 +1205,16 @@ async def test_revoke_device_keeps_watch_history(client: TestClient) -> None:
     assert states[0].position_ms == 900_000
 
 
-async def test_unit_contexts_fetch_only_the_played_units(client: TestClient) -> None:
+async def test_unit_contexts_fetch_only_the_played_units(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """长剧回归：补齐一场播放的集名/片长/台账只按 (条目, 季, 集) 精确取行。
 
     曾经按条目整表拉分集与台账，几部几百集的剧就把几千行（带简介、音轨字幕
     JSON）水合进 ORM，15 条播放记录的接口从 10 毫秒涨到 140 毫秒以上，且卡的是
-    整个事件循环——活动页「最近播放」偶尔打开特别卡的根源。用 ORM 装载事件数
-    守住：一个单元只该装入条目、档案、那一集的分集行与台账行。
+    整个事件循环——活动页「最近播放」偶尔打开特别卡的根源。用每条查询取回的行数
+    守住：一个单元只该取条目、档案、那一集的分集行与台账行各一行。
     """
-    from sqlalchemy import event
-
     from movieclaw_api.services.playback_activity import _load_unit_contexts
     from movieclaw_db.models import MediaEpisode
 
@@ -1252,16 +1252,19 @@ async def test_unit_contexts_fetch_only_the_played_units(client: TestClient) -> 
         show_id = show.id
 
     unit = (show_id, 1, 7)
-    loaded: list[str] = []
+    fetched: list[int] = []
     async with get_database().session() as session:
-        event.listen(
-            session.sync_session,
-            "loaded_as_persistent",
-            lambda _session, instance: loaded.append(type(instance).__name__),
-        )
+        execute = session.execute
+
+        async def counting(*args, **kwargs):
+            rows = (await execute(*args, **kwargs)).all()
+            fetched.append(len(rows))
+            return rows
+
+        monkeypatch.setattr(session, "execute", counting)
         contexts = await _load_unit_contexts(session, {unit}, set())
     # 条目 + 档案 + 这一集的分集行 + 这一集的台账行，别的集一行都不该进来
-    assert sorted(loaded) == ["LibraryFile", "MediaEpisode", "MediaItem", "MediaMetadata"]
+    assert fetched == [1, 1, 1, 1]
 
     ctx = contexts[unit]
     assert ctx.episode_title == "第 7 集"

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 
 from movieclaw_api.exceptions import AppException, BadRequestException
 from movieclaw_api.handlers import register_exception_handlers
@@ -131,6 +131,25 @@ async def test_context_reset_and_concurrent_requests():
         assert t("errors.auth.wrongPassword") == "Incorrect username or password"
         raise RuntimeError
     assert current_locale.get() == previous
+
+
+async def test_public_responses_do_not_vary_by_viewer():
+    """海报等公共图片不随语言与登录态变：带着 Vary: Cookie，浏览器换账号后会把缓存全部重下。"""
+    app = FastAPI()
+    app.add_middleware(LocaleMiddleware)
+
+    @app.get("/{scope}")
+    async def picture(scope: str):
+        return Response(headers={"Cache-Control": f"{scope}, max-age=3600"})
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        public = await client.get("/public")
+        private = await client.get("/private")
+    assert "vary" not in public.headers
+    assert "content-language" not in public.headers
+    assert "Cookie" in private.headers["vary"]
 
 
 def test_legacy_fixed_messages_require_equal_english_translations(monkeypatch):

@@ -141,7 +141,8 @@ def _hit_reason_message(kind: str, library: Library, facts: RoutingFacts) -> dic
 async def route(session: AsyncSession, kind: str, facts: RoutingFacts | None) -> RouteDecision:
     """按收藏范围选库；不命中落该 kind 默认库。永不抛出。"""
     repo = LibraryRepository(session)
-    declared = [lib for lib in await repo.list_all(kind=kind) if lib.match_rules]
+    libraries = await repo.list_all(kind=kind)
+    declared = [lib for lib in libraries if lib.match_rules]
     hits = [lib for lib in declared if evaluate(lib.match_rules, facts)]
     if hits:
         # 特异性（条件条数）优先，打平取 id 小者（创建早优先）
@@ -152,7 +153,7 @@ async def route(session: AsyncSession, kind: str, facts: RoutingFacts | None) ->
             library=best, matched=True, reason=message["message"], reason_message=message
         )
 
-    default = await repo.get_default(kind)
+    default = next((lib for lib in libraries if lib.is_default), None)
     if default is None:
         message = stored_fields("library.routing.noLibrary")
         return RouteDecision(
@@ -276,6 +277,7 @@ async def resolve_save_path(
     title: str | None = None,
     year: int | None = None,
     item: object | None = None,
+    rules: list | None = None,
 ) -> SavePathDecision:
     """投递目录三级兜底的唯一入口。
 
@@ -284,11 +286,15 @@ async def resolve_save_path(
     ② 无规则且给了 title → 库推导的条目目录（原地入库：直接下载进库根，
        库扫描实时入账）；未给 title（预检/体检场景）→ 库主根；
     ③ 没有可用库/库无根路径 → None（下载器默认目录，不会自动入库）。
+
+    ``rules``：读好的监听导入规则表，循环里逐个推导时传（见 resolve_dispatch_rule）。
     """
     from movieclaw_api.services.import_watch_config import resolve_dispatch_rule
     from movieclaw_api.services.library.config import derive_save_path
 
-    rule = await resolve_dispatch_rule(session, library.id if library else None, kind=kind)
+    rule = await resolve_dispatch_rule(
+        session, library.id if library else None, kind=kind, rules=rules
+    )
     # 带上条目：命名模板里的 {original_title}/{tmdb_id} 只有拿到条目才渲染得出，
     # 投递侧与整理侧因此算出同一个目录名（命名同源，见 library/naming.py）
     entry_dir = (

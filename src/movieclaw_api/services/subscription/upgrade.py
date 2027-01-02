@@ -32,7 +32,7 @@ import asyncio
 import logging
 from datetime import timedelta
 
-from sqlalchemy import or_
+from sqlalchemy import JSON, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -1341,16 +1341,23 @@ async def upgrading_counts(
         return {}
     now = utcnow()
     counts: dict[int, int] = {}
-    for w in (
-        await session.execute(
-            select(WantedItem).where(
-                WantedItem.subscription_id.in_(enabled),  # type: ignore[attr-defined]
-                WantedItem.status == WantedStatus.IMPORTED,
-                WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
-                WantedItem.quality.isnot(None),  # type: ignore[union-attr]
-            )
+    # 只取 upgrade_ready 要看的几列：整行还带着选种过程、更新预告等几 KB 的 JSON，上千条工单
+    # 光解析它们就占这个列表接口三分之一的时间。选种状态里也只用得到「够没够目标」一个键
+    target_reached = func.json_extract(WantedItem.selection_state, "$.target_reached")
+    for w in await session.execute(
+        select(  # type: ignore[call-overload]
+            WantedItem.subscription_id,
+            WantedItem.quality,
+            WantedItem.upgrade_verify_failures,
+            WantedItem.next_search_at,
+            func.json_object("target_reached", target_reached, type_=JSON).label("selection_state"),
+        ).where(
+            WantedItem.subscription_id.in_(enabled),  # type: ignore[attr-defined]
+            WantedItem.status == WantedStatus.IMPORTED,
+            WantedItem.in_scope.is_(True),  # type: ignore[attr-defined]
+            WantedItem.quality.isnot(None),  # type: ignore[union-attr]
         )
-    ).scalars():
+    ):
         spec = specs[w.subscription_id]
         assert spec is not None  # enabled 集合已保证
         if upgrade_ready(w, spec, now=now):

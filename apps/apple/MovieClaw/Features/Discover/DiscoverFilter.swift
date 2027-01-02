@@ -102,6 +102,9 @@ struct DiscoverFilterOptions: View {
     @Binding var filters: DiscoveryFilters
 
     private var currentYear: Int { Calendar.current.component(.year, from: .now) }
+    /// 年份有一百五十多项，菜单又总是提前建好：逐项取文字要占主线程几十到两百多毫秒（系统 26 每取一条
+    /// 都重读整张文字表），所以只取一次模板，再把年份填进去
+    private static let yearTemplate = String(localized: .mediaFiltersYearValue("{year}"))
 
     var body: some View {
         let title = dimension.title(mediaType: mediaType)
@@ -132,7 +135,7 @@ struct DiscoverFilterOptions: View {
         case .year:
             Picker(title, selection: $filters.year) {
                 Text(String(localized: .mediaFiltersUnlimited)).tag(Int?.none)
-                ForEach(Array((1874 ... currentYear).reversed()), id: \.self) { Text(String(localized: .mediaFiltersYearValue(String($0)))).tag(Int?.some($0)) }
+                ForEach(Array((1874 ... currentYear).reversed()), id: \.self) { Text(Self.yearTemplate.replacingOccurrences(of: "{year}", with: String($0))).tag(Int?.some($0)) }
             }
             .pickerStyle(.inline)
         case .rating:

@@ -56,7 +56,7 @@ struct CollectionDetailView: View {
     /// 默认档：合集自己的序
     private var defaultSort: (label: String, equivalent: String?, direction: WallSortDirection) {
         guard let collection, collection.ruleDriven else {
-            return (String(localized: .libraryCollectionsCustomOrder), nil, WallSortDirection(naturalAsc: true, asc: String(localized: .libraryCollectionsForward), desc: String(localized: .libraryCollectionsReverse)))
+            return (String(localized: .libraryCollectionsCustomOrder), nil, WallSortDirection(naturalAsc: true, wording: .custom))
         }
         if collection.kind == "series" || collection.sort == "release_date_asc" {
             var direction = WallSortDirections.of("release_date")!

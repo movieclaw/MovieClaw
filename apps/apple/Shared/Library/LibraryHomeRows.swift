@@ -25,29 +25,29 @@ enum HomeRows {
         /// 不带库名的短标签（按方向）
         var short: (_ reversed: Bool) -> String
         var direction: WallSortDirection?
-        var hint: String
+        var hint: LocalizedStringResource
     }
 
     static func preset(_ sort: String) -> SortPreset {
         switch sort {
         case "release_date":
             SortPreset(name: { l, r in r ? String(localized: .libraryRowsFirstReleasedName(l)) : String(localized: .libraryRowsRecentReleasedName(l)) }, short: { $0 ? String(localized: .libraryRowsFirstReleased) : String(localized: .libraryRowsRecentReleased) },
-                       direction: WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsOldToNew), desc: String(localized: .libraryRowsNewToOld)), hint: String(localized: .libraryRowsReleasedHint))
+                       direction: WallSortDirection(naturalAsc: false, wording: .date), hint: .libraryRowsReleasedHint)
         case "last_played":
             // 反转 = 上次播放离现在最远的在前：「很久没看的」比「最早观看的」更像人话
             SortPreset(name: { l, r in r ? String(localized: .libraryRowsLongUnwatchedName(l)) : String(localized: .libraryRowsRecentWatchedName(l)) }, short: { $0 ? String(localized: .libraryRowsLongUnwatched) : String(localized: .libraryRowsRecentWatched) },
-                       direction: WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsFarToNear), desc: String(localized: .libraryRowsNearToFar)), hint: String(localized: .libraryRowsWatchedHint))
+                       direction: WallSortDirection(naturalAsc: false, wording: .played), hint: .libraryRowsWatchedHint)
         case "rating":
             SortPreset(name: { l, r in r ? String(localized: .libraryRowsLowestRatedName(l)) : String(localized: .libraryRowsHighestRatedName(l)) }, short: { $0 ? String(localized: .libraryRowsLowestRated) : String(localized: .libraryRowsHighestRated) },
-                       direction: WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsLowToHigh), desc: String(localized: .libraryRowsHighToLow)), hint: String(localized: .libraryRowsRatingHint))
+                       direction: WallSortDirection(naturalAsc: false, wording: .rating), hint: .libraryRowsRatingHint)
         case "random":
-            SortPreset(name: { l, _ in String(localized: .libraryRowsRandomName(l)) }, short: { _ in String(localized: .libraryRowsRandom) }, direction: nil, hint: String(localized: .libraryRowsRandomHint))
+            SortPreset(name: { l, _ in String(localized: .libraryRowsRandomName(l)) }, short: { _ in String(localized: .libraryRowsRandom) }, direction: nil, hint: .libraryRowsRandomHint)
         case "title":
             SortPreset(name: { l, r in r ? "\(l) Z–A" : "\(l) A–Z" }, short: { $0 ? "Z–A" : "A–Z" },
-                       direction: WallSortDirection(naturalAsc: true, asc: "A→Z", desc: "Z→A"), hint: String(localized: .libraryRowsTitleHint))
+                       direction: WallSortDirection(naturalAsc: true, wording: .title), hint: .libraryRowsTitleHint)
         default: // added_at
             SortPreset(name: { l, r in r ? String(localized: .libraryRowsFirstAddedName(l)) : String(localized: .libraryRowsRecentAddedName(l)) }, short: { $0 ? String(localized: .libraryRowsFirstAdded) : String(localized: .libraryRowsRecentAdded) },
-                       direction: WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsOldToNew), desc: String(localized: .libraryRowsNewToOld)), hint: String(localized: .libraryRowsAddedHint))
+                       direction: WallSortDirection(naturalAsc: false, wording: .date), hint: .libraryRowsAddedHint)
         }
     }
 
@@ -104,19 +104,19 @@ enum HomeRows {
     struct FavoritesPreset {
         var name: (_ reversed: Bool) -> String
         var direction: WallSortDirection?
-        var hint: String
+        var hint: LocalizedStringResource
     }
 
     static func favoritesPreset(_ sort: String) -> FavoritesPreset {
         switch sort {
         case "favorited_at":
-            FavoritesPreset(name: { $0 ? String(localized: .libraryRowsFirstFavorited) : String(localized: .libraryFavoritesRecent) }, direction: WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsOldToNew), desc: String(localized: .libraryRowsNewToOld)), hint: String(localized: .libraryRowsFavoritedHint))
+            FavoritesPreset(name: { $0 ? String(localized: .libraryRowsFirstFavorited) : String(localized: .libraryFavoritesRecent) }, direction: WallSortDirection(naturalAsc: false, wording: .date), hint: .libraryRowsFavoritedHint)
         case "rating":
-            FavoritesPreset(name: { $0 ? String(localized: .libraryRowsLowestRated) : String(localized: .libraryRowsHighestRated) }, direction: WallSortDirection(naturalAsc: false, asc: String(localized: .libraryRowsLowToHigh), desc: String(localized: .libraryRowsHighToLow)), hint: String(localized: .libraryRowsRatingHint))
+            FavoritesPreset(name: { $0 ? String(localized: .libraryRowsLowestRated) : String(localized: .libraryRowsHighestRated) }, direction: WallSortDirection(naturalAsc: false, wording: .rating), hint: .libraryRowsRatingHint)
         case "title":
-            FavoritesPreset(name: { $0 ? String(localized: .libraryRowsTitleZA) : String(localized: .libraryRowsTitleAZ) }, direction: WallSortDirection(naturalAsc: true, asc: "A→Z", desc: "Z→A"), hint: String(localized: .libraryRowsTitleHint))
+            FavoritesPreset(name: { $0 ? String(localized: .libraryRowsTitleZA) : String(localized: .libraryRowsTitleAZ) }, direction: WallSortDirection(naturalAsc: true, wording: .title), hint: .libraryRowsTitleHint)
         default:
-            FavoritesPreset(name: { _ in String(localized: .libraryRowsUnwatchedFirst) }, direction: nil, hint: String(localized: .libraryRowsUnwatchedHint))
+            FavoritesPreset(name: { _ in String(localized: .libraryRowsUnwatchedFirst) }, direction: nil, hint: .libraryRowsUnwatchedHint)
         }
     }
 

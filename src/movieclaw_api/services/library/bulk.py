@@ -21,11 +21,14 @@ async def scalar_rows(session: AsyncSession, statement, *, pack: bool = True) ->
         select(func.json_group_array(func.json_array(*values.c))).select_from(values)
     )
     dialect = session.bind.dialect
-    processors = [c.type.dialect_impl(dialect).result_processor(dialect, None) for c in values.c]
-    return [
-        tuple(
-            process(value) if process is not None else value
-            for process, value in zip(processors, row, strict=True)
-        )
-        for row in json.loads(packed)
+    # 十几列里通常只有两三列（时间、枚举）真要转换：只碰它们，不逐个值判断
+    processors = [
+        (index, process)
+        for index, column in enumerate(values.c)
+        if (process := column.type.dialect_impl(dialect).result_processor(dialect, None))
     ]
+    rows = json.loads(packed)
+    for row in rows:
+        for index, process in processors:
+            row[index] = process(row[index])
+    return [tuple(row) for row in rows]
