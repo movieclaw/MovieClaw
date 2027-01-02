@@ -1649,6 +1649,18 @@ def test_mislabeled_dolby_vision_on_nvidia_tonemaps_without_the_rpu(probed_nvenc
     assert vf and f"{NVENC_TONEMAP}:apply_dovi=0" in vf
 
 
+def test_profile_5_software_transcode_keeps_the_rpu():
+    """实验：P5 落到软件档时用 tonemapx（默认 apply_dovi=1 吃 RPU），不能误关 apply_dovi。"""
+    soft = _hdr_transcode("apply")
+    from dataclasses import replace
+
+    soft = replace(soft, tier=PlaybackTier.SOFTWARE_TRANSCODE)
+    argv = argv_of(soft)
+    vf = pair(argv, "-vf")
+    assert vf and vf.startswith("tonemapx=") and "apply_dovi=0" not in vf
+    assert "scale=-2:1080" in vf
+
+
 def test_profile_5_keeps_the_rpu_on_the_metal_gpu_chain():
     """吃 RPU 的那条不看矩阵，不加 setparams"""
     gpu = pair(

@@ -252,9 +252,10 @@ def select_execution_backend(
         and remote_backend_can_run(decision, backend)
     )
     usable = [b for b in local_backends if effective_hw_backend(decision, b) is not None]
-    if decision.video.dolby_vision == "apply" and remote_online:
-        # P5 的 IPT 基础层只有吃 RPU 才出得了对的颜色。本机只有 VAAPI / QSV（硬件色调映射
-        # 不认 RPU，整片发紫）而远程转码器在线时，交给它
+    if decision.video.dolby_vision == "apply":
+        # 实验：P5 的 IPT 基础层只有吃 RPU 才出得了对的颜色，VAAPI/QSV 的硬件色调映射
+        # 不认 RPU（整片偏绿/紫）。不管远程转码器在不在线，都先剔除不认 RPU 的本机后端；
+        # 远程不在线时执行后端落空 → 路由降档到档 4 软转（tonemapx 认 RPU）。
         usable = [b for b in usable if tonemap_reads_dolby_vision(b)]
     if usable:
         return usable[0], False
