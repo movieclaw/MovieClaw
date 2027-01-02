@@ -1,7 +1,7 @@
 import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
 import { Theme } from '../theme/AppTheme';
 import { GlassButtonModifier, GlassTone } from '../common/GlassControls';
-import { AppNavBar, AppNavTitleBar } from '../common/AppNavBar';
+import { AppNavBar, AppNavIconButton, AppNavTitleBar } from '../common/AppNavBar';
 import { NavStacks, ShareRouter } from '../common/ShareLinks';
 import { SharePageParams } from '../share/SharePage';
 import { AppModel } from '../common/AppModel';
@@ -117,11 +117,13 @@ export struct DiscoverNavHost {
   @Builder
   TitleRow() {
     AppNavTitleBar({ title: this.mediaType === 'tv' ? '剧集' : '电影' }) {
-      this.ViewpointCapsule()
-      if (this.source === 'tmdb') {
-        this.FilterCapsule()
+      Row({ space: AppNavBar.ACTION_GAP }) {
+        this.ViewpointCapsule()
+        if (this.source === 'tmdb') {
+          this.FilterCapsule()
+        }
+        this.SearchButton()
       }
-      this.SearchButton()
     }
   }
 
@@ -141,13 +143,14 @@ export struct DiscoverNavHost {
           .fontSize(12)
           .fontColor([Theme.textMuted])
       }
-      .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+      .height('100%')
+      .padding({ left: 12, right: 10 })
     }
     .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+    .height(AppNavBar.ACTION_SIZE)
     .padding(0)
     .clip(true)
-    .borderRadius(20)
-    .margin({ right: 6 })
+    .borderRadius(AppNavBar.ACTION_SIZE / 2)
     .bindMenu(this.ViewpointMenu())
   }
 
@@ -199,15 +202,12 @@ export struct DiscoverNavHost {
   @Builder
   SearchButton() {
     if (this.searchGate) {
-      SymbolGlyph($r('sys.symbol.magnifyingglass'))
-        .fontSize(22)
-        .fontColor([Theme.textMuted])
-        .width(36)
-        .height(36)
-        .margin({ left: 8 })
-        .onClick(() => {
+      AppNavIconButton({
+        icon: $r('sys.symbol.magnifyingglass'),
+        onTap: (): void => {
           this.navStack.pushPathByName('search', new SearchLaunchParams(SearchMode.media));
-        })
+        }
+      })
     }
   }
 
@@ -220,7 +220,7 @@ export struct DiscoverNavHost {
     Button() {
       Row({ space: 5 }) {
         SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-          .fontSize(16)
+          .fontSize(AppNavBar.ACTION_ICON_SIZE)
           .fontColor([this.filters.activeCount() > 0 ? Theme.accent2 : Theme.textMuted])
         if (this.filters.activeCount() > 0) {
           Text(`${this.filters.activeCount()}`)
@@ -229,12 +229,15 @@ export struct DiscoverNavHost {
             .fontColor(Theme.accent2)
         }
       }
-      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .height('100%')
+      .padding({ left: 9, right: 9 })
     }
     .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+    .height(AppNavBar.ACTION_SIZE)
+    .constraintSize({ minWidth: AppNavBar.ACTION_SIZE })
     .padding(0)
     .clip(true)
-    .borderRadius(20)
+    .borderRadius(AppNavBar.ACTION_SIZE / 2)
     .onClick(() => {
       this.showFilterSheet = true;
     })

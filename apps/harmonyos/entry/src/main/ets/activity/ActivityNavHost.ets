@@ -1,6 +1,6 @@
 import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
 import { Theme } from '../theme/AppTheme';
-import { AppNavBar, AppNavTitleBar } from '../common/AppNavBar';
+import { AppNavBar, AppNavIconButton, AppNavTitleBar } from '../common/AppNavBar';
 import { NavStacks, ShareRouter } from '../common/ShareLinks';
 import { SharePageParams } from '../share/SharePage';
 import { AppModel } from '../common/AppModel';
@@ -83,14 +83,12 @@ export struct ActivityNavHost {
   @Builder
   SearchButton() {
     if (this.searchGate) {
-      SymbolGlyph($r('sys.symbol.magnifyingglass'))
-        .fontSize(22)
-        .fontColor([Theme.textMuted])
-        .width(36)
-        .height(36)
-        .onClick(() => {
+      AppNavIconButton({
+        icon: $r('sys.symbol.magnifyingglass'),
+        onTap: (): void => {
           this.navStack.pushPathByName('search', new SearchLaunchParams(SearchMode.torrent));
-        })
+        }
+      })
     }
   }
 }

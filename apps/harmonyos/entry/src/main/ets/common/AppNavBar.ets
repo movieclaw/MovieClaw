@@ -7,6 +7,7 @@ import {
   TitleBarStyleOptions
 } from '@kit.UIDesignKit';
 import { Theme } from '../theme/AppTheme';
+import { GlassButtonModifier, GlassTone } from './GlassControls';
 import { SpatialMaterial } from './SpatialMaterial';
 import { WindowInsets } from './WindowInsets';
 
@@ -27,6 +28,15 @@ import { WindowInsets } from './WindowInsets';
 export class AppNavBar {
   /** 标题栏内容行高度（官方 MINI 标题栏的标准高度） */
   static readonly HEIGHT: number = 56;
+
+  /** 根页签右上角图标钮的统一尺寸（圆形玻璃底） */
+  static readonly ACTION_SIZE: number = 36;
+
+  /** 根页签右上角图标钮里的图标尺寸（与 20vp 标题视觉尺度接近） */
+  static readonly ACTION_ICON_SIZE: number = 18;
+
+  /** 根页签右上角动作之间的统一间距 */
+  static readonly ACTION_GAP: number = 6;
 
   /** 沉浸：内容铺进顶部系统安全区（Hero 从屏幕最顶端钻到状态栏底下） */
   static readonly SAFE_AREA_TYPES: LayoutSafeAreaType[] = [LayoutSafeAreaType.SYSTEM];
@@ -117,5 +127,34 @@ export struct AppNavTitleBar {
     .height(AppNavBar.HEIGHT)
     .alignItems(VerticalAlign.Center)
     .margin({ right: 12 })
+  }
+}
+
+/**
+ * 根页签右上角的统一图标钮：36vp 银色玻璃圆底 + 18vp 图标。
+ * 五个页签的扫码、搜索、更多、筛选等纯图标动作都用这一份，避免有人裸图标、
+ * 有人系统菜单圆钮、大小和右边界各差几 vp。
+ */
+@ComponentV2
+export struct AppNavIconButton {
+  @Param icon: Resource = $r('sys.symbol.magnifyingglass');
+  @Param iconColor: string = Theme.textMuted;
+  @Event onTap: () => void = (): void => {};
+
+  build() {
+    Button() {
+      SymbolGlyph(this.icon)
+        .fontSize(AppNavBar.ACTION_ICON_SIZE)
+        .fontColor([this.iconColor])
+    }
+    .attributeModifier(new GlassButtonModifier(GlassTone.Secondary))
+    .width(AppNavBar.ACTION_SIZE)
+    .height(AppNavBar.ACTION_SIZE)
+    .borderRadius(AppNavBar.ACTION_SIZE / 2)
+    .padding(0)
+    .clip(true)
+    .onClick((): void => {
+      this.onTap();
+    })
   }
 }
