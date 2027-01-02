@@ -2575,13 +2575,20 @@ export class PhonePlaybackHost implements PlaybackTestHost {
     }
   }
 
-  handleChromeTap(x: number, y: number): void { this.armChromeTimer(); }
+  handleChromeTap(x: number, y: number): void {
+    // 暂停时点控制层空白处（上下渐变带）也可手动收起；播放中只重置自动隐藏计时
+    if (!this.playing && this.phase === PlayerPhase.ready) {
+      this.chromeVisible = false;
+      return;
+    }
+    this.armChromeTimer();
+  }
 
-  /** Single tap never resumes paused playback; menu dismissal consumes the tap. */
+  /** Single tap never resumes paused playback; menu dismissal consumes the tap. 暂停时也可以手动收起控制层 */
   handleTap(xRatio: number): void {
     if (this.controlsLocked) { return; }
     if (this.showSheet) { this.closeMenu(); return; }
-    this.chromeVisible = this.chromeMustStayVisible() ? true : !this.chromeVisible;
+    this.chromeVisible = !this.chromeVisible;
     if (this.chromeVisible) { this.armChromeTimer(); }
   }
 
